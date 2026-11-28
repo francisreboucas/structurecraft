@@ -2,7 +2,8 @@
 //!
 //! Beams: simple bending with ductility limit x/d ≤ 0.45 (14.6.4.3), required vs. provided
 //! reinforcement (with As,min), compression strut VRd2 (Model I), elastic deflection L/250.
-//! Columns: simplified concentric compression.
+//! Columns: concentric compression and biaxial bending (17.2.5.2) with the minimum moment and
+//! the local second-order effects of the approximate-curvature method (15.8.3.3.2).
 //! Pending (Phase 2): Branson/creep in deflection, VRd3/stirrups, cracking (17.3),
 //! columns with minimum eccentricities and second-order effects (15.x), slabs, punching shear,
 //! foundations.
@@ -11,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section};
+use crate::{material, reinforcement, section, slender};
 
 const ID: &str = "nbr6118:2023";
 
@@ -59,138 +60,209 @@ fn rebar_steel() -> section::Steel {
     }
 }
 
+/// Design moment of one axis of a braced column with the local second-order effects of the
+/// standard column with approximate curvature (15.8.3.3.2), valid up to λ = 90:
+/// Md,tot = αb·M1d,A + Nd·le²/10·(1/r) ≥ M1d,A, with 1/r = 0.005/(h·(ν + 0.5)) ≤ 0.005/h,
+/// neglected when λ ≤ λ1 = (25 + 12.5·e1/h)/αb (35 ≤ λ1 ≤ 90). M1d,A ≥ M1d,min (11.3.3.4.3).
+/// Returns (Md,tot, λ, λ1, M2d, record); `None` beyond λ = 90.
+pub fn second_order(
+    nd: f64,
+    end: slender::EndMoments,
+    h: f64,
+    le: f64,
+    nu: f64,
+    axis: &str,
+) -> Option<(f64, f64, f64, f64, Vec<S>)> {
+    let m1_min = nd * (0.015 + 0.03 * h);
+    let m1a = end.ma.max(m1_min);
+    let alpha_b = if end.ma >= m1_min {
+        (0.6 + 0.4 * end.ratio).clamp(0.4, 1.0)
+    } else {
+        1.0
+    };
+    let lambda = le * 12f64.sqrt() / h;
+    let e1 = m1a / nd;
+    let lambda1 = ((25.0 + 12.5 * e1 / h) / alpha_b).clamp(35.0, 90.0);
+    let curvature = (0.005 / (h * (nu + 0.5))).min(0.005 / h);
+    let m2 = if lambda > lambda1 {
+        nd * le * le / 10.0 * curvature
+    } else {
+        0.0
+    };
+    let md = (alpha_b * m1a + m2).max(m1a).max(end.envelope);
+    let s = |sym: &str| format!("{sym},{axis}");
+    let steps = vec![
+        S::q(
+            &s("M1d,min"),
+            "step.m1d_min",
+            "Nd · (0.015 + 0.03 · h)",
+            m1_min,
+            Quantity::Moment,
+        ),
+        S::q(
+            &s("M1d,A"),
+            "step.m1d_a",
+            "max(|MA|; M1d,min)",
+            m1a,
+            Quantity::Moment,
+        ),
+        S::number(
+            &s("αb"),
+            "step.alpha_b",
+            "0.60 + 0.40·MB/MA ≥ 0.40 (1.0 below M1d,min)",
+            alpha_b,
+            2,
+        ),
+        S::number(&s("λ"), "step.slenderness", "le·√12 / h", lambda, 1),
+        S::number(
+            &s("λ1"),
+            "step.lambda1",
+            "(25 + 12.5·e1/h)/αb, 35 ≤ λ1 ≤ 90",
+            lambda1,
+            1,
+        ),
+        S::q(
+            &s("M2d"),
+            "step.m2d",
+            "Nd·le²/10·(1/r) when λ > λ1",
+            m2,
+            Quantity::Moment,
+        ),
+        S::q(
+            &s("Md,tot"),
+            "step.md_tot",
+            "max(αb·M1d,A + M2d; M1d,A; Mmax)",
+            md,
+            Quantity::Moment,
+        ),
+    ];
+    (lambda <= 90.0).then_some((md, lambda, lambda1, m2, steps))
+}
+
 /// Combined compression and biaxial bending of columns, simplified (17.2.5.2 with α = 1):
-/// (MSd,x/MRd,x) + (MSd,y/MRd,y) ≤ 1, with each design moment at least the minimum first-order
-/// moment M1d,min = Nd·(0.015 + 0.03·h) (11.3.3.4.3) and the minimum reinforcement (0.4 % of Ac,
-/// half on each face) assumed. Worst ULS combination.
+/// (MSd,x/MRd,x) + (MSd,y/MRd,y) ≤ 1, with each design moment from [`second_order`] and the
+/// provided bars (or the minimum reinforcement, 0.4 % of Ac, half on each face). Worst ULS
+/// combination.
 fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<CheckResult> {
     let ac = b * h;
     let (as_total, d_prime, provided) =
         reinforcement::column_steel(ctx.element, 0.004 * ac, COLUMN_D_PRIME);
     let as_face = as_total / 2.0;
+    let design = slender::ColumnDesign::get(ctx.element);
     let worst = ctx
         .results
         .iter()
         .filter(|r| r.limit_state == LimitState::Uls && r.n > 0.0)
         .map(|r| {
             let nd = r.n;
+            let nu = nd / (ac * fcd);
             // strong axis: depth h; weak axis: depth b
-            let m1x = nd * (0.015 + 0.03 * h);
-            let m1y = nd * (0.015 + 0.03 * b);
-            let mx = r.m_pos.abs().max(r.m_neg.abs()).max(m1x);
-            let my = r.m_minor.abs().max(m1y);
+            let sx = second_order(
+                nd,
+                slender::end_moments(r, true),
+                h,
+                design.le(r.length, true),
+                nu,
+                "x",
+            );
+            let sy = second_order(
+                nd,
+                slender::end_moments(r, false),
+                b,
+                design.le(r.length, false),
+                nu,
+                "y",
+            );
             let rx = m_rd(b, h, as_face, d_prime, fcd, nd);
             let ry = m_rd(h, b, as_face, d_prime, fcd, nd);
-            let ratio = match (rx, ry) {
-                (Some(x), Some(y)) if x > 0.0 && y > 0.0 => mx / x + my / y,
+            let ratio = match (&sx, &sy, rx, ry) {
+                (Some(x), Some(y), Some(cx), Some(cy)) if cx > 0.0 && cy > 0.0 => {
+                    x.0 / cx + y.0 / cy
+                }
                 _ => f64::INFINITY,
             };
-            (
-                r,
-                ratio,
-                nd,
-                m1x,
-                mx,
-                rx.unwrap_or(0.0),
-                m1y,
-                my,
-                ry.unwrap_or(0.0),
-            )
+            (r, ratio, sx, sy, rx.unwrap_or(0.0), ry.unwrap_or(0.0))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))?;
-    let (r, ratio, nd, m1x, mx, rx, m1y, my, ry) = worst;
+    let (r, ratio, sx, sy, rx, ry) = worst;
+    let mut notes = vec![
+        if provided {
+            "note.bars_lumped_faces"
+        } else {
+            "note.as_min_assumed"
+        },
+        "note.braced_column",
+    ];
+    if design.is_default() {
+        notes.push("note.k_equal_one");
+    }
+    if sx.is_none() || sy.is_none() {
+        notes.push("note.slenderness_over_90");
+    }
+    let mut steps = vec![
+        S::q("Nd", "step.n_sd", "", r.n, Quantity::Force),
+        S::number("ν", "step.nu", "Nd / (Ac·fcd)", r.n / (ac * fcd), 3),
+        S::q("h", "step.height", "", h, Quantity::SectionLength),
+        S::q("b", "step.width", "", b, Quantity::SectionLength),
+        S::q("d'", "step.d_prime", "", d_prime, Quantity::SectionLength),
+        if provided {
+            S::q(
+                "As",
+                "step.as_column",
+                "provided (half on each face)",
+                as_total,
+                Quantity::Area,
+            )
+        } else {
+            S::q(
+                "As",
+                "step.as_min_column",
+                "0.40 % · Ac (half on each face)",
+                as_total,
+                Quantity::Area,
+            )
+        },
+    ];
+    if let Some(s) = sx {
+        steps.extend(s.4);
+    }
+    steps.push(S::q(
+        "MRd,x",
+        "step.mrd_x",
+        "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
+        rx,
+        Quantity::Moment,
+    ));
+    if let Some(s) = sy {
+        steps.extend(s.4);
+    }
+    steps.push(S::q(
+        "MRd,y",
+        "step.mrd_y",
+        "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
+        ry,
+        Quantity::Moment,
+    ));
+    steps.push(S::number(
+        "η",
+        "step.interaction",
+        "Md,tot,x/MRd,x + Md,tot,y/MRd,y",
+        ratio,
+        3,
+    ));
+    steps.push(S::number("lim", "step.limit", "", 1.0, 2));
     Some(
         ctx.result(
             ID,
-            "17.2.5.2 / 11.3.3.4.3",
+            "17.2.5.2 / 15.8.3.3.2",
             "check.oblique_bending",
             &r.combination,
             Quantity::Ratio,
             ratio,
             1.0,
-            &[
-                "note.no_slenderness",
-                if provided {
-                    "note.bars_lumped_faces"
-                } else {
-                    "note.as_min_assumed"
-                },
-                "note.envelope_moments",
-            ],
+            &notes,
         )
-        .with_steps(vec![
-            S::q("Nd", "step.n_sd", "", nd, Quantity::Force),
-            S::q("h", "step.height", "", h, Quantity::SectionLength),
-            S::q("b", "step.width", "", b, Quantity::SectionLength),
-            S::q("d'", "step.d_prime", "", d_prime, Quantity::SectionLength),
-            if provided {
-                S::q(
-                    "As",
-                    "step.as_column",
-                    "provided (half on each face)",
-                    as_total,
-                    Quantity::Area,
-                )
-            } else {
-                S::q(
-                    "As",
-                    "step.as_min_column",
-                    "0.40 % · Ac (half on each face)",
-                    as_total,
-                    Quantity::Area,
-                )
-            },
-            S::q(
-                "M1d,min,x",
-                "step.m1d_min",
-                "Nd · (0.015 + 0.03 · h)",
-                m1x,
-                Quantity::Moment,
-            ),
-            S::q(
-                "MSd,x",
-                "step.mx_sd",
-                "max(Mx; M1d,min,x)",
-                mx,
-                Quantity::Moment,
-            ),
-            S::q(
-                "MRd,x",
-                "step.mrd_x",
-                "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
-                rx,
-                Quantity::Moment,
-            ),
-            S::q(
-                "M1d,min,y",
-                "step.m1d_min",
-                "Nd · (0.015 + 0.03 · b)",
-                m1y,
-                Quantity::Moment,
-            ),
-            S::q(
-                "MSd,y",
-                "step.my_sd",
-                "max(My; M1d,min,y)",
-                my,
-                Quantity::Moment,
-            ),
-            S::q(
-                "MRd,y",
-                "step.mrd_y",
-                "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
-                ry,
-                Quantity::Moment,
-            ),
-            S::number(
-                "η",
-                "step.interaction",
-                "MSd,x/MRd,x + MSd,y/MRd,y",
-                ratio,
-                3,
-            ),
-            S::number("lim", "step.limit", "", 1.0, 2),
-        ]),
+        .with_steps(steps),
     )
 }
 
@@ -644,6 +716,30 @@ mod tests {
         // beyond the crushing load there is no capacity
         let n_max = 0.85 * fcd * b * h + 2.0 * as_face * 420e6;
         assert!(m_rd(b, h, as_face, d, fcd, n_max * 1.01).is_none());
+    }
+
+    /// Approximate curvature by hand: 25×25 C30, Nd = 800 kN, le = 3 m, no first-order moment.
+    /// M1d,min = 800·(0.015 + 0.03·0.25) = 18 kN·m, λ = 41.6 > λ1 = 35,
+    /// ν = 0.597, 1/r = 0.005/(0.25·1.097), M2d = 800·3²/10·(1/r) = 13.13 kN·m.
+    #[test]
+    fn approximate_curvature_by_hand() {
+        let fcd = 30e6 / 1.4;
+        let nd = 800e3;
+        let nu = nd / (0.0625 * fcd);
+        let end = slender::EndMoments {
+            ma: 0.0,
+            ratio: 1.0,
+            envelope: 0.0,
+        };
+        let (md, lambda, lambda1, m2, _) = second_order(nd, end, 0.25, 3.0, nu, "x").unwrap();
+        let m1 = nd * (0.015 + 0.03 * 0.25);
+        let m2_hand = nd * 9.0 / 10.0 * (0.005 / (0.25 * (nu + 0.5)));
+        assert!((lambda - 41.569).abs() < 1e-3 && lambda1 == 35.0);
+        assert!((m2 - m2_hand).abs() < 1e-6 && (md - (m1 + m2_hand)).abs() < 1e-6);
+        assert!((m2 - 13_130.0).abs() < 20.0, "{m2}");
+        // a short column needs no second-order moment
+        let (_, _, _, m2s, _) = second_order(nd, end, 0.25, 1.5, nu, "x").unwrap();
+        assert_eq!(m2s, 0.0);
     }
 
     /// Hand-calculated benchmark: b = 20 cm, d = 45 cm, C30 → fcd = 21.43 MPa;

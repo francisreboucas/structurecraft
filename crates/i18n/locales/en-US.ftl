@@ -449,7 +449,7 @@ step.zy = Plastic modulus (minor axis)
 step.my_rd = Design bending resistance, minor axis
 step.interaction = Interaction equation
 step.limit = Limit
-step.d_prime = Bar distance from the face (assumed)
+step.d_prime = Bar distance from the face
 step.m1d_min = Minimum first-order moment
 step.mrd_x = Resisting moment, major axis (with Nd)
 step.mrd_y = Resisting moment, minor axis (with Nd)
@@ -551,3 +551,20 @@ step.beta_b = Section factor βb
 step.fcc = Elastic buckling stress
 step.mrd_ltb = Lateral-torsional buckling strength
 step.tau_c = Concrete shear stress τc
+
+## Column slenderness (second-order effects)
+note.additional_moment_k1 = Additional moments without the reduction factor k (k = 1, conservative).
+note.braced_column = Braced (non-sway) column: local second-order effects only.
+note.creep_not_included = Creep not included in the curvature (Kφ = 1).
+note.slenderness_over_90 = Slenderness above 90: the approximate method does not apply (not checked).
+step.alpha_b = Equivalent moment factor αb
+step.cm = Equivalent moment factor Cm
+step.delta = Moment magnifier δ
+step.ei_eff = Effective flexural stiffness
+step.imperfection = Geometric imperfection eccentricity
+step.kr = Curvature correction factor Kr
+step.lambda1 = Slenderness limit
+step.m1d_a = First-order design moment
+step.m2d = Second-order moment
+step.md_tot = Total design moment
+step.nu = Relative axial force ν

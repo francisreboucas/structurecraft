@@ -3,7 +3,8 @@
 //! block (λ = 0.8, η = 1, fck ≤ 50 MPa), ductility x/d ≤ 0.45 (5.6.3), minimum reinforcement
 //! (9.2.1.1), shear VRd,c (6.2.2) or with stirrups VRd,s ≤ VRd,max (6.2.3, best 1 ≤ cot θ ≤ 2.5), deflection
 //! L/250 (7.4.1). Columns: axial resistance and N–M by strain compatibility (6.1) with the
-//! minimum eccentricity e0 (6.1(4)) and the biaxial criterion (5.39), using the provided bars
+//! minimum eccentricity e0 (6.1(4)), imperfections (5.2), second-order effects by nominal curvature
+//! (5.8.8) and the biaxial criterion (5.39), using the provided bars
 //! ("concrete.column_reinforcement") or 0.2 % of Ac (9.5.2). γc = 1.5, γs = 1.15, αcc = 1.0,
 //! B500 reinforcement. Classes "C30/37" are read as fck = 30 MPa.
 
@@ -11,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section};
+use crate::{material, reinforcement, section, slender};
 
 const ID: &str = "en1992-1-1:2004";
 pub const GAMMA_C: f64 = 1.5;
@@ -87,6 +88,89 @@ pub fn bending(b: f64, d: f64, as_: f64, fck: f64) -> (f64, f64, Vec<S>) {
         S::q("MRd", "step.mrd", "As·fyd·(d − 0.4·x)", m, Quantity::Moment),
     ];
     (m, x / d, steps)
+}
+
+/// Design moment of a braced column about one axis by the nominal curvature method (5.8.8), with
+/// the geometric imperfection ei = l0/400 (5.2(7)) and the minimum eccentricity e0 (6.1(4)).
+/// Second-order effects are neglected when λ = l0/i ≤ λlim = 20·A·B·C/√n (5.8.3.1, A = 0.7,
+/// B = 1.1, C = 1.7 − rm). Otherwise M2 = NEd·(1/r)·l0²/10 with 1/r = Kr·εyd/(0.45·d) (Kφ = 1).
+/// `n` = NEd/(Ac·fcd), `omega` = As·fyd/(Ac·fcd). Returns (MEd, record).
+#[allow(clippy::too_many_arguments)]
+pub fn second_order(
+    ned: f64,
+    end: slender::EndMoments,
+    h: f64,
+    d_prime: f64,
+    l0: f64,
+    n: f64,
+    omega: f64,
+    axis: &str,
+) -> (f64, Vec<S>) {
+    let s = |sym: &str| format!("{sym},{axis}");
+    let lambda = l0 * 12f64.sqrt() / h;
+    let lim = 20.0 * 0.7 * 1.1 * (1.7 - end.ratio) / n.max(1e-9).sqrt();
+    let ei = l0 / 400.0;
+    let e0 = (h / 30.0).max(0.02);
+    let m02 = end.ma + ned * ei;
+    let m0e = end.equivalent() + ned * ei;
+    let (kr, m2) = if lambda > lim {
+        let d = h - d_prime;
+        let nu = 1.0 + omega;
+        let kr = ((nu - n) / (nu - 0.4)).clamp(0.0, 1.0);
+        (kr, ned * kr * (FYD / ES) / (0.45 * d) * l0 * l0 / 10.0)
+    } else {
+        (0.0, 0.0)
+    };
+    let med = (m0e + m2)
+        .max(m02)
+        .max(ned * e0)
+        .max(end.envelope + ned * ei);
+    let steps = vec![
+        S::number(&s("λ"), "step.slenderness", "l0·√12 / h", lambda, 1),
+        S::number(
+            &s("λlim"),
+            "step.lambda1",
+            "20·A·B·C/√n, C = 1.7 − rm",
+            lim,
+            1,
+        ),
+        S::q(
+            &s("ei"),
+            "step.imperfection",
+            "l0 / 400 (5.2(7))",
+            ei,
+            Quantity::SectionLength,
+        ),
+        S::q(
+            &s("M0e"),
+            "step.m1d_a",
+            "max(0.6·M02 + 0.4·M01; 0.4·M02) + NEd·ei",
+            m0e,
+            Quantity::Moment,
+        ),
+        S::number(
+            &s("Kr"),
+            "step.kr",
+            "(nu − n)/(nu − nbal) ≤ 1, Kφ = 1",
+            kr,
+            3,
+        ),
+        S::q(
+            &s("M2"),
+            "step.m2d",
+            "NEd·(1/r)·l0²/10 when λ > λlim",
+            m2,
+            Quantity::Moment,
+        ),
+        S::q(
+            &s("MEd"),
+            "step.md_tot",
+            "max(M0e + M2; M02; NEd·e0; Mmax + NEd·ei)",
+            med,
+            Quantity::Moment,
+        ),
+    ];
+    (med, steps)
 }
 
 impl DesignCode for Ec2 {
@@ -359,14 +443,34 @@ impl DesignCode for Ec2 {
                         ]),
                     );
                 }
-                let (e0y, e0z) = ((h / 30.0).max(0.02), (b / 30.0).max(0.02));
+                let design = slender::ColumnDesign::get(ctx.element);
+                let omega = as_ * FYD / (ac * fcd);
                 let worst = ctx
                     .results
                     .iter()
                     .filter(|r| r.limit_state == LimitState::Uls && r.n > 0.0)
                     .map(|r| {
-                        let my = r.m_pos.abs().max(r.m_neg.abs()).max(r.n * e0y);
-                        let mz = r.m_minor.abs().max(r.n * e0z);
+                        let n = r.n / (ac * fcd);
+                        let (my, sy) = second_order(
+                            r.n,
+                            slender::end_moments(r, true),
+                            h,
+                            dp,
+                            design.le(r.length, true),
+                            n,
+                            omega,
+                            "y",
+                        );
+                        let (mz, sz) = second_order(
+                            r.n,
+                            slender::end_moments(r, false),
+                            b,
+                            dp,
+                            design.le(r.length, false),
+                            n,
+                            omega,
+                            "z",
+                        );
                         let ry = section::m_resist(b, h, as_ / 2.0, dp, block, steel, r.n);
                         let rz = section::m_resist(h, b, as_ / 2.0, dp, block, steel, r.n);
                         let a = biaxial_exponent(r.n / n_rd);
@@ -376,81 +480,62 @@ impl DesignCode for Ec2 {
                             }
                             _ => f64::INFINITY,
                         };
-                        (r, ratio, my, mz, ry.unwrap_or(0.0), rz.unwrap_or(0.0), a)
+                        (r, ratio, ry.unwrap_or(0.0), rz.unwrap_or(0.0), a, sy, sz)
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((r, ratio, my, mz, ry, rz, a)) = worst {
+                if let Some((r, ratio, ry, rz, a, sy, sz)) = worst {
+                    let mut notes = vec![bars, "note.braced_column", "note.creep_not_included"];
+                    if design.is_default() {
+                        notes.push("note.k_equal_one");
+                    }
+                    let mut steps = vec![
+                        S::q("NEd", "step.n_sd", "", r.n, Quantity::Force),
+                        as_step,
+                        S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
+                    ];
+                    steps.extend(sy);
+                    steps.push(S::q(
+                        "MRd,y",
+                        "step.mrd_x",
+                        "at NEd (εcu2 = 3.5 ‰, λ = 0.8)",
+                        ry,
+                        Quantity::Moment,
+                    ));
+                    steps.extend(sz);
+                    steps.push(S::q(
+                        "MRd,z",
+                        "step.mrd_y",
+                        "at NEd (εcu2 = 3.5 ‰, λ = 0.8)",
+                        rz,
+                        Quantity::Moment,
+                    ));
+                    steps.push(S::number(
+                        "a",
+                        "step.biaxial_exponent",
+                        "NEd/NRd: 0.1 → 1.0, 0.7 → 1.5, 1.0 → 2.0",
+                        a,
+                        3,
+                    ));
+                    steps.push(S::number(
+                        "η",
+                        "step.interaction",
+                        "(MEd,y/MRd,y)^a + (MEd,z/MRd,z)^a",
+                        ratio,
+                        3,
+                    ));
+                    steps.push(S::number("lim", "step.limit", "", 1.0, 2));
                     out.push(
                         ctx.result(
                             ID,
-                            "6.1 / 5.8.9 (5.39)",
+                            "6.1 / 5.8.8 / 5.8.9 (5.39)",
                             "check.oblique_bending",
                             &r.combination,
                             Quantity::Ratio,
                             ratio,
                             1.0,
-                            &[
-                                "note.no_second_order",
-                                bars,
-                                "note.min_eccentricity_ec2",
-                                "note.envelope_moments",
-                            ],
+                            &notes,
                         )
-                        .with_steps(vec![
-                            S::q("NEd", "step.n_sd", "", r.n, Quantity::Force),
-                            as_step,
-                            S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
-                            S::q(
-                                "e0",
-                                "step.e0",
-                                "max(h/30; 20 mm) (6.1(4))",
-                                e0y,
-                                Quantity::SectionLength,
-                            ),
-                            S::q(
-                                "My,Ed",
-                                "step.mx_sd",
-                                "max(My; NEd·e0)",
-                                my,
-                                Quantity::Moment,
-                            ),
-                            S::q(
-                                "MRd,y",
-                                "step.mrd_x",
-                                "at NEd (εcu2 = 3.5 ‰, λ = 0.8)",
-                                ry,
-                                Quantity::Moment,
-                            ),
-                            S::q(
-                                "Mz,Ed",
-                                "step.my_sd",
-                                "max(Mz; NEd·e0)",
-                                mz,
-                                Quantity::Moment,
-                            ),
-                            S::q(
-                                "MRd,z",
-                                "step.mrd_y",
-                                "at NEd (εcu2 = 3.5 ‰, λ = 0.8)",
-                                rz,
-                                Quantity::Moment,
-                            ),
-                            S::number(
-                                "a",
-                                "step.biaxial_exponent",
-                                "NEd/NRd: 0.1 → 1.0, 0.7 → 1.5, 1.0 → 2.0",
-                                a,
-                                3,
-                            ),
-                            S::number(
-                                "η",
-                                "step.interaction",
-                                "(My,Ed/MRd,y)^a + (Mz,Ed/MRd,z)^a",
-                                ratio,
-                                3,
-                            ),
-                            S::number("lim", "step.limit", "", 1.0, 2),
-                        ]),
+                        .with_steps(steps),
                     );
                 }
             }

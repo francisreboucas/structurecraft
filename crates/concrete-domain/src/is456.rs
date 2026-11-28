@@ -3,13 +3,13 @@
 //! steel (26.5.1.1), shear with τc of Table 19 (closed form of SP 16) and vertical stirrups
 //! (40.4) up to τc,max (Table 20), deflection L/250 (23.2). Columns: axial strength (39.3) and
 //! biaxial bending (39.6) with Mu1 from strain compatibility (38.1 stress block), the minimum
-//! eccentricity (25.4) and αn from Pu/Puz. Fe 500 reinforcement; classes "M25" → fck = 25 MPa.
+//! eccentricity (25.4), the additional moments of slender columns (39.7) and αn from Pu/Puz. Fe 500 reinforcement; classes "M25" → fck = 25 MPa.
 
 use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section};
+use crate::{material, reinforcement, section, slender};
 
 const ID: &str = "is456:2000";
 pub const FY: f64 = 500e6;
@@ -83,6 +83,63 @@ pub fn tau_c_max(fck: f64) -> f64 {
 /// Exponent αn of 39.6 from Pu/Puz (1.0 at ≤ 0.2, 2.0 at ≥ 0.8, linear between).
 pub fn alpha_n(ratio: f64) -> f64 {
     (1.0 + (ratio - 0.2) / 0.6).clamp(1.0, 2.0)
+}
+
+/// Design moment of a braced column about one axis (25.4, 39.7): the minimum eccentricity
+/// emin = l/500 + D/30 ≥ 20 mm, and for lex/D > 12 the additional moment
+/// Ma = Pu·D/2000·(lex/D)² (k = 1, conservative) added to the initial moment
+/// max(0.4·M1 + 0.6·M2, 0.4·M2) (39.7.1, note 1). Returns (Mu, emin, record).
+pub fn design_moment(
+    pu: f64,
+    end: slender::EndMoments,
+    d: f64,
+    l: f64,
+    le: f64,
+    axis: &str,
+) -> (f64, f64, Vec<S>) {
+    let s = |sym: &str| format!("{sym},{axis}");
+    let emin = (l / 500.0 + d / 30.0).max(0.02);
+    let ratio = le / d;
+    let ma = if ratio > 12.0 {
+        pu * d / 2000.0 * ratio * ratio
+    } else {
+        0.0
+    };
+    let mu = (end.equivalent() + ma)
+        .max(end.ma)
+        .max(end.envelope)
+        .max(pu * emin);
+    let steps = vec![
+        S::q(
+            &s("emin"),
+            "step.e0",
+            "max(l/500 + D/30; 20 mm) (25.4)",
+            emin,
+            Quantity::SectionLength,
+        ),
+        S::number(
+            &s("lex/D"),
+            "step.slenderness",
+            "slender when > 12 (25.1.2)",
+            ratio,
+            1,
+        ),
+        S::q(
+            &s("Ma"),
+            "step.m2d",
+            "Pu·D/2000·(lex/D)² (39.7.1, k = 1)",
+            ma,
+            Quantity::Moment,
+        ),
+        S::q(
+            &s("Mu"),
+            "step.md_tot",
+            "max(0.4·M1 + 0.6·M2 ≥ 0.4·M2, + Ma; M2; Mmax; Pu·emin)",
+            mu,
+            Quantity::Moment,
+        ),
+    ];
+    (mu, emin, steps)
 }
 
 impl DesignCode for Is456 {
@@ -339,18 +396,28 @@ impl DesignCode for Is456 {
                         ]),
                     );
                 }
+                let design = slender::ColumnDesign::get(ctx.element);
                 let worst = ctx
                     .results
                     .iter()
                     .filter(|r| r.limit_state == LimitState::Uls && r.n > 0.0)
                     .map(|r| {
-                        let l = r.length;
-                        let (ex, ey) = (
-                            (l / 500.0 + h / 30.0).max(0.02),
-                            (l / 500.0 + b / 30.0).max(0.02),
+                        let (mx, _, sx) = design_moment(
+                            r.n,
+                            slender::end_moments(r, true),
+                            h,
+                            r.length,
+                            design.le(r.length, true),
+                            "x",
                         );
-                        let mx = r.m_pos.abs().max(r.m_neg.abs()).max(r.n * ex);
-                        let my = r.m_minor.abs().max(r.n * ey);
+                        let (my, _, sy) = design_moment(
+                            r.n,
+                            slender::end_moments(r, false),
+                            b,
+                            r.length,
+                            design.le(r.length, false),
+                            "y",
+                        );
                         let rx = section::m_resist(b, h, asc / 2.0, dp, block, steel, r.n);
                         let ry = section::m_resist(h, b, asc / 2.0, dp, block, steel, r.n);
                         let an = alpha_n(r.n / puz);
@@ -360,86 +427,69 @@ impl DesignCode for Is456 {
                             }
                             _ => f64::INFINITY,
                         };
-                        (
-                            r,
-                            ratio,
-                            mx,
-                            my,
-                            rx.unwrap_or(0.0),
-                            ry.unwrap_or(0.0),
-                            an,
-                            ex,
-                        )
+                        (r, ratio, rx.unwrap_or(0.0), ry.unwrap_or(0.0), an, sx, sy)
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((r, ratio, mx, my, rx, ry, an, ex)) = worst {
+                if let Some((r, ratio, rx, ry, an, sx, sy)) = worst {
+                    let mut notes = vec![bars, "note.braced_column", "note.additional_moment_k1"];
+                    if design.is_default() {
+                        notes.push("note.k_equal_one");
+                    }
+                    let mut steps = vec![
+                        S::q("Pu", "step.n_sd", "", r.n, Quantity::Force),
+                        asc_step,
+                        S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
+                    ];
+                    steps.extend(sx);
+                    steps.push(S::q(
+                        "Mux1",
+                        "step.mrd_x",
+                        "at Pu (38.1: 0.36·fck·xu at 0.42·xu, εcu = 3.5 ‰)",
+                        rx,
+                        Quantity::Moment,
+                    ));
+                    steps.extend(sy);
+                    steps.push(S::q(
+                        "Muy1",
+                        "step.mrd_y",
+                        "at Pu (38.1)",
+                        ry,
+                        Quantity::Moment,
+                    ));
+                    steps.push(S::q(
+                        "Puz",
+                        "step.p0",
+                        "0.45·fck·Ac + 0.75·fy·Asc",
+                        puz,
+                        Quantity::Force,
+                    ));
+                    steps.push(S::number(
+                        "αn",
+                        "step.biaxial_exponent",
+                        "Pu/Puz: 0.2 → 1.0, 0.8 → 2.0",
+                        an,
+                        3,
+                    ));
+                    steps.push(S::number(
+                        "η",
+                        "step.interaction",
+                        "(Mux/Mux1)^αn + (Muy/Muy1)^αn",
+                        ratio,
+                        3,
+                    ));
+                    steps.push(S::number("lim", "step.limit", "", 1.0, 2));
                     out.push(
                         ctx.result(
                             ID,
-                            "39.6 / 25.4",
+                            "39.6 / 39.7 / 25.4",
                             "check.oblique_bending",
                             &r.combination,
                             Quantity::Ratio,
                             ratio,
                             1.0,
-                            &["note.no_second_order", bars, "note.envelope_moments"],
+                            &notes,
                         )
-                        .with_steps(vec![
-                            S::q("Pu", "step.n_sd", "", r.n, Quantity::Force),
-                            asc_step,
-                            S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
-                            S::q(
-                                "emin",
-                                "step.e0",
-                                "max(l/500 + D/30; 20 mm) (25.4)",
-                                ex,
-                                Quantity::SectionLength,
-                            ),
-                            S::q(
-                                "Mux",
-                                "step.mx_sd",
-                                "max(Mx; Pu·emin)",
-                                mx,
-                                Quantity::Moment,
-                            ),
-                            S::q(
-                                "Mux1",
-                                "step.mrd_x",
-                                "at Pu (38.1: 0.36·fck·xu at 0.42·xu, εcu = 3.5 ‰)",
-                                rx,
-                                Quantity::Moment,
-                            ),
-                            S::q(
-                                "Muy",
-                                "step.my_sd",
-                                "max(My; Pu·emin)",
-                                my,
-                                Quantity::Moment,
-                            ),
-                            S::q("Muy1", "step.mrd_y", "at Pu (38.1)", ry, Quantity::Moment),
-                            S::q(
-                                "Puz",
-                                "step.p0",
-                                "0.45·fck·Ac + 0.75·fy·Asc",
-                                puz,
-                                Quantity::Force,
-                            ),
-                            S::number(
-                                "αn",
-                                "step.biaxial_exponent",
-                                "Pu/Puz: 0.2 → 1.0, 0.8 → 2.0",
-                                an,
-                                3,
-                            ),
-                            S::number(
-                                "η",
-                                "step.interaction",
-                                "(Mux/Mux1)^αn + (Muy/Muy1)^αn",
-                                ratio,
-                                3,
-                            ),
-                            S::number("lim", "step.limit", "", 1.0, 2),
-                        ]),
+                        .with_steps(steps),
                     );
                 }
             }

@@ -448,7 +448,7 @@ step.zy = Módulo plástico (eixo de menor inércia)
 step.my_rd = Momento resistente de cálculo, eixo fraco
 step.interaction = Equação de interação
 step.limit = Limite
-step.d_prime = Distância da armadura à face (adotada)
+step.d_prime = Distância da armadura à face
 step.m1d_min = Momento mínimo de 1ª ordem
 step.mrd_x = Momento resistente, eixo forte (com Nd)
 step.mrd_y = Momento resistente, eixo fraco (com Nd)
@@ -550,3 +550,20 @@ step.beta_b = Fator de seção βb
 step.fcc = Tensão crítica elástica de flambagem
 step.mrd_ltb = Resistência à flambagem lateral com torção
 step.tau_c = Tensão de cisalhamento do concreto τc
+
+## Esbeltez de pilares (efeitos de 2ª ordem)
+note.additional_moment_k1 = Momentos adicionais sem o fator de redução k (k = 1, conservador).
+note.braced_column = Pilar contraventado (nós fixos): apenas efeitos locais de 2ª ordem.
+note.creep_not_included = Fluência não incluída na curvatura (Kφ = 1).
+note.slenderness_over_90 = Esbeltez acima de 90: o método aproximado não se aplica (não verificado).
+step.alpha_b = Fator de momento equivalente αb
+step.cm = Fator de momento equivalente Cm
+step.delta = Fator de amplificação δ
+step.ei_eff = Rigidez efetiva à flexão
+step.imperfection = Excentricidade por imperfeição geométrica
+step.kr = Fator de correção da curvatura Kr
+step.lambda1 = Esbeltez limite
+step.m1d_a = Momento de 1ª ordem de cálculo
+step.m2d = Momento de 2ª ordem
+step.md_tot = Momento total de cálculo
+step.nu = Força normal relativa ν

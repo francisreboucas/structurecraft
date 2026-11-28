@@ -809,6 +809,22 @@ impl Session {
                         );
                     }
                 }
+                if key == concrete_domain::slender::DESIGN_EXT {
+                    let c: concrete_domain::slender::ColumnDesign = serde_json::from_value(
+                        value.clone(),
+                    )
+                    .map_err(|_| {
+                        "value does not match concrete.column_design: {\"k_major\", \"k_minor\"}"
+                            .to_string()
+                    })?;
+                    if [c.k_major, c.k_minor]
+                        .iter()
+                        .flatten()
+                        .any(|k| !(k.is_finite() && *k > 0.0 && *k <= 10.0))
+                    {
+                        return Err("concrete.column_design needs 0 < k ≤ 10".into());
+                    }
+                }
                 if key == steel_domain::nbr8800::DESIGN_EXT {
                     let b: steel_domain::nbr8800::Bracing = serde_json::from_value(value.clone())
                         .map_err(|_| {

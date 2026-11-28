@@ -2,7 +2,8 @@
 //! (sagging) and top (hogging) bars using the Whitney stress block and the strain-dependent φ
 //! (21.2.2), minimum reinforcement (9.6.1.2), shear Vc (22.5.5.1, simplified) plus stirrups
 //! (22.5.8.5) with the Vs limit (22.5.1.2), deflection L/360 (Table 24.2.2). Columns (tied):
-//! maximum axial strength (22.4.2) and P–M by strain compatibility (22.2) combined biaxially with
+//! maximum axial strength (22.4.2) and P–M by strain compatibility (22.2), with the moment
+//! magnification of nonsway columns (6.6.4.5), combined biaxially with
 //! a linear load contour, using the provided bars ("concrete.column_reinforcement") or 1 % of Ag
 //! (10.6.1.1). Concrete classes
 //! "C28" are read as f'c = 28 MPa; reinforcement Grade 60 (fy = 420 MPa).
@@ -11,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section};
+use crate::{material, reinforcement, section, slender};
 
 const ID: &str = "aci318:2019";
 pub const FY: f64 = 420e6;
@@ -62,6 +63,104 @@ pub fn flexure(b: f64, d: f64, as_: f64, fc: f64) -> (f64, Vec<S>) {
         S::q("φMn", "step.mrd", "φ · Mn", phi * mn, Quantity::Moment),
     ];
     (phi * mn, steps)
+}
+
+/// Moment magnification of a nonsway column about one axis (6.6.4.5), with `h` the section depth
+/// in the bending plane and `b` the other side. Slenderness is neglected when
+/// k·lu/r ≤ 34 + 12·M1/M2 ≤ 40 (6.2.5.1, r = 0.3h). Otherwise Mc = δ·M2 with
+/// δ = Cm/(1 − Pu/(0.75·Pc)) ≥ 1, Pc = π²(EI)eff/(k·lu)², (EI)eff = 0.4·Ec·Ig/(1 + βdns),
+/// βdns = 0.6, Cm = 0.6 − 0.4·M1/M2 (1.0 when M2 < M2,min) and M2 ≥ M2,min = Pu·(15 + 0.03h) mm.
+/// Returns (Mc, record); Mc is infinite when Pu ≥ 0.75·Pc.
+pub fn magnified(
+    pu: f64,
+    end: slender::EndMoments,
+    b: f64,
+    h: f64,
+    le: f64,
+    fc: f64,
+    axis: &str,
+) -> (f64, Vec<S>) {
+    let s = |sym: &str| format!("{sym},{axis}");
+    let slenderness = le / (0.3 * h);
+    // ACI's M1/M2 is negative in single curvature: the opposite sign of `end.ratio`
+    let limit = (34.0 - 12.0 * end.ratio).min(40.0);
+    let m2_min = pu * (0.015 + 0.03 * h);
+    let mut steps = vec![
+        S::number(
+            &s("k·lu/r"),
+            "step.slenderness",
+            "r = 0.3·h",
+            slenderness,
+            1,
+        ),
+        S::number(&s("lim"), "step.lambda1", "34 + 12·M1/M2 ≤ 40", limit, 1),
+    ];
+    if slenderness <= limit {
+        steps.push(S::q(
+            &s("Mc"),
+            "step.md_tot",
+            "first-order envelope (slenderness neglected)",
+            end.envelope,
+            Quantity::Moment,
+        ));
+        return (end.envelope, steps);
+    }
+    let ec = 4700.0 * (fc / 1e6).sqrt() * 1e6;
+    let ei = 0.4 * ec * b * h.powi(3) / 12.0 / 1.6;
+    let pc = std::f64::consts::PI.powi(2) * ei / (le * le);
+    let cm = if end.ma < m2_min {
+        1.0
+    } else {
+        0.6 + 0.4 * end.ratio
+    };
+    let delta = if pu < 0.75 * pc {
+        (cm / (1.0 - pu / (0.75 * pc))).max(1.0)
+    } else {
+        f64::INFINITY
+    };
+    let m2 = end.ma.max(m2_min);
+    let mc = (delta * m2).max(end.envelope);
+    steps.extend([
+        S::fixed(
+            &s("(EI)eff"),
+            "step.ei_eff",
+            "0.4·Ec·Ig/(1 + βdns), βdns = 0.6",
+            ei,
+            1e-3,
+            "kN·m²",
+            0,
+        ),
+        S::q(
+            &s("Pc"),
+            "step.ne",
+            "π²(EI)eff/(k·lu)²",
+            pc,
+            Quantity::Force,
+        ),
+        S::number(
+            &s("Cm"),
+            "step.cm",
+            "0.6 − 0.4·M1/M2 (1.0 when M2 < M2,min)",
+            cm,
+            3,
+        ),
+        S::number(&s("δ"), "step.delta", "Cm/(1 − Pu/(0.75·Pc)) ≥ 1", delta, 3),
+        S::q(
+            &s("M2,min"),
+            "step.m1d_min",
+            "Pu·(15 + 0.03·h) mm",
+            m2_min,
+            Quantity::Moment,
+        ),
+        S::q(
+            &s("Mc"),
+            "step.md_tot",
+            "max(δ·max(M2; M2,min); Mmax)",
+            mc,
+            Quantity::Moment,
+        ),
+    ]);
+    (mc, steps)
 }
 
 impl DesignCode for Aci318 {
@@ -313,62 +412,90 @@ impl DesignCode for Aci318 {
                     section::m_resist(w, d, ast / 2.0, dp, block, steel, pu / PHI_TIED)
                         .map(|m| PHI_TIED * m)
                 };
+                let design = slender::ColumnDesign::get(ctx.element);
                 let worst = ctx
                     .results
                     .iter()
                     .filter(|r| r.limit_state == LimitState::Uls && r.n > 0.0)
                     .map(|r| {
-                        let mx = r.m_pos.abs().max(r.m_neg.abs());
-                        let my = r.m_minor.abs();
+                        let (mx, sx) = magnified(
+                            r.n,
+                            slender::end_moments(r, true),
+                            b,
+                            h,
+                            design.le(r.length, true),
+                            fc,
+                            "x",
+                        );
+                        let (my, sy) = magnified(
+                            r.n,
+                            slender::end_moments(r, false),
+                            h,
+                            b,
+                            design.le(r.length, false),
+                            fc,
+                            "y",
+                        );
                         let (rx, ry) = (phi_m(b, h, r.n), phi_m(h, b, r.n));
                         let ratio = match (rx, ry) {
                             (Some(x), Some(y)) if x > 0.0 && y > 0.0 => mx / x + my / y,
                             _ => f64::INFINITY,
                         };
-                        (r, ratio, mx, my, rx.unwrap_or(0.0), ry.unwrap_or(0.0))
+                        (r, ratio, rx.unwrap_or(0.0), ry.unwrap_or(0.0), sx, sy)
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((r, ratio, mx, my, rx, ry)) = worst {
+                if let Some((r, ratio, rx, ry, sx, sy)) = worst {
+                    let mut notes = vec![
+                        bars,
+                        "note.braced_column",
+                        "note.phi_compression_controlled",
+                        "note.linear_load_contour",
+                    ];
+                    if design.is_default() {
+                        notes.push("note.k_equal_one");
+                    }
+                    let mut steps = vec![
+                        S::q("Pu", "step.n_sd", "", r.n, Quantity::Force),
+                        ast_step,
+                        S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
+                    ];
+                    steps.extend(sx);
+                    steps.push(S::q(
+                        "φMnx",
+                        "step.mrd_x",
+                        "φ·Mn at Pn = Pu/φ (εcu = 0.003, Whitney block)",
+                        rx,
+                        Quantity::Moment,
+                    ));
+                    steps.extend(sy);
+                    steps.push(S::q(
+                        "φMny",
+                        "step.mrd_y",
+                        "φ·Mn at Pn = Pu/φ (εcu = 0.003, Whitney block)",
+                        ry,
+                        Quantity::Moment,
+                    ));
+                    steps.push(S::number(
+                        "η",
+                        "step.interaction",
+                        "Mcx/φMnx + Mcy/φMny",
+                        ratio,
+                        3,
+                    ));
+                    steps.push(S::number("lim", "step.limit", "", 1.0, 2));
+
                     out.push(
                         ctx.result(
                             ID,
-                            "22.4 / 22.2 (load contour, α = 1)",
+                            "22.4 / 6.6.4.5 (load contour, α = 1)",
                             "check.oblique_bending",
                             &r.combination,
                             Quantity::Ratio,
                             ratio,
                             1.0,
-                            &[
-                                "note.no_second_order",
-                                bars,
-                                "note.phi_compression_controlled",
-                                "note.linear_load_contour",
-                                "note.envelope_moments",
-                            ],
+                            &notes,
                         )
-                        .with_steps(vec![
-                            S::q("Pu", "step.n_sd", "", r.n, Quantity::Force),
-                            ast_step,
-                            S::q("d'", "step.d_prime", "", dp, Quantity::SectionLength),
-                            S::q("Mux", "step.mx_sd", "", mx, Quantity::Moment),
-                            S::q(
-                                "φMnx",
-                                "step.mrd_x",
-                                "φ·Mn at Pn = Pu/φ (εcu = 0.003, Whitney block)",
-                                rx,
-                                Quantity::Moment,
-                            ),
-                            S::q("Muy", "step.my_sd", "", my, Quantity::Moment),
-                            S::q(
-                                "φMny",
-                                "step.mrd_y",
-                                "φ·Mn at Pn = Pu/φ (εcu = 0.003, Whitney block)",
-                                ry,
-                                Quantity::Moment,
-                            ),
-                            S::number("η", "step.interaction", "Mux/φMnx + Muy/φMny", ratio, 3),
-                            S::number("lim", "step.limit", "", 1.0, 2),
-                        ]),
+                        .with_steps(steps),
                     );
                 }
             }

@@ -18,6 +18,7 @@ pub mod material;
 pub mod nbr6118;
 pub mod reinforcement;
 pub mod section;
+pub mod slender;
 
 use core_bim::SectionProperties;
 

@@ -4,7 +4,7 @@ use std::fmt;
 use geom_kernel::Tolerance;
 use serde::{Deserialize, Serialize};
 
-use crate::{BimError, Element, ElementKind, Id, LoadCase, LoadNature, MemberLoad};
+use crate::{BimError, Element, ElementKind, Id, LoadCase, LoadNature, MemberLoad, NodalLoad};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectInfo {
@@ -43,6 +43,9 @@ pub struct Model {
     pub elements: BTreeMap<Id, Element>,
     pub load_cases: BTreeMap<String, LoadCase>,
     pub member_loads: BTreeMap<Id, MemberLoad>,
+    /// Concentrated loads at joints. Older files have none.
+    #[serde(default)]
+    pub nodal_loads: BTreeMap<Id, NodalLoad>,
     /// Structural grid (axes). Older files have none.
     #[serde(default)]
     pub grids: BTreeMap<Id, GridLine>,
@@ -76,6 +79,7 @@ pub enum Entity {
     Element(Element),
     LoadCase(LoadCase),
     MemberLoad(MemberLoad),
+    NodalLoad(NodalLoad),
     Grid(GridLine),
 }
 
@@ -86,6 +90,7 @@ pub enum EntityKey {
     Element(Id),
     LoadCase(String),
     MemberLoad(Id),
+    NodalLoad(Id),
     Grid(Id),
 }
 
@@ -96,6 +101,7 @@ impl fmt::Display for EntityKey {
             EntityKey::Element(id) => write!(f, "element:{}", id.short()),
             EntityKey::LoadCase(c) => write!(f, "load_case:{c}"),
             EntityKey::MemberLoad(id) => write!(f, "member_load:{}", id.short()),
+            EntityKey::NodalLoad(id) => write!(f, "nodal_load:{}", id.short()),
             EntityKey::Grid(id) => write!(f, "grid:{}", id.short()),
         }
     }
@@ -108,6 +114,7 @@ impl Entity {
             Entity::Element(e) => EntityKey::Element(e.id),
             Entity::LoadCase(c) => EntityKey::LoadCase(c.id.clone()),
             Entity::MemberLoad(l) => EntityKey::MemberLoad(l.id),
+            Entity::NodalLoad(l) => EntityKey::NodalLoad(l.id),
             Entity::Grid(g) => EntityKey::Grid(g.id),
         }
     }
@@ -207,6 +214,7 @@ impl Model {
             elements: BTreeMap::new(),
             load_cases,
             member_loads: BTreeMap::new(),
+            nodal_loads: BTreeMap::new(),
             grids: BTreeMap::new(),
         }
     }
@@ -217,6 +225,7 @@ impl Model {
             EntityKey::Element(id) => self.elements.get(id).cloned().map(Entity::Element),
             EntityKey::LoadCase(c) => self.load_cases.get(c).cloned().map(Entity::LoadCase),
             EntityKey::MemberLoad(id) => self.member_loads.get(id).cloned().map(Entity::MemberLoad),
+            EntityKey::NodalLoad(id) => self.nodal_loads.get(id).cloned().map(Entity::NodalLoad),
             EntityKey::Grid(id) => self.grids.get(id).cloned().map(Entity::Grid),
         }
     }
@@ -234,6 +243,9 @@ impl Model {
             }
             Entity::MemberLoad(l) => {
                 self.member_loads.insert(l.id, l);
+            }
+            Entity::NodalLoad(l) => {
+                self.nodal_loads.insert(l.id, l);
             }
             Entity::Grid(g) => {
                 self.grids.insert(g.id, g);
@@ -254,6 +266,9 @@ impl Model {
             }
             EntityKey::MemberLoad(id) => {
                 self.member_loads.remove(id);
+            }
+            EntityKey::NodalLoad(id) => {
+                self.nodal_loads.remove(id);
             }
             EntityKey::Grid(id) => {
                 self.grids.remove(id);
@@ -476,6 +491,30 @@ impl Model {
                     "issue.unknown_case",
                     Some(l.id),
                     &[("case", l.case.clone())],
+                ));
+            }
+        }
+        let ends: Vec<crate::Point3> = self
+            .elements
+            .values()
+            .filter_map(|e| e.axis())
+            .flat_map(|a| [a.start, a.end])
+            .collect();
+        for l in self.nodal_loads.values() {
+            if !self.load_cases.contains_key(&l.case) {
+                out.push(Issue::new(
+                    Error,
+                    "issue.unknown_case",
+                    Some(l.id),
+                    &[("case", l.case.clone())],
+                ));
+            }
+            if !ends.iter().any(|p| p.approx_eq(&l.position, tol)) {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.nodal_load_off_node",
+                    Some(l.id),
+                    &[("load", l.id.short())],
                 ));
             }
         }

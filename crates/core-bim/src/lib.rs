@@ -24,7 +24,9 @@ pub use element::{
 };
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};
-pub use loads::{Combination, LimitState, LoadCase, LoadNature, MemberLoad};
+pub use loads::{
+    Combination, LimitState, LoadCase, LoadDirection, LoadNature, MemberLoad, NodalLoad,
+};
 pub use model::{
     DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, Model, Op,
     ProjectInfo, Severity,

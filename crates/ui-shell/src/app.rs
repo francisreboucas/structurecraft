@@ -127,6 +127,15 @@ struct LoadForm {
     case: String,
     /// In user units.
     q: f64,
+    direction: app_api::core_bim::LoadDirection,
+    /// Concentrated load at a joint instead of a member load.
+    nodal: bool,
+    /// Joint position (m) and force components (user force units).
+    position: [f64; 3],
+    force: [f64; 3],
+    /// New load case being created from the window.
+    new_case: String,
+    new_nature: Option<app_api::core_bim::LoadNature>,
 }
 
 #[derive(Default)]
@@ -898,16 +907,31 @@ impl StructureApp {
     fn open_load_form(&mut self) {
         let Some(s) = &self.session else { return };
         let m = s.model();
-        let beam = self
+        let member = self
             .selected
-            .filter(|id| m.elements.get(id).and_then(|e| e.member_kind()) == Some(MemberKind::Beam))
+            .filter(|id| m.elements.get(id).and_then(|e| e.member_kind()).is_some())
             .or_else(|| {
                 m.elements
                     .values()
                     .find(|e| e.member_kind() == Some(MemberKind::Beam))
                     .map(|e| e.id)
             });
-        self.load_form.element = beam;
+        self.load_form.element = member;
+        // a column selected suggests a horizontal load and its top joint
+        if let Some(e) = member.and_then(|id| m.elements.get(&id))
+            && let Some(a) = e.axis()
+        {
+            if e.member_kind() == Some(MemberKind::Column) {
+                if self.load_form.direction == app_api::core_bim::LoadDirection::Gravity {
+                    self.load_form.direction = app_api::core_bim::LoadDirection::X;
+                }
+                let top = if a.start.z > a.end.z { a.start } else { a.end };
+                self.load_form.position = [top.x, top.y, top.z];
+            } else {
+                self.load_form.direction = app_api::core_bim::LoadDirection::Gravity;
+                self.load_form.position = [a.end.x, a.end.y, a.end.z];
+            }
+        }
         if self.load_form.case.is_empty() {
             self.load_form.case = "Q".into();
         }
@@ -1966,6 +1990,7 @@ impl StructureApp {
                             element: id.to_string(),
                             case: self.load_buf.0.clone(),
                             q,
+                            direction: Default::default(),
                         },
                     ));
                 }
@@ -2824,83 +2849,220 @@ impl StructureApp {
         if !self.load_form.open {
             return;
         }
-        let Some(s) = &self.session else { return };
-        let m = s.model().clone();
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        use app_api::core_bim::{LoadDirection, LoadNature};
+        let l = self.locale;
         let (lu, lk) = self.unit(Quantity::LinearLoad);
+        let (fu, fk) = self.unit(Quantity::Force);
+        let (len_u, len_k) = self.unit(Quantity::Length);
         let mut open = true;
         let mut submit = false;
-        let title = tr(self.locale, "ui.form.load.title");
-        let labels = (
-            tr(self.locale, "ui.form.element"),
-            tr(self.locale, "ui.form.case"),
-            tr(self.locale, "ui.form.load.q"),
-            tr(self.locale, "ui.form.load.submit"),
-            tr(self.locale, "ui.form.load.hint"),
-        );
+        let mut create_case = false;
         let f = &mut self.load_form;
-        let mut beams: Vec<_> = m
+        let mut members: Vec<_> = m
             .elements
             .values()
-            .filter(|e| e.member_kind() == Some(MemberKind::Beam))
+            .filter(|e| e.member_kind().is_some())
             .collect();
-        beams.sort_by_key(|e| e.label());
-        egui::Window::new(title)
+        members.sort_by_key(|e| e.label());
+        egui::Window::new(tr(l, "ui.form.load.title"))
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
             .show(ctx, |ui| {
-                egui::Grid::new("ldform").num_columns(2).show(ui, |ui| {
-                    ui.label(&labels.0);
-                    let sel = f
-                        .element
-                        .and_then(|i| m.elements.get(&i))
-                        .map(|e| e.label())
-                        .unwrap_or_default();
-                    egui::ComboBox::from_id_salt("lel")
-                        .selected_text(sel)
-                        .show_ui(ui, |ui| {
-                            for b in &beams {
-                                ui.selectable_value(&mut f.element, Some(b.id), b.label());
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(&labels.1);
-                    egui::ComboBox::from_id_salt("lc")
-                        .selected_text(&f.case)
-                        .show_ui(ui, |ui| {
-                            for (k, c) in &m.load_cases {
-                                ui.selectable_value(
-                                    &mut f.case,
-                                    k.clone(),
-                                    format!("{k} — {}", c.description),
-                                );
-                            }
-                        });
-                    ui.end_row();
-                    ui.label(&labels.2);
-                    ui.add(
-                        egui::DragValue::new(&mut f.q)
-                            .speed(0.1)
-                            .suffix(format!(" {lu}")),
-                    );
-                    ui.end_row();
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut f.nodal, false, tr(l, "ui.load.member"));
+                    ui.selectable_value(&mut f.nodal, true, tr(l, "ui.load.nodal"));
                 });
-                ui.weak(&labels.4);
-                if ui.button(RichText::new(&labels.3).strong()).clicked() {
+                ui.separator();
+                egui::Grid::new("ldform")
+                    .num_columns(2)
+                    .spacing([10.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(tr(l, "ui.form.case"));
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("lc")
+                                .selected_text(&f.case)
+                                .show_ui(ui, |ui| {
+                                    for (k, c) in &m.load_cases {
+                                        let nature = match c.nature {
+                                            LoadNature::Permanent => tr(l, "ui.nature.permanent"),
+                                            LoadNature::Variable => tr(l, "ui.nature.variable"),
+                                            LoadNature::Wind => tr(l, "ui.nature.wind"),
+                                            LoadNature::Accidental => tr(l, "ui.nature.accidental"),
+                                        };
+                                        ui.selectable_value(
+                                            &mut f.case,
+                                            k.clone(),
+                                            format!("{k} — {nature}"),
+                                        );
+                                    }
+                                });
+                        });
+                        ui.end_row();
+                        ui.label(tr(l, "ui.load.new_case"));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut f.new_case)
+                                    .desired_width(50.0)
+                                    .hint_text("W1"),
+                            );
+                            let nature = f.new_nature.unwrap_or(LoadNature::Wind);
+                            egui::ComboBox::from_id_salt("nature")
+                                .selected_text(match nature {
+                                    LoadNature::Permanent => tr(l, "ui.nature.permanent"),
+                                    LoadNature::Variable => tr(l, "ui.nature.variable"),
+                                    LoadNature::Wind => tr(l, "ui.nature.wind"),
+                                    LoadNature::Accidental => tr(l, "ui.nature.accidental"),
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (n, k) in [
+                                        (LoadNature::Permanent, "ui.nature.permanent"),
+                                        (LoadNature::Variable, "ui.nature.variable"),
+                                        (LoadNature::Wind, "ui.nature.wind"),
+                                    ] {
+                                        if ui.selectable_label(nature == n, tr(l, k)).clicked() {
+                                            f.new_nature = Some(n);
+                                        }
+                                    }
+                                });
+                            if ui
+                                .add_enabled(
+                                    !f.new_case.trim().is_empty(),
+                                    egui::Button::new(tr(l, "ui.add")),
+                                )
+                                .clicked()
+                            {
+                                create_case = true;
+                            }
+                        });
+                        ui.end_row();
+                        if !f.nodal {
+                            ui.label(tr(l, "ui.form.element"));
+                            let sel = f
+                                .element
+                                .and_then(|i| m.elements.get(&i))
+                                .map(|e| e.label())
+                                .unwrap_or_default();
+                            egui::ComboBox::from_id_salt("lel")
+                                .selected_text(sel)
+                                .show_ui(ui, |ui| {
+                                    for e in &members {
+                                        ui.selectable_value(&mut f.element, Some(e.id), e.label());
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label(tr(l, "ui.load.direction"));
+                            ui.horizontal(|ui| {
+                                ui.radio_value(
+                                    &mut f.direction,
+                                    LoadDirection::Gravity,
+                                    tr(l, "ui.load.gravity"),
+                                );
+                                ui.radio_value(&mut f.direction, LoadDirection::X, "X");
+                                ui.radio_value(&mut f.direction, LoadDirection::Y, "Y");
+                            });
+                            ui.end_row();
+                            ui.label(tr(l, "ui.form.load.q"));
+                            ui.add(
+                                egui::DragValue::new(&mut f.q)
+                                    .speed(0.1)
+                                    .suffix(format!(" {lu}")),
+                            );
+                            ui.end_row();
+                        } else {
+                            ui.label(tr(l, "ui.load.position"));
+                            ui.horizontal(|ui| {
+                                for (i, axis) in ["x", "y", "z"].iter().enumerate() {
+                                    let mut v = f.position[i] * len_k;
+                                    ui.label(*axis);
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut v)
+                                                .speed(0.05)
+                                                .suffix(format!(" {len_u}")),
+                                        )
+                                        .changed()
+                                    {
+                                        f.position[i] = v / len_k;
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                            ui.label(tr(l, "ui.load.force"));
+                            ui.horizontal(|ui| {
+                                for (i, axis) in ["Fx", "Fy", "Fz"].iter().enumerate() {
+                                    ui.label(*axis);
+                                    ui.add(
+                                        egui::DragValue::new(&mut f.force[i])
+                                            .speed(0.1)
+                                            .suffix(format!(" {fu}")),
+                                    );
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+                ui.weak(tr(
+                    l,
+                    if f.nodal {
+                        "ui.load.nodal_hint"
+                    } else {
+                        "ui.form.load.hint"
+                    },
+                ));
+                if ui
+                    .button(RichText::new(tr(l, "ui.form.load.submit")).strong())
+                    .clicked()
+                {
                     submit = true;
                 }
             });
         self.load_form.open = open;
-        if submit
-            && let Some(el) = self.load_form.element
-            && self.load_form.q != 0.0
+        if create_case {
+            let id = self.load_form.new_case.trim().to_string();
+            let nature = self.load_form.new_nature.unwrap_or(LoadNature::Wind);
+            let intent = tra(l, "ui.intent.load_case", &[("case", &id)]);
+            if self.run(
+                &intent,
+                vec![Command::CreateLoadCase {
+                    id: id.clone(),
+                    nature,
+                    description: String::new(),
+                }],
+            ) {
+                self.load_form.case = id;
+                self.load_form.new_case.clear();
+            }
+        }
+        if !submit {
+            return;
+        }
+        let f = &self.load_form;
+        if f.nodal {
+            if f.force.iter().all(|v| *v == 0.0) {
+                return;
+            }
+            let intent = tra(l, "ui.intent.nodal_load", &[("case", &f.case)]);
+            let cmd = Command::AddNodalLoad {
+                position: f.position,
+                case: f.case.clone(),
+                force: [f.force[0] / fk, f.force[1] / fk, f.force[2] / fk],
+                moment: [0.0; 3],
+            };
+            self.run(&intent, vec![cmd]);
+        } else if let Some(el) = f.element
+            && f.q != 0.0
         {
             let label = m.elements.get(&el).map(|e| e.label()).unwrap_or_default();
-            let intent = tra(self.locale, "ui.intent.load", &[("element", &label)]);
+            let intent = tra(l, "ui.intent.load", &[("element", &label)]);
             let cmd = Command::AddMemberLoad {
                 element: el.to_string(),
-                case: self.load_form.case.clone(),
-                q: self.load_form.q / lk,
+                case: f.case.clone(),
+                q: f.q / lk,
+                direction: f.direction,
             };
             self.run(&intent, vec![cmd]);
         }

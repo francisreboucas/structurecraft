@@ -645,34 +645,33 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
     // ---- loads and marks
     let shown = scene.ghost.unwrap_or(model);
     if opts.show_loads {
+        let case_color = |case: &str| match case {
+            "G" => Color32::from_rgb(200, 160, 110),
+            "Q" => Color32::from_rgb(110, 170, 240),
+            _ => Color32::from_rgb(120, 220, 180),
+        };
         for l in shown.member_loads.values() {
             let Some(e) = shown.elements.get(&l.element) else {
                 continue;
             };
-            let (Some(axis), Some(MemberKind::Beam)) = (e.axis(), e.member_kind()) else {
-                continue;
-            };
-            let col = if l.case == "G" {
-                Color32::from_rgb(200, 160, 110)
-            } else {
-                Color32::from_rgb(110, 170, 240)
-            };
-            let lift = if l.case == "G" { 0.45 } else { 0.85 };
+            let Some(axis) = e.axis() else { continue };
+            let col = case_color(&l.case);
             let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
             let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
-            let top = |t: f64, dz: f64| a.add(b.sub(a).mul(t)).add(Z.mul(dz));
+            // arrows point along the load; their tails sit on a line offset against it
+            let v = l.direction.vector(l.q.signum());
+            let dir = V3::new(v[0], v[1], v[2]);
+            let lift = if l.case == "G" { 0.45 } else { 0.85 };
+            let tail = |t: f64| a.add(b.sub(a).mul(t)).sub(dir.mul(lift));
+            let head = |t: f64| a.add(b.sub(a).mul(t)).sub(dir.mul(0.18));
             let s = Stroke::new(1.2, col);
             for i in 0..=6 {
                 let t = i as f64 / 6.0;
-                if let (Some((p, _)), Some((q, _))) =
-                    (pr.project(top(t, lift)), pr.project(top(t, 0.18)))
-                {
+                if let (Some((p, _)), Some((q, _))) = (pr.project(tail(t)), pr.project(head(t))) {
                     painter.arrow(p, q - p, s);
                 }
             }
-            if let (Some((p, _)), Some((q, _))) =
-                (pr.project(top(0.0, lift)), pr.project(top(1.0, lift)))
-            {
+            if let (Some((p, _)), Some((q, _))) = (pr.project(tail(0.0)), pr.project(tail(1.0))) {
                 painter.line_segment([p, q], s);
                 painter.text(
                     p.lerp(q, 0.5) + Vec2::new(0.0, -3.0),
@@ -681,6 +680,31 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
                         "{} {}",
                         l.case,
                         scene.fmt.quantity(Quantity::LinearLoad, l.q)
+                    ),
+                    FontId::proportional(11.0),
+                    col,
+                );
+            }
+        }
+        // concentrated loads: one arrow of fixed length per load, pointing along the force
+        for l in shown.nodal_loads.values() {
+            let f = V3::new(l.force[0], l.force[1], l.force[2]);
+            if f.len() <= 0.0 {
+                continue;
+            }
+            let at = V3::new(l.position.x, l.position.y, l.position.z);
+            let col = case_color(&l.case);
+            if let (Some((p, _)), Some((q, _))) =
+                (pr.project(at.sub(f.norm().mul(1.2))), pr.project(at))
+            {
+                painter.arrow(p, q - p, Stroke::new(2.2, col));
+                painter.text(
+                    p + Vec2::new(0.0, -4.0),
+                    Align2::CENTER_BOTTOM,
+                    format!(
+                        "{} {}",
+                        l.case,
+                        scene.fmt.quantity(Quantity::Force, f.len())
                     ),
                     FontId::proportional(11.0),
                     col,

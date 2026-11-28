@@ -128,17 +128,79 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
     am
 }
 
-/// Line loads per (element, case), N/m. Self-weight goes into case "G".
-pub type LoadSet = BTreeMap<(Id, String), f64>;
+/// A concentrated load case entry at a point (global force N, moment N·m).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodalForce {
+    pub position: Point3,
+    pub case: String,
+    pub force: [f64; 3],
+    pub moment: [f64; 3],
+}
+
+/// Loads of every case: uniform line loads per (element, case) as a global vector (N/m) and
+/// concentrated loads at joints. Self-weight goes into case "G".
+#[derive(Debug, Clone, Default)]
+pub struct LoadSet {
+    pub line: BTreeMap<(Id, String), [f64; 3]>,
+    pub nodal: Vec<NodalForce>,
+}
+
+impl LoadSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a gravity line load (N/m, positive downward).
+    pub fn insert(&mut self, key: (Id, String), q: f64) {
+        self.add_line(key, [0.0, 0.0, -q]);
+    }
+
+    pub fn add_line(&mut self, key: (Id, String), v: [f64; 3]) {
+        let e = self.line.entry(key).or_insert([0.0; 3]);
+        for i in 0..3 {
+            e[i] += v[i];
+        }
+    }
+
+    /// Global line load vector of an element in a case.
+    pub fn vector(&self, id: Id, case: &str) -> [f64; 3] {
+        self.line
+            .get(&(id, case.to_string()))
+            .copied()
+            .unwrap_or([0.0; 3])
+    }
+
+    /// Gravity intensity (positive downward) of an element in a case.
+    pub fn gravity(&self, id: Id, case: &str) -> f64 {
+        -self.vector(id, case)[2]
+    }
+
+    /// True when some load is horizontal or concentrated.
+    pub fn has_lateral_or_nodal(&self) -> bool {
+        !self.nodal.is_empty()
+            || self
+                .line
+                .values()
+                .any(|v| v[0].abs() > 0.0 || v[1].abs() > 0.0)
+    }
+}
 
 pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: bool) -> LoadSet {
     let mut set = LoadSet::new();
     for l in model.member_loads.values() {
-        *set.entry((l.element, l.case.clone())).or_default() += l.q;
+        set.add_line((l.element, l.case.clone()), l.direction.vector(l.q));
+    }
+    for l in model.nodal_loads.values() {
+        set.nodal.push(NodalForce {
+            position: l.position,
+            case: l.case.clone(),
+            force: l.force,
+            moment: l.moment,
+        });
     }
     if include_self_weight {
         for b in &am.bars {
-            *set.entry((b.element, "G".to_string())).or_default() += b.props.self_weight();
+            set.insert((b.element, "G".to_string()), b.props.self_weight());
         }
     }
     set
@@ -198,6 +260,17 @@ pub struct AnalysisResults {
     pub combinations: Vec<Combination>,
     pub members: Vec<MemberResult>,
     pub warnings: Vec<String>,
+    /// Joint displacements per combination (frame solver), for deformed shapes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<NodeResult>,
+}
+
+/// Displacement of a joint in a combination: translations (m) and rotations (rad), global.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeResult {
+    pub combination: String,
+    pub position: Point3,
+    pub u: [f64; 6],
 }
 
 impl AnalysisResults {
@@ -234,13 +307,16 @@ impl Solver for SimpleSpanSolver {
     ) -> AnalysisResults {
         let mut members = Vec::new();
         let mut warnings = am.warnings.clone();
+        if loads.has_lateral_or_nodal() {
+            warnings.push("horizontal and nodal loads ignored by simple-span solver".into());
+        }
         if am.bars.iter().any(|b| b.kind == MemberKind::Brace) {
             warnings.push("braces ignored by simple-span solver (frame solver: phase 1)".into());
         }
         let q_of = |id: Id, c: &Combination| -> f64 {
             c.factors
                 .iter()
-                .map(|(case, f)| f * loads.get(&(id, case.clone())).copied().unwrap_or(0.0))
+                .map(|(case, f)| f * loads.gravity(id, case))
                 .sum()
         };
 
@@ -306,6 +382,7 @@ impl Solver for SimpleSpanSolver {
             combinations: combos.to_vec(),
             members,
             warnings,
+            nodes: vec![],
         }
     }
 }

@@ -632,7 +632,12 @@ impl Session {
                 });
                 ops
             }
-            Command::AddMemberLoad { element, case, q } => {
+            Command::AddMemberLoad {
+                element,
+                case,
+                q,
+                direction,
+            } => {
                 let e = el(element)?;
                 if !m.load_cases.contains_key(case) {
                     return Err(format!("unknown load case '{case}'"));
@@ -646,8 +651,87 @@ impl Session {
                         element: e.id,
                         case: case.clone(),
                         q: *q,
+                        direction: *direction,
                     }),
                 }]
+            }
+            Command::AddNodalLoad {
+                position,
+                case,
+                force,
+                moment,
+            } => {
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                if position
+                    .iter()
+                    .chain(force)
+                    .chain(moment)
+                    .any(|v| !v.is_finite())
+                {
+                    return Err("values must be finite".into());
+                }
+                vec![Op::Insert {
+                    after: Entity::NodalLoad(core_bim::NodalLoad {
+                        id: Id::new(),
+                        position: (*position).into(),
+                        case: case.clone(),
+                        force: *force,
+                        moment: *moment,
+                    }),
+                }]
+            }
+            Command::CreateLoadCase {
+                id,
+                nature,
+                description,
+            } => {
+                let id = id.trim();
+                if id.is_empty() || id.contains(char::is_whitespace) {
+                    return Err("load case ids are short names without spaces, e.g. 'W1'".into());
+                }
+                if m.load_cases.contains_key(id) {
+                    return Err(format!("load case '{id}' already exists"));
+                }
+                vec![Op::Insert {
+                    after: Entity::LoadCase(LoadCase {
+                        id: id.to_string(),
+                        nature: *nature,
+                        description: description.clone(),
+                    }),
+                }]
+            }
+            Command::DeleteLoad { load } => {
+                let find = |ids: Vec<Id>| -> Result<Option<Id>, String> {
+                    let hits: Vec<Id> = ids
+                        .into_iter()
+                        .filter(|i| {
+                            i.to_string() == *load || i.to_string().starts_with(load.as_str())
+                        })
+                        .collect();
+                    match hits.len() {
+                        0 => Ok(None),
+                        1 => Ok(Some(hits[0])),
+                        _ => Err(format!(
+                            "'{load}' matches several loads; use a longer prefix"
+                        )),
+                    }
+                };
+                if load.len() < 4 {
+                    return Err("give at least 4 characters of the load id".into());
+                }
+                if let Some(id) = find(m.member_loads.keys().copied().collect())? {
+                    vec![Op::Delete {
+                        before: Entity::MemberLoad(m.member_loads[&id].clone()),
+                    }]
+                } else if let Some(id) = find(m.nodal_loads.keys().copied().collect())? {
+                    vec![Op::Delete {
+                        before: Entity::NodalLoad(m.nodal_loads[&id].clone()),
+                    }]
+                } else {
+                    return Err(format!("no load matches '{load}'"));
+                }
             }
             Command::CreateGridLine {
                 name,
@@ -785,8 +869,28 @@ impl Session {
                     .get(&l.element)
                     .map(|e| e.label())
                     .unwrap_or_else(|| l.element.short());
-                format!("load {} q={:.2} kN/m on {}", l.case, l.q / 1000.0, target)
+                let dir = match l.direction {
+                    core_bim::LoadDirection::Gravity => "",
+                    core_bim::LoadDirection::X => " along X",
+                    core_bim::LoadDirection::Y => " along Y",
+                };
+                format!(
+                    "load {} q={:.2} kN/m{dir} on {}",
+                    l.case,
+                    l.q / 1000.0,
+                    target
+                )
             }
+            Entity::NodalLoad(l) => format!(
+                "nodal load {} F=({:.2}, {:.2}, {:.2}) kN at ({:.3}, {:.3}, {:.3})",
+                l.case,
+                l.force[0] / 1000.0,
+                l.force[1] / 1000.0,
+                l.force[2] / 1000.0,
+                l.position.x,
+                l.position.y,
+                l.position.z
+            ),
         }
     }
 
@@ -1296,6 +1400,7 @@ mod tests {
                     element: "B1".into(),
                     case: "Q".into(),
                     q: 10_000.0,
+                    direction: Default::default(),
                 },
             ],
             &h,

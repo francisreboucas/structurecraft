@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Id;
+use crate::{Id, Point3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,13 +19,53 @@ pub struct LoadCase {
     pub description: String,
 }
 
-/// Distributed line load on a member, acting in the direction of gravity (N/m, positive downward).
+/// Direction of a member load: gravity (global −Z, `q` positive downward) or along a global
+/// horizontal axis (`q` positive towards +X or +Y), e.g. wind on columns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadDirection {
+    #[default]
+    Gravity,
+    X,
+    Y,
+}
+
+impl LoadDirection {
+    /// Global load vector per unit length for an intensity `q`.
+    pub fn vector(self, q: f64) -> [f64; 3] {
+        match self {
+            LoadDirection::Gravity => [0.0, 0.0, -q],
+            LoadDirection::X => [q, 0.0, 0.0],
+            LoadDirection::Y => [0.0, q, 0.0],
+        }
+    }
+}
+
+/// Uniform line load on a member (N/m): gravity by default, or horizontal.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemberLoad {
     pub id: Id,
     pub element: Id,
     pub case: String,
     pub q: f64,
+    #[serde(default, skip_serializing_if = "is_gravity")]
+    pub direction: LoadDirection,
+}
+
+fn is_gravity(d: &LoadDirection) -> bool {
+    *d == LoadDirection::Gravity
+}
+
+/// Concentrated load at a point of the structure (a member end or joint): global force (N)
+/// and moment (N·m) components.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodalLoad {
+    pub id: Id,
+    pub position: Point3,
+    pub case: String,
+    pub force: [f64; 3],
+    #[serde(default)]
+    pub moment: [f64; 3],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

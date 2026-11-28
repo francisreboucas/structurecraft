@@ -237,7 +237,7 @@ enum MemberCmd {
 
 #[derive(Subcommand)]
 enum LoadCmd {
-    /// Distributed load on a member, kN/m in the direction of gravity.
+    /// Distributed load on a member (kN/m): gravity by default, or along X/Y.
     Add {
         file: PathBuf,
         #[arg(long)]
@@ -246,9 +246,44 @@ enum LoadCmd {
         case: String,
         #[arg(long)]
         q: f64,
+        /// gravity | x | y
+        #[arg(long, default_value = "gravity")]
+        dir: String,
         #[arg(long)]
         dry_run: bool,
     },
+    /// Concentrated load at a joint: force components in kN (and moments in kN·m).
+    Node {
+        file: PathBuf,
+        /// "x,y,z" in m (a member end).
+        #[arg(long)]
+        at: String,
+        #[arg(long, default_value = "Q")]
+        case: String,
+        #[arg(long, default_value_t = 0.0)]
+        fx: f64,
+        #[arg(long, default_value_t = 0.0)]
+        fy: f64,
+        #[arg(long, default_value_t = 0.0)]
+        fz: f64,
+        #[arg(long, default_value_t = 0.0)]
+        mx: f64,
+        #[arg(long, default_value_t = 0.0)]
+        my: f64,
+        #[arg(long, default_value_t = 0.0)]
+        mz: f64,
+    },
+    /// Creates a load case: nature permanent | variable | wind | accidental.
+    Case {
+        file: PathBuf,
+        id: String,
+        #[arg(long, default_value = "variable")]
+        nature: String,
+        #[arg(long, default_value = "")]
+        description: String,
+    },
+    /// Deletes a member or nodal load by id (at least 4 characters).
+    Rm { file: PathBuf, load: String },
 }
 
 #[derive(Subcommand)]
@@ -678,13 +713,25 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             element,
             case,
             q,
+            dir,
             dry_run,
         }) => {
             let (mut s, out) = open(cli, file)?;
+            let direction = match dir.to_ascii_lowercase().as_str() {
+                "gravity" | "g" | "z" => app_api::core_bim::LoadDirection::Gravity,
+                "x" => app_api::core_bim::LoadDirection::X,
+                "y" => app_api::core_bim::LoadDirection::Y,
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "unknown direction '{other}' (gravity, x, y)"
+                    )));
+                }
+            };
             let cmd = Command::AddMemberLoad {
                 element: element.clone(),
                 case: case.clone(),
                 q: q * 1000.0,
+                direction,
             };
             run_commands(
                 &mut s,
@@ -692,6 +739,71 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 vec![cmd],
                 &format!("load {case} {q} kN/m on {element}"),
                 *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Node {
+            file,
+            at,
+            case,
+            fx,
+            fy,
+            fz,
+            mx,
+            my,
+            mz,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddNodalLoad {
+                position: parse_point(at)?,
+                case: case.clone(),
+                force: [fx * 1e3, fy * 1e3, fz * 1e3],
+                moment: [mx * 1e3, my * 1e3, mz * 1e3],
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("nodal load {case} at {at}"),
+                false,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Case {
+            file,
+            id,
+            nature,
+            description,
+        }) => {
+            use app_api::core_bim::LoadNature;
+            let nature = match nature.to_ascii_lowercase().as_str() {
+                "permanent" | "g" => LoadNature::Permanent,
+                "variable" | "q" | "live" => LoadNature::Variable,
+                "wind" | "w" => LoadNature::Wind,
+                "accidental" => LoadNature::Accidental,
+                other => return Err(ApiError::Other(format!("unknown nature '{other}'"))),
+            };
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreateLoadCase {
+                id: id.clone(),
+                nature,
+                description: description.clone(),
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("create load case {id}"),
+                false,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Rm { file, load }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::DeleteLoad { load: load.clone() };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("delete load {load}"),
+                false,
             )?;
         }
         Cmd::Apply {

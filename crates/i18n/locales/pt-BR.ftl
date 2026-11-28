@@ -8,6 +8,7 @@ issue.bad_area = O elemento { $element } tem contorno ou espessura inválidos.
 issue.dangling_ref = { $element } referencia a entidade inexistente { $target }.
 issue.duplicate_name = A marca { $name } está em mais de um elemento.
 issue.duplicate_grid = O nome de eixo { $name } está em mais de uma linha da grade.
+issue.nodal_load_off_node = A carga nodal { $load } não está em um nó (extremidade de barra) e será ignorada na análise.
 issue.unknown_case = O caso de carga { $case } não existe.
 
 ## Verificações
@@ -49,6 +50,9 @@ report.assumptions = Hipóteses:
 report.summary = { $total } verificações, { $fail } reprovadas.
 
 ## Comandos (command palette)
+cmd.add_nodal_load = Carga nodal
+cmd.create_load_case = Criar caso de carga
+cmd.delete_load = Excluir carga
 cmd.set_rotation = Girar seção da barra
 cmd.set_releases = Definir rótulas da barra
 cmd.set_axis = Mover pontos da barra
@@ -201,7 +205,7 @@ ui.form.elevation = Cota
 ui.form.load.title = Carga distribuída
 ui.form.load.submit = Aplicar carga
 ui.form.load.q = Valor (gravidade)
-ui.form.load.hint = Carga linear uniforme no sentido da gravidade.
+ui.form.load.hint = Carga linear uniforme; gravidade (positiva para baixo) ou horizontal em X/Y (vento em pilares).
 ui.form.element = Elemento
 ui.form.case = Caso
 ui.level.ground = Térreo
@@ -445,3 +449,19 @@ step.d_prime = Distância da armadura à face (adotada)
 step.m1d_min = Momento mínimo de 1ª ordem
 step.mrd_x = Momento resistente, eixo forte (com Nd)
 step.mrd_y = Momento resistente, eixo fraco (com Nd)
+
+## Loads
+ui.load.member = Distribuída na barra
+ui.load.nodal = Nodal (concentrada)
+ui.load.new_case = Novo caso
+ui.load.direction = Direção
+ui.load.gravity = Gravidade
+ui.load.position = Posição (nó)
+ui.load.force = Força
+ui.load.nodal_hint = Força global aplicada num nó (extremidade de barra). Forças horizontais testam o contraventamento.
+ui.nature.permanent = permanente
+ui.nature.variable = variável
+ui.nature.wind = vento
+ui.nature.accidental = excepcional
+ui.intent.load_case = Criar caso de carga { $case }
+ui.intent.nodal_load = Carga nodal ({ $case })

@@ -9,6 +9,7 @@ issue.bad_area = Element { $element } has an invalid outline or thickness.
 issue.dangling_ref = { $element } references missing entity { $target }.
 issue.duplicate_name = The mark { $name } is used by more than one element.
 issue.duplicate_grid = The grid name { $name } is used by more than one grid line.
+issue.nodal_load_off_node = Nodal load { $load } is not at a joint (member end) and is ignored by the analysis.
 issue.unknown_case = Load case { $case } does not exist.
 
 ## Design checks
@@ -50,6 +51,9 @@ report.assumptions = Assumptions:
 report.summary = { $total } checks, { $fail } failing.
 
 ## Commands (command palette)
+cmd.add_nodal_load = Nodal load
+cmd.create_load_case = Create load case
+cmd.delete_load = Delete load
 cmd.set_rotation = Rotate member section
 cmd.set_releases = Set member end releases
 cmd.set_axis = Move member end points
@@ -202,7 +206,7 @@ ui.form.elevation = Elevation
 ui.form.load.title = Distributed load
 ui.form.load.submit = Apply load
 ui.form.load.q = Value (gravity)
-ui.form.load.hint = Uniform line load acting downwards.
+ui.form.load.hint = Uniform line load; gravity (positive downwards) or horizontal along X/Y (wind on columns).
 ui.form.element = Element
 ui.form.case = Case
 ui.level.ground = Ground floor
@@ -446,3 +450,19 @@ step.d_prime = Bar distance from the face (assumed)
 step.m1d_min = Minimum first-order moment
 step.mrd_x = Resisting moment, major axis (with Nd)
 step.mrd_y = Resisting moment, minor axis (with Nd)
+
+## Loads
+ui.load.member = Member load
+ui.load.nodal = Nodal (point)
+ui.load.new_case = New case
+ui.load.direction = Direction
+ui.load.gravity = Gravity
+ui.load.position = Position (joint)
+ui.load.force = Force
+ui.load.nodal_hint = Global force at a joint (member end). Horizontal forces test the bracing.
+ui.nature.permanent = permanent
+ui.nature.variable = variable
+ui.nature.wind = wind
+ui.nature.accidental = accidental
+ui.intent.load_case = Create load case { $case }
+ui.intent.nodal_load = Nodal load ({ $case })

@@ -26,6 +26,10 @@ for ws in br-abnt us eu in; do
   "$STCAD" member move "$f" B1 --from 0,8,3 --to 5,8,3
   "$STCAD" undo "$f"
   "$STCAD" redo "$f"
+  # wind: a case of its own, a horizontal line load on a column and a joint load
+  "$STCAD" load case "$f" W1 --nature wind
+  "$STCAD" load add "$f" --element SC1 --case W1 --q 1.5 --dir x
+  "$STCAD" load node "$f" --at 0,0,3 --case W1 --fx 5
   "$STCAD" validate "$f"
   for solver in frame frame-pinned simple; do
     "$STCAD" --solver "$solver" analyze "$f" > "$OUT/$ws-analysis-$solver.txt"

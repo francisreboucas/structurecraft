@@ -5,7 +5,7 @@
 //! Element references accept a UUID, a UUID prefix or a mark ("B101") — including
 //! elements created earlier **in the same batch**.
 
-use core_bim::{GridDirection, MemberKind, Releases, SectionRef};
+use core_bim::{GridDirection, LoadDirection, LoadNature, MemberKind, Releases, SectionRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,6 +66,28 @@ pub enum Command {
         element: String,
         case: String,
         q: f64,
+        /// gravity (default; q positive downward), x or y (q positive towards +X/+Y).
+        #[serde(default)]
+        direction: LoadDirection,
+    },
+    /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
+    AddNodalLoad {
+        position: [f64; 3],
+        case: String,
+        force: [f64; 3],
+        #[serde(default)]
+        moment: [f64; 3],
+    },
+    /// Creates a load case ("W1" wind, "Q2" another live load…).
+    CreateLoadCase {
+        id: String,
+        nature: LoadNature,
+        #[serde(default)]
+        description: String,
+    },
+    /// Deletes a member or nodal load (UUID or prefix).
+    DeleteLoad {
+        load: String,
     },
     /// One axis of the structural grid. Use [`grid_commands`] to build a whole grid from
     /// spacing text such as `0 3*6 4.5`.
@@ -98,6 +120,9 @@ impl Command {
             Command::SetReleases { .. } => "set_releases",
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
+            Command::AddNodalLoad { .. } => "add_nodal_load",
+            Command::CreateLoadCase { .. } => "create_load_case",
+            Command::DeleteLoad { .. } => "delete_load",
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
             Command::DeleteGridLine { .. } => "delete_grid_line",
@@ -174,6 +199,36 @@ pub const COMMANDS: &[CommandSpec] = &[
             "stretch",
             "coordinates",
             "geometry",
+        ],
+    },
+    CommandSpec {
+        id: "add_nodal_load",
+        title_key: "cmd.add_nodal_load",
+        mutating: true,
+        aliases: &[
+            "carga nodal",
+            "carga concentrada",
+            "força",
+            "nodal load",
+            "point load",
+            "force",
+        ],
+    },
+    CommandSpec {
+        id: "create_load_case",
+        title_key: "cmd.create_load_case",
+        mutating: true,
+        aliases: &["caso de carga", "vento", "load case", "wind"],
+    },
+    CommandSpec {
+        id: "delete_load",
+        title_key: "cmd.delete_load",
+        mutating: true,
+        aliases: &[
+            "apagar carga",
+            "remover carga",
+            "delete load",
+            "remove load",
         ],
     },
     CommandSpec {

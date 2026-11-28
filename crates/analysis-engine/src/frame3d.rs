@@ -24,7 +24,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use core_bim::{Combination, Id, LimitState, MemberKind};
 
-use crate::{AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, Solver, Station};
+use crate::{
+    AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, NodeResult, Solver, Station,
+};
 
 /// Stations per analysis element (including both ends).
 const STATIONS: usize = 9;
@@ -611,23 +613,42 @@ impl Solver for FrameSolver {
                 combinations: combos.to_vec(),
                 members: vec![],
                 warnings,
+                nodes: vec![],
             };
+        }
+
+        for nl in &loads.nodal {
+            if !am.nodes.iter().any(|n| {
+                n.position
+                    .approx_eq(&nl.position, &core_bim::Tolerance::default())
+            }) {
+                let p = nl.position;
+                warnings.push(format!(
+                    "nodal load at ({:.3}, {:.3}, {:.3}) is not at a joint and was ignored",
+                    p.x, p.y, p.z
+                ));
+            }
         }
 
         // ---- solve each combination
         let mut members = vec![];
+        let mut node_results = vec![];
         for c in combos {
-            let q_of = |id: Id| -> f64 {
-                c.factors
-                    .iter()
-                    .map(|(case, f)| f * loads.get(&(id, case.clone())).copied().unwrap_or(0.0))
-                    .sum()
+            let q_of = |id: Id| -> V3 {
+                let mut v = [0.0; 3];
+                for (case, f) in &c.factors {
+                    let l = loads.vector(id, case);
+                    for i in 0..3 {
+                        v[i] += f * l[i];
+                    }
+                }
+                v
             };
             // local uniform load of each element: gravity q (N/m, positive down) as global −Z
             let ql: Vec<V3> = elems
                 .iter()
                 .map(|e| {
-                    let g = [0.0, 0.0, -q_of(am.bars[e.bar].element)];
+                    let g = q_of(am.bars[e.bar].element);
                     [dot(e.r[0], g), dot(e.r[1], g), dot(e.r[2], g)]
                 })
                 .collect();
@@ -641,11 +662,44 @@ impl Solver for FrameSolver {
                     }
                 }
             }
+            for nl in &loads.nodal {
+                let Some(f) = c
+                    .factors
+                    .iter()
+                    .find(|(case, _)| *case == nl.case)
+                    .map(|x| x.1)
+                else {
+                    continue;
+                };
+                let Some(n) = am.nodes.iter().find(|n| {
+                    n.position
+                        .approx_eq(&nl.position, &core_bim::Tolerance::default())
+                }) else {
+                    continue;
+                };
+                for d in 0..6 {
+                    let v = if d < 3 { nl.force[d] } else { nl.moment[d - 3] };
+                    if let Some(e) = eq[n.index][d] {
+                        rhs[e] += f * v;
+                    }
+                }
+            }
             for w in &weak {
                 rhs[*w] = 0.0;
             }
             k.solve(&mut rhs);
             let u_of = |n: usize, d: usize| eq[n][d].map(|e| rhs[e]).unwrap_or(0.0);
+            for n in am.nodes.iter().filter(|n| used[n.index]) {
+                let mut u = [0.0; 6];
+                for (d, v) in u.iter_mut().enumerate() {
+                    *v = u_of(n.index, d);
+                }
+                node_results.push(NodeResult {
+                    combination: c.name.clone(),
+                    position: n.position,
+                    u,
+                });
+            }
 
             // ---- element end forces and stations, gathered per member
             let mut per_bar: BTreeMap<usize, Vec<Station>> = BTreeMap::new();
@@ -727,6 +781,7 @@ impl Solver for FrameSolver {
             combinations: combos.to_vec(),
             members,
             warnings,
+            nodes: node_results,
         }
     }
 }
@@ -1061,6 +1116,47 @@ mod tests {
         assert!(kc[11].iter().all(|v| *v == 0.0));
         assert!((fc[5] - l * l / 8.0).abs() < 1e-12, "{}", fc[5]);
         assert!((kc[5][5] - 3.0 * s.eiz / l).abs() < 1e-12);
+    }
+
+    /// Cantilever column (fixed base) with a horizontal load H at the top and a uniform wind
+    /// load w along it: base moment H·h + w·h²/2, top displacement H·h³/3EI + w·h⁴/8EI.
+    #[test]
+    fn lateral_and_nodal_loads_on_a_cantilever() {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let a = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 0.0), &tol);
+        let b = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 4.0), &tol);
+        am.nodes[a].support = true;
+        let col = Id::new();
+        // column strong axis faces global Y, so bending under X loads uses i_minor = i
+        am.bars.push(bar(col, MemberKind::Column, a, b, 4.0, 2e-4));
+        let mut loads = LoadSet::new();
+        loads.add_line((col, "Q".into()), [3_000.0, 0.0, 0.0]);
+        loads.nodal.push(crate::NodalForce {
+            position: Point3::new(0.0, 0.0, 4.0),
+            case: "Q".into(),
+            force: [10_000.0, 0.0, 0.0],
+            moment: [0.0; 3],
+        });
+        let r = FrameSolver::default().solve(&am, &loads, &[combo(LimitState::Sls)]);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let c = r.for_element(col).next().unwrap();
+        let m_base = 10_000.0 * 4.0 + 3_000.0 * 16.0 / 2.0;
+        assert!(
+            (c.m_max.abs() - m_base).abs() < 1.0,
+            "{} vs {m_base}",
+            c.m_max
+        );
+        let ei = 200e9 * 2e-4;
+        let top = 10_000.0 * 64.0 / (3.0 * ei) + 3_000.0 * 256.0 / (8.0 * ei);
+        // deflection relative to the chord: the chord follows the top, so check the station
+        // displacement before the chord is removed through the end values instead
+        let s_top = c.stations.last().unwrap();
+        let s_bot = c.stations.first().unwrap();
+        assert!(s_top.dy.abs() < 1e-9 && s_bot.dy.abs() < 1e-9);
+        assert!(c.deflection > 0.0 && c.deflection < top);
+        let n = r.nodes.iter().find(|n| n.position.z > 3.9).unwrap();
+        assert!((n.u[0] - top).abs() / top < 1e-6, "{} vs {top}", n.u[0]);
     }
 
     #[test]

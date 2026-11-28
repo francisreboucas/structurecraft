@@ -175,7 +175,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] NBR 8800 / NBR 6118 (subset), NBR 8681 combinations, teaching solver
 - [x] Versioned `.stcad` file (RON), proposals file shared by CLI, MCP and app
 - [ ] 3D space-frame solver (direct stiffness, sparse: `faer`), supports, releases, nodal/wind loads
-- [ ] Versioned benchmarks + `stcad bench`; CI (fmt, clippy, test, i18n check)
+- [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
+- [ ] Versioned benchmarks + `stcad bench`
 - [ ] TOML catalogs (Gerdau/AISC), generated JSON schemas (`schemars`) for `Command`
 - [ ] IFC4 export (physical) and DXF (plan/elevation)
 

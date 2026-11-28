@@ -1,5 +1,7 @@
 # StructureCraft
 
+[![CI](https://github.com/francisreboucas/structurecraft/actions/workflows/ci.yml/badge.svg)](https://github.com/francisreboucas/structurecraft/actions/workflows/ci.yml)
+
 [Leia em português](README.pt-BR.md)
 
 **Open-source** BIM modeling, structural analysis and design (steel and concrete) in Rust.

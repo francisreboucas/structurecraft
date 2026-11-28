@@ -37,9 +37,12 @@ Nothing has been released yet; everything below will make up 0.1.0.
 - **CLI `stcad`.** `new`, `info`, `ls`, `level`, `grid`, `member add|move|set-section`, `load`, `apply` (JSON commands), `validate`, `analyze`, `check` (`--fail-on-error` exits with 3 for CI), `report`, `log`, `undo`, `redo`, `proposal list|show|apply|reject`, `catalog`, `workspaces`, `mcp`, `i18n check`; `--lang`, `--units`, `--json`.
 - **MCP server.** JSON-RPC 2.0 over stdio with tools to read the model, validate, propose and commit changes, run analysis and checks and explain checks, plus resources and prompts. Agents work in `read-only`, `propose` (default; a human applies) or `autonomous` mode, chosen by whoever starts the server; the journal keeps who proposed and who applied each change.
 - **Internationalization.** Fluent-style locale files for pt-BR and en-US with a parity test; quantities formatted per locale and unit system.
+- **Continuous integration.** GitHub Actions runs formatting, clippy and tests on Linux, Windows and macOS, a build with the minimum Rust version (1.95, required by egui 0.36), the translation check and an end-to-end CLI smoke test (`scripts/smoke.sh`) in every workspace.
 - **Documentation.** `docs/ARCHITECTURE.md`, `docs/ui-study.md` (UI study of structural BIM software), `README.md` with a Portuguese copy in `README.pt-BR.md`, `CONTRIBUTING.md`.
 
 ### Changed
+
+- The minimum Rust version is 1.95 (it was declared as 1.85, which the dependencies never supported). The example uses 25×40 concrete columns turned 90° and 2 ϕ12.5 top bars in B1, so every check passes with the frame solver.
 
 - Analysis uses the 3D frame solver by default, so beams framing into columns get hogging moments at their ends and columns get bending; a model without column bases is a mechanism. At rotation 0 a column's strong axis faces global Y; turn it with the section rotation.
 

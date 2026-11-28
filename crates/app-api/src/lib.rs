@@ -16,11 +16,11 @@ pub use command::{COMMANDS, Command, CommandSpec, grid_commands, grid_name, pars
 pub use error::ApiError;
 pub use session::{
     AgentMode, CommitOutcome, ElementView, Event, ExecContext, ModelSummary, Policy, Proposal,
-    Session, project_path,
+    Session, SolverKind, project_path,
 };
 
 // Re-exports so adapters don't depend on internal crates directly.
-pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver};
+pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver, Station};
 pub use concrete_domain;
 pub use core_bim;
 pub use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};

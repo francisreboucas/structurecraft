@@ -4,6 +4,7 @@ use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
+use analysis_engine::frame3d::FrameSolver;
 use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
 use core_bim::{
     Author, Document, Element, ElementKind, Entity, GridDirection, GridLine, Id, Issue, Level,
@@ -185,6 +186,34 @@ pub struct Session {
     tol: Tolerance,
     analysis: Option<AnalysisResults>,
     subscribers: Vec<Sender<Event>>,
+    solver: SolverKind,
+}
+
+/// Which solver `analyze` uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SolverKind {
+    /// Linear 3D frame, fixed column bases (default).
+    #[default]
+    Frame,
+    /// Linear 3D frame, pinned column bases.
+    FramePinned,
+    /// Simply supported beams and load take-down (didactic comparison).
+    SimpleSpan,
+}
+
+impl std::str::FromStr for SolverKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "frame" | "frame3d" | "fixed" => Ok(Self::Frame),
+            "frame-pinned" | "pinned" => Ok(Self::FramePinned),
+            "simple" | "simple-span" => Ok(Self::SimpleSpan),
+            other => Err(format!(
+                "unknown solver '{other}' (frame, frame-pinned, simple)"
+            )),
+        }
+    }
 }
 
 fn default_codes() -> CodeRegistry {
@@ -252,6 +281,7 @@ impl Session {
             tol: Tolerance::default(),
             analysis: None,
             subscribers: Vec::new(),
+            solver: SolverKind::default(),
         }
     }
 
@@ -1017,6 +1047,18 @@ impl Session {
     }
 
     /// Runs (or reuses) the analysis of the current revision.
+    pub fn solver(&self) -> SolverKind {
+        self.solver
+    }
+
+    /// Chooses the solver; results are recomputed on the next request.
+    pub fn set_solver(&mut self, s: SolverKind) {
+        if s != self.solver {
+            self.solver = s;
+            self.analysis = None;
+        }
+    }
+
     pub fn analyze(&mut self) -> &AnalysisResults {
         let rev = self.doc.model.revision;
         if self.analysis.as_ref().map(|a| a.model_revision) != Some(rev) {
@@ -1025,7 +1067,17 @@ impl Session {
             let loads = analysis_engine::collect_loads(m, &am, true);
             let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
             let combos = (self.workspace().combine)(&cases);
-            self.analysis = Some(SimpleSpanSolver.solve(&am, &loads, &combos));
+            let r = match self.solver {
+                SolverKind::Frame => FrameSolver {
+                    pinned_bases: false,
+                }
+                .solve(&am, &loads, &combos),
+                SolverKind::FramePinned => {
+                    FrameSolver { pinned_bases: true }.solve(&am, &loads, &combos)
+                }
+                SolverKind::SimpleSpan => SimpleSpanSolver.solve(&am, &loads, &combos),
+            };
+            self.analysis = Some(r);
             self.emit(Event::AnalysisCompleted { revision: rev });
         }
         self.analysis.as_ref().expect("just computed")
@@ -1185,6 +1237,16 @@ mod tests {
             &h,
         )
         .unwrap();
+        // a lone beam has no supports: the frame solver reports a mechanism…
+        assert!(
+            s.analyze()
+                .warnings
+                .iter()
+                .any(|w| w.starts_with("mechanism"))
+        );
+        assert!(s.check("nbr8800").unwrap().is_empty());
+        // …while the didactic solver treats it as simply supported
+        s.set_solver(SolverKind::SimpleSpan);
         let checks = s.check("nbr8800").unwrap();
         assert!(checks.iter().any(|c| c.check == "check.bending"));
     }

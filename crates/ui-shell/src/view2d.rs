@@ -20,7 +20,7 @@ use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Str
 use app_api::AnalysisResults;
 
 use crate::viewport::{
-    CONCRETE, ColorMode, Diagram, Legend, STEEL, draw_legend, governing, utilization_color,
+    CONCRETE, ColorMode, Diagram, Legend, STEEL, draw_legend, governing, profile, utilization_color,
 };
 
 /// Which view the central area shows.
@@ -489,7 +489,17 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
                 .map(|v| (it, v))
         })
         .collect();
-    let vmax = vals.iter().map(|(_, v)| v.abs()).fold(0.0, f64::max);
+    let vmax = vals
+        .iter()
+        .map(|(it, v)| match it {
+            Item::Band { e, .. } => {
+                profile(res, e.id, d, e.member_kind() == Some(MemberKind::Beam))
+                    .map(|(p, _)| p.iter().map(|x| x.1.abs()).fold(0.0, f64::max))
+                    .unwrap_or(v.abs())
+            }
+            _ => v.abs(),
+        })
+        .fold(0.0, f64::max);
     if vmax <= 0.0 {
         return;
     }
@@ -510,46 +520,49 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
                 if (beam && n.y < 0.0) || (!beam && n.x < 0.0) {
                     n = -n;
                 }
-                let shape = |t: f32| -> f32 {
-                    match d {
-                        Diagram::Moment if beam => 4.0 * t * (1.0 - t),
-                        Diagram::Shear if beam => 1.0 - 2.0 * t,
-                        _ => 1.0,
-                    }
+                let Some((prof, peak_i)) = profile(res, e.id, d, beam) else {
+                    continue;
                 };
-                let k = (v / vmax) as f32 * 60.0;
-                let steps = 24;
-                let pts: Vec<(Pos2, Pos2)> = (0..=steps)
-                    .map(|i| {
-                        let t = i as f32 / steps as f32;
-                        let base = pa.lerp(pb, t);
-                        (base, base + n * k * shape(t))
+                let pts: Vec<(Pos2, Pos2)> = prof
+                    .iter()
+                    .map(|(t, val)| {
+                        let base = pa.lerp(pb, *t as f32);
+                        (base, base + n * (val / vmax) as f32 * 60.0)
                     })
                     .collect();
                 for w in pts.windows(2) {
-                    painter.add(Shape::convex_polygon(
-                        vec![w[0].0, w[1].0, w[1].1, w[0].1],
-                        color.gamma_multiply(0.25),
-                        Stroke::NONE,
-                    ));
+                    for tri in [vec![w[0].0, w[1].0, w[1].1], vec![w[0].0, w[1].1, w[0].1]] {
+                        painter.add(Shape::convex_polygon(
+                            tri,
+                            color.gamma_multiply(0.25),
+                            Stroke::NONE,
+                        ));
+                    }
                 }
                 painter.add(Shape::line(
                     pts.iter().map(|p| p.1).collect(),
                     Stroke::new(1.5, color),
                 ));
-                let tp = if d == Diagram::Moment && beam {
-                    0.5
-                } else {
-                    0.0
-                };
-                let peak = pa.lerp(pb, tp) + n * k * shape(tp);
-                painter.text(
-                    peak + n * 4.0,
-                    Align2::CENTER_CENTER,
-                    scene.fmt.quantity(q, v),
-                    font.clone(),
-                    color,
-                );
+                let mut labels = vec![peak_i];
+                if let Some((i_min, _)) = prof
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.1 * prof[peak_i].1 < 0.0)
+                    .max_by(|x, y| x.1.1.abs().total_cmp(&y.1.1.abs()))
+                {
+                    labels.push(i_min);
+                }
+                for i in labels {
+                    let off = (pts[i].1 - pts[i].0).normalized() * 9.0;
+                    painter.text(
+                        pts[i].1 + off,
+                        Align2::CENTER_CENTER,
+                        scene.fmt.quantity(q, prof[i].1),
+                        font.clone(),
+                        color,
+                    );
+                }
+                let _ = v;
             }
             Item::Cut { at, .. } | Item::Above { at, .. } => {
                 // columns seen end-on in plan: the value next to the section

@@ -29,6 +29,9 @@ struct Cli {
     /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
+    /// Solver: frame (3D frame, fixed bases; default), frame-pinned, simple (didactic).
+    #[arg(long, global = true, default_value = "frame")]
+    solver: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -334,7 +337,12 @@ fn formatter(cli: &Cli, project_locale: Option<&str>) -> Formatter {
 }
 
 fn open(cli: &Cli, file: &Path) -> Result<(Session, Out), ApiError> {
-    let s = Session::open(file)?;
+    let mut s = Session::open(file)?;
+    s.set_solver(
+        cli.solver
+            .parse::<app_api::SolverKind>()
+            .map_err(ApiError::Other)?,
+    );
     let fmt = formatter(cli, Some(&s.model().info.locale.clone()));
     Ok((
         s,

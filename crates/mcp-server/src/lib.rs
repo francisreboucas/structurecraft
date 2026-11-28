@@ -225,6 +225,12 @@ impl McpServer {
                 ))
             }
             "run_analysis" => {
+                if let Some(sv) = args.get("solver").and_then(Value::as_str) {
+                    let kind = sv
+                        .parse::<app_api::SolverKind>()
+                        .map_err(|e| ToolError::Protocol(-32602, e))?;
+                    self.session.set_solver(kind);
+                }
                 let r = self.session.analyze().clone();
                 let text = report::analysis_table(&r, self.session.model(), &f);
                 Ok(text_result(text, json!(r)))
@@ -362,8 +368,10 @@ fn tool_defs(s: &Session) -> Value {
         { "name": "list_proposals", "title": "Pending proposals",
           "description": "Pending proposals with author and staleness.", "inputSchema": empty, "annotations": ro },
         { "name": "run_analysis", "title": "Run analysis",
-          "description": "Derives the analytical model and solves all load combinations (does not change the model).",
-          "inputSchema": empty, "annotations": ro },
+          "description": "Derives the analytical model and solves all load combinations with the linear 3D frame solver (fixed column bases by default) or the didactic simple-span solver. Does not change the model. Results include internal-force stations along each member and warnings such as mechanisms (missing supports).",
+          "inputSchema": { "type": "object", "properties": {
+              "solver": { "type": "string", "enum": ["frame", "frame-pinned", "simple"] } } },
+          "annotations": ro },
         { "name": "run_design_checks", "title": "Run design checks",
           "description": "Code checks with clause references, utilization ratios and the simplifying assumptions used.",
           "inputSchema": { "type": "object", "required": ["code"], "properties": {

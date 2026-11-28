@@ -4,9 +4,11 @@
 //! analytical model (nodes, bars, supports) is **derived** and reproducible from the BIM revision.
 //! Results carry `model_revision` — UI/MCP know when they are stale.
 //!
-//! MVP: `SimpleSpanSolver` (simply supported beams + load takedown through columns), only to
-//! close the end-to-end workflow. Phase 1 replaces it with a 3D space frame (direct stiffness,
-//! 6 DOF/node, sparse matrix) behind the same `Solver` trait, validated by benchmarks.
+//! Solvers behind the `Solver` trait: [`frame3d::FrameSolver`] (linear 3D frame, direct
+//! stiffness, 6 DOF per node; the default) and `SimpleSpanSolver` (simply supported beams and
+//! load take-down, kept as a didactic comparison).
+
+pub mod frame3d;
 
 use std::collections::BTreeMap;
 
@@ -139,6 +141,36 @@ pub struct MemberResult {
     pub m_max: f64,
     pub deflection: f64,
     pub length: f64,
+    /// Largest sagging (≥ 0) and hogging (≤ 0) strong-axis moments along the member.
+    #[serde(default)]
+    pub m_pos: f64,
+    #[serde(default)]
+    pub m_neg: f64,
+    /// Internal forces along the member (frame solver), for diagrams; empty for solvers that
+    /// only give extremes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stations: Vec<Station>,
+}
+
+/// Internal forces and displacement at a point of a member, in its local axes (x along the
+/// member, y the section depth direction, z = x × y). Units SI.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Station {
+    /// Distance from the member's start (m).
+    pub x: f64,
+    /// Axial force, compression positive.
+    pub n: f64,
+    pub vy: f64,
+    pub vz: f64,
+    /// Minor-axis moment.
+    pub my: f64,
+    /// Strong-axis moment; positive sags beams (tension at the bottom).
+    pub mz: f64,
+    /// Torsion.
+    pub t: f64,
+    /// Displacement across the member relative to its chord (m).
+    pub dy: f64,
+    pub dz: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,7 +198,7 @@ pub trait Solver {
     ) -> AnalysisResults;
 }
 
-/// Didactic MVP solver. Explicit assumptions: simply supported beams under uniform load;
+/// Didactic solver. Explicit assumptions: simply supported beams under uniform load;
 /// columns receive the reactions of the beams framing into their top node and carry them
 /// down. No bending in columns, no braces, no second-order effects.
 pub struct SimpleSpanSolver;
@@ -212,6 +244,9 @@ impl Solver for SimpleSpanSolver {
                     m_max: q * l * l / 8.0,
                     deflection: 5.0 * q * l.powi(4) / (384.0 * ei),
                     length: l,
+                    m_pos: (q * l * l / 8.0).max(0.0),
+                    m_neg: (q * l * l / 8.0).min(0.0),
+                    stations: vec![],
                 });
             }
             // Load takedown: columns from top to bottom.
@@ -239,6 +274,9 @@ impl Solver for SimpleSpanSolver {
                     m_max: 0.0,
                     deflection: 0.0,
                     length: b.length,
+                    m_pos: 0.0,
+                    m_neg: 0.0,
+                    stations: vec![],
                 });
             }
         }

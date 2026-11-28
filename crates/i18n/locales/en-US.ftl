@@ -399,3 +399,15 @@ ui.ws.planned = Planned (not implemented yet)
 ui.ws.combinations = Combinations
 ui.ws.none = No design code implemented in this workspace yet — modeling, combinations and analysis work; checks await contributions.
 ui.ws.unknown = The file asks for workspace '{ $id }', unknown to this version. Using { $fallback }.
+
+## Frame solver
+check.reinforcement_top = Hogging As required vs provided (top)
+note.bending_not_combined = The column carries frame moments; combined axial and bending (N + M) is not checked yet.
+step.effective_depth_top = Effective depth (top bars)
+step.md_neg = Design hogging moment
+step.as_prov_top = Provided reinforcement (top)
+ui.rb.solver_frame = 3D frame — fixed bases
+ui.rb.solver_pinned = 3D frame — pinned bases
+ui.rb.solver_simple = Simple spans (didactic)
+ui.analysis.m_pos = M+ (sagging)
+ui.analysis.m_neg = M− (hogging)

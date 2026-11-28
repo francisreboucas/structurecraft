@@ -105,7 +105,17 @@ impl DesignCode for Nbr6118 {
                         )
                         .with_steps(lim),
                     );
-                    if let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d) {
+                    // sagging moments use the bottom bars; with a frame solver, hogging moments
+                    // at supports are checked against the top bars below
+                    let md_pos = if r.m_pos > 0.0 || r.m_neg < 0.0 {
+                        r.m_pos.max(0.0)
+                    } else {
+                        md
+                    };
+                    let md = md_pos;
+                    if md > 0.0
+                        && let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d)
+                    {
                         let z = d - 0.4 * x;
                         let as_calc = md / (material::fyd() * z);
                         let as_min = 0.0015 * b * h;
@@ -199,6 +209,109 @@ impl DesignCode for Nbr6118 {
                         }
                     }
                 }
+                if let Some(r) = ctx.governing(LimitState::Uls, |r| r.m_neg)
+                    && r.m_neg < 0.0
+                {
+                    let md = -r.m_neg;
+                    let d_top = rebar.as_ref().and_then(|rb| {
+                        rb.top
+                            .map(|t| h - rb.cover - rb.stirrup_diameter - t.diameter / 2.0)
+                    });
+                    let d = d_top.unwrap_or(d);
+                    if let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d) {
+                        let z = d - 0.4 * x;
+                        let as_calc = md / (material::fyd() * z);
+                        let as_min = 0.0015 * b * h;
+                        let as_req = as_calc.max(as_min);
+                        let mut steps = vec![
+                            S::q("bw", "step.width", "", b, Quantity::SectionLength),
+                            S::q(
+                                "d'",
+                                "step.effective_depth_top",
+                                "h − c − ϕt − ϕl/2",
+                                d,
+                                Quantity::SectionLength,
+                            ),
+                            S::q(
+                                "fcd",
+                                "step.fcd",
+                                "fck / γc (γc = 1.4)",
+                                fcd,
+                                Quantity::Stress,
+                            ),
+                            S::q("Md−", "step.md_neg", "", md, Quantity::Moment),
+                            S::q(
+                                "x",
+                                "step.neutral_axis",
+                                "0.68·bw·fcd·x·(d − 0.4·x) = Md",
+                                x,
+                                Quantity::SectionLength,
+                            ),
+                            S::q(
+                                "z",
+                                "step.lever_arm",
+                                "d − 0.4 · x",
+                                z,
+                                Quantity::SectionLength,
+                            ),
+                            S::q(
+                                "fyd",
+                                "step.fyd",
+                                "fyk / γs (CA-50, γs = 1.15)",
+                                material::fyd(),
+                                Quantity::Stress,
+                            ),
+                            S::q(
+                                "As,calc",
+                                "step.as_calc",
+                                "Md− / (fyd · z)",
+                                as_calc,
+                                Quantity::Area,
+                            ),
+                            S::q(
+                                "As,min",
+                                "step.as_min",
+                                "0.15 % · bw · h",
+                                as_min,
+                                Quantity::Area,
+                            ),
+                            S::q(
+                                "As,req",
+                                "step.as_req",
+                                "max(As,calc; As,min)",
+                                as_req,
+                                Quantity::Area,
+                            ),
+                        ];
+                        let top = rebar.as_ref().and_then(|rb| rb.top);
+                        let (capacity, notes): (f64, &[&str]) = match top {
+                            Some(t) => {
+                                steps.push(S::q(
+                                    "As,prov",
+                                    "step.as_prov_top",
+                                    &format!("{} ϕ{:.0}", t.count, t.diameter * 1000.0),
+                                    t.area(),
+                                    Quantity::Area,
+                                ));
+                                (t.area(), &[])
+                            }
+                            None => (as_req, &["note.as_required_reported"]),
+                        };
+                        out.push(
+                            ctx.result(
+                                ID,
+                                "17.3.5.2.1",
+                                "check.reinforcement_top",
+                                &r.combination,
+                                Quantity::Area,
+                                as_req,
+                                capacity,
+                                notes,
+                            )
+                            .with_steps(steps),
+                        );
+                    }
+                }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let alpha_v2 = 1.0 - c.fck_mpa() / 250.0;
                     let v_rd2 = 0.27 * alpha_v2 * fcd * b * d;
@@ -289,7 +402,15 @@ impl DesignCode for Nbr6118 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            &["note.no_slenderness", "note.as_min_assumed"],
+                            if r.m_max.abs() > 1e-6 {
+                                &[
+                                    "note.no_slenderness",
+                                    "note.as_min_assumed",
+                                    "note.bending_not_combined",
+                                ]
+                            } else {
+                                &["note.no_slenderness", "note.as_min_assumed"]
+                            },
                         )
                         .with_steps(vec![
                             S::q("Ac", "step.ac", "b · h", ac, Quantity::Area),

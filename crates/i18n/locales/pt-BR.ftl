@@ -398,3 +398,15 @@ ui.ws.planned = Previstas (ainda não implementadas)
 ui.ws.combinations = Combinações
 ui.ws.none = Nenhuma norma de dimensionamento implementada neste workspace ainda — análise, combinações e modelagem funcionam; as verificações aguardam contribuições.
 ui.ws.unknown = O arquivo pede o workspace '{ $id }', que esta versão não conhece. Usando { $fallback }.
+
+## Frame solver
+check.reinforcement_top = As negativa necessária × existente (superior)
+note.bending_not_combined = O pilar tem momentos do pórtico; a flexo-compressão (N + M) ainda não é verificada.
+step.effective_depth_top = Altura útil (armadura superior)
+step.md_neg = Momento fletor negativo de cálculo
+step.as_prov_top = Armadura existente (superior)
+ui.rb.solver_frame = Pórtico 3D — bases engastadas
+ui.rb.solver_pinned = Pórtico 3D — bases rotuladas
+ui.rb.solver_simple = Vigas biapoiadas (didático)
+ui.analysis.m_pos = M+ (positivo)
+ui.analysis.m_neg = M− (negativo)

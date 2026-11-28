@@ -693,6 +693,73 @@ pub(crate) fn governing(res: &AnalysisResults, id: Id, d: Diagram) -> Option<f64
         .max_by(|a, b| a.abs().total_cmp(&b.abs()))
 }
 
+/// Diagram profile of a member for the governing ULS combination: values at parameters
+/// t ∈ [0, 1] along the member and the index of the largest one. The frame solver's stations
+/// give the real shape (hogging at supports included); solvers that only report extremes fall
+/// back to the simple-span shape of the governing value.
+pub(crate) fn profile(
+    res: &AnalysisResults,
+    id: Id,
+    d: Diagram,
+    beam: bool,
+) -> Option<(Vec<(f64, f64)>, usize)> {
+    let val = |r: &app_api::MemberResult| match d {
+        Diagram::Moment => r.m_max,
+        Diagram::Shear => r.v_max,
+        Diagram::Axial => r.n,
+        Diagram::None => 0.0,
+    };
+    let r = res
+        .for_element(id)
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .max_by(|a, b| val(a).abs().total_cmp(&val(b).abs()))?;
+    let pts: Vec<(f64, f64)> = if r.stations.len() >= 2 {
+        let l = r.length.max(1e-9);
+        // columns and braces: draw the bending axis with the larger moment
+        let minor = !beam && d == Diagram::Moment && {
+            let mx = |f: fn(&app_api::Station) -> f64| {
+                r.stations.iter().map(|s| f(s).abs()).fold(0.0, f64::max)
+            };
+            mx(|s| s.my) > mx(|s| s.mz)
+        };
+        r.stations
+            .iter()
+            .map(|s| {
+                let v = match d {
+                    Diagram::Moment if minor => s.my,
+                    Diagram::Moment => s.mz,
+                    Diagram::Shear => s.vy,
+                    _ => s.n,
+                };
+                (s.x / l, v)
+            })
+            .collect()
+    } else {
+        let v = val(r);
+        (0..=24)
+            .map(|i| {
+                let t = i as f64 / 24.0;
+                let shape = match d {
+                    Diagram::Moment if beam => 4.0 * t * (1.0 - t),
+                    Diagram::Shear if beam => 1.0 - 2.0 * t,
+                    _ => 1.0,
+                };
+                (t, v * shape)
+            })
+            .collect()
+    };
+    if pts.iter().all(|p| p.1.abs() < 1e-9) {
+        return None;
+    }
+    let peak = pts
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.1.abs().total_cmp(&b.1.1.abs()))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    Some((pts, peak))
+}
+
 /// Internal-force diagrams: M as a parabola and V as a line from +V to −V on beams (exact for
 /// the simple-span solver), N as a constant band on columns. The largest value in the model
 /// is drawn at 12 % of the model size.
@@ -705,13 +772,18 @@ fn diagrams(
     scene: &Scene,
     bb: Option<(V3, V3)>,
 ) {
-    let values: Vec<(Id, f64)> = model
+    let profiles: Vec<_> = model
         .elements
-        .keys()
-        .filter_map(|id| governing(res, *id, d).map(|v| (*id, v)))
-        .filter(|(_, v)| v.abs() > 1e-9)
+        .values()
+        .filter_map(|e| {
+            let beam = e.member_kind() == Some(MemberKind::Beam);
+            profile(res, e.id, d, beam).map(|(p, k)| (e.id, p, k))
+        })
         .collect();
-    let vmax = values.iter().map(|(_, v)| v.abs()).fold(0.0, f64::max);
+    let vmax = profiles
+        .iter()
+        .flat_map(|(_, p, _)| p.iter().map(|x| x.1.abs()))
+        .fold(0.0, f64::max);
     if vmax <= 0.0 {
         return;
     }
@@ -724,7 +796,7 @@ fn diagrams(
     };
     let fill = color.gamma_multiply(0.25);
     let stroke = Stroke::new(1.5, color);
-    for (id, v) in values {
+    for (id, prof, peak_i) in profiles {
         let Some(e) = model.elements.get(&id) else {
             continue;
         };
@@ -732,7 +804,7 @@ fn diagrams(
         let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
         let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
         let u = b.sub(a).norm();
-        // offset direction: down for beams (tension side of sagging moment), sideways
+        // offset direction: positive (sagging) moments below beams, hogging above; sideways
         // (camera right, perpendicular to the axis) for columns and braces
         let side = if e.member_kind() == Some(MemberKind::Beam) {
             Z.mul(-1.0)
@@ -740,30 +812,23 @@ fn diagrams(
             let r = pr.r.sub(u.mul(pr.r.dot(u)));
             if r.len() < 1e-6 { X } else { r.norm() }
         };
-        let n = 24;
-        let shape = |t: f64| -> f64 {
-            match d {
-                Diagram::Moment if e.member_kind() == Some(MemberKind::Beam) => 4.0 * t * (1.0 - t),
-                Diagram::Shear if e.member_kind() == Some(MemberKind::Beam) => 1.0 - 2.0 * t,
-                _ => 1.0,
-            }
-        };
-        let pts: Vec<(V3, V3)> = (0..=n)
-            .map(|i| {
-                let t = i as f64 / n as f64;
-                let base = a.add(b.sub(a).mul(t));
-                (base, base.add(side.mul(v * k * shape(t))))
+        let pts: Vec<(V3, V3)> = prof
+            .iter()
+            .map(|(t, v)| {
+                let base = a.add(b.sub(a).mul(*t));
+                (base, base.add(side.mul(v * k)))
             })
             .collect();
-        // filled strips (convex quads between consecutive stations)
         for w in pts.windows(2) {
-            let quad = [w[0].0, w[1].0, w[1].1, w[0].1];
-            if let Some(q2) = quad
-                .iter()
-                .map(|p| pr.project(*p).map(|x| x.0))
-                .collect::<Option<Vec<_>>>()
-            {
-                painter.add(Shape::convex_polygon(q2, fill, Stroke::NONE));
+            // two triangles keep the strips convex where the diagram crosses zero
+            for tri in [[w[0].0, w[1].0, w[1].1], [w[0].0, w[1].1, w[0].1]] {
+                if let Some(q2) = tri
+                    .iter()
+                    .map(|p| pr.project(*p).map(|x| x.0))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    painter.add(Shape::convex_polygon(q2, fill, Stroke::NONE));
+                }
             }
         }
         let outline: Option<Vec<Pos2>> = pts
@@ -773,22 +838,26 @@ fn diagrams(
         if let Some(line) = outline {
             painter.add(Shape::line(line, stroke));
         }
-        // value at the peak
-        let t_peak = match d {
-            Diagram::Moment if e.member_kind() == Some(MemberKind::Beam) => 0.5,
-            _ => 0.0,
-        };
-        let peak = a
-            .add(b.sub(a).mul(t_peak))
-            .add(side.mul(v * k * shape(t_peak)));
-        if let Some((p, _)) = pr.project(peak) {
-            painter.text(
-                p + Vec2::new(4.0, 2.0),
-                Align2::LEFT_TOP,
-                scene.fmt.quantity(q, v),
-                FontId::proportional(11.0),
-                color,
-            );
+        // the peak value, and the other end's value when it differs in sign (hogging)
+        let mut labels = vec![peak_i];
+        if let Some((i_min, _)) = prof
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.1 * prof[peak_i].1 < 0.0)
+            .max_by(|x, y| x.1.1.abs().total_cmp(&y.1.1.abs()))
+        {
+            labels.push(i_min);
+        }
+        for i in labels {
+            if let Some((p, _)) = pr.project(pts[i].1) {
+                painter.text(
+                    p + Vec2::new(4.0, 2.0),
+                    Align2::LEFT_TOP,
+                    scene.fmt.quantity(q, prof[i].1),
+                    FontId::proportional(11.0),
+                    color,
+                );
+            }
         }
     }
 }

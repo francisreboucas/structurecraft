@@ -67,6 +67,7 @@ pub enum Action {
     Diagram(Diagram),
     Grids,
     ExportReport,
+    Solver(app_api::SolverKind),
     ThreeD,
     Plan(Id),
     Elevation(Id),
@@ -87,6 +88,7 @@ pub struct State<'a> {
     pub selection: usize,
     /// Design codes of the project's workspace ("nbr8800:2008").
     pub codes: Vec<&'static str>,
+    pub solver: app_api::SolverKind,
     pub view_kind: ViewKind,
     /// Levels (bottom to top) and grid lines, for the 2D view menus.
     pub levels: Vec<(Id, String)>,
@@ -595,6 +597,35 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         if big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false).clicked() {
             *out = Some(Action::ShowAnalysis);
         }
+        use app_api::SolverKind as K;
+        stack(
+            ui,
+            IconSize::Small,
+            vec![
+                (
+                    Icon::Column,
+                    t("ui.rb.solver_frame"),
+                    s,
+                    st.solver == K::Frame,
+                    Action::Solver(K::Frame),
+                ),
+                (
+                    Icon::Brace,
+                    t("ui.rb.solver_pinned"),
+                    s,
+                    st.solver == K::FramePinned,
+                    Action::Solver(K::FramePinned),
+                ),
+                (
+                    Icon::Beam,
+                    t("ui.rb.solver_simple"),
+                    s,
+                    st.solver == K::SimpleSpan,
+                    Action::Solver(K::SimpleSpan),
+                ),
+            ],
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.design"), |ui| {
         // one button per design code of the workspace

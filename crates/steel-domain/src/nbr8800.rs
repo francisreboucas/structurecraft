@@ -151,7 +151,15 @@ impl DesignCode for Nbr8800 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            &["note.q_equal_one", "note.k_equal_one"],
+                            if r.m_max.abs() > 1e-6 {
+                                &[
+                                    "note.q_equal_one",
+                                    "note.k_equal_one",
+                                    "note.bending_not_combined",
+                                ]
+                            } else {
+                                &["note.q_equal_one", "note.k_equal_one"]
+                            },
                         )
                         .with_steps(vec![
                             S::q("Ag", "step.area", "", s.area, Quantity::Area),
@@ -230,6 +238,9 @@ mod tests {
             m_max: 50_000.0,
             deflection: 0.0,
             length: 6.0,
+            m_pos: 50_000.0,
+            m_neg: 0.0,
+            stations: vec![],
         };
         let ctx = CheckContext {
             element: &e,

@@ -189,6 +189,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] N/V/M diagrams and legend in plan and elevation views
 - [x] Calculation records for every check (steps with symbols, formulas, values), HTML report, `explain_check`
 - [x] Regional workspaces (`br-abnt`, `us`, `eu`, `in`) stored in the project: codes, combinations, units, catalogs
+- [x] Linear 3D frame solver (direct stiffness, skyline, RCM, member splitting, mechanism detection), stations for diagrams
+- [ ] Section rotation (column orientation), member end releases, combined axial + bending checks
 - [ ] AISC 360 / ACI 318, Eurocodes 2/3, IS 800 / IS 456 for the non-Brazilian workspaces
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications

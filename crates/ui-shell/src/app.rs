@@ -1079,6 +1079,11 @@ impl StructureApp {
                 .as_ref()
                 .map(|s| s.active_codes())
                 .unwrap_or_default(),
+            solver: self
+                .session
+                .as_ref()
+                .map(|s| s.solver())
+                .unwrap_or_default(),
             view_kind: self.view_kind,
             levels: self
                 .session
@@ -1159,6 +1164,12 @@ impl StructureApp {
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,
+            Action::Solver(k) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.set_solver(k);
+                    self.checks_rev = None;
+                }
+            }
             Action::ExportReport => self.export_report(ctx),
             Action::SelectSimilar => self.select_similar(true),
             Action::SelectSameKind => self.select_similar(false),
@@ -2078,7 +2089,7 @@ impl StructureApp {
         let mut clicked = None;
         egui::Grid::new("analysis")
             .striped(true)
-            .num_columns(7)
+            .num_columns(8)
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
                 for h in [
@@ -2086,7 +2097,8 @@ impl StructureApp {
                     "ui.checks.combination",
                     "ui.analysis.n",
                     "ui.analysis.v",
-                    "ui.analysis.m",
+                    "ui.analysis.m_pos",
+                    "ui.analysis.m_neg",
                     "ui.analysis.deflection",
                     "ui.props.length",
                 ] {
@@ -2108,7 +2120,8 @@ impl StructureApp {
                     ui.label(&r.combination);
                     ui.label(f.quantity(Quantity::Force, r.n));
                     ui.label(f.quantity(Quantity::Force, r.v_max));
-                    ui.label(f.quantity(Quantity::Moment, r.m_max));
+                    ui.label(f.quantity(Quantity::Moment, r.m_pos));
+                    ui.label(f.quantity(Quantity::Moment, r.m_neg));
                     ui.label(f.quantity(Quantity::Deflection, r.deflection));
                     ui.label(f.quantity(Quantity::Length, r.length));
                     ui.end_row();

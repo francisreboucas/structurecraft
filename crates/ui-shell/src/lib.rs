@@ -9,6 +9,8 @@
 //! logic here — that is what keeps parity with the CLI and MCP.
 
 pub mod app;
+pub mod icons;
+pub mod ribbon;
 pub mod viewport;
 
 use app_api::i18n::Locale;

@@ -17,6 +17,7 @@ ron = "0.12.2"
 eframe = { version = "0.36.2", default-features = false, features = ["wgpu", "default_fonts", "persistence", "accesskit", "links", "x11", "wayland"] }
 egui = "0.36.2"
 rfd = "0.17.2"
+resvg = { version = "0.45.1", default-features = false }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 clap = { version = "4", features = ["derive", "env"] }

@@ -19,7 +19,9 @@ use app_api::{
 };
 use egui::{Color32, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
-use crate::viewport::{self, Camera, ColorMode, View, ViewOptions};
+use crate::icons::{self, Icon};
+use crate::ribbon::{self, Action};
+use crate::viewport::{self, Camera, ColorMode, ViewOptions};
 use app_api::session::ProposalInfo;
 
 const EXAMPLE: &str = include_str!("../../../examples/mixed-frame.json");
@@ -148,6 +150,10 @@ pub struct StructureApp {
     load_buf: (String, f64),
     title: String,
     fit_pending: bool,
+    ribbon_tab: ribbon::Tab,
+    checks_filter: Option<&'static str>,
+    help_open: bool,
+    connect_open: bool,
 }
 
 /// Command-line options: `structurecraft [project.stcad] [--lang pt-BR|en-US]`.
@@ -228,6 +234,10 @@ impl StructureApp {
             load_buf: ("G".into(), 0.0),
             title: String::new(),
             fit_pending: false,
+            ribbon_tab: ribbon::Tab::default(),
+            checks_filter: None,
+            help_open: false,
+            connect_open: false,
         };
         if let Some(f) = args.file {
             app.open_path(&f);
@@ -646,193 +656,85 @@ impl StructureApp {
         }
     }
 
-    // -------------------------------------------------------------- menus
+    // -------------------------------------------------------------- ribbon
 
-    fn menu_bar(&mut self, ui: &mut Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(tr(self.locale, "ui.menu.file"), |ui| {
-                if ui.button(tr(self.locale, "ui.action.new")).clicked() {
-                    self.new_form.open = true;
-                    ui.close();
-                }
-                if ui.button(tr(self.locale, "ui.action.open")).clicked() {
-                    ui.close();
-                    self.action_open();
-                }
-                ui.menu_button(tr(self.locale, "ui.menu.recent"), |ui| {
-                    if self.recent.is_empty() {
-                        ui.weak(tr(self.locale, "ui.recent.none"));
-                    }
-                    for p in self.recent.clone() {
-                        if ui.button(p.display().to_string()).clicked() {
-                            ui.close();
-                            self.open_path(&p);
-                        }
-                    }
-                });
-                if ui.button(tr(self.locale, "ui.action.example")).clicked() {
-                    ui.close();
-                    self.action_example();
-                }
-                ui.separator();
-                let has = self.session.is_some();
-                if ui
-                    .add_enabled(has, egui::Button::new(tr(self.locale, "ui.action.save_as")))
-                    .clicked()
-                {
-                    ui.close();
-                    self.action_save_as();
-                }
-                if ui
-                    .add_enabled(has, egui::Button::new(tr(self.locale, "ui.action.close")))
-                    .clicked()
-                {
-                    ui.close();
-                    self.session = None;
-                }
-                ui.separator();
-                if ui.button(tr(self.locale, "ui.action.quit")).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            let has = self.session.is_some();
-            ui.add_enabled_ui(has, |ui| {
-                ui.menu_button(tr(self.locale, "ui.menu.edit"), |ui| {
-                    if ui
-                        .button(format!("{}  Ctrl+Z", tr(self.locale, "ui.action.undo")))
-                        .clicked()
-                    {
-                        ui.close();
-                        self.action_undo();
-                    }
-                    if ui
-                        .button(format!("{}  Ctrl+Y", tr(self.locale, "ui.action.redo")))
-                        .clicked()
-                    {
-                        ui.close();
-                        self.action_redo();
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(
-                            self.selected.is_some(),
-                            egui::Button::new(format!(
-                                "{}  Del",
-                                tr(self.locale, "ui.action.delete")
-                            )),
-                        )
-                        .clicked()
-                    {
-                        ui.close();
-                        self.action_delete();
-                    }
-                    if ui
-                        .button(format!("{}  Ctrl+K", tr(self.locale, "ui.action.palette")))
-                        .clicked()
-                    {
-                        ui.close();
-                        self.palette.open = true;
-                        self.palette.focus = true;
-                    }
-                });
-                ui.menu_button(tr(self.locale, "ui.menu.model"), |ui| {
-                    if ui.button(tr(self.locale, "ui.action.level")).clicked() {
-                        ui.close();
-                        self.open_level_form();
-                    }
-                    if ui.button(tr(self.locale, "ui.action.beam")).clicked() {
-                        ui.close();
-                        self.open_member_form(MemberKind::Beam);
-                    }
-                    if ui.button(tr(self.locale, "ui.action.column")).clicked() {
-                        ui.close();
-                        self.open_member_form(MemberKind::Column);
-                    }
-                    if ui.button(tr(self.locale, "ui.action.brace")).clicked() {
-                        ui.close();
-                        self.open_member_form(MemberKind::Brace);
-                    }
-                    ui.separator();
-                    if ui.button(tr(self.locale, "ui.action.load")).clicked() {
-                        ui.close();
-                        self.open_load_form();
-                    }
-                });
-                ui.menu_button(tr(self.locale, "ui.menu.analysis"), |ui| {
-                    if ui.button(tr(self.locale, "ui.action.analyze")).clicked() {
-                        ui.close();
-                        self.tab = BottomTab::Analysis;
-                    }
-                    if ui.button(tr(self.locale, "ui.action.check")).clicked() {
-                        ui.close();
-                        self.tab = BottomTab::Checks;
-                        self.view.color = ColorMode::Utilization;
-                    }
-                    if ui.button(tr(self.locale, "ui.action.validate")).clicked() {
-                        ui.close();
-                        self.tab = BottomTab::Issues;
-                    }
-                });
-            });
-            ui.menu_button(tr(self.locale, "ui.menu.view"), |ui| {
-                for (v, k) in [
-                    (View::Iso, "ui.view.iso"),
-                    (View::Front, "ui.view.front"),
-                    (View::Side, "ui.view.side"),
-                    (View::Top, "ui.view.top"),
-                ] {
-                    if ui.button(tr(self.locale, k)).clicked() {
-                        self.cam.set_view(v);
-                        ui.close();
-                    }
-                }
-                if ui
-                    .button(format!("{}  F", tr(self.locale, "ui.view.fit")))
-                    .clicked()
-                {
-                    self.fit();
-                    ui.close();
-                }
-                ui.separator();
-                ui.checkbox(&mut self.view.show_grid, tr(self.locale, "ui.view.grid"));
-                ui.checkbox(&mut self.view.show_loads, tr(self.locale, "ui.view.loads"));
-                ui.checkbox(
-                    &mut self.view.show_labels,
-                    tr(self.locale, "ui.view.labels"),
-                );
-                ui.separator();
-                ui.radio_value(
-                    &mut self.view.color,
-                    ColorMode::Material,
-                    tr(self.locale, "ui.view.color_material"),
-                );
-                ui.radio_value(
-                    &mut self.view.color,
-                    ColorMode::Utilization,
-                    tr(self.locale, "ui.view.color_ratio"),
-                );
-            });
-            ui.menu_button(tr(self.locale, "ui.menu.settings"), |ui| {
-                ui.label(RichText::new(tr(self.locale, "ui.settings.language")).strong());
-                ui.radio_value(&mut self.locale, Locale::PtBr, "Português (Brasil)");
-                ui.radio_value(&mut self.locale, Locale::EnUs, "English (US)");
-                ui.separator();
-                ui.label(RichText::new(tr(self.locale, "ui.settings.units")).strong());
-                ui.radio_value(&mut self.units, UnitSystem::SiKn, "SI (m, kN, MPa)");
-                ui.radio_value(&mut self.units, UnitSystem::MksTf, "MKS (m, tf, kgf/cm²)");
-                ui.radio_value(
-                    &mut self.units,
-                    UnitSystem::Imperial,
-                    "Imperial (ft, kip, ksi)",
-                );
-            });
-            ui.menu_button(tr(self.locale, "ui.menu.help"), |ui| {
+    fn ribbon(&mut self, ui: &mut Ui) {
+        let (proposals, issues) = self
+            .session
+            .as_ref()
+            .map(|s| (s.proposals().len(), s.validate().len()))
+            .unwrap_or((0, 0));
+        let state = ribbon::State {
+            locale: self.locale,
+            units: self.units,
+            has_session: self.session.is_some(),
+            has_selection: self.selected.is_some(),
+            view: &self.view,
+            proposals,
+            issues,
+            recent: &self.recent,
+            checks_filter: self.checks_filter,
+        };
+        if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
+            let ctx = ui.ctx().clone();
+            self.dispatch(&ctx, action);
+        }
+    }
+
+    fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
+        match action {
+            Action::New => self.new_form.open = true,
+            Action::Open => self.action_open(),
+            Action::OpenRecent(p) => self.open_path(&p),
+            Action::Example => self.action_example(),
+            Action::SaveAs => self.action_save_as(),
+            Action::Close => self.session = None,
+            Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Action::Undo => self.action_undo(),
+            Action::Redo => self.action_redo(),
+            Action::Delete => self.action_delete(),
+            Action::Palette => {
+                self.palette.open = true;
+                self.palette.focus = true;
+            }
+            Action::Level => self.open_level_form(),
+            Action::Beam => self.open_member_form(MemberKind::Beam),
+            Action::Column => self.open_member_form(MemberKind::Column),
+            Action::Brace => self.open_member_form(MemberKind::Brace),
+            Action::Load => self.open_load_form(),
+            Action::ShowAnalysis => self.tab = BottomTab::Analysis,
+            Action::ShowChecks(code) => {
+                self.tab = BottomTab::Checks;
+                self.checks_filter = code;
+                self.view.color = ColorMode::Utilization;
+            }
+            Action::ShowIssues => self.tab = BottomTab::Issues,
+            Action::ShowHistory => self.tab = BottomTab::History,
+            Action::ShowProposals => self.tab = BottomTab::Proposals,
+            Action::ConnectAgent => self.connect_open = true,
+            Action::View(v) => self.cam.set_view(v),
+            Action::Fit => self.fit(),
+            Action::Color(c) => self.view.color = c,
+            Action::ToggleGrid => self.view.show_grid = !self.view.show_grid,
+            Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
+            Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
+            Action::Language(l) => self.locale = l,
+            Action::Units(u) => self.units = u,
+            Action::Help => self.help_open = true,
+        }
+    }
+
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.help_open;
+        egui::Window::new(tr(self.locale, "ui.menu.help"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_max_width(460.0);
                 ui.label(tr(self.locale, "ui.help.navigation"));
                 ui.separator();
                 ui.label(tr(self.locale, "ui.help.agents"));
-                ui.monospace(
-                    "claude mcp add structurecraft -- stcad mcp <project.stcad> --mode propose",
-                );
                 ui.separator();
                 ui.hyperlink_to(
                     tr(self.locale, "ui.help.repo"),
@@ -843,80 +745,49 @@ impl StructureApp {
                     env!("CARGO_PKG_VERSION")
                 ));
             });
-        });
+        self.help_open = open;
     }
 
-    fn toolbar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let b =
-                |ui: &mut Ui, icon: &str, tip: String| ui.button(icon).on_hover_text(tip).clicked();
-            if b(ui, "🗋", tr(self.locale, "ui.action.new")) {
-                self.new_form.open = true;
-            }
-            if b(ui, "🗁", tr(self.locale, "ui.action.open")) {
-                self.action_open();
-            }
-            if self.session.is_none() {
-                return;
-            }
-            if b(ui, "💾", tr(self.locale, "ui.action.save_as")) {
-                self.action_save_as();
-            }
-            ui.separator();
-            if b(ui, "↶", tr(self.locale, "ui.action.undo")) {
-                self.action_undo();
-            }
-            if b(ui, "↷", tr(self.locale, "ui.action.redo")) {
-                self.action_redo();
-            }
-            ui.separator();
-            if ui.button(tr(self.locale, "ui.tool.level")).clicked() {
-                self.open_level_form();
-            }
-            if ui.button(tr(self.locale, "ui.tool.beam")).clicked() {
-                self.open_member_form(MemberKind::Beam);
-            }
-            if ui.button(tr(self.locale, "ui.tool.column")).clicked() {
-                self.open_member_form(MemberKind::Column);
-            }
-            if ui.button(tr(self.locale, "ui.tool.load")).clicked() {
-                self.open_load_form();
-            }
-            ui.separator();
-            for (v, k, icon) in [
-                (View::Iso, "ui.view.iso", "◈"),
-                (View::Front, "ui.view.front", "▣"),
-                (View::Side, "ui.view.side", "◧"),
-                (View::Top, "ui.view.top", "⊞"),
-            ] {
-                if b(ui, icon, tr(self.locale, k)) {
-                    self.cam.set_view(v);
+    fn connect_window(&mut self, ctx: &egui::Context) {
+        let path = self
+            .session
+            .as_ref()
+            .and_then(|s| s.path())
+            .map(|p| p.display().to_string());
+        let mut open = self.connect_open;
+        let mut copied = false;
+        let locale = self.locale;
+        egui::Window::new(tr(locale, "ui.connect.title"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_max_width(520.0);
+                ui.label(tr(locale, "ui.help.agents"));
+                let Some(path) = &path else {
+                    ui.colored_label(
+                        Color32::from_rgb(235, 170, 60),
+                        tr(locale, "ui.connect.save_first"),
+                    );
+                    return;
+                };
+                let cmd =
+                    format!("claude mcp add structurecraft -- stcad mcp \"{path}\" --mode propose");
+                ui.add(
+                    egui::TextEdit::multiline(&mut cmd.as_str())
+                        .code_editor()
+                        .desired_rows(2),
+                );
+                if ui.button(tr(locale, "ui.connect.copy")).clicked() {
+                    ui.ctx().copy_text(cmd.clone());
+                    copied = true;
                 }
-            }
-            if b(ui, "⛶", tr(self.locale, "ui.view.fit")) {
-                self.fit();
-            }
-            ui.separator();
-            ui.selectable_value(
-                &mut self.view.color,
-                ColorMode::Material,
-                tr(self.locale, "ui.view.color_material"),
-            );
-            ui.selectable_value(
-                &mut self.view.color,
-                ColorMode::Utilization,
-                tr(self.locale, "ui.view.color_ratio"),
-            );
-            ui.separator();
-            if ui
-                .button(format!("🔍 {}", tr(self.locale, "ui.action.palette")))
-                .on_hover_text("Ctrl+K")
-                .clicked()
-            {
-                self.palette.open = true;
-                self.palette.focus = true;
-            }
-        });
+                ui.weak(tr(locale, "ui.connect.modes"));
+            });
+        if copied {
+            self.info(tr(locale, "ui.connect.copied"));
+        }
+        self.connect_open = open;
     }
 
     // -------------------------------------------------------------- panels
@@ -975,19 +846,36 @@ impl StructureApp {
                         .show(ui, |ui| {
                             for e in items {
                                 let icon = match e.member_kind() {
-                                    Some(MemberKind::Column) => "▮",
-                                    Some(MemberKind::Beam) => "━",
-                                    Some(MemberKind::Brace) => "╱",
-                                    None => "◇",
+                                    Some(MemberKind::Column) => Icon::Column,
+                                    Some(MemberKind::Brace) => Icon::Brace,
+                                    _ => Icon::Beam,
                                 };
                                 ui.horizontal(|ui| {
+                                    // utilization dot (grey until checked) + kind icon
                                     let dot = match self.utilization.get(&e.id) {
                                         Some(u) => viewport::utilization_color(*u),
-                                        None => Color32::from_gray(90),
+                                        None => Color32::from_gray(140),
                                     };
-                                    ui.label(RichText::new("●").color(dot));
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::vec2(10.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(r.center(), 4.0, dot);
+                                    let (r, _) = ui.allocate_exact_size(
+                                        egui::vec2(16.0, 16.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let tones = icons::Tones::of(ui.visuals(), true, false);
+                                    icons::paint(
+                                        ui.painter(),
+                                        r.center(),
+                                        icon,
+                                        icons::IconSize::Small,
+                                        tones,
+                                        None,
+                                    );
                                     let text = format!(
-                                        "{icon} {}   {}",
+                                        "{}   {}",
                                         e.label(),
                                         e.section().map(|s| s.to_string()).unwrap_or_default()
                                     );
@@ -1370,6 +1258,12 @@ impl StructureApp {
             ui.weak(tr(self.locale, "ui.checks.none"));
             return;
         }
+        ui.horizontal(|ui| {
+            let all = tr(self.locale, "ui.checks.all");
+            ui.selectable_value(&mut self.checks_filter, None, all);
+            ui.selectable_value(&mut self.checks_filter, Some("nbr8800"), "NBR 8800");
+            ui.selectable_value(&mut self.checks_filter, Some("nbr6118"), "NBR 6118");
+        });
         let f = self.fmt();
         let mut clicked = None;
         egui::Grid::new("checks")
@@ -1390,7 +1284,13 @@ impl StructureApp {
                     ui.label(RichText::new(tr(self.locale, h)).strong());
                 }
                 ui.end_row();
-                let mut rows = self.checks.clone();
+                let filter = self.checks_filter;
+                let mut rows: Vec<_> = self
+                    .checks
+                    .iter()
+                    .filter(|c| filter.is_none_or(|f| c.code == f))
+                    .cloned()
+                    .collect();
                 rows.sort_by(|a, b| b.utilization.total_cmp(&a.utilization));
                 for c in rows {
                     if ui
@@ -1723,6 +1623,10 @@ impl StructureApp {
         self.load_window(ctx);
         self.new_window(ctx);
         self.palette_window(ctx);
+        self.help_window(ctx);
+        if self.connect_open {
+            self.connect_window(ctx);
+        }
     }
 
     fn member_window(&mut self, ctx: &egui::Context) {
@@ -2380,8 +2284,7 @@ impl eframe::App for StructureApp {
             self.fit_pending = false;
         }
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         if self.session.is_some() {
             egui::Panel::left("tree")
@@ -2466,7 +2369,7 @@ mod tests {
     fn example_builds_and_every_ui_key_is_translated() {
         let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
         assert!(!cmds.is_empty());
-        let src = include_str!("app.rs");
+        let src = [include_str!("app.rs"), include_str!("ribbon.rs")].concat();
         for key in src.split('"').filter(|s| {
             s.starts_with("ui.") && s.len() > 3 && !s.contains([' ', '{']) && !s.ends_with('.')
         }) {

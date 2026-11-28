@@ -56,6 +56,12 @@ ICONS = {
     "help": f'<circle cx="16" cy="16" r="12" {S}/>'
             '<path d="M12.5 12.5a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3v.8"/>'
             f'<circle cx="16" cy="22.5" r="1.4" {D}/>',
+    "diagram-moment": f'<path d="M4 8Q16 32 28 8z" {S}/><path d="M3 8h26"/>',
+    "diagram-shear": f'<path d="M4 16h12V7H4zM16 16h12v9H16z" {S} stroke="none"/><path d="M3 16h26M4 16V7h12v18h12v-9"/>',
+    "diagram-axial": f'<rect x="13" y="4" width="6" height="24" rx=".5" {S}/><path d="M9 4v24M9 4h4M9 28h4"/>',
+    "select-similar": f'<rect x="4" y="4" width="10" height="10" rx="1.5" {S}/><rect x="18" y="4" width="10" height="10" rx="1.5" {S}/>'
+                      f'<rect x="4" y="18" width="10" height="10" rx="1.5" {S}/><rect x="18" y="18" width="10" height="10" rx="1.5" stroke-dasharray="2 2.5"/>',
+    "select-clear": '<path d="M5 5h6M5 5v6M27 5h-6M27 5v6M5 27h6M5 27v-6M27 27h-6M27 27v-6"/><path d="M12 12l8 8M20 12l-8 8"/>',
     "example": f'<rect x="7" y="8" width="18" height="5" rx=".5" {S}/><path d="M7 28V13M25 28V13M3 28h26"/>',
 }
 

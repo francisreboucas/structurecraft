@@ -267,3 +267,24 @@ ui.connect.save_first = Save the project to a .stcad file first (Save as…).
 ui.connect.copy = Copy command
 ui.connect.copied = Command copied to the clipboard.
 ui.connect.modes = Modes: read-only, propose (default: the agent proposes and you approve here), autonomous (the agent applies changes itself).
+
+## Selection, diagrams and legend
+ui.ribbon.tab.selection = Selection
+ui.ribbon.group.select = Select
+ui.ribbon.group.navigate = Navigate
+ui.ribbon.group.diagrams = Diagrams (ULS)
+ui.rb.select_similar = Similar
+ui.rb.select_kind = Same kind
+ui.rb.select_clear = Clear selection
+ui.rb.zoom_selection = Zoom to|selection
+ui.rb.moment = Moment|M
+ui.rb.shear = Shear|V
+ui.rb.axial = Axial|N
+ui.sel.count = { $n } elements
+ui.sel.varies = (varies)
+ui.sel.mixed = Mixed materials: change sections per group.
+ui.legend.utilization = Utilization ratio
+ui.legend.not_checked = not checked
+ui.legend.moment = Bending moment M (ULS)
+ui.legend.shear = Shear force V (ULS)
+ui.legend.axial = Axial force N (ULS)

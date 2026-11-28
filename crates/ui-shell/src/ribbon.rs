@@ -11,7 +11,7 @@ use app_api::i18n::{Locale, UnitSystem};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 
 use crate::icons::{self, Badge, Icon, IconSize, Tones};
-use crate::viewport::{ColorMode, View, ViewOptions};
+use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
@@ -20,6 +20,8 @@ pub enum Tab {
     Analyze,
     View,
     Collaborate,
+    /// Contextual tab, shown while elements are selected.
+    Selection,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +58,11 @@ pub enum Action {
     Language(Locale),
     Units(UnitSystem),
     Help,
+    SelectSimilar,
+    SelectSameKind,
+    ClearSelection,
+    ZoomSelection,
+    Diagram(Diagram),
 }
 
 /// What the ribbon needs to know about the app to draw itself.
@@ -69,6 +76,8 @@ pub struct State<'a> {
     pub issues: usize,
     pub recent: &'a [PathBuf],
     pub checks_filter: Option<&'static str>,
+    /// Number of selected elements (the Selection tab shows while it is not zero).
+    pub selection: usize,
 }
 
 const BIG_H: f32 = 66.0;
@@ -431,6 +440,12 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 *tab = tb;
             }
         }
+        if st.selection > 0 {
+            let label = format!("{} ({})", t("ui.ribbon.tab.selection"), st.selection);
+            if contextual_title(ui, &label, *tab == Tab::Selection) {
+                *tab = Tab::Selection;
+            }
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if quick(ui, Icon::Help, &t("ui.menu.help"), true) {
                 out = Some(Action::Help);
@@ -458,6 +473,7 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                     Tab::Analyze => analyze_tab(ui, st, &mut out),
                     Tab::View => view_tab(ui, st, &mut out),
                     Tab::Collaborate => collaborate_tab(ui, st, &mut out),
+                    Tab::Selection => selection_tab(ui, st, &mut out),
                 }
             });
         });
@@ -582,6 +598,17 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         .clicked()
         {
             *out = Some(Action::ShowChecks(None));
+        }
+    });
+    group(ui, &t("ui.ribbon.group.diagrams"), |ui| {
+        for (icon, key, d) in [
+            (Icon::DiagramMoment, "ui.rb.moment", Diagram::Moment),
+            (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
+            (Icon::DiagramAxial, "ui.rb.axial", Diagram::Axial),
+        ] {
+            if big(ui, icon, None, &t(key), s, st.view.diagram == d).clicked() {
+                *out = Some(Action::Diagram(d));
+            }
         }
     });
     group(ui, &t("ui.ribbon.group.model_check"), |ui| {
@@ -752,6 +779,86 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 }
             });
         });
+    });
+}
+
+/// Contextual tab title, drawn on an accent ground like other CAD tools' selection tabs.
+fn contextual_title(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let font = egui::FontId::proportional(13.0);
+    let g = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Color32::WHITE);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), Sense::click());
+    let fill = if active {
+        accent(ui)
+    } else {
+        accent(ui).gamma_multiply(0.55)
+    };
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    ui.painter()
+        .galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    group(ui, &t("ui.ribbon.group.select"), |ui| {
+        if big(
+            ui,
+            Icon::SelectSimilar,
+            None,
+            &t("ui.rb.select_similar"),
+            true,
+            false,
+        )
+        .clicked()
+        {
+            *out = Some(Action::SelectSimilar);
+        }
+        stack(
+            ui,
+            IconSize::Small,
+            vec![
+                (
+                    Icon::SelectSimilar,
+                    t("ui.rb.select_kind"),
+                    true,
+                    false,
+                    Action::SelectSameKind,
+                ),
+                (
+                    Icon::SelectClear,
+                    t("ui.rb.select_clear"),
+                    true,
+                    false,
+                    Action::ClearSelection,
+                ),
+            ],
+            out,
+        );
+    });
+    group(ui, &t("ui.ribbon.group.navigate"), |ui| {
+        if big(
+            ui,
+            Icon::ZoomFit,
+            None,
+            &t("ui.rb.zoom_selection"),
+            true,
+            false,
+        )
+        .clicked()
+        {
+            *out = Some(Action::ZoomSelection);
+        }
+    });
+    group(ui, &t("ui.ribbon.group.edit"), |ui| {
+        if big(ui, Icon::Delete, None, &t("ui.rb.delete"), true, false).clicked() {
+            *out = Some(Action::Delete);
+        }
+        if big(ui, Icon::Load, None, &t("ui.rb.load"), true, false).clicked() {
+            *out = Some(Action::Load);
+        }
     });
 }
 

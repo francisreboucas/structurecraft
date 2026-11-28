@@ -5,10 +5,13 @@
 //! with thousands of members; a dedicated wgpu renderer is deferred until there are
 //! slabs, connections and sections (see `docs/ARCHITECTURE.md`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
+use app_api::AnalysisResults;
 use app_api::PropertyResolver;
-use app_api::core_bim::{Element, Id, MaterialFamily, MemberKind, Model, SectionProperties};
+use app_api::core_bim::{
+    Element, Id, LimitState, MaterialFamily, MemberKind, Model, SectionProperties,
+};
 use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
@@ -176,9 +179,19 @@ pub enum ColorMode {
     Utilization,
 }
 
+/// Internal-force diagram drawn on the members (governing ULS combination).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Diagram {
+    None,
+    Moment,
+    Shear,
+    Axial,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ViewOptions {
     pub color: ColorMode,
+    pub diagram: Diagram,
     pub show_loads: bool,
     pub show_labels: bool,
     pub show_grid: bool,
@@ -188,6 +201,7 @@ impl Default for ViewOptions {
     fn default() -> Self {
         Self {
             color: ColorMode::Material,
+            diagram: Diagram::None,
             show_loads: true,
             show_labels: true,
             show_grid: true,
@@ -200,8 +214,22 @@ pub struct Scene<'a> {
     /// The model as it would be with a proposal applied ("ghost" preview).
     pub ghost: Option<&'a Model>,
     pub utilization: &'a HashMap<Id, f64>,
-    pub selected: Option<Id>,
+    pub selection: &'a BTreeSet<Id>,
+    /// Elements with consistency errors (outlined in red).
+    pub errors: &'a BTreeSet<Id>,
+    pub results: Option<&'a AnalysisResults>,
     pub fmt: &'a Formatter,
+    /// Translated legend texts: utilization title, "not checked", diagram titles (M, V, N).
+    pub legend: Legend,
+}
+
+#[derive(Default, Clone)]
+pub struct Legend {
+    pub utilization: String,
+    pub not_checked: String,
+    pub moment: String,
+    pub shear: String,
+    pub axial: String,
 }
 
 #[derive(Default)]
@@ -470,8 +498,10 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
             } else {
                 (base.gamma_multiply(0.35), edge)
             }
-        } else if scene.selected == Some(e.id) {
+        } else if scene.selection.contains(&e.id) {
             (SELECTED, Stroke::new(1.0, Color32::from_rgb(255, 230, 120)))
+        } else if scene.errors.contains(&e.id) {
+            (base, Stroke::new(2.0, Color32::from_rgb(235, 60, 50)))
         } else {
             (base, edge)
         };
@@ -562,6 +592,12 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         }
     }
 
+    if opts.diagram != Diagram::None
+        && let Some(res) = scene.results
+    {
+        diagrams(&painter, &pr, model, res, opts.diagram, scene, bb);
+    }
+    legend(&painter, rect, opts, scene);
     gizmo(&painter, &pr, rect);
 
     // ---- click selection: the member whose projected axis is closest to the cursor
@@ -588,6 +624,186 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         out.clicked = Some(best.map(|b| b.2));
     }
     out
+}
+
+/// Governing ULS value of a member for a diagram (signed as computed by the solver).
+fn governing(res: &AnalysisResults, id: Id, d: Diagram) -> Option<f64> {
+    let pick = |r: &app_api::MemberResult| match d {
+        Diagram::Moment => r.m_max,
+        Diagram::Shear => r.v_max,
+        Diagram::Axial => r.n,
+        Diagram::None => 0.0,
+    };
+    res.for_element(id)
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .map(pick)
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+}
+
+/// Internal-force diagrams: M as a parabola and V as a line from +V to −V on beams (exact for
+/// the simple-span solver), N as a constant band on columns. The largest value in the model
+/// is drawn at 12 % of the model size.
+fn diagrams(
+    painter: &egui::Painter,
+    pr: &Projector,
+    model: &Model,
+    res: &AnalysisResults,
+    d: Diagram,
+    scene: &Scene,
+    bb: Option<(V3, V3)>,
+) {
+    let values: Vec<(Id, f64)> = model
+        .elements
+        .keys()
+        .filter_map(|id| governing(res, *id, d).map(|v| (*id, v)))
+        .filter(|(_, v)| v.abs() > 1e-9)
+        .collect();
+    let vmax = values.iter().map(|(_, v)| v.abs()).fold(0.0, f64::max);
+    if vmax <= 0.0 {
+        return;
+    }
+    let size = bb.map(|(a, b)| b.sub(a).len()).unwrap_or(10.0).max(3.0);
+    let k = size * 0.12 / vmax;
+    let (color, q) = match d {
+        Diagram::Moment => (Color32::from_rgb(240, 110, 90), Quantity::Moment),
+        Diagram::Shear => (Color32::from_rgb(110, 200, 140), Quantity::Force),
+        _ => (Color32::from_rgb(200, 140, 240), Quantity::Force),
+    };
+    let fill = color.gamma_multiply(0.25);
+    let stroke = Stroke::new(1.5, color);
+    for (id, v) in values {
+        let Some(e) = model.elements.get(&id) else {
+            continue;
+        };
+        let Some(axis) = e.axis() else { continue };
+        let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
+        let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
+        let u = b.sub(a).norm();
+        // offset direction: down for beams (tension side of sagging moment), sideways
+        // (camera right, perpendicular to the axis) for columns and braces
+        let side = if e.member_kind() == Some(MemberKind::Beam) {
+            Z.mul(-1.0)
+        } else {
+            let r = pr.r.sub(u.mul(pr.r.dot(u)));
+            if r.len() < 1e-6 { X } else { r.norm() }
+        };
+        let n = 24;
+        let shape = |t: f64| -> f64 {
+            match d {
+                Diagram::Moment if e.member_kind() == Some(MemberKind::Beam) => 4.0 * t * (1.0 - t),
+                Diagram::Shear if e.member_kind() == Some(MemberKind::Beam) => 1.0 - 2.0 * t,
+                _ => 1.0,
+            }
+        };
+        let pts: Vec<(V3, V3)> = (0..=n)
+            .map(|i| {
+                let t = i as f64 / n as f64;
+                let base = a.add(b.sub(a).mul(t));
+                (base, base.add(side.mul(v * k * shape(t))))
+            })
+            .collect();
+        // filled strips (convex quads between consecutive stations)
+        for w in pts.windows(2) {
+            let quad = [w[0].0, w[1].0, w[1].1, w[0].1];
+            if let Some(q2) = quad
+                .iter()
+                .map(|p| pr.project(*p).map(|x| x.0))
+                .collect::<Option<Vec<_>>>()
+            {
+                painter.add(Shape::convex_polygon(q2, fill, Stroke::NONE));
+            }
+        }
+        let outline: Option<Vec<Pos2>> = pts
+            .iter()
+            .map(|(_, o)| pr.project(*o).map(|x| x.0))
+            .collect();
+        if let Some(line) = outline {
+            painter.add(Shape::line(line, stroke));
+        }
+        // value at the peak
+        let t_peak = match d {
+            Diagram::Moment if e.member_kind() == Some(MemberKind::Beam) => 0.5,
+            _ => 0.0,
+        };
+        let peak = a
+            .add(b.sub(a).mul(t_peak))
+            .add(side.mul(v * k * shape(t_peak)));
+        if let Some((p, _)) = pr.project(peak) {
+            painter.text(
+                p + Vec2::new(4.0, 2.0),
+                Align2::LEFT_TOP,
+                scene.fmt.quantity(q, v),
+                FontId::proportional(11.0),
+                color,
+            );
+        }
+    }
+}
+
+/// Legend in the bottom-right corner: utilization ramp and/or the diagram shown.
+fn legend(painter: &egui::Painter, rect: Rect, opts: &ViewOptions, scene: &Scene) {
+    let mut rows: Vec<(Color32, String)> = vec![];
+    let mut title = String::new();
+    if opts.color == ColorMode::Utilization {
+        title = scene.legend.utilization.clone();
+        let f = |v: f64| scene.fmt.number(v, 2);
+        rows = vec![
+            (utilization_color(0.5), format!("≤ {}", f(0.7))),
+            (utilization_color(0.8), format!("{} – {}", f(0.7), f(0.9))),
+            (utilization_color(0.95), format!("{} – {}", f(0.9), f(1.0))),
+            (utilization_color(1.5), format!("> {}", f(1.0))),
+            (Color32::from_gray(120), scene.legend.not_checked.clone()),
+        ];
+    }
+    let diagram = match opts.diagram {
+        Diagram::Moment => Some((Color32::from_rgb(240, 110, 90), scene.legend.moment.clone())),
+        Diagram::Shear => Some((Color32::from_rgb(110, 200, 140), scene.legend.shear.clone())),
+        Diagram::Axial => Some((Color32::from_rgb(200, 140, 240), scene.legend.axial.clone())),
+        Diagram::None => None,
+    };
+    if rows.is_empty() && diagram.is_none() {
+        return;
+    }
+    let line_h = 17.0;
+    let n = rows.len() + usize::from(!title.is_empty()) + usize::from(diagram.is_some());
+    let size = Vec2::new(190.0, n as f32 * line_h + 12.0);
+    let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(12.0, 12.0), size);
+    painter.rect_filled(r, 4.0, Color32::from_black_alpha(160));
+    let mut y = r.top() + 6.0;
+    let font = FontId::proportional(12.0);
+    if !title.is_empty() {
+        painter.text(
+            Pos2::new(r.left() + 8.0, y),
+            Align2::LEFT_TOP,
+            &title,
+            font.clone(),
+            Color32::WHITE,
+        );
+        y += line_h;
+    }
+    for (c, text) in rows {
+        let sw = Rect::from_min_size(Pos2::new(r.left() + 8.0, y + 2.0), Vec2::new(14.0, 11.0));
+        painter.rect_filled(sw, 2.0, c);
+        painter.text(
+            Pos2::new(sw.right() + 8.0, y),
+            Align2::LEFT_TOP,
+            text,
+            font.clone(),
+            Color32::from_gray(220),
+        );
+        y += line_h;
+    }
+    if let Some((c, text)) = diagram {
+        let sw = Rect::from_min_size(Pos2::new(r.left() + 8.0, y + 2.0), Vec2::new(14.0, 11.0));
+        painter.rect_filled(sw, 2.0, c.gamma_multiply(0.6));
+        painter.text(
+            Pos2::new(sw.right() + 8.0, y),
+            Align2::LEFT_TOP,
+            text,
+            font,
+            Color32::from_gray(220),
+        );
+    }
 }
 
 fn gizmo(painter: &egui::Painter, pr: &Projector, rect: Rect) {

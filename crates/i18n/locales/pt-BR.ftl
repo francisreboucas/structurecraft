@@ -266,3 +266,24 @@ ui.connect.save_first = Salve o projeto em um arquivo .stcad primeiro (Salvar co
 ui.connect.copy = Copiar comando
 ui.connect.copied = Comando copiado para a área de transferência.
 ui.connect.modes = Modos: read-only (só leitura), propose (padrão: o agente propõe e você aprova aqui), autonomous (o agente aplica sozinho).
+
+## Selection, diagrams and legend
+ui.ribbon.tab.selection = Seleção
+ui.ribbon.group.select = Selecionar
+ui.ribbon.group.navigate = Navegar
+ui.ribbon.group.diagrams = Diagramas (ELU)
+ui.rb.select_similar = Semelhantes
+ui.rb.select_kind = Mesmo tipo
+ui.rb.select_clear = Limpar seleção
+ui.rb.zoom_selection = Enquadrar|seleção
+ui.rb.moment = Momento|M
+ui.rb.shear = Cortante|V
+ui.rb.axial = Normal|N
+ui.sel.count = { $n } elementos
+ui.sel.varies = (varia)
+ui.sel.mixed = Seleção com materiais diferentes: troque a seção por grupo.
+ui.legend.utilization = Taxa de utilização
+ui.legend.not_checked = não verificado
+ui.legend.moment = Momento fletor M (ELU)
+ui.legend.shear = Força cortante V (ELU)
+ui.legend.axial = Força normal N (ELU)

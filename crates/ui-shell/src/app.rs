@@ -5,7 +5,7 @@
 //! authorship `human:<user>` and origin `Gui`. Agent proposals show up as a "ghost" in the viewport
 //! and only enter the model when the user clicks Apply.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -151,6 +151,12 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    /// Every selected element; `selected` is the primary one (last clicked).
+    multi: BTreeSet<Id>,
+    /// Tab to return to when the selection is cleared (contextual Selection tab).
+    tab_before_selection: Option<ribbon::Tab>,
+    results: Option<app_api::AnalysisResults>,
+    errors: BTreeSet<Id>,
     checks_filter: Option<&'static str>,
     help_open: bool,
     connect_open: bool,
@@ -235,6 +241,10 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            multi: BTreeSet::new(),
+            tab_before_selection: None,
+            results: None,
+            errors: BTreeSet::new(),
             checks_filter: None,
             help_open: false,
             connect_open: false,
@@ -320,9 +330,90 @@ impl StructureApp {
         self.recent.truncate(RECENT_MAX);
     }
 
+    /// Selects `id` (or clears with `None`). `additive` (Ctrl/Shift) toggles it in the set.
+    fn select(&mut self, id: Option<Id>, additive: bool) {
+        match (id, additive) {
+            (Some(id), true) => {
+                if !self.multi.insert(id) {
+                    self.multi.remove(&id);
+                    self.selected = self.multi.iter().next_back().copied();
+                } else {
+                    self.selected = Some(id);
+                }
+            }
+            (Some(id), false) => {
+                self.multi = BTreeSet::from([id]);
+                self.selected = Some(id);
+            }
+            (None, true) => {}
+            (None, false) => {
+                self.multi.clear();
+                self.selected = None;
+            }
+        }
+    }
+
+    fn select_many(&mut self, ids: BTreeSet<Id>) {
+        self.selected = ids.iter().next().copied();
+        self.multi = ids;
+    }
+
+    /// Same kind and section as the primary selection ("select similar").
+    fn select_similar(&mut self, same_section: bool) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(e) = self.selected.and_then(|id| m.elements.get(&id)) else {
+            return;
+        };
+        let (kind, section) = (e.member_kind(), e.section().cloned());
+        let ids = m
+            .elements
+            .values()
+            .filter(|o| {
+                o.member_kind() == kind && (!same_section || o.section().cloned() == section)
+            })
+            .map(|o| o.id)
+            .collect();
+        let primary = self.selected;
+        self.select_many(ids);
+        self.selected = primary;
+    }
+
+    /// Opens the contextual Selection tab when something gets selected and goes back when
+    /// the selection is cleared.
+    fn follow_selection(&mut self) {
+        self.multi.retain(|id| {
+            self.session
+                .as_ref()
+                .is_some_and(|s| s.model().elements.contains_key(id))
+        });
+        if self.selected.is_some_and(|id| !self.multi.contains(&id)) {
+            self.selected = self.multi.iter().next().copied();
+        }
+        let has = !self.multi.is_empty();
+        if has && self.ribbon_tab != ribbon::Tab::Selection && self.tab_before_selection.is_none() {
+            self.tab_before_selection = Some(self.ribbon_tab);
+            self.ribbon_tab = ribbon::Tab::Selection;
+        } else if !has {
+            if self.ribbon_tab == ribbon::Tab::Selection {
+                self.ribbon_tab = self.tab_before_selection.unwrap_or_default();
+            }
+            self.tab_before_selection = None;
+        }
+    }
+
+    fn fit_selection(&mut self) {
+        let Some(s) = &self.session else { return };
+        let mut sub_model = s.model().clone();
+        sub_model.elements.retain(|id, _| self.multi.contains(id));
+        if let Some((min, max)) = viewport::bounds(&sub_model) {
+            self.cam.fit(min, max);
+        }
+    }
+
     fn set_session(&mut self, s: Session) {
         self.session = Some(s);
-        self.selected = None;
+        self.select(None, false);
         self.checks_rev = None;
         self.ghost = None;
         self.ghost_model = None;
@@ -450,20 +541,36 @@ impl StructureApp {
     }
 
     fn action_delete(&mut self) {
-        let Some(id) = self.selected else { return };
-        let label = self
-            .session
-            .as_ref()
-            .and_then(|s| s.model().elements.get(&id).map(|e| e.label()))
-            .unwrap_or_default();
+        let Some(m) = self.session.as_ref().map(|s| s.model()) else {
+            return;
+        };
+        let ids: Vec<Id> = self
+            .multi
+            .iter()
+            .copied()
+            .filter(|id| m.elements.contains_key(id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let label = if ids.len() == 1 {
+            m.elements[&ids[0]].label()
+        } else {
+            tra(
+                self.locale,
+                "ui.sel.count",
+                &[("n", &ids.len().to_string())],
+            )
+        };
         let intent = tra(self.locale, "ui.intent.delete", &[("element", &label)]);
-        if self.run(
-            &intent,
-            vec![Command::DeleteElement {
+        let cmds = ids
+            .iter()
+            .map(|id| Command::DeleteElement {
                 element: id.to_string(),
-            }],
-        ) {
-            self.selected = None;
+            })
+            .collect();
+        if self.run(&intent, cmds) {
+            self.select(None, false);
         }
     }
 
@@ -559,6 +666,13 @@ impl StructureApp {
                 *u = u.max(c.utilization);
             }
         }
+        self.results = Some(s.analyze().clone());
+        self.errors = s
+            .validate()
+            .into_iter()
+            .filter(|i| i.severity == Severity::Error)
+            .filter_map(|i| i.entity)
+            .collect();
         self.checks_rev = Some(rev);
     }
 
@@ -648,7 +762,7 @@ impl StructureApp {
             self.action_delete();
         }
         if press(Modifiers::NONE, Key::Escape) {
-            self.selected = None;
+            self.select(None, false);
             self.ghost = None;
         }
         if press(Modifiers::NONE, Key::F) {
@@ -674,6 +788,7 @@ impl StructureApp {
             issues,
             recent: &self.recent,
             checks_filter: self.checks_filter,
+            selection: self.multi.len(),
         };
         if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
             let ctx = ui.ctx().clone();
@@ -721,6 +836,17 @@ impl StructureApp {
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,
+            Action::SelectSimilar => self.select_similar(true),
+            Action::SelectSameKind => self.select_similar(false),
+            Action::ClearSelection => self.select(None, false),
+            Action::ZoomSelection => self.fit_selection(),
+            Action::Diagram(d) => {
+                self.view.diagram = if self.view.diagram == d {
+                    viewport::Diagram::None
+                } else {
+                    d
+                };
+            }
         }
     }
 
@@ -891,11 +1017,132 @@ impl StructureApp {
                 }
             });
         if let Some(id) = clicked {
-            self.selected = Some(id);
+            let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+            self.select(Some(id), additive);
+        }
+    }
+
+    /// Properties of several selected elements: counts, and a section change applied to all
+    /// of them in one transaction when they share a material family.
+    fn multi_properties(&mut self, ui: &mut Ui) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let sel: Vec<_> = self
+            .multi
+            .iter()
+            .filter_map(|id| m.elements.get(id))
+            .cloned()
+            .collect();
+        ui.heading(tra(
+            self.locale,
+            "ui.sel.count",
+            &[("n", &sel.len().to_string())],
+        ));
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in &sel {
+            let k = match e.member_kind() {
+                Some(MemberKind::Beam) => "ui.kind.beam",
+                Some(MemberKind::Column) => "ui.kind.column",
+                Some(MemberKind::Brace) => "ui.kind.brace",
+                None => "ui.kind.other",
+            };
+            *kinds.entry(k).or_default() += 1;
+        }
+        for (k, n) in kinds {
+            ui.label(format!("{}: {n}", tr(self.locale, k)));
+        }
+        ui.separator();
+        let all_steel = sel
+            .iter()
+            .all(|e| matches!(e.section(), Some(SectionRef::Catalog { .. })));
+        let all_rect = sel
+            .iter()
+            .all(|e| matches!(e.section(), Some(SectionRef::Rectangular { .. })));
+        let sections: BTreeSet<String> = sel
+            .iter()
+            .filter_map(|e| e.section().map(|s| s.to_string()))
+            .collect();
+        let varies = tr(self.locale, "ui.sel.varies");
+        let mut new_section: Option<SectionRef> = None;
+        ui.label(RichText::new(tr(self.locale, "ui.props.section")).strong());
+        if all_steel {
+            let current = if sections.len() == 1 {
+                sections.iter().next().cloned().unwrap_or_default()
+            } else {
+                varies.clone()
+            };
+            egui::ComboBox::from_id_salt("multi-sec")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for d in steel_domain::catalog::designations() {
+                        if ui.selectable_label(false, d).clicked() {
+                            new_section = Some(SectionRef::Catalog {
+                                designation: d.to_string(),
+                            });
+                        }
+                    }
+                });
+        } else if all_rect {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.section_buf.1)
+                        .range(5.0..=300.0)
+                        .suffix(" cm"),
+                );
+                ui.label("×");
+                ui.add(
+                    egui::DragValue::new(&mut self.section_buf.2)
+                        .range(5.0..=300.0)
+                        .suffix(" cm"),
+                );
+                if ui.button(tr(self.locale, "ui.apply")).clicked() {
+                    new_section = Some(SectionRef::Rectangular {
+                        b: self.section_buf.1 / 100.0,
+                        h: self.section_buf.2 / 100.0,
+                    });
+                }
+            });
+            if sections.len() > 1 {
+                ui.weak(varies);
+            }
+        } else {
+            ui.weak(tr(self.locale, "ui.sel.mixed"));
+        }
+        ui.separator();
+        let del = ui.add(egui::Button::new(
+            RichText::new(tr(self.locale, "ui.action.delete"))
+                .color(Color32::from_rgb(230, 90, 90)),
+        ));
+        if del.clicked() {
+            self.action_delete();
+            return;
+        }
+        if let Some(sec) = new_section {
+            let label = tra(
+                self.locale,
+                "ui.sel.count",
+                &[("n", &sel.len().to_string())],
+            );
+            let intent = tra(
+                self.locale,
+                "ui.intent.section",
+                &[("element", &label), ("section", &sec.to_string())],
+            );
+            let cmds = sel
+                .iter()
+                .map(|e| Command::SetSection {
+                    element: e.id.to_string(),
+                    section: sec.clone(),
+                })
+                .collect();
+            self.run(&intent, cmds);
         }
     }
 
     fn properties(&mut self, ui: &mut Ui) {
+        if self.multi.len() > 1 {
+            return self.multi_properties(ui);
+        }
         let Some(s) = &self.session else { return };
         let m = s.model();
         let f = self.fmt();
@@ -1327,7 +1574,7 @@ impl StructureApp {
             }
         }
         if clicked.is_some() {
-            self.selected = clicked;
+            self.select(clicked, false);
         }
     }
 
@@ -1389,7 +1636,7 @@ impl StructureApp {
                 }
             });
         if clicked.is_some() {
-            self.selected = clicked;
+            self.select(clicked, false);
         }
     }
 
@@ -1421,7 +1668,7 @@ impl StructureApp {
             }
         }
         if clicked.is_some() {
-            self.selected = clicked;
+            self.select(clicked, false);
         }
     }
 
@@ -1867,11 +2114,12 @@ impl StructureApp {
             if let Some(m) = model {
                 self.member_form.name = next_mark(&m, kind);
                 // select the newly created one
-                self.selected = m
+                let id = m
                     .elements
                     .values()
                     .find(|e| Some(e.label()) == Some(label.clone()))
                     .map(|e| e.id);
+                self.select(id, false);
             }
         }
     }
@@ -2278,6 +2526,7 @@ impl eframe::App for StructureApp {
         self.shortcuts(&ctx);
         self.sync_checks();
         self.sync_ghost();
+        self.follow_selection();
         self.sync_title(&ctx);
         if self.fit_pending {
             self.fit();
@@ -2315,12 +2564,22 @@ impl eframe::App for StructureApp {
                 model: s.model(),
                 ghost: self.ghost_model.as_ref().map(|g| &g.2),
                 utilization: &self.utilization,
-                selected: self.selected,
+                selection: &self.multi,
+                errors: &self.errors,
+                results: self.results.as_ref(),
                 fmt: &fmt,
+                legend: viewport::Legend {
+                    utilization: tr(self.locale, "ui.legend.utilization"),
+                    not_checked: tr(self.locale, "ui.legend.not_checked"),
+                    moment: tr(self.locale, "ui.legend.moment"),
+                    shear: tr(self.locale, "ui.legend.shear"),
+                    axial: tr(self.locale, "ui.legend.axial"),
+                },
             };
             let out = viewport::show(ui, &mut self.cam, &self.view, &scene);
             if let Some(c) = out.clicked {
-                self.selected = c;
+                let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                self.select(c, additive);
             }
             if out.fit_requested {
                 self.fit();

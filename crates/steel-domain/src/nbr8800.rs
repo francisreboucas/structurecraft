@@ -25,6 +25,108 @@ pub fn chi(lambda0: f64) -> f64 {
     }
 }
 
+/// Plastic modulus about the minor axis of an I shape, from its area and web (flange thickness
+/// estimated like the frame solver does): Zy = bf²·tf/2 + (d − 2tf)·tw²/4.
+fn z_minor(s: &core_bim::SectionProperties) -> f64 {
+    match s.web_thickness {
+        Some(tw) if s.width > tw => {
+            let tf = ((s.area - s.depth * tw) / (2.0 * (s.width - tw))).clamp(0.002, s.depth / 4.0);
+            s.width * s.width * tf / 2.0 + (s.depth - 2.0 * tf) * tw * tw / 4.0
+        }
+        _ => s.width * s.width * s.depth / 4.0,
+    }
+}
+
+/// Combined axial force and bending (5.5.1.2), worst ULS combination:
+/// NSd/NRd ≥ 0.2: NSd/NRd + 8/9·(Mx,Sd/Mx,Rd + My,Sd/My,Rd) ≤ 1;
+/// otherwise NSd/(2·NRd) + (Mx,Sd/Mx,Rd + My,Sd/My,Rd) ≤ 1.
+fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult> {
+    let s = &ctx.props.section;
+    let worst = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .filter(|r| r.m_pos.abs().max(r.m_neg.abs()) > 1e-6 || r.m_minor.abs() > 1e-6)
+        .map(|r| {
+            let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
+            let lambda0 = (s.area * g.fy / ne).sqrt();
+            let n_rd = chi(lambda0) * s.area * g.fy / GAMMA_A1;
+            let mx_rd = s.z_pl_major * g.fy / GAMMA_A1;
+            let my_rd = z_minor(s) * g.fy / GAMMA_A1;
+            let n_sd = r.n.max(0.0);
+            let (mx, my) = (r.m_pos.abs().max(r.m_neg.abs()), r.m_minor.abs());
+            let nr = n_sd / n_rd;
+            let mr = mx / mx_rd + my / my_rd;
+            let ratio = if nr >= 0.2 {
+                nr + 8.0 / 9.0 * mr
+            } else {
+                nr / 2.0 + mr
+            };
+            (r, ratio, n_sd, n_rd, mx, mx_rd, my, my_rd, nr)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (r, ratio, n_sd, n_rd, mx, mx_rd, my, my_rd, nr) = worst;
+    let formula = if nr >= 0.2 {
+        "NSd/NRd + 8/9·(Mx,Sd/Mx,Rd + My,Sd/My,Rd)"
+    } else {
+        "NSd/(2·NRd) + (Mx,Sd/Mx,Rd + My,Sd/My,Rd)"
+    };
+    Some(
+        ctx.result(
+            ID,
+            "5.5.1.2",
+            "check.combined",
+            &r.combination,
+            Quantity::Ratio,
+            ratio,
+            1.0,
+            &[
+                "note.braced_compact",
+                "note.zy_estimated",
+                "note.envelope_moments",
+            ],
+        )
+        .with_steps(vec![
+            S::q("NSd", "step.n_sd", "", n_sd, Quantity::Force),
+            S::q(
+                "NRd",
+                "step.nrd",
+                "χ · Q · Ag · fy / γa1",
+                n_rd,
+                Quantity::Force,
+            ),
+            S::number("NSd/NRd", "step.n_ratio", "", nr, 3),
+            S::q("Mx,Sd", "step.mx_sd", "", mx, Quantity::Moment),
+            S::q(
+                "Mx,Rd",
+                "step.mrd",
+                "Zx · fy / γa1",
+                mx_rd,
+                Quantity::Moment,
+            ),
+            S::q("My,Sd", "step.my_sd", "", my, Quantity::Moment),
+            S::fixed(
+                "Zy",
+                "step.zy",
+                "bf²·tf/2 + (d − 2tf)·tw²/4",
+                z_minor(s),
+                1e6,
+                "cm³",
+                1,
+            ),
+            S::q(
+                "My,Rd",
+                "step.my_rd",
+                "Zy · fy / γa1",
+                my_rd,
+                Quantity::Moment,
+            ),
+            S::number("η", "step.interaction", formula, ratio, 3),
+            S::number("lim", "step.limit", "", 1.0, 2),
+        ]),
+    )
+}
+
 impl DesignCode for Nbr8800 {
     fn id(&self) -> &'static str {
         ID
@@ -132,6 +234,9 @@ impl DesignCode for Nbr8800 {
                 }
             }
             Some(MemberKind::Column) => {
+                if let Some(c) = combined(ctx, &g) {
+                    out.push(c);
+                }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.n) {
                     let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
                     let lambda0 = (s.area * g.fy / ne).sqrt();
@@ -151,15 +256,7 @@ impl DesignCode for Nbr8800 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            if r.m_max.abs() > 1e-6 {
-                                &[
-                                    "note.q_equal_one",
-                                    "note.k_equal_one",
-                                    "note.bending_not_combined",
-                                ]
-                            } else {
-                                &["note.q_equal_one", "note.k_equal_one"]
-                            },
+                            &["note.q_equal_one", "note.k_equal_one"],
                         )
                         .with_steps(vec![
                             S::q("Ag", "step.area", "", s.area, Quantity::Area),
@@ -215,6 +312,8 @@ mod tests {
                 section: SectionRef::Catalog {
                     designation: "W250x25.3".into(),
                 },
+                rotation: 0.0,
+                releases: Default::default(),
             },
             ext: Default::default(),
         }
@@ -240,6 +339,7 @@ mod tests {
             length: 6.0,
             m_pos: 50_000.0,
             m_neg: 0.0,
+            m_minor: 0.0,
             stations: vec![],
         };
         let ctx = CheckContext {

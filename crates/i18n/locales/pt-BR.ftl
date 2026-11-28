@@ -49,6 +49,8 @@ report.assumptions = Hipóteses:
 report.summary = { $total } verificações, { $fail } reprovadas.
 
 ## Comandos (command palette)
+cmd.set_rotation = Girar seção da barra
+cmd.set_releases = Definir rótulas da barra
 cmd.set_axis = Mover pontos da barra
 cmd.create_grid_line = Criar eixo da grade
 cmd.delete_grid_line = Excluir eixo da grade
@@ -410,3 +412,36 @@ ui.rb.solver_pinned = Pórtico 3D — bases rotuladas
 ui.rb.solver_simple = Vigas biapoiadas (didático)
 ui.analysis.m_pos = M+ (positivo)
 ui.analysis.m_neg = M− (negativo)
+
+## Rotation and releases
+ui.props.rotation = Rotação
+ui.props.release_start = Ligação no início
+ui.props.release_end = Ligação no fim
+ui.rel.rigid = Rígida
+ui.rel.pinned = Rotulada
+ui.rel.major = Libera eixo forte
+ui.rel.minor = Libera eixo fraco
+ui.form.pinned = Extremidades rotuladas
+ui.sel.rotate90 = Girar 90°
+ui.sel.pin_all = Rotular extremidades
+ui.sel.rigid_all = Ligações rígidas
+ui.intent.rotate = Girar { $element } ({ $deg }°)
+ui.intent.releases = Ligações de { $element }
+
+## Combined axial and bending
+check.combined = Flexo-compressão (N + M)
+check.oblique_bending = Flexão composta oblíqua (N + Mx + My)
+note.zy_estimated = Módulo plástico no eixo fraco estimado pela geometria do perfil.
+note.envelope_moments = Momentos máximos da combinação tomados juntos, mesmo que ocorram em pontos diferentes (a favor da segurança).
+step.n_sd = Força normal solicitante de cálculo
+step.n_ratio = Relação de força normal
+step.mx_sd = Momento solicitante, eixo forte
+step.my_sd = Momento solicitante, eixo fraco
+step.zy = Módulo plástico (eixo de menor inércia)
+step.my_rd = Momento resistente de cálculo, eixo fraco
+step.interaction = Equação de interação
+step.limit = Limite
+step.d_prime = Distância da armadura à face (adotada)
+step.m1d_min = Momento mínimo de 1ª ordem
+step.mrd_x = Momento resistente, eixo forte (com Nd)
+step.mrd_y = Momento resistente, eixo fraco (com Nd)

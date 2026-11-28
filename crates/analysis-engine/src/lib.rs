@@ -13,7 +13,8 @@ pub mod frame3d;
 use std::collections::BTreeMap;
 
 use core_bim::{
-    Combination, Element, Id, LimitState, MemberKind, MemberProperties, Model, Point3, Tolerance,
+    Combination, Element, Id, LimitState, MemberKind, MemberProperties, Model, Point3, Releases,
+    Tolerance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,12 @@ pub struct Bar {
     pub n2: usize,
     pub length: f64,
     pub props: MemberProperties,
+    /// Section rotation about the axis (degrees) and end releases, with ends ordered as
+    /// n1 → n2 (columns are stored bottom to top, so their releases may be swapped).
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default)]
+    pub releases: Releases,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -87,6 +94,12 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
         } else {
             (axis.start, axis.end)
         };
+        // keep releases attached to the right physical end when a column is flipped
+        let flipped = kind == MemberKind::Column && axis.start.z > axis.end.z;
+        let mut releases = e.releases();
+        if flipped {
+            std::mem::swap(&mut releases.start, &mut releases.end);
+        }
         let n1 = node_at(&mut am.nodes, a, tol);
         let n2 = node_at(&mut am.nodes, b, tol);
         am.bars.push(Bar {
@@ -97,6 +110,8 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
             n2,
             length: axis.length(),
             props,
+            rotation: e.rotation(),
+            releases,
         });
     }
     let base_z = am
@@ -146,6 +161,9 @@ pub struct MemberResult {
     pub m_pos: f64,
     #[serde(default)]
     pub m_neg: f64,
+    /// Weak-axis moment with the largest magnitude (signed).
+    #[serde(default)]
+    pub m_minor: f64,
     /// Internal forces along the member (frame solver), for diagrams; empty for solvers that
     /// only give extremes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -246,6 +264,7 @@ impl Solver for SimpleSpanSolver {
                     length: l,
                     m_pos: (q * l * l / 8.0).max(0.0),
                     m_neg: (q * l * l / 8.0).min(0.0),
+                    m_minor: 0.0,
                     stations: vec![],
                 });
             }
@@ -276,6 +295,7 @@ impl Solver for SimpleSpanSolver {
                     length: b.length,
                     m_pos: 0.0,
                     m_neg: 0.0,
+                    m_minor: 0.0,
                     stations: vec![],
                 });
             }
@@ -334,6 +354,8 @@ mod tests {
             n2,
             length,
             props: props(),
+            rotation: 0.0,
+            releases: Releases::default(),
         };
         am.bars.push(bar(beam, MemberKind::Beam, a1, b1, 6.0));
         am.bars.push(bar(c1, MemberKind::Column, a0, a1, 3.0));

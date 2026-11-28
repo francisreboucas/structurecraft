@@ -333,6 +333,10 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
     }
     let h = h.norm();
     let w = u.cross(h).norm();
+    // section rotation about the axis (same convention as the solver's local axes)
+    let (s, c) = e.rotation().to_radians().sin_cos();
+    let h = h.mul(c).add(w.mul(s)).norm();
+    let w = u.cross(h).norm();
     let props: Option<SectionProperties> = DomainResolver.resolve(e).ok().map(|p| p.section);
     let (d, bf) = props.map(|s| (s.depth, s.width)).unwrap_or((0.2, 0.2));
     // rectangle [w0,w1]×[h0,h1] in the section plane, extruded from a to b
@@ -609,6 +613,33 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
     faces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
     for f in faces {
         painter.add(Shape::convex_polygon(f.pts, f.fill, f.stroke));
+    }
+
+    // ---- hinges: a ring near each released end
+    for e in model.elements.values() {
+        let (Some(axis), rel) = (e.axis(), e.releases()) else {
+            continue;
+        };
+        if rel.is_rigid() {
+            continue;
+        }
+        let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
+        let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
+        let l = b.sub(a).len().max(1e-9);
+        let inset = (0.25 / l).min(0.2);
+        for (end, t) in [(rel.start, inset), (rel.end, 1.0 - inset)] {
+            if end.is_rigid() {
+                continue;
+            }
+            if let Some((p, _)) = pr.project(a.add(b.sub(a).mul(t))) {
+                painter.circle(
+                    p,
+                    4.5,
+                    Color32::from_gray(30),
+                    Stroke::new(1.6, Color32::WHITE),
+                );
+            }
+        }
     }
 
     // ---- loads and marks

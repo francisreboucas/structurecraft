@@ -90,6 +90,14 @@ pub enum ElementKind {
         kind: MemberKind,
         axis: Line3,
         section: SectionRef,
+        /// Rotation of the section about the member axis (degrees, counterclockwise looking
+        /// from the end towards the start). At 0 the section depth points up (projection of
+        /// global Z) for beams and braces, and along global Y for vertical members.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        rotation: f64,
+        /// Moment releases at the ends (hinges); rigid by default.
+        #[serde(default, skip_serializing_if = "Releases::is_rigid")]
+        releases: Releases,
     },
     Slab {
         outline: Vec<Point3>,
@@ -112,6 +120,54 @@ pub enum ElementKind {
         members: Vec<Id>,
         params: BTreeMap<String, serde_json::Value>,
     },
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// Moment releases at one end of a member: `major` frees the strong-axis bending moment,
+/// `minor` the weak-axis one. Both together make a pinned end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndRelease {
+    #[serde(default)]
+    pub major: bool,
+    #[serde(default)]
+    pub minor: bool,
+}
+
+impl EndRelease {
+    pub const RIGID: EndRelease = EndRelease {
+        major: false,
+        minor: false,
+    };
+    pub const PINNED: EndRelease = EndRelease {
+        major: true,
+        minor: true,
+    };
+
+    pub fn is_rigid(&self) -> bool {
+        !self.major && !self.minor
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Releases {
+    #[serde(default)]
+    pub start: EndRelease,
+    #[serde(default)]
+    pub end: EndRelease,
+}
+
+impl Releases {
+    pub const PINNED: Releases = Releases {
+        start: EndRelease::PINNED,
+        end: EndRelease::PINNED,
+    };
+
+    pub fn is_rigid(&self) -> bool {
+        self.start.is_rigid() && self.end.is_rigid()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +202,22 @@ impl Element {
         match &self.kind {
             ElementKind::Member { kind, .. } => Some(*kind),
             _ => None,
+        }
+    }
+
+    /// Section rotation about the member axis (degrees), 0 for non-members.
+    pub fn rotation(&self) -> f64 {
+        match &self.kind {
+            ElementKind::Member { rotation, .. } => *rotation,
+            _ => 0.0,
+        }
+    }
+
+    /// End releases (rigid for non-members).
+    pub fn releases(&self) -> Releases {
+        match &self.kind {
+            ElementKind::Member { releases, .. } => *releases,
+            _ => Releases::default(),
         }
     }
 

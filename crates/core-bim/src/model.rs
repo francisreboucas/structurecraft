@@ -115,6 +115,9 @@ impl Entity {
 
 /// Atomic, reversible mutation. `before` acts as a precondition
 /// (compare-and-swap): if the current state differs, the operation is refused.
+// Ops live in short-lived batches and in the journal; boxing the entities would change every
+// constructor for little gain.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {

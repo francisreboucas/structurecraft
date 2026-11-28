@@ -31,6 +31,169 @@ pub fn neutral_axis(md: f64, b: f64, d: f64, fcd: f64) -> Option<f64> {
     (disc >= 0.0).then(|| (-bq - disc.sqrt()) / (2.0 * a))
 }
 
+/// Distance from each face to the bars assumed in columns (cover + stirrup + half bar).
+pub const COLUMN_D_PRIME: f64 = 0.04;
+const ES: f64 = 210e9;
+const EPS_CU: f64 = 0.0035;
+
+/// Resisting moment of a rectangular section (width `b`, depth `h` in the bending plane)
+/// with symmetric bars `as_face` at `d'` from each face, under the design axial force `nd`
+/// (compression positive). Rectangular stress block (0.85·fcd over 0.8·x), εcu = 3.5 ‰,
+/// elastic-perfectly plastic steel. `None` when `nd` exceeds the section's crushing load.
+pub fn m_rd(b: f64, h: f64, as_face: f64, d_prime: f64, fcd: f64, nd: f64) -> Option<f64> {
+    let fyd = material::fyd();
+    let sigma = |y: f64, x: f64| (EPS_CU * (x - y) / x * ES).clamp(-fyd, fyd);
+    let forces = |x: f64| {
+        let a = (0.8 * x).min(h);
+        let fc = 0.85 * fcd * b * a;
+        let (s1, s2) = (sigma(d_prime, x), sigma(h - d_prime, x));
+        let n = fc + as_face * (s1 + s2);
+        let m = fc * (h / 2.0 - a / 2.0) + as_face * s1 * (h / 2.0 - d_prime)
+            - as_face * s2 * (h / 2.0 - d_prime);
+        (n, m)
+    };
+    let n_max = 0.85 * fcd * b * h + 2.0 * as_face * fyd.min(420e6);
+    if nd >= n_max {
+        return None;
+    }
+    // N grows with x: bisection on the neutral axis depth
+    let (mut lo, mut hi) = (1e-6, 50.0 * h);
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if forces(mid).0 < nd {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(forces(0.5 * (lo + hi)).1.max(0.0))
+}
+
+/// Combined compression and biaxial bending of columns, simplified (17.2.5.2 with α = 1):
+/// (MSd,x/MRd,x) + (MSd,y/MRd,y) ≤ 1, with each design moment at least the minimum first-order
+/// moment M1d,min = Nd·(0.015 + 0.03·h) (11.3.3.4.3) and the minimum reinforcement (0.4 % of Ac,
+/// half on each face) assumed. Worst ULS combination.
+fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<CheckResult> {
+    let ac = b * h;
+    let as_face = 0.004 * ac / 2.0;
+    let worst = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls && r.n > 0.0)
+        .map(|r| {
+            let nd = r.n;
+            // strong axis: depth h; weak axis: depth b
+            let m1x = nd * (0.015 + 0.03 * h);
+            let m1y = nd * (0.015 + 0.03 * b);
+            let mx = r.m_pos.abs().max(r.m_neg.abs()).max(m1x);
+            let my = r.m_minor.abs().max(m1y);
+            let rx = m_rd(b, h, as_face, COLUMN_D_PRIME, fcd, nd);
+            let ry = m_rd(h, b, as_face, COLUMN_D_PRIME, fcd, nd);
+            let ratio = match (rx, ry) {
+                (Some(x), Some(y)) if x > 0.0 && y > 0.0 => mx / x + my / y,
+                _ => f64::INFINITY,
+            };
+            (
+                r,
+                ratio,
+                nd,
+                m1x,
+                mx,
+                rx.unwrap_or(0.0),
+                m1y,
+                my,
+                ry.unwrap_or(0.0),
+            )
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let (r, ratio, nd, m1x, mx, rx, m1y, my, ry) = worst;
+    Some(
+        ctx.result(
+            ID,
+            "17.2.5.2 / 11.3.3.4.3",
+            "check.oblique_bending",
+            &r.combination,
+            Quantity::Ratio,
+            ratio,
+            1.0,
+            &[
+                "note.no_slenderness",
+                "note.as_min_assumed",
+                "note.envelope_moments",
+            ],
+        )
+        .with_steps(vec![
+            S::q("Nd", "step.n_sd", "", nd, Quantity::Force),
+            S::q("h", "step.height", "", h, Quantity::SectionLength),
+            S::q("b", "step.width", "", b, Quantity::SectionLength),
+            S::q(
+                "d'",
+                "step.d_prime",
+                "",
+                COLUMN_D_PRIME,
+                Quantity::SectionLength,
+            ),
+            S::q(
+                "As",
+                "step.as_min_column",
+                "0.40 % · Ac (half on each face)",
+                2.0 * as_face,
+                Quantity::Area,
+            ),
+            S::q(
+                "M1d,min,x",
+                "step.m1d_min",
+                "Nd · (0.015 + 0.03 · h)",
+                m1x,
+                Quantity::Moment,
+            ),
+            S::q(
+                "MSd,x",
+                "step.mx_sd",
+                "max(Mx; M1d,min,x)",
+                mx,
+                Quantity::Moment,
+            ),
+            S::q(
+                "MRd,x",
+                "step.mrd_x",
+                "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
+                rx,
+                Quantity::Moment,
+            ),
+            S::q(
+                "M1d,min,y",
+                "step.m1d_min",
+                "Nd · (0.015 + 0.03 · b)",
+                m1y,
+                Quantity::Moment,
+            ),
+            S::q(
+                "MSd,y",
+                "step.my_sd",
+                "max(My; M1d,min,y)",
+                my,
+                Quantity::Moment,
+            ),
+            S::q(
+                "MRd,y",
+                "step.mrd_y",
+                "εcu = 3.5 ‰, 0.85·fcd over 0.8·x",
+                ry,
+                Quantity::Moment,
+            ),
+            S::number(
+                "η",
+                "step.interaction",
+                "MSd,x/MRd,x + MSd,y/MRd,y",
+                ratio,
+                3,
+            ),
+            S::number("lim", "step.limit", "", 1.0, 2),
+        ]),
+    )
+}
+
 impl DesignCode for Nbr6118 {
     fn id(&self) -> &'static str {
         ID
@@ -388,6 +551,9 @@ impl DesignCode for Nbr6118 {
                 }
             }
             Some(MemberKind::Column) => {
+                if let Some(c) = oblique_bending(ctx, b, h, fcd) {
+                    out.push(c);
+                }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.n) {
                     let ac = b * h;
                     let as_min = 0.004 * ac;
@@ -402,15 +568,7 @@ impl DesignCode for Nbr6118 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            if r.m_max.abs() > 1e-6 {
-                                &[
-                                    "note.no_slenderness",
-                                    "note.as_min_assumed",
-                                    "note.bending_not_combined",
-                                ]
-                            } else {
-                                &["note.no_slenderness", "note.as_min_assumed"]
-                            },
+                            &["note.no_slenderness", "note.as_min_assumed"],
                         )
                         .with_steps(vec![
                             S::q("Ac", "step.ac", "b · h", ac, Quantity::Area),
@@ -455,6 +613,26 @@ impl DesignCode for Nbr6118 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pure bending of a doubly reinforced section must match the textbook balance:
+    /// with Nd = 0 and the bars yielding, MRd ≈ As·fyd·(h − 2d') when the compression bars carry
+    /// most of the couple; and MRd falls to zero at the crushing load.
+    #[test]
+    fn column_resisting_moment() {
+        let (b, h, d) = (0.20, 0.40, 0.04);
+        let fcd = 30e6 / 1.4;
+        let as_face = 0.004 * b * h / 2.0;
+        let m0 = m_rd(b, h, as_face, d, fcd, 0.0).unwrap();
+        // bounded by the steel couple plus a small concrete contribution
+        let steel = as_face * material::fyd() * (h - 2.0 * d);
+        assert!(m0 > 0.9 * steel && m0 < 1.3 * steel, "{m0} vs {steel}");
+        // moderate compression increases the moment (below the balance point)
+        let m1 = m_rd(b, h, as_face, d, fcd, 300e3).unwrap();
+        assert!(m1 > m0, "{m1} <= {m0}");
+        // beyond the crushing load there is no capacity
+        let n_max = 0.85 * fcd * b * h + 2.0 * as_face * 420e6;
+        assert!(m_rd(b, h, as_face, d, fcd, n_max * 1.01).is_none());
+    }
 
     /// Hand-calculated benchmark: b = 20 cm, d = 45 cm, C30 → fcd = 21.43 MPa;
     /// Mlim = 0.68·0.20·21.43e6·0.2025·(0.45 − 0.081) ≈ 217.8 kN·m.

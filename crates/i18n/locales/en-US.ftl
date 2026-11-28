@@ -50,6 +50,8 @@ report.assumptions = Assumptions:
 report.summary = { $total } checks, { $fail } failing.
 
 ## Commands (command palette)
+cmd.set_rotation = Rotate member section
+cmd.set_releases = Set member end releases
 cmd.set_axis = Move member end points
 cmd.create_grid_line = Create grid line
 cmd.delete_grid_line = Delete grid line
@@ -411,3 +413,36 @@ ui.rb.solver_pinned = 3D frame — pinned bases
 ui.rb.solver_simple = Simple spans (didactic)
 ui.analysis.m_pos = M+ (sagging)
 ui.analysis.m_neg = M− (hogging)
+
+## Rotation and releases
+ui.props.rotation = Rotation
+ui.props.release_start = Start connection
+ui.props.release_end = End connection
+ui.rel.rigid = Rigid
+ui.rel.pinned = Pinned
+ui.rel.major = Major axis released
+ui.rel.minor = Minor axis released
+ui.form.pinned = Pinned ends
+ui.sel.rotate90 = Rotate 90°
+ui.sel.pin_all = Pin the ends
+ui.sel.rigid_all = Rigid connections
+ui.intent.rotate = Rotate { $element } ({ $deg }°)
+ui.intent.releases = Connections of { $element }
+
+## Combined axial and bending
+check.combined = Combined axial and bending (N + M)
+check.oblique_bending = Axial and biaxial bending (N + Mx + My)
+note.zy_estimated = Minor-axis plastic modulus estimated from the shape's geometry.
+note.envelope_moments = The combination's largest moments are taken together even where they occur at different points (conservative).
+step.n_sd = Design axial force
+step.n_ratio = Axial force ratio
+step.mx_sd = Design moment, major axis
+step.my_sd = Design moment, minor axis
+step.zy = Plastic modulus (minor axis)
+step.my_rd = Design bending resistance, minor axis
+step.interaction = Interaction equation
+step.limit = Limit
+step.d_prime = Bar distance from the face (assumed)
+step.m1d_min = Minimum first-order moment
+step.mrd_x = Resisting moment, major axis (with Nd)
+step.mrd_y = Resisting moment, minor axis (with Nd)

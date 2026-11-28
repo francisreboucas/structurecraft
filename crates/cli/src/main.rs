@@ -193,8 +193,26 @@ enum MemberCmd {
         name: Option<String>,
         #[arg(long)]
         level: Option<String>,
+        /// Section rotation about the member axis (degrees).
+        #[arg(long, default_value_t = 0.0)]
+        rotation: f64,
+        /// Pinned ends (both moments released at both ends).
+        #[arg(long)]
+        pinned: bool,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Rotates a member's section about its axis (degrees).
+    Rotate {
+        file: PathBuf,
+        element: String,
+        degrees: f64,
+    },
+    /// Sets end releases: rigid | pinned | pinned-start | pinned-end.
+    Release {
+        file: PathBuf,
+        element: String,
+        mode: String,
     },
     /// Moves a member's end points ("x,y,z" in m).
     Move {
@@ -532,6 +550,8 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             )?;
         }
         Cmd::Member(MemberCmd::Add {
+            rotation,
+            pinned,
             file,
             kind,
             from,
@@ -556,6 +576,8 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 section: parse_section(Some(material), section)?,
                 name: name.clone(),
                 level: level.clone(),
+                rotation: *rotation,
+                releases: pinned.then_some(app_api::core_bim::Releases::PINNED),
             };
             let intent =
                 format!("create {kind:?} {}", name.as_deref().unwrap_or("")).to_lowercase();
@@ -580,6 +602,54 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 vec![cmd],
                 &format!("set section of {element} to {section}"),
                 *dry_run,
+            )?;
+        }
+        Cmd::Member(MemberCmd::Rotate {
+            file,
+            element,
+            degrees,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::SetRotation {
+                element: element.clone(),
+                degrees: *degrees,
+            };
+            run_commands(&mut s, &out, vec![cmd], &format!("rotate {element}"), false)?;
+        }
+        Cmd::Member(MemberCmd::Release {
+            file,
+            element,
+            mode,
+        }) => {
+            use app_api::core_bim::{EndRelease, Releases};
+            let releases = match mode.as_str() {
+                "rigid" => Releases::default(),
+                "pinned" => Releases::PINNED,
+                "pinned-start" => Releases {
+                    start: EndRelease::PINNED,
+                    end: EndRelease::RIGID,
+                },
+                "pinned-end" => Releases {
+                    start: EndRelease::RIGID,
+                    end: EndRelease::PINNED,
+                },
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "unknown release mode '{other}' (rigid, pinned, pinned-start, pinned-end)"
+                    )));
+                }
+            };
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::SetReleases {
+                element: element.clone(),
+                releases,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("set releases of {element}"),
+                false,
             )?;
         }
         Cmd::Member(MemberCmd::Move {

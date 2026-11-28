@@ -142,6 +142,54 @@ fn dims(e: &Element) -> (f64, f64) {
         .unwrap_or((0.2, 0.2))
 }
 
+/// Section depth (`h`) and width (`w`) directions of a member, with its rotation, in the
+/// solver's convention.
+fn section_dirs(a: [f64; 3], b: [f64; 3], rotation: f64) -> ([f64; 3], [f64; 3]) {
+    let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2))
+        .sqrt()
+        .max(1e-12);
+    let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l];
+    let cross = |p: [f64; 3], q: [f64; 3]| {
+        [
+            p[1] * q[2] - p[2] * q[1],
+            p[2] * q[0] - p[0] * q[2],
+            p[0] * q[1] - p[1] * q[0],
+        ]
+    };
+    let mut h = [-u[0] * u[2], -u[1] * u[2], 1.0 - u[2] * u[2]];
+    let n = (h[0] * h[0] + h[1] * h[1] + h[2] * h[2]).sqrt();
+    h = if n < 1e-6 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [h[0] / n, h[1] / n, h[2] / n]
+    };
+    let w = cross(u, h);
+    let (s, c) = rotation.to_radians().sin_cos();
+    let h = [
+        h[0] * c + w[0] * s,
+        h[1] * c + w[1] * s,
+        h[2] * c + w[2] * s,
+    ];
+    (h, cross(u, h))
+}
+
+/// Thickness of a member's band in a view whose plane has normal `p`: the section's extent
+/// across the axis, within the view plane.
+fn band_width(a: [f64; 3], b: [f64; 3], rotation: f64, d: f64, w: f64, p: [f64; 3]) -> f64 {
+    let (h, wd) = section_dirs(a, b, rotation);
+    let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2))
+        .sqrt()
+        .max(1e-12);
+    let u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l];
+    let n = [
+        p[1] * u[2] - p[2] * u[1],
+        p[2] * u[0] - p[0] * u[2],
+        p[0] * u[1] - p[1] * u[0],
+    ];
+    let dot = |x: [f64; 3], y: [f64; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    (d * dot(h, n)).abs() + (w * dot(wd, n)).abs()
+}
+
 /// Maps world points to view coordinates (m) and back, for one 2D view.
 #[derive(Clone, Copy)]
 enum Frame {
@@ -244,6 +292,9 @@ enum Item<'a> {
     Cut {
         e: &'a Element,
         at: [f64; 2],
+        /// Plan directions of the section depth and width (rotation applied).
+        hv: [f64; 2],
+        wv: [f64; 2],
         w: f64,
         d: f64,
     },
@@ -251,6 +302,8 @@ enum Item<'a> {
     Above {
         e: &'a Element,
         at: [f64; 2],
+        hv: [f64; 2],
+        wv: [f64; 2],
         w: f64,
         d: f64,
     },
@@ -270,26 +323,41 @@ fn items(model: &Model, frame: Frame) -> Vec<Item<'_>> {
                         e,
                         a: [a[0], a[1]],
                         b: [b[0], b[1]],
-                        width: w,
+                        width: band_width(a, b, e.rotation(), d, w, [0.0, 0.0, 1.0]),
                     });
                 } else if e.member_kind() == Some(MemberKind::Column) {
                     let at = [a[0], a[1]];
+                    let (h3, w3) = section_dirs(a, b, e.rotation());
+                    let (hv, wv) = ([h3[0], h3[1]], [w3[0], w3[1]]);
                     if lo < z - TOL && hi > z - TOL {
-                        out.push(Item::Cut { e, at, w, d });
+                        out.push(Item::Cut {
+                            e,
+                            at,
+                            hv,
+                            wv,
+                            w,
+                            d,
+                        });
                     } else if (lo - z).abs() < TOL {
-                        out.push(Item::Above { e, at, w, d });
+                        out.push(Item::Above {
+                            e,
+                            at,
+                            hv,
+                            wv,
+                            w,
+                            d,
+                        });
                     }
                 }
             }
             Frame::Elev { dir, .. } => {
                 if frame.off_plane(a) < TOL && frame.off_plane(b) < TOL {
                     // band thickness: beam depth, or the column dimension seen in this view
-                    let width = match (e.member_kind(), dir) {
-                        (Some(MemberKind::Column), GridDirection::X) => d,
-                        (Some(MemberKind::Column), GridDirection::Y) => w,
-                        (Some(MemberKind::Brace), _) => w.min(0.15),
-                        _ => d,
+                    let p = match dir {
+                        GridDirection::X => [1.0, 0.0, 0.0],
+                        GridDirection::Y => [0.0, 1.0, 0.0],
                     };
+                    let width = band_width(a, b, e.rotation(), d, w, p);
                     out.push(Item::Band {
                         e,
                         a: frame.to_view(a),
@@ -757,6 +825,13 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 if e.member_kind() == Some(MemberKind::Brace) {
                     painter.line_segment([pa, pb], Stroke::new(1.0, color));
                 }
+                let rel = e.releases();
+                for (end, p, q) in [(rel.start, pa, pb), (rel.end, pb, pa)] {
+                    if !end.is_rigid() {
+                        let c = p + (q - p).normalized() * 9.0;
+                        painter.circle(c, 4.0, BG, Stroke::new(1.5, Color32::WHITE));
+                    }
+                }
                 if let Some(name) = &e.name {
                     painter.text(
                         pa.lerp(pb, 0.5) + n.normalized() * 10.0,
@@ -768,30 +843,54 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 }
                 hits.push((e.id, pa, pb));
             }
-            Item::Cut { e, at, w, d } | Item::Above { e, at, w, d } => {
+            Item::Cut {
+                e,
+                at,
+                hv,
+                wv,
+                w,
+                d,
+            }
+            | Item::Above {
+                e,
+                at,
+                hv,
+                wv,
+                w,
+                d,
+            } => {
                 let c = sc.pos(*at);
-                let size = Vec2::new((*w * cam.scale) as f32, (*d * cam.scale) as f32)
-                    .max(Vec2::splat(6.0));
-                let r = Rect::from_center_size(c, size);
+                // section outline turned by the member's rotation (at least 6 px)
+                let (hd, wd) = (
+                    (*d).max(6.0 / cam.scale) / 2.0,
+                    (*w).max(6.0 / cam.scale) / 2.0,
+                );
+                let corner = |sh: f64, sw: f64| {
+                    sc.pos([
+                        at[0] + hv[0] * hd * sh + wv[0] * wd * sw,
+                        at[1] + hv[1] * hd * sh + wv[1] * wd * sw,
+                    ])
+                };
+                let poly = vec![
+                    corner(1.0, 1.0),
+                    corner(1.0, -1.0),
+                    corner(-1.0, -1.0),
+                    corner(-1.0, 1.0),
+                ];
+                let r = Rect::from_points(&poly);
                 let color = member_color(e, scene);
                 if matches!(it, Item::Cut { .. }) {
-                    painter.rect_filled(r, 0.0, color);
-                    painter.rect_stroke(
-                        r,
-                        0.0,
+                    painter.add(Shape::convex_polygon(
+                        poly,
+                        color,
                         Stroke::new(1.0, Color32::BLACK),
-                        egui::StrokeKind::Inside,
-                    );
+                    ));
                 } else {
-                    let pts = [
-                        r.left_top(),
-                        r.right_top(),
-                        r.right_bottom(),
-                        r.left_bottom(),
-                        r.left_top(),
-                    ];
+                    let mut pts = poly.clone();
+                    pts.push(poly[0]);
                     painter.extend(Shape::dashed_line(&pts, Stroke::new(1.2, color), 4.0, 3.0));
                 }
+                let _ = c;
                 if let Some(name) = &e.name {
                     painter.text(
                         r.right_top() + Vec2::new(3.0, -2.0),

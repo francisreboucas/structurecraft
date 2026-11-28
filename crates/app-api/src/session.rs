@@ -8,8 +8,8 @@ use analysis_engine::frame3d::FrameSolver;
 use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
 use core_bim::{
     Author, Document, Element, ElementKind, Entity, GridDirection, GridLine, Id, Issue, Level,
-    Line3, LoadCase, MaterialFamily, MaterialRef, MemberLoad, Model, Op, Origin, Point3, Tolerance,
-    TxKind, TxMeta, now_ms,
+    Line3, LoadCase, MaterialFamily, MaterialRef, MemberKind, MemberLoad, Model, Op, Origin,
+    Point3, Tolerance, TxKind, TxMeta, now_ms,
 };
 use design_codes::{CheckContext, CheckResult, CodeRegistry};
 use serde::{Deserialize, Serialize};
@@ -475,7 +475,12 @@ impl Session {
                 section,
                 name,
                 level,
+                rotation,
+                releases,
             } => {
+                if !rotation.is_finite() {
+                    return Err("rotation must be finite".into());
+                }
                 let mat = Self::material_ref(material)
                     .ok_or_else(|| format!("unknown material '{material}'"))?;
                 if let Some(n) = name
@@ -497,12 +502,55 @@ impl Session {
                         kind: *kind,
                         axis: core_bim::Line3::new((*start).into(), (*end).into()),
                         section: section.clone(),
+                        rotation: rotation.rem_euclid(360.0),
+                        // braces are pinned unless releases are given
+                        releases: releases.unwrap_or(if *kind == MemberKind::Brace {
+                            core_bim::Releases::PINNED
+                        } else {
+                            core_bim::Releases::default()
+                        }),
                     },
                     ext: Default::default(),
                 };
                 DomainResolver.resolve(&e)?; // section/material compatible?
                 vec![Op::Insert {
                     after: Entity::Element(e),
+                }]
+            }
+            Command::SetRotation { element, degrees } => {
+                let before = el(element)?;
+                if !degrees.is_finite() {
+                    return Err("rotation must be finite".into());
+                }
+                let mut after = before.clone();
+                match &mut after.kind {
+                    ElementKind::Member { rotation, .. } => *rotation = degrees.rem_euclid(360.0),
+                    _ => return Err("element is not a member".into()),
+                }
+                if after == before {
+                    return Ok(vec![]);
+                }
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+            Command::SetReleases {
+                element,
+                releases: r,
+            } => {
+                let before = el(element)?;
+                let mut after = before.clone();
+                match &mut after.kind {
+                    ElementKind::Member { releases, .. } => *releases = *r,
+                    _ => return Err("element is not a member".into()),
+                }
+                if after == before {
+                    return Ok(vec![]);
+                }
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
                 }]
             }
             Command::SetSection { element, section } => {
@@ -689,8 +737,10 @@ impl Session {
                     kind,
                     axis,
                     section,
+                    rotation,
+                    releases,
                 } => {
-                    let ext = if x.ext.is_empty() {
+                    let mut ext = if x.ext.is_empty() {
                         String::new()
                     } else {
                         format!(
@@ -698,6 +748,18 @@ impl Session {
                             x.ext.keys().cloned().collect::<Vec<_>>().join(", ")
                         )
                     };
+                    if *rotation != 0.0 {
+                        ext += &format!(" rot {rotation:.0}°");
+                    }
+                    let pin = |e: core_bim::EndRelease| match (e.major, e.minor) {
+                        (true, true) => "pinned",
+                        (true, false) => "major released",
+                        (false, true) => "minor released",
+                        _ => "rigid",
+                    };
+                    if !releases.is_rigid() {
+                        ext += &format!(" ({} / {})", pin(releases.start), pin(releases.end));
+                    }
                     format!(
                         "{} {} {} {} L={:.3} m{ext}",
                         format!("{kind:?}").to_lowercase(),
@@ -1176,6 +1238,8 @@ mod tests {
             },
             name: Some(name.into()),
             level: None,
+            rotation: 0.0,
+            releases: None,
         }
     }
 

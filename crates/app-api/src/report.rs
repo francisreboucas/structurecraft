@@ -146,6 +146,13 @@ pub fn explain_text(c: &CheckResult, f: &Formatter) -> String {
         f.tr("report.combination", &[]),
         c.combination
     );
+    let sym_w = c
+        .steps
+        .iter()
+        .map(|s| s.symbol.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2;
     for st in &c.steps {
         let formula = if st.formula.is_empty() {
             String::new()
@@ -153,7 +160,7 @@ pub fn explain_text(c: &CheckResult, f: &Formatter) -> String {
             format!(" = {}", st.formula)
         };
         out += &format!(
-            "  {:<8}{:<44} = {}\n",
+            "  {:<sym_w$}{:<44} = {}\n",
             st.symbol,
             format!("{}{formula}", f.tr(&st.label, &[])),
             step_value(st, f)

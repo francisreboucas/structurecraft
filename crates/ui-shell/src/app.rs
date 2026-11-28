@@ -68,6 +68,9 @@ struct MemberForm {
     top_level: Option<Id>,
     level: Option<Id>,
     name: String,
+    /// Section rotation (degrees) and pinned ends for new members.
+    rotation: f64,
+    pinned: bool,
 }
 
 impl Default for MemberForm {
@@ -87,6 +90,8 @@ impl Default for MemberForm {
             top_level: None,
             level: None,
             name: String::new(),
+            rotation: 0.0,
+            pinned: false,
         }
     }
 }
@@ -168,6 +173,8 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    /// Rotation being edited in the properties panel.
+    rot_buf: (Option<Id>, f64),
     /// Workspace for new projects (the welcome screen choice).
     new_workspace: String,
     /// Check whose calculation record is open: (element, code, check key).
@@ -280,6 +287,7 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            rot_buf: (None, 0.0),
             new_workspace: get("workspace")
                 .filter(|w| app_api::workspace::find(w).is_some())
                 .unwrap_or_else(|| app_api::core_bim::DEFAULT_WORKSPACE.to_string()),
@@ -597,6 +605,11 @@ impl StructureApp {
             section,
             name: Some(name),
             level,
+            rotation: self.member_form.rotation,
+            releases: self
+                .member_form
+                .pinned
+                .then_some(app_api::core_bim::Releases::PINNED),
         };
         if self.run(&intent, vec![cmd]) && kind == MemberKind::Beam {
             // beams chain: the end point starts the next one (Esc stops)
@@ -864,6 +877,7 @@ impl StructureApp {
         levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
         let f = &mut self.member_form;
         f.kind = kind;
+        f.pinned = kind == MemberKind::Brace;
         f.base_level = levels.first().map(|l| l.id);
         f.top_level = levels.get(1).or(levels.first()).map(|l| l.id);
         f.level = if kind == MemberKind::Column {
@@ -1491,6 +1505,50 @@ impl StructureApp {
             ui.weak(tr(self.locale, "ui.sel.mixed"));
         }
         ui.separator();
+        let mut batch: Option<(String, Vec<Command>)> = None;
+        let label = tra(
+            self.locale,
+            "ui.sel.count",
+            &[("n", &sel.len().to_string())],
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(tr(self.locale, "ui.sel.rotate90")).clicked() {
+                batch = Some((
+                    tra(
+                        self.locale,
+                        "ui.intent.rotate",
+                        &[("element", &label), ("deg", "+90")],
+                    ),
+                    sel.iter()
+                        .map(|e| Command::SetRotation {
+                            element: e.id.to_string(),
+                            degrees: e.rotation() + 90.0,
+                        })
+                        .collect(),
+                ));
+            }
+            for (key, r) in [
+                ("ui.sel.pin_all", app_api::core_bim::Releases::PINNED),
+                ("ui.sel.rigid_all", app_api::core_bim::Releases::default()),
+            ] {
+                if ui.button(tr(self.locale, key)).clicked() {
+                    batch = Some((
+                        tra(self.locale, "ui.intent.releases", &[("element", &label)]),
+                        sel.iter()
+                            .map(|e| Command::SetReleases {
+                                element: e.id.to_string(),
+                                releases: r,
+                            })
+                            .collect(),
+                    ));
+                }
+            }
+        });
+        if let Some((intent, cmds)) = batch {
+            self.run(&intent, cmds);
+            return;
+        }
+        ui.separator();
         let del = ui.add(egui::Button::new(
             RichText::new(tr(self.locale, "ui.action.delete"))
                 .color(Color32::from_rgb(230, 90, 90)),
@@ -1705,6 +1763,69 @@ impl StructureApp {
                         .unwrap_or_else(|| "—".into()),
                 );
                 ui.end_row();
+
+                if e.axis().is_some() {
+                    ui.label(tr(self.locale, "ui.props.rotation"));
+                    ui.horizontal(|ui| {
+                        if self.rot_buf.0 != Some(id) {
+                            self.rot_buf = (Some(id), e.rotation());
+                        }
+                        let r = ui.add(
+                            egui::DragValue::new(&mut self.rot_buf.1)
+                                .range(0.0..=359.9)
+                                .speed(1.0)
+                                .max_decimals(1)
+                                .suffix("°"),
+                        );
+                        let mut target = None;
+                        if (r.drag_stopped() || r.lost_focus())
+                            && (self.rot_buf.1 - e.rotation()).abs() > 1e-9
+                        {
+                            target = Some(self.rot_buf.1);
+                        }
+                        for q in [0.0, 90.0] {
+                            if ui.small_button(format!("{q:.0}°")).clicked() {
+                                target = Some(q);
+                            }
+                        }
+                        if let Some(deg) = target {
+                            self.rot_buf.1 = deg;
+                            cmds.push((
+                                tra(
+                                    self.locale,
+                                    "ui.intent.rotate",
+                                    &[("element", &e.label()), ("deg", &format!("{deg:.0}"))],
+                                ),
+                                Command::SetRotation {
+                                    element: id.to_string(),
+                                    degrees: deg,
+                                },
+                            ));
+                        }
+                    });
+                    ui.end_row();
+                    let mut rel = e.releases();
+                    let mut changed = false;
+                    ui.label(tr(self.locale, "ui.props.release_start"));
+                    changed |= release_combo(ui, "rel-start", self.locale, &mut rel.start);
+                    ui.end_row();
+                    ui.label(tr(self.locale, "ui.props.release_end"));
+                    changed |= release_combo(ui, "rel-end", self.locale, &mut rel.end);
+                    ui.end_row();
+                    if changed {
+                        cmds.push((
+                            tra(
+                                self.locale,
+                                "ui.intent.releases",
+                                &[("element", &e.label())],
+                            ),
+                            Command::SetReleases {
+                                element: id.to_string(),
+                                releases: rel,
+                            },
+                        ));
+                    }
+                }
 
                 if let Some(a) = e.axis() {
                     ui.label(tr(self.locale, "ui.props.length"));
@@ -2473,6 +2594,25 @@ impl StructureApp {
                             }
                         }
                         ui.end_row();
+                        ui.label(t("ui.props.rotation"));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut f.rotation)
+                                    .range(0.0..=359.9)
+                                    .speed(1.0)
+                                    .suffix("°"),
+                            );
+                            for q in [0.0, 90.0] {
+                                if ui
+                                    .selectable_label(f.rotation == q, format!("{q:.0}°"))
+                                    .clicked()
+                                {
+                                    f.rotation = q;
+                                }
+                            }
+                            ui.checkbox(&mut f.pinned, t("ui.form.pinned"));
+                        });
+                        ui.end_row();
                         let coord = |ui: &mut Ui, p: &mut [f64; 3], with_z: bool| {
                             ui.horizontal(|ui| {
                                 let n = if with_z { 3 } else { 2 };
@@ -2596,6 +2736,7 @@ impl StructureApp {
             .unwrap_or_else(|| tr(self.locale, "ui.kind.member"));
         let intent = tra(self.locale, "ui.intent.member", &[("element", &label)]);
         let kind = f.kind;
+        let (rotation, pinned) = (f.rotation, f.pinned);
         let cmd = Command::CreateMember {
             kind,
             start,
@@ -2604,6 +2745,8 @@ impl StructureApp {
             section,
             name,
             level,
+            rotation,
+            releases: pinned.then_some(app_api::core_bim::Releases::PINNED),
         };
         if self.run(&intent, vec![cmd]) {
             let model = self.session.as_ref().map(|s| s.model().clone());
@@ -3034,6 +3177,24 @@ impl StructureApp {
                 }
             }
             ui.separator();
+            let f = &mut self.member_form;
+            ui.label(tr(l, "ui.props.rotation"));
+            ui.add(
+                egui::DragValue::new(&mut f.rotation)
+                    .range(0.0..=359.9)
+                    .speed(1.0)
+                    .suffix("°"),
+            );
+            for q in [0.0, 90.0] {
+                if ui
+                    .selectable_label(f.rotation == q, format!("{q:.0}°"))
+                    .clicked()
+                {
+                    f.rotation = q;
+                }
+            }
+            ui.checkbox(&mut f.pinned, tr(l, "ui.form.pinned"));
+            ui.separator();
             let hint = match (kind, self.pending.is_some()) {
                 (MemberKind::Column, _) if matches!(self.view_kind, ViewKind::Plan(_)) => {
                     "ui.tool.hint_column"
@@ -3357,6 +3518,63 @@ impl StructureApp {
             self.title = title;
         }
     }
+}
+
+/// Release presets of one member end, for the combo boxes.
+const RELEASE_PRESETS: [(app_api::core_bim::EndRelease, &str); 4] = [
+    (
+        app_api::core_bim::EndRelease {
+            major: false,
+            minor: false,
+        },
+        "ui.rel.rigid",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: true,
+            minor: true,
+        },
+        "ui.rel.pinned",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: true,
+            minor: false,
+        },
+        "ui.rel.major",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: false,
+            minor: true,
+        },
+        "ui.rel.minor",
+    ),
+];
+
+fn release_combo(
+    ui: &mut Ui,
+    id: &str,
+    l: Locale,
+    value: &mut app_api::core_bim::EndRelease,
+) -> bool {
+    let current = RELEASE_PRESETS
+        .iter()
+        .find(|p| p.0 == *value)
+        .map(|p| p.1)
+        .unwrap_or("ui.rel.rigid");
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(tr(l, current))
+        .show_ui(ui, |ui| {
+            for (preset, key) in RELEASE_PRESETS {
+                if ui.selectable_label(*value == preset, tr(l, key)).clicked() && *value != preset {
+                    *value = preset;
+                    changed = true;
+                }
+            }
+        });
+    changed
 }
 
 /// Coordinates being edited: element, start, end, and the axis they were loaded from.

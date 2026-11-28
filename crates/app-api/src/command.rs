@@ -5,7 +5,7 @@
 //! Element references accept a UUID, a UUID prefix or a mark ("B101") — including
 //! elements created earlier **in the same batch**.
 
-use core_bim::{GridDirection, MemberKind, SectionRef};
+use core_bim::{GridDirection, MemberKind, Releases, SectionRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +26,22 @@ pub enum Command {
         name: Option<String>,
         #[serde(default)]
         level: Option<String>,
+        /// Section rotation about the member axis (degrees).
+        #[serde(default)]
+        rotation: f64,
+        /// End moment releases; rigid when omitted (braces are pinned when omitted).
+        #[serde(default)]
+        releases: Option<Releases>,
+    },
+    /// Rotates a member's section about its axis (degrees).
+    SetRotation {
+        element: String,
+        degrees: f64,
+    },
+    /// Sets a member's end moment releases.
+    SetReleases {
+        element: String,
+        releases: Releases,
     },
     SetSection {
         element: String,
@@ -78,6 +94,8 @@ impl Command {
             Command::SetSection { .. } => "set_section",
             Command::Rename { .. } => "rename",
             Command::SetAxis { .. } => "set_axis",
+            Command::SetRotation { .. } => "set_rotation",
+            Command::SetReleases { .. } => "set_releases",
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::SetExtension { .. } => "set_extension",
@@ -156,6 +174,32 @@ pub const COMMANDS: &[CommandSpec] = &[
             "stretch",
             "coordinates",
             "geometry",
+        ],
+    },
+    CommandSpec {
+        id: "set_rotation",
+        title_key: "cmd.set_rotation",
+        mutating: true,
+        aliases: &[
+            "girar",
+            "rotação",
+            "orientação",
+            "rotate",
+            "rotation",
+            "orientation",
+        ],
+    },
+    CommandSpec {
+        id: "set_releases",
+        title_key: "cmd.set_releases",
+        mutating: true,
+        aliases: &[
+            "rótula",
+            "articulação",
+            "liberação",
+            "release",
+            "hinge",
+            "pinned",
         ],
     },
     CommandSpec {

@@ -6,7 +6,8 @@
 //! - Supports: the column bases found by [`crate::derive`], fixed or pinned.
 //! - A node lying inside another member splits it for analysis, so beams framing into beams
 //!   are connected; results are gathered back per physical member.
-//! - Braces are modeled as pinned-end members (bending stiffness reduced to a tiny fraction).
+//! - End releases (hinges) by static condensation of the element; braces are pinned by
+//!   default. The section rotation turns the local axes about the member axis.
 //! - The stiffness matrix is stored as a skyline (variable band) after reverse Cuthill–McKee
 //!   node ordering and factored as LDLᵀ. Rotations with no stiffness (e.g. a beam spinning about
 //!   its own axis on pins) are restrained with a warning; a translation with no stiffness is a
@@ -25,8 +26,6 @@ use core_bim::{Combination, Id, LimitState, MemberKind};
 
 use crate::{AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, Solver, Station};
 
-/// Fraction of bending stiffness kept for braces (pinned ends).
-const BRACE_BENDING: f64 = 1e-6;
 /// Stations per analysis element (including both ends).
 const STATIONS: usize = 9;
 
@@ -56,16 +55,24 @@ fn norm(a: V3) -> V3 {
     [a[0] / l, a[1] / l, a[2] / l]
 }
 
-/// Rotation matrix rows: local x, y, z in global coordinates.
-fn local_axes(a: V3, b: V3) -> [V3; 3] {
+/// Rotation matrix rows: local x, y, z in global coordinates. `rotation` (degrees) turns the
+/// section about x (counterclockwise looking from the end towards the start).
+fn local_axes(a: V3, b: V3, rotation: f64) -> [V3; 3] {
     let x = norm(sub(b, a));
     let up = [0.0, 0.0, 1.0];
     let proj = sub(up, [x[0] * x[2], x[1] * x[2], x[2] * x[2]]);
-    let y = if dot(proj, proj) < 1e-12 {
+    let y0 = if dot(proj, proj) < 1e-12 {
         [0.0, 1.0, 0.0]
     } else {
         norm(proj)
     };
+    let z0 = cross(x, y0);
+    let (s, c) = rotation.to_radians().sin_cos();
+    let y = [
+        y0[0] * c + z0[0] * s,
+        y0[1] * c + z0[1] * s,
+        y0[2] * c + z0[2] * s,
+    ];
     let z = cross(x, y);
     [x, y, z]
 }
@@ -100,16 +107,11 @@ fn stiffness(bar: &Bar) -> Stiff {
     // Poisson's ratio: steel 0.3, concrete 0.2 (by modulus)
     let nu = if e > 100e9 { 0.3 } else { 0.2 };
     let g = e / (2.0 * (1.0 + nu));
-    let f = if bar.kind == MemberKind::Brace {
-        BRACE_BENDING
-    } else {
-        1.0
-    };
     Stiff {
         ea: e * p.section.area,
-        eiy: e * p.section.i_minor * f,
-        eiz: e * p.section.i_major * f,
-        gj: g * torsion_constant(bar) * f,
+        eiy: e * p.section.i_minor,
+        eiz: e * p.section.i_major,
+        gj: g * torsion_constant(bar),
     }
 }
 
@@ -180,6 +182,104 @@ struct Elem {
     l: f64,
     r: [V3; 3],
     s: Stiff,
+    /// Released local DOFs (θy = 4/10 minor, θz = 5/11 major at start/end).
+    rel: Vec<usize>,
+}
+
+/// Solves the small dense system `a x = b` (Gaussian elimination, partial pivoting).
+fn solve_small(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+    let n = b.len();
+    for c in 0..n {
+        let p = (c..n)
+            .max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))
+            .unwrap_or(c);
+        a.swap(c, p);
+        b.swap(c, p);
+        let d = a[c][c];
+        if d.abs() < 1e-300 {
+            continue;
+        }
+        for r in c + 1..n {
+            let f = a[r][c] / d;
+            for k in c..n {
+                a[r][k] -= f * a[c][k];
+            }
+            b[r] -= f * b[c];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let s: f64 = (r + 1..n).map(|k| a[r][k] * x[k]).sum();
+        x[r] = if a[r][r].abs() < 1e-300 {
+            0.0
+        } else {
+            (b[r] - s) / a[r][r]
+        };
+    }
+    x
+}
+
+/// Static condensation of released DOFs: condensed stiffness and fixed-end forces.
+fn condense(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize]) -> ([[f64; 12]; 12], [f64; 12]) {
+    if rel.is_empty() {
+        return (*k, *f);
+    }
+    let krr: Vec<Vec<f64>> = rel
+        .iter()
+        .map(|&i| rel.iter().map(|&j| k[i][j]).collect())
+        .collect();
+    let mut kc = *k;
+    let mut fc = *f;
+    // K_RR⁻¹ · (column j of k restricted to R) for every j, and K_RR⁻¹ f_R
+    let inv_f = solve_small(krr.clone(), rel.iter().map(|&i| f[i]).collect());
+    for j in 0..12 {
+        let x = solve_small(krr.clone(), rel.iter().map(|&i| k[i][j]).collect());
+        for i in 0..12 {
+            kc[i][j] -= rel.iter().zip(&x).map(|(&r, xr)| k[i][r] * xr).sum::<f64>();
+        }
+    }
+    for i in 0..12 {
+        fc[i] -= rel
+            .iter()
+            .zip(&inv_f)
+            .map(|(&r, xr)| k[i][r] * xr)
+            .sum::<f64>();
+    }
+    for &r in rel {
+        for j in 0..12 {
+            kc[r][j] = 0.0;
+            kc[j][r] = 0.0;
+        }
+        fc[r] = 0.0;
+    }
+    (kc, fc)
+}
+
+/// Rotations at released DOFs from the element's other displacements (zero end moments).
+fn recover_released(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize], u: &mut [f64; 12]) {
+    if rel.is_empty() {
+        return;
+    }
+    for &r in rel {
+        u[r] = 0.0;
+    }
+    let krr: Vec<Vec<f64>> = rel
+        .iter()
+        .map(|&i| rel.iter().map(|&j| k[i][j]).collect())
+        .collect();
+    let rhs: Vec<f64> = rel
+        .iter()
+        .map(|&i| {
+            -(f[i]
+                + (0..12)
+                    .filter(|j| !rel.contains(j))
+                    .map(|j| k[i][j] * u[j])
+                    .sum::<f64>())
+        })
+        .collect();
+    for (&r, v) in rel.iter().zip(solve_small(krr, rhs)) {
+        u[r] = v;
+    }
 }
 
 // ---------------------------------------------------------------------------------- skyline
@@ -369,12 +469,31 @@ impl Solver for FrameSolver {
                 })
                 .collect();
             inner.sort_by(|x, y| x.0.total_cmp(&y.0));
-            let r = local_axes(a, b);
+            let r = local_axes(a, b, bar.rotation);
             let s = stiffness(bar);
             let mut chain = vec![(0.0, bar.n1)];
             chain.extend(inner);
             chain.push((l, bar.n2));
-            for w in chain.windows(2) {
+            let last = chain.len() - 2;
+            for (wi, w) in chain.windows(2).enumerate() {
+                // releases apply at the member's ends, i.e. the first and last pieces
+                let mut rel = vec![];
+                if wi == 0 {
+                    if bar.releases.start.minor {
+                        rel.push(4);
+                    }
+                    if bar.releases.start.major {
+                        rel.push(5);
+                    }
+                }
+                if wi == last {
+                    if bar.releases.end.minor {
+                        rel.push(10);
+                    }
+                    if bar.releases.end.major {
+                        rel.push(11);
+                    }
+                }
                 elems.push(Elem {
                     bar: bi,
                     n1: w[0].1,
@@ -383,6 +502,7 @@ impl Solver for FrameSolver {
                     l: w[1].0 - w[0].0,
                     r,
                     s,
+                    rel,
                 });
             }
         }
@@ -436,7 +556,8 @@ impl Solver for FrameSolver {
         let mut kg_all = Vec::with_capacity(elems.len());
         for e in &elems {
             let kl = k_local(e.s, e.l);
-            let kg = transform_k(&kl, &e.r);
+            let (kc, _) = condense(&kl, &[0.0; 12], &e.rel);
+            let kg = transform_k(&kc, &e.r);
             let ds = dofs(e);
             for i in 0..12 {
                 for j in 0..12 {
@@ -511,8 +632,8 @@ impl Solver for FrameSolver {
                 })
                 .collect();
             let mut rhs = vec![0.0; neq];
-            for (e, q) in elems.iter().zip(&ql) {
-                let fe = fixed_end(*q, e.l);
+            for ((e, q), kl) in elems.iter().zip(&ql).zip(&kg_all) {
+                let (_, fe) = condense(kl, &fixed_end(*q, e.l), &e.rel);
                 let pg = transform_back(&fe, &e.r);
                 for (i, d) in dofs(e).iter().enumerate() {
                     if let Some(d) = d {
@@ -534,8 +655,9 @@ impl Solver for FrameSolver {
                     ug[d] = u_of(e.n1, d);
                     ug[6 + d] = u_of(e.n2, d);
                 }
-                let ul = transform_vec(&ug, &e.r);
+                let mut ul = transform_vec(&ug, &e.r);
                 let fe = fixed_end(*q, e.l);
+                recover_released(kl, &fe, &e.rel, &mut ul);
                 let mut f = [0.0; 12];
                 for i in 0..12 {
                     f[i] = fe[i] + (0..12).map(|j| kl[i][j] * ul[j]).sum::<f64>();
@@ -587,6 +709,7 @@ impl Solver for FrameSolver {
                     },
                     m_pos,
                     m_neg,
+                    m_minor: pick(&|s| s.my),
                     deflection: if c.limit_state == LimitState::Sls || bar.kind == MemberKind::Beam
                     {
                         defl
@@ -723,6 +846,8 @@ mod tests {
             n2,
             length,
             props,
+            rotation: 0.0,
+            releases: core_bim::Releases::default(),
         }
     }
 
@@ -849,6 +974,93 @@ mod tests {
             position: p(0.0, 0.0, 0.0),
             support: false,
         };
+    }
+
+    /// Portal with pinned beam ends: the beam is simply supported (qL²/8, no end moment) and
+    /// the columns carry no moment.
+    #[test]
+    fn pinned_beam_ends_give_simple_span_moments() {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let p = |x: f64, z: f64| Point3::new(x, 0.0, z);
+        let a0 = node_at(&mut am.nodes, p(0.0, 0.0), &tol);
+        let a1 = node_at(&mut am.nodes, p(0.0, 3.0), &tol);
+        let b0 = node_at(&mut am.nodes, p(6.0, 0.0), &tol);
+        let b1 = node_at(&mut am.nodes, p(6.0, 3.0), &tol);
+        am.nodes[a0].support = true;
+        am.nodes[b0].support = true;
+        let (beam, c1) = (Id::new(), Id::new());
+        let mut bm = bar(beam, MemberKind::Beam, a1, b1, 6.0, 1e-4);
+        bm.releases = core_bim::Releases::PINNED;
+        am.bars.push(bm);
+        am.bars.push(bar(c1, MemberKind::Column, a0, a1, 3.0, 1e-4));
+        am.bars
+            .push(bar(Id::new(), MemberKind::Column, b0, b1, 3.0, 1e-4));
+        let mut loads = LoadSet::new();
+        loads.insert((beam, "Q".into()), 10_000.0);
+        let r = FrameSolver::default().solve(&am, &loads, &[combo(LimitState::Sls)]);
+        let b = r.for_element(beam).next().unwrap();
+        assert!((b.m_pos - 45_000.0).abs() < 1.0, "{}", b.m_pos);
+        assert!(b.m_neg.abs() < 1.0, "{}", b.m_neg);
+        let ei = 200e9 * 1e-4;
+        let d_ss = 5.0 * 10_000.0 * 6f64.powi(4) / (384.0 * ei);
+        assert!(
+            (b.deflection - d_ss).abs() / d_ss < 0.01,
+            "{} vs {d_ss}",
+            b.deflection
+        );
+        let c = r.for_element(c1).next().unwrap();
+        assert!(c.m_max.abs() < 1.0, "{}", c.m_max);
+    }
+
+    /// Turning the columns 90° puts their strong axis in the frame's plane: stiffer columns,
+    /// larger hogging at the beam ends.
+    #[test]
+    fn rotation_turns_the_strong_axis() {
+        let run = |rot: f64| {
+            let mut am = AnalyticalModel::default();
+            let tol = Tolerance::default();
+            let p = |x: f64, z: f64| Point3::new(x, 0.0, z);
+            let a0 = node_at(&mut am.nodes, p(0.0, 0.0), &tol);
+            let a1 = node_at(&mut am.nodes, p(0.0, 3.0), &tol);
+            let b0 = node_at(&mut am.nodes, p(6.0, 0.0), &tol);
+            let b1 = node_at(&mut am.nodes, p(6.0, 3.0), &tol);
+            am.nodes[a0].support = true;
+            am.nodes[b0].support = true;
+            let beam = Id::new();
+            am.bars.push(bar(beam, MemberKind::Beam, a1, b1, 6.0, 1e-4));
+            for (n1, n2) in [(a0, a1), (b0, b1)] {
+                let mut c = bar(Id::new(), MemberKind::Column, n1, n2, 3.0, 1e-4);
+                c.props.section.i_minor = 1e-6;
+                c.rotation = rot;
+                am.bars.push(c);
+            }
+            let mut loads = LoadSet::new();
+            loads.insert((beam, "Q".into()), 10_000.0);
+            let r = FrameSolver::default().solve(&am, &loads, &[combo(LimitState::Sls)]);
+            r.for_element(beam).next().unwrap().m_neg
+        };
+        let (weak, strong) = (run(0.0), run(90.0));
+        assert!(strong < weak - 1_000.0, "rot 0: {weak}, rot 90: {strong}");
+    }
+
+    #[test]
+    fn condensation_matches_a_propped_cantilever() {
+        // fixed at the start, pinned (released) at the end: K for the end rotation vanishes and
+        // the uniform-load fixed-end moment moves to the fixed end as qL²/8
+        let s = Stiff {
+            ea: 1.0,
+            eiy: 1.0,
+            eiz: 2.0,
+            gj: 1.0,
+        };
+        let l = 4.0;
+        let k = k_local(s, l);
+        let fe = fixed_end([0.0, -1.0, 0.0], l);
+        let (kc, fc) = condense(&k, &fe, &[11]);
+        assert!(kc[11].iter().all(|v| *v == 0.0));
+        assert!((fc[5] - l * l / 8.0).abs() < 1e-12, "{}", fc[5]);
+        assert!((kc[5][5] - 3.0 * s.eiz / l).abs() < 1e-12);
     }
 
     #[test]

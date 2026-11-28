@@ -15,15 +15,15 @@ use serde::{Deserialize, Serialize};
 use crate::resolver::DomainResolver;
 use crate::{ApiError, Command};
 
-/// Quanto um agente MCP pode fazer. Definido por quem inicia o servidor, nunca pelo agente.
+/// How much an MCP agent may do. Set by whoever starts the server, never by the agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentMode {
-    /// Só leitura + dry-run (preview não é armazenado).
+    /// Read-only + dry-run (the preview is not stored).
     ReadOnly,
-    /// Pode criar propostas; aplicar exige humano (`stcad proposal apply`, ou UI).
+    /// May create proposals; applying requires a human (`stcad proposal apply`, or the UI).
     Propose,
-    /// Pode aplicar as próprias propostas, desde que não introduzam erros de consistência.
+    /// May apply its own proposals, as long as they introduce no consistency errors.
     Autonomous,
 }
 
@@ -64,7 +64,7 @@ pub struct ExecContext {
 }
 
 impl ExecContext {
-    /// Usuário local do SO (apenas atribuição local; não sai da máquina).
+    /// Local OS user (local attribution only; never leaves the machine).
     pub fn local_human(origin: Origin, intent: impl Into<String>) -> Self {
         let user = std::env::var("USERNAME")
             .or_else(|_| std::env::var("USER"))
@@ -77,7 +77,7 @@ impl ExecContext {
     }
 }
 
-/// Mudança planejada e validada, ainda não aplicada (dry-run / proposta de agente).
+/// A planned and validated change, not yet applied (dry-run / agent proposal).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proposal {
     pub token: String,
@@ -88,11 +88,11 @@ pub struct Proposal {
     pub created_ms: u64,
     pub commands: Vec<Command>,
     pub ops: Vec<Op>,
-    /// Diff legível ("+ beam V101 W250x25.3 …").
+    /// Human-readable diff ("+ beam B101 W250x25.3 …").
     pub diff: Vec<String>,
-    /// Erros de consistência que a mudança introduziria.
+    /// Consistency errors the change would introduce.
     pub new_errors: Vec<Issue>,
-    /// `false` em dry-run puro (modo read-only).
+    /// `false` for a pure dry-run (read-only mode).
     pub stored: bool,
 }
 
@@ -105,7 +105,7 @@ pub struct CommitOutcome {
     pub warnings: Vec<Issue>,
 }
 
-/// Eventos para sincronizar UI ao vivo, servidor MCP e outros observadores.
+/// Events to keep the live UI, the MCP server and other observers in sync.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
@@ -189,14 +189,14 @@ fn default_codes() -> CodeRegistry {
     r
 }
 
-/// Propostas pendentes ficam ao lado do projeto: `obra.stcad` → `obra.stcad.proposals.json`.
+/// Pending proposals live next to the project: `project.stcad` → `project.stcad.proposals.json`.
 fn proposals_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
     s.push(".proposals.json");
     PathBuf::from(s)
 }
 
-/// Caminho de projeto novo: sem extensão, recebe `.stcad`.
+/// New project path: if it has no extension, `.stcad` is appended.
 pub fn project_path(p: &Path) -> PathBuf {
     if p.extension().is_none() {
         p.with_extension(core_bim::FILE_EXTENSION)
@@ -245,7 +245,7 @@ impl Session {
         Ok(serde_json::from_str(&text).map_err(core_bim::BimError::from)?)
     }
 
-    /// Cria arquivo novo (falha se existir).
+    /// Creates a new file (fails if it exists).
     pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
         let path = &project_path(path);
         if path.exists() {
@@ -260,8 +260,8 @@ impl Session {
         Ok(s)
     }
 
-    /// Salva com concorrência otimista no nível de arquivo: se outro processo gravou
-    /// desde a leitura, recusa (o chamador deve `refresh` e repetir).
+    /// Saves with file-level optimistic concurrency: if another process wrote the file
+    /// since it was read, refuses (the caller must `refresh` and retry).
     pub fn save(&mut self) -> Result<(), ApiError> {
         let Some(path) = self.path.clone() else {
             return Ok(());
@@ -275,9 +275,9 @@ impl Session {
         Ok(())
     }
 
-    /// Grava o projeto em outro arquivo e passa a trabalhar nele ("Salvar como").
-    /// Sem extensão, recebe `.stcad`. Recusa sobrescrever um arquivo existente que
-    /// não seja o atual, a menos que `overwrite`.
+    /// Writes the project to another file and switches to it ("Save as").
+    /// If the path has no extension, `.stcad` is appended. Refuses to overwrite an existing
+    /// file other than the current one, unless `overwrite` is set.
     pub fn save_as(&mut self, path: &Path, overwrite: bool) -> Result<PathBuf, ApiError> {
         let path = project_path(path);
         let same = self.path.as_deref() == Some(path.as_path());
@@ -310,14 +310,14 @@ impl Session {
         Ok(())
     }
 
-    /// Recarrega se o arquivo mudou no disco (ex.: humano aplicou proposta pela CLI
-    /// enquanto o servidor MCP está rodando). Retorna `true` se recarregou.
+    /// Reloads if the file changed on disk (e.g. a human applied a proposal via the CLI
+    /// while the MCP server is running). Returns `true` if it reloaded.
     pub fn refresh(&mut self) -> Result<bool, ApiError> {
         let Some(path) = self.path.clone() else {
             return Ok(false);
         };
         if mtime(&path) == self.disk_mtime {
-            // propostas podem mudar sem o modelo mudar (rejeição pela CLI)
+            // proposals can change without the model changing (rejection via the CLI)
             self.proposals = Self::load_proposals(&path)?;
             return Ok(false);
         }
@@ -340,7 +340,7 @@ impl Session {
         self.subscribers.retain(|s| s.send(e.clone()).is_ok());
     }
 
-    /// Arquivo do projeto, se a sessão está ligada a um.
+    /// Project file, if the session is bound to one.
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
@@ -361,7 +361,7 @@ impl Session {
         &self.tol
     }
 
-    // ------------------------------------------------------------------ planejamento
+    // ------------------------------------------------------------------ planning
 
     fn material_ref(grade: &str) -> Option<MaterialRef> {
         if steel_domain::material::grade(grade).is_some() {
@@ -430,7 +430,7 @@ impl Session {
                     },
                     ext: Default::default(),
                 };
-                DomainResolver.resolve(&e)?; // perfil/material compatíveis?
+                DomainResolver.resolve(&e)?; // section/material compatible?
                 vec![Op::Insert {
                     after: Entity::Element(e),
                 }]
@@ -476,7 +476,7 @@ impl Session {
                         "referenced by connections {referencing:?}; delete them first"
                     ));
                 }
-                // cascata: cargas aplicadas na barra
+                // cascade: loads applied to the member
                 let mut ops: Vec<Op> = m
                     .member_loads
                     .values()
@@ -537,8 +537,8 @@ impl Session {
         Ok(ops)
     }
 
-    /// Planeja um lote sobre uma cópia do modelo (comandos posteriores enxergam os anteriores).
-    /// Trade-off: clonar o modelo é O(n); Fase 2 usa estruturas persistentes (`im`/`rpds`).
+    /// Plans a batch on a copy of the model (later commands see the earlier ones).
+    /// Trade-off: cloning the model is O(n); Phase 2 uses persistent structures (`im`/`rpds`).
     fn plan(&self, cmds: &[Command]) -> Result<(Vec<Op>, Model), ApiError> {
         let mut scratch = self.doc.model.clone();
         let mut all = Vec::new();
@@ -649,9 +649,9 @@ impl Session {
         })
     }
 
-    // ------------------------------------------------------------------ mutação
+    // ------------------------------------------------------------------ mutation
 
-    /// Execução direta (humanos via GUI/CLI). Agentes **não** podem usar este caminho.
+    /// Direct execution (humans via GUI/CLI). Agents **cannot** use this path.
     pub fn execute(
         &mut self,
         cmds: &[Command],
@@ -669,8 +669,8 @@ impl Session {
         Ok(out)
     }
 
-    /// Dry-run: planeja, valida e devolve o diff sem mudar o modelo. Armazena como
-    /// proposta (token) exceto para agentes em modo read-only.
+    /// Dry-run: plans, validates and returns the diff without changing the model. Stores it as
+    /// a proposal (token) except for agents in read-only mode.
     pub fn preview(&mut self, cmds: &[Command], ctx: &ExecContext) -> Result<Proposal, ApiError> {
         let mut p = self.build_proposal(cmds, ctx)?;
         let store = !(ctx.author.is_agent() && self.policy.agent_mode == AgentMode::ReadOnly);
@@ -716,8 +716,8 @@ impl Session {
         Ok(())
     }
 
-    /// Aplica uma proposta. Humanos podem aplicar qualquer proposta (aprovação);
-    /// agentes só as próprias, em modo `autonomous` e sem novos erros de consistência.
+    /// Applies a proposal. Humans may apply any proposal (approval);
+    /// agents only their own, in `autonomous` mode and with no new consistency errors.
     pub fn commit_proposal(
         &mut self,
         token: &str,
@@ -836,7 +836,7 @@ impl Session {
         Ok(intent)
     }
 
-    // ------------------------------------------------------------------ consultas
+    // ------------------------------------------------------------------ queries
 
     pub fn validate(&self) -> Vec<Issue> {
         self.doc.model.validate(&self.tol)
@@ -910,7 +910,7 @@ impl Session {
         }
     }
 
-    /// Roda (ou reaproveita) a análise da revisão atual.
+    /// Runs (or reuses) the analysis of the current revision.
     pub fn analyze(&mut self) -> &AnalysisResults {
         let rev = self.doc.model.revision;
         if self.analysis.as_ref().map(|a| a.model_revision) != Some(rev) {
@@ -988,10 +988,10 @@ mod tests {
     fn agents_cannot_execute_directly_and_propose_mode_needs_human() {
         let mut s = Session::new("t", "en-US");
         assert!(matches!(
-            s.execute(&[beam_cmd("V1")], &agent()),
+            s.execute(&[beam_cmd("B1")], &agent()),
             Err(ApiError::Policy(_))
         ));
-        let p = s.preview(&[beam_cmd("V1")], &agent()).unwrap();
+        let p = s.preview(&[beam_cmd("B1")], &agent()).unwrap();
         assert!(
             p.stored && s.model().elements.is_empty(),
             "preview must not mutate"
@@ -1014,9 +1014,9 @@ mod tests {
     fn stale_proposals_are_refused() {
         let mut s = Session::new("t", "en-US");
         s.policy.agent_mode = AgentMode::Autonomous;
-        let p = s.preview(&[beam_cmd("V1")], &agent()).unwrap();
+        let p = s.preview(&[beam_cmd("B1")], &agent()).unwrap();
         s.execute(
-            &[beam_cmd("V2")],
+            &[beam_cmd("B2")],
             &ExecContext::local_human(Origin::Gui, "human edit"),
         )
         .unwrap();
@@ -1032,9 +1032,9 @@ mod tests {
         let h = ExecContext::local_human(Origin::Cli, "frame");
         s.execute(
             &[
-                beam_cmd("V1"),
+                beam_cmd("B1"),
                 Command::AddMemberLoad {
-                    element: "V1".into(),
+                    element: "B1".into(),
                     case: "Q".into(),
                     q: 10_000.0,
                 },
@@ -1049,7 +1049,7 @@ mod tests {
     #[test]
     fn invalid_profile_is_rejected_at_planning() {
         let mut s = Session::new("t", "en-US");
-        let mut c = beam_cmd("V1");
+        let mut c = beam_cmd("B1");
         if let Command::CreateMember { section, .. } = &mut c {
             *section = SectionRef::Catalog {
                 designation: "W999x1".into(),

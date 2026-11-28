@@ -1,10 +1,11 @@
-//! ABNT NBR 6118:2023 — subconjunto do MVP. Hipóteses declaradas em `notes`.
+//! ABNT NBR 6118:2023 — MVP subset. Assumptions are declared in `notes`.
 //!
-//! Vigas: flexão simples com limite de ductilidade x/d ≤ 0,45 (14.6.4.3), armadura necessária
-//! × existente (com As,mín), biela comprimida VRd2 (Modelo I), flecha elástica L/250.
-//! Pilares: compressão centrada simplificada.
-//! Pendente (Fase 2): Branson/fluência na flecha, VRd3/estribos, fissuração (17.3),
-//! pilares com excentricidades mínimas e 2ª ordem (15.x), lajes, punção, fundações.
+//! Beams: simple bending with ductility limit x/d ≤ 0.45 (14.6.4.3), required vs. provided
+//! reinforcement (with As,min), compression strut VRd2 (Model I), elastic deflection L/250.
+//! Columns: simplified concentric compression.
+//! Pending (Phase 2): Branson/creep in deflection, VRd3/stirrups, cracking (17.3),
+//! columns with minimum eccentricities and second-order effects (15.x), slabs, punching shear,
+//! foundations.
 
 use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, DesignCode};
@@ -16,13 +17,13 @@ const ID: &str = "nbr6118:2023";
 
 pub struct Nbr6118;
 
-/// Momento limite de armadura simples (x = 0,45 d, λ = 0,8, αc = 0,85 → 0,68).
+/// Limiting moment for single reinforcement (x = 0.45 d, λ = 0.8, αc = 0.85 → 0.68).
 pub fn m_lim(b: f64, d: f64, fcd: f64) -> f64 {
     let x = 0.45 * d;
     0.68 * b * fcd * x * (d - 0.4 * x)
 }
 
-/// Linha neutra para Md (raiz menor de 0,272·b·fcd·x² − 0,68·b·fcd·d·x + Md = 0).
+/// Neutral axis depth for Md (smaller root of 0.272·b·fcd·x² − 0.68·b·fcd·d·x + Md = 0).
 pub fn neutral_axis(md: f64, b: f64, d: f64, fcd: f64) -> Option<f64> {
     let a = 0.272 * b * fcd;
     let bq = -0.68 * b * fcd * d;
@@ -98,7 +99,7 @@ impl DesignCode for Nbr6118 {
                     let v_rd2 = 0.27 * alpha_v2 * fcd * b * d;
                     out.push(ctx.result(
                         ID,
-                        "17.4.2.2 (Modelo I)",
+                        "17.4.2.2 (Model I)",
                         "check.shear_strut",
                         &r.combination,
                         Quantity::Force,
@@ -110,7 +111,7 @@ impl DesignCode for Nbr6118 {
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
                     out.push(ctx.result(
                         ID,
-                        "13.3, Tab. 13.3 (L/250)",
+                        "13.3, Table 13.3 (L/250)",
                         "check.deflection",
                         &r.combination,
                         Quantity::Deflection,
@@ -147,8 +148,8 @@ impl DesignCode for Nbr6118 {
 mod tests {
     use super::*;
 
-    /// Benchmark manual: b = 20 cm, d = 45 cm, C30 → fcd = 21,43 MPa;
-    /// Mlim = 0,68·0,20·21,43e6·0,2025·(0,45 − 0,081) ≈ 217,8 kN·m.
+    /// Hand-calculated benchmark: b = 20 cm, d = 45 cm, C30 → fcd = 21.43 MPa;
+    /// Mlim = 0.68·0.20·21.43e6·0.2025·(0.45 − 0.081) ≈ 217.8 kN·m.
     #[test]
     fn m_lim_benchmark() {
         let fcd = 30e6 / 1.4;

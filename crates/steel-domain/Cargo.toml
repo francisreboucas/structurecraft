@@ -1,6 +1,6 @@
 [package]
 name = "steel-domain"
-description = "Estruturas metálicas: perfis, materiais, ligações e verificações (NBR 8800)"
+description = "Steel structures: shapes, materials, connections and checks (NBR 8800)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

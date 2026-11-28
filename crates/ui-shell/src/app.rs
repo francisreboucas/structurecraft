@@ -1,9 +1,9 @@
-//! Aplicativo `structurecraft` (egui/eframe).
+//! The `structurecraft` app (egui/eframe).
 //!
-//! Regra de ouro: a UI só produz `app_api::Command` e consome a `Session`. Toda mudança passa
-//! pelo mesmo pipeline da CLI e do MCP (planejar → validar → commit → journal), com autoria
-//! `human:<usuário>` e origem `Gui`. Propostas de agentes aparecem como "fantasma" no viewport
-//! e só entram no modelo quando o usuário clica em Aplicar.
+//! Golden rule: the UI only produces `app_api::Command`s and consumes the `Session`. Every change
+//! goes through the same pipeline as the CLI and MCP (plan → validate → commit → journal), with
+//! authorship `human:<user>` and origin `Gui`. Agent proposals show up as a "ghost" in the viewport
+//! and only enter the model when the user clicks Apply.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ use app_api::session::ProposalInfo;
 const EXAMPLE: &str = include_str!("../../../examples/mixed-frame.json");
 const RECENT_MAX: usize = 8;
 
-// ------------------------------------------------------------------ estado
+// ------------------------------------------------------------------ state
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BottomTab {
@@ -42,7 +42,7 @@ struct Status {
     at: Instant,
 }
 
-/// Formulário "Lançar barra".
+/// "Place member" form.
 struct MemberForm {
     open: bool,
     kind: MemberKind,
@@ -93,7 +93,7 @@ struct LoadForm {
     open: bool,
     element: Option<Id>,
     case: String,
-    /// Em unidades do usuário.
+    /// In user units.
     q: f64,
 }
 
@@ -118,7 +118,7 @@ pub struct StructureApp {
     view: ViewOptions,
     selected: Option<Id>,
     tab: BottomTab,
-    /// Verificações de todas as normas, recalculadas quando a revisão muda.
+    /// Checks for all design codes, recomputed when the revision changes.
     checks: Vec<CheckResult>,
     utilization: HashMap<Id, f64>,
     checks_rev: Option<u64>,
@@ -128,7 +128,7 @@ pub struct StructureApp {
     load_form: LoadForm,
     new_form: NewProjectForm,
     palette: Palette,
-    /// Proposta em pré-visualização no viewport.
+    /// Proposal being previewed in the viewport.
     ghost: Option<String>,
     ghost_model: Option<(String, u64, Model)>,
     last_refresh: Instant,
@@ -141,7 +141,7 @@ pub struct StructureApp {
     fit_pending: bool,
 }
 
-/// Opções de linha de comando: `structurecraft [projeto.stcad] [--lang pt-BR|en-US]`.
+/// Command-line options: `structurecraft [project.stcad] [--lang pt-BR|en-US]`.
 #[derive(Debug, Default, Clone)]
 pub struct Args {
     pub file: Option<PathBuf>,
@@ -225,13 +225,13 @@ impl StructureApp {
         app
     }
 
-    // -------------------------------------------------------------- utilidades
+    // -------------------------------------------------------------- utilities
 
     fn fmt(&self) -> Formatter {
         Formatter::new(self.locale, self.units)
     }
 
-    /// Fator SI → unidade do usuário e rótulo.
+    /// SI → user unit factor and label.
     fn unit(&self, q: Quantity) -> (&'static str, f64) {
         let (label, k, _) = self.units.unit(q);
         (label, k)
@@ -265,8 +265,8 @@ impl StructureApp {
         ExecContext::local_human(Origin::Gui, intent)
     }
 
-    /// Executa comandos como humano pela GUI. Recarrega antes para pegar mudanças de
-    /// CLI/MCP e reduzir conflitos de arquivo.
+    /// Executes commands as a human via the GUI. Reloads first to pick up changes from
+    /// CLI/MCP and reduce file conflicts.
     fn run(&mut self, intent: &str, cmds: Vec<Command>) -> bool {
         let Some(s) = self.session.as_mut() else {
             return false;
@@ -347,7 +347,7 @@ impl StructureApp {
         };
         let p = app_api::project_path(&p);
         if p.exists() {
-            // o diálogo do sistema já confirmou a substituição
+            // the system dialog already confirmed the overwrite
             let _ = std::fs::remove_file(&p);
         }
         match Session::create(&p, name, self.locale.tag()) {
@@ -517,7 +517,7 @@ impl StructureApp {
         self.level_form.open = true;
     }
 
-    /// Recalcula verificações e mapa de utilização quando o modelo muda.
+    /// Recomputes checks and the utilization map when the model changes.
     fn sync_checks(&mut self) {
         let Some(s) = self.session.as_mut() else {
             return;
@@ -542,7 +542,7 @@ impl StructureApp {
         self.checks_rev = Some(rev);
     }
 
-    /// Modelo com a proposta em pré-visualização aplicada (cacheado por token + revisão).
+    /// Model with the previewed proposal applied (cached by token + revision).
     fn sync_ghost(&mut self) {
         let Some(s) = &self.session else {
             self.ghost_model = None;
@@ -591,7 +591,7 @@ impl StructureApp {
         }
     }
 
-    // -------------------------------------------------------------- atalhos
+    // -------------------------------------------------------------- shortcuts
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.memory(|m| m.focused().is_some());
@@ -821,7 +821,7 @@ impl StructureApp {
                 ui.separator();
                 ui.label(tr(self.locale, "ui.help.agents"));
                 ui.monospace(
-                    "claude mcp add structurecraft -- stcad mcp <obra.stcad> --mode propose",
+                    "claude mcp add structurecraft -- stcad mcp <project.stcad> --mode propose",
                 );
                 ui.separator();
                 ui.hyperlink_to(
@@ -909,7 +909,7 @@ impl StructureApp {
         });
     }
 
-    // -------------------------------------------------------------- painéis
+    // -------------------------------------------------------------- panels
 
     fn tree(&mut self, ui: &mut Ui) {
         let Some(s) = &self.session else { return };
@@ -1002,7 +1002,7 @@ impl StructureApp {
         let m = s.model();
         let f = self.fmt();
         let Some(e) = self.selected.and_then(|id| m.elements.get(&id)).cloned() else {
-            // resumo do projeto
+            // project summary
             let sum = s.summary();
             ui.heading(tr(self.locale, "ui.props.project"));
             egui::Grid::new("proj")
@@ -1189,7 +1189,7 @@ impl StructureApp {
                 }
             });
 
-        // armadura (concreto)
+        // reinforcement (concrete)
         if let Some(r) = concrete_domain::reinforcement::get(&e) {
             ui.separator();
             ui.label(RichText::new(tr(self.locale, "ui.props.reinforcement")).strong());
@@ -1214,7 +1214,7 @@ impl StructureApp {
             ));
         }
 
-        // cargas
+        // loads
         ui.separator();
         ui.label(RichText::new(tr(self.locale, "ui.props.loads")).strong());
         let loads: Vec<_> = m
@@ -1262,7 +1262,7 @@ impl StructureApp {
             });
         }
 
-        // verificações do elemento
+        // element checks
         let mine: Vec<_> = self
             .checks
             .iter()
@@ -1705,7 +1705,7 @@ impl StructureApp {
         }
     }
 
-    // -------------------------------------------------------------- janelas
+    // -------------------------------------------------------------- windows
 
     fn windows(&mut self, ctx: &egui::Context) {
         self.member_window(ctx);
@@ -1952,7 +1952,7 @@ impl StructureApp {
             let model = self.session.as_ref().map(|s| s.model().clone());
             if let Some(m) = model {
                 self.member_form.name = next_mark(&m, kind);
-                // seleciona o recém-criado
+                // select the newly created one
                 self.selected = m
                     .elements
                     .values()
@@ -2191,7 +2191,7 @@ impl StructureApp {
         }
     }
 
-    // -------------------------------------------------------------- telas
+    // -------------------------------------------------------------- screens
 
     fn welcome(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
@@ -2288,7 +2288,7 @@ fn tra(l: Locale, key: &str, args: &[(&str, &str)]) -> String {
     app_api::i18n::tr(l, key, args)
 }
 
-/// Próxima marca livre: V1, V2… (vigas), P1… (pilares), D1… (diagonais).
+/// Next free mark: B1, B2… (beams), C1… (columns), BR1… (braces).
 fn next_mark(m: &Model, kind: MemberKind) -> String {
     let prefix = match kind {
         MemberKind::Beam => "B",
@@ -2335,7 +2335,7 @@ impl eframe::App for StructureApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // arquivos arrastados para a janela
+        // files dropped onto the window
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2404,7 +2404,7 @@ impl eframe::App for StructureApp {
             }
         });
         self.windows(&ctx);
-        // acompanha mudanças feitas por CLI/MCP no mesmo arquivo
+        // follow changes made by CLI/MCP to the same file
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 }
@@ -2416,11 +2416,11 @@ mod tests {
     #[test]
     fn args_parse_file_and_lang() {
         let a = Args::parse(
-            ["obra.stcad", "--lang", "en-US"]
+            ["project.stcad", "--lang", "en-US"]
                 .into_iter()
                 .map(String::from),
         );
-        assert_eq!(a.file, Some(PathBuf::from("obra.stcad")));
+        assert_eq!(a.file, Some(PathBuf::from("project.stcad")));
         assert_eq!(a.lang, Some(Locale::EnUs));
     }
 

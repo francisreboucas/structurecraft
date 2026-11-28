@@ -1,9 +1,9 @@
-//! Catálogo de perfis W (laminados). **Valores ilustrativos para o MVP** — antes de uso real,
-//! substituir por dados oficiais do fabricante, versionados em `catalogs/*.toml` com fonte citada.
+//! Catalog of (hot-rolled) W shapes. **Illustrative values for the MVP** — before real use,
+//! replace with official manufacturer data, versioned in `catalogs/*.toml` with the source cited.
 
 use core_bim::SectionProperties;
 
-/// Linha de catálogo em unidades usuais de tabela (mm, cm², cm⁴, cm³).
+/// Catalog row in the usual table units (mm, cm², cm⁴, cm³).
 struct WShape {
     designation: &'static str,
     d_mm: f64,

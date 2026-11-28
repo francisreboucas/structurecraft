@@ -1,9 +1,9 @@
-//! `app-api`: a **única** porta de entrada para ler e mudar o modelo.
+//! `app-api`: the **only** entry point for reading and changing the model.
 //!
-//! UI, CLI e MCP são adaptadores finos sobre `Session`. Regra de arquitetura:
-//! nenhuma lógica de negócio em `ui-shell`, `cli` ou `mcp-server` — se dois adaptadores
-//! precisam da mesma coisa, ela pertence aqui. Isso garante paridade de funcionalidades
-//! e que toda mutação passe por: planejar → validar → (preview) → commit → journal → evento.
+//! UI, CLI and MCP are thin adapters over `Session`. Architecture rule:
+//! no business logic in `ui-shell`, `cli` or `mcp-server` — if two adapters
+//! need the same thing, it belongs here. This guarantees feature parity
+//! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
 pub mod command;
 pub mod error;
@@ -18,7 +18,7 @@ pub use session::{
     Session, project_path,
 };
 
-// Reexports para adaptadores não dependerem de crates internos diretamente.
+// Re-exports so adapters don't depend on internal crates directly.
 pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver};
 pub use concrete_domain;
 pub use core_bim;

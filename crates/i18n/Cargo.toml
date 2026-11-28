@@ -1,6 +1,6 @@
 [package]
 name = "i18n"
-description = "Traduções, terminologia técnica regional, unidades e formatação local"
+description = "Translations, regional technical terminology, units and locale formatting"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

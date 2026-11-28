@@ -1,6 +1,6 @@
 [package]
 name = "design-codes"
-description = "Contratos (traits) de normas de projeto, registro plugável e regras de combinação"
+description = "Design code contracts (traits), pluggable registry and load combination rules"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

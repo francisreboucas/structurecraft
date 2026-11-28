@@ -1,0 +1,193 @@
+# StructureCraft — Architecture
+
+> Open-source software for BIM modeling, structural analysis and design (steel and concrete) in Rust,
+> with a desktop UI, a CLI and an MCP server all operating on the same core.
+
+## 1. Workspace and command flow
+
+```
+                ┌──────────┐  ┌──────────┐  ┌──────────────┐
+                │ ui-shell │  │   cli    │  │  mcp-server  │   thin adapters (no business rules)
+                └────┬─────┘  └────┬─────┘  └──────┬───────┘
+                     └─────────────┼───────────────┘
+                                   ▼
+                            ┌─────────────┐   Command (JSON) → plan → validate → preview/proposal
+                            │   app-api   │   → policy → commit → journal → Event
+                            └──────┬──────┘
+          ┌──────────────┬─────────┼──────────────┬────────────────┐
+          ▼              ▼         ▼              ▼                ▼
+   ┌──────────────┐ ┌─────────┐ ┌─────────────┐ ┌──────────────┐ ┌──────┐
+   │ steel-domain │ │concrete-│ │analysis-    │ │ design-codes │ │ i18n │
+   │ (NBR 8800…)  │ │domain   │ │engine       │ │ (traits)     │ │      │
+   └──────┬───────┘ └────┬────┘ └──────┬──────┘ └──────┬───────┘ └──────┘
+          └──────────────┴─────────────┼───────────────┘
+                                       ▼
+                               ┌──────────────┐
+                               │   core-bim   │  entities, reversible Op, journal, file
+                               └──────┬───────┘
+                                      ▼
+                               ┌──────────────┐
+                               │ geom-kernel  │
+                               └──────────────┘
+```
+
+| Crate | Responsibility | Contract stability |
+|---|---|---|
+| `geom-kernel` | Point3/Line3, tolerances; Phase 2: solids, cuts, snaps | medium |
+| `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file | **high** (RFC to change) |
+| `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
+| `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
+| `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |
+| `concrete-domain` | concrete classes, typed reinforcement, NBR 6118 | low |
+| `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
+| `app-api` | `Session`, `Command`, `Policy`, proposals, events, reports | **high** (it is the public API) |
+| `cli` | `stcad` binary | high (user scripts) |
+| `mcp-server` | JSON-RPC/stdio; tools, resources, prompts | high (agents) |
+| `ui-shell` | `structurecraft` desktop app (egui/eframe 0.36): 3D viewport, model tree, properties, command palette, checks/analysis/issues/history panels, agent proposal review with ghost preview | low |
+
+**Pipeline of a mutation** (`app-api::Session`):
+
+1. A `Command` (serde, `op` tag) arrives from any adapter.
+2. **Plan**: applied to a copy of the model → `Vec<Op>` with `before/after`. Later commands in a batch see the earlier ones (reference by mark, e.g. "B101").
+3. **Validate**: issues before × after → `new_errors`.
+4. **Policy**: a human executes directly; an agent only via `preview` → `Proposal{token}` → `commit_proposal` (if the mode allows it).
+5. **Commit**: `Document::commit` checks `base_revision` (optimistic concurrency) and each `Op` checks `before` (compare-and-swap). All or nothing.
+6. Append-only **journal** with `author`, `proposed_by`, `origin`, `intent`; undo is a compensating transaction.
+7. **Event** (`Committed`, `ProposalCreated`, `AnalysisCompleted`, `ReloadedFromDisk`) for the UI/MCP.
+
+## 2. Data model
+
+- **Physical** (`core-bim::Element`): stable `id: Id(UUID)`, `name` (mark), `level`, `material: MaterialRef{family, grade}`,
+  `kind: ElementKind` (Member{Beam|Column|Brace, axis, section} | Slab | Footing | Plate | Connection{template, members, params}),
+  `ext: BTreeMap<String, Value>` for namespaced domain data (`concrete.reinforcement`).
+- **Loads**: `LoadCase{id, nature}`, `MemberLoad{element, case, q}`; self-weight added automatically to case `G`.
+- **Analytical** (derived, never edited by hand): `Node`, `Bar{element, n1, n2, props}`; `MemberResult` per combination.
+- **Traceability**: `Transaction{meta: TxMeta, ops}`;
+  `TxMeta{id, author: Human{user}|Agent{model, session}, proposed_by, origin: Gui|Cli|Mcp|Script, intent, timestamp_ms, base_revision, kind}`.
+
+Key decision: **closed enum in the core + open `ext`**. Physical categories change rarely and need uniform treatment
+(geometry, IFC, analysis); domain details change often and should not force core releases. The cost: `ext` is
+weakly typed in the core — the domains validate its schema during planning (see `SetExtension`).
+
+IFC mapping (Phase 2): Member→`IfcBeam/IfcColumn/IfcMember`, Slab→`IfcSlab`, Footing→`IfcFooting`, Plate→`IfcPlate`,
+Connection→`IfcElementAssembly` + `IfcMechanicalFastener`; reinforcement→`IfcReinforcingBar`; analytical model→`IfcStructuralAnalysisModel`.
+`Id` ↔ `GlobalId` (compressed UUID) for round-trip.
+
+## 3. UI, CLI and MCP
+
+### Desktop app `structurecraft`
+`ui-shell` is a thin adapter over `app-api::Session`, like the CLI and MCP. It provides a 3D viewport (drawn with the
+egui `Painter`: members extruded along their axis with I-shapes for catalog steel and rectangles for concrete,
+painter's-algorithm depth sorting), a model tree, a properties panel, a command palette, bottom panels for
+checks, analysis, issues and history, and a **Proposals** tab where pending agent proposals are reviewed: the selected
+proposal is shown as a ghost overlay in the viewport before it is applied or rejected.
+
+```
+cargo run -p ui-shell --release            structurecraft demo.stcad
+```
+
+### CLI `stcad`
+```
+stcad new <f> --name N [--locale en-US]      stcad info|ls|validate|analyze <f>
+stcad level add <f> --name --elevation       stcad member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
+stcad member set-section <f> B101 W310x32.7  stcad load add <f> --element B101 --case Q --q 5   (kN/m)
+stcad apply <f> cmds.json [--dry-run]        stcad check <f> --code nbr8800 [--fail-on-error]   (exit 3 → CI)
+stcad log <f>   stcad undo|redo <f>         stcad proposal list|show|apply|reject <f> [token]
+stcad catalog   stcad i18n check            stcad mcp <f> --mode read-only|propose|autonomous
+Global: --lang en-US|pt-BR  --units si|mks|imperial  --json
+```
+`stcad new` appends `.stcad` when the path has no extension. Example batch: `examples/mixed-frame.json`.
+
+Planned: `export ifc|dxf`, `import ifc`, `bench run`, `script run pipeline.toml`, `diff <rev1> <rev2>`.
+
+### MCP
+| Type | Name | Notes |
+|---|---|---|
+| Tool (RO) | `get_model_summary`, `list_elements`, `list_catalog`, `validate_model`, `list_proposals`, `run_analysis`, `run_design_checks` | `readOnlyHint` |
+| Tool | `propose_changes {intent, commands[]}` | dry-run + diff + `new_errors` + token; never mutates |
+| Tool | `commit_proposal {token}` | only in `autonomous`, only the agent's own proposal, no new errors |
+| Resource | `structurecraft://model/summary`, `model/elements`, `proposals`, `audit/journal`, `catalog`, `results/analysis`, `results/checks/{code}` | JSON |
+| Prompt | `review_structure`, `size_members`, `audit_agent_changes` | guided flows that tell the agent to *propose*, never to claim a commit |
+
+Planned: `export_ifc`, `explain_check` (step-by-step calculation report), `compare_revisions`, `resources/updated`
+notifications when the model changes, local Streamable HTTP transport so the UI can host the server.
+
+## 4. Real trade-offs
+
+**Live UI × MCP server.** Two topologies:
+- *(a) Shared file* (implemented): the app, the CLI and the MCP server are separate processes; optimistic concurrency via
+  `mtime` + `revision`; each process calls `refresh()` before acting; proposals live in `<project>.stcad.proposals.json`.
+  Simple and robust, but no instant notification and file-level granularity. The desktop app already reads pending
+  proposals from that file and shows them as a ghost preview for review.
+- *(b) Single writer* (Phase 2): the UI hosts the `Session` and exposes MCP over a local socket/HTTP. A single owner of
+  the state, real-time events (the user *sees* the agent's proposal appear as it is made), but it requires the UI to be open.
+  Recommendation: keep (a) for headless/CI and adopt (b) as an option in the app — `app-api` is the same in both.
+
+**Safety of AI mutations.** The mode is decided by whoever starts the server, never by the agent. Defense in layers:
+mandatory dry-run → validation → token bound to the revision (a stale proposal is refused) → human approval by default →
+journal with `proposed_by`. Limits: `clientInfo` is self-declared (attribution, not authentication); consistency validation
+does not detect *bad engineering* (an undersized section is geometrically valid) — that is why the `size_members` prompt
+asks for re-checking and the default mode is `propose`. Next steps: scope by level/category, op quota per session,
+signed proposals.
+
+**Contract stability for contributors.** Stable and versioned: `Command` JSON, `DesignCode`, the `.stcad` format
+(`format_version` + migrations), the MCP schema. Free to change: solvers, catalogs, UI. Rules: add trait methods with
+a default implementation; new fields with `#[serde(default)]`; breaking changes only in a major release + RFC.
+
+**Planning by cloning the model.** O(n) per batch — trivial up to tens of thousands of elements; beyond that, replace
+`BTreeMap` with persistent structures (`im`/`rpds`) without changing the API.
+
+**`.stcad` file (versioned RON).** Same pattern as ConstructCraft's `.ccad`: a RON document
+`(format_version, generator, project: (model, journal, undo_stack, redo_stack))`, written to a temporary file +
+rename, with LF line endings on every OS, size checked before reading (`MAX_FILE_BYTES`) and refusal of versions newer
+than the build. RON is human-readable and gives clean git diffs (enums and structs look as they do in the code); the
+cost is that it is harder than JSON for other languages to read — which is why the CLI (`--json`) and MCP keep speaking
+JSON. For large models or long journals, Phase 2: journal in a separate append-only file plus snapshots.
+
+**Own MCP implementation × SDK.** A minimal implementation (~400 lines) avoids coupling to an evolving SDK; switching
+to `rmcp` means changing only the adapter.
+
+**egui `Painter` viewport × dedicated wgpu renderer.** The current viewport sorts extruded member solids by depth and
+draws them with the egui painter. It is enough for frame models with thousands of members and keeps `ui-shell` simple;
+a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until slabs, connections and cuts need it.
+
+## 5. Extensibility, UX and i18n
+
+- **Pluggable design codes**: `impl DesignCode` + `registry.register(...)`. Every check cites the code clause (`clause`),
+  uses an i18n key (`check.*`) and declares its assumptions (`note.*`), which appear in the report. No hidden assumptions.
+- **Benchmarks**: each design code ships cases with reference values (worked examples, textbooks, standards). Phase 1:
+  `benchmarks/<code>/*.toml` + `stcad bench run` in CI, with tolerance and cited source.
+- **Catalogs**: currently in code (illustrative); Phase 1: versioned `catalogs/<manufacturer>/*.toml`, with source.
+- **Familiar by design**: command palette with regional synonyms ("beam", "column", "viga", "pilar"); TQS/CYPE vocabulary
+  (level, layout, process) and Tekla vocabulary (profile, component, connection); unit presets `si`, `mks` (tf, kgf/cm²),
+  `imperial`; configurable shortcuts; every result is clickable and leads to the element; no modal blocks the viewport.
+- **Accessibility**: AA contrast, full keyboard navigation, status colors paired with icon/text (color blindness), UI
+  scaling, screen readers via AccessKit (integrated in egui).
+- **i18n**: everything in the project (code, comments, docs, identifiers) is English; `en-US` is the reference locale and
+  other languages are translations in `crates/i18n/locales/*.ftl` (Fluent subset, migratable to `fluent-bundle`); a
+  parity test and `stcad i18n check` run in CI; the core is always SI and conversion happens only at display time.
+
+## 6. Roadmap
+
+**Phase 1 — Reliable core + automation (technical MVP)**
+- [x] Workspace, `core-bim` with Op/journal/undo, `app-api`, CLI, MCP stdio, i18n en-US/pt-BR
+- [x] NBR 8800 / NBR 6118 (subset), NBR 8681 combinations, teaching solver
+- [x] Versioned `.stcad` file (RON), proposals file shared by CLI, MCP and app
+- [ ] 3D space-frame solver (direct stiffness, sparse: `faer`), supports, releases, nodal/wind loads
+- [ ] Versioned benchmarks + `stcad bench`; CI (fmt, clippy, test, i18n check)
+- [ ] TOML catalogs (Gerdau/AISC), generated JSON schemas (`schemars`) for `Command`
+- [ ] IFC4 export (physical) and DXF (plan/elevation)
+
+**Phase 2 — UI and product workflows**
+- [x] `ui-shell` desktop app (egui/eframe): 3D viewport, model tree, properties, palette, checks/analysis/issues/history panels
+- [x] Agent proposal review in the app with ghost preview
+- [ ] Dedicated wgpu renderer; plan view per level; direct modeling in the viewport
+- [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
+- [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing
+- [ ] Steel: LTB/FLB/WLB, combined compression and bending, connections (fin plate, end plate, base plate) with checks
+- [ ] IFC import; container format; Eurocode/AISC as external plugins
+
+**Phase 3 — Production**
+- [ ] Detailing and drawings (steel: parts/assembly; concrete: reinforcement), material lists
+- [ ] Finite-element slabs/shells, foundations, composite structures
+- [ ] Traceable calculation report; multi-user collaboration over the journal

@@ -1,6 +1,6 @@
 [package]
 name = "ui-shell"
-description = "Aplicativo gráfico StructureCraft: viewport 3D, árvore do modelo, propriedades, verificações e revisão de propostas de agentes"
+description = "StructureCraft desktop app: 3D viewport, model tree, properties, code checks and review of agent proposals"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

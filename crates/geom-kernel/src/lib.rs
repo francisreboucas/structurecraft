@@ -1,23 +1,23 @@
-//! `geom-kernel`: primitivas geométricas e tolerâncias.
+//! `geom-kernel`: geometric primitives and tolerances.
 //!
-//! Convenção global: unidades SI internas (m), Z para cima. Conversões de unidade
-//! acontecem apenas nas bordas (UI/CLI/MCP via crate `i18n`).
+//! Global convention: SI units internally (m), Z up. Unit conversions happen only
+//! at the edges (UI/CLI/MCP via the `i18n` crate).
 //!
-//! Fase 2+: sólidos (B-rep leve ou malhas), planos de trabalho, cortes/vistas, snaps.
+//! Phase 2+: solids (lightweight B-rep or meshes), work planes, sections/views, snaps.
 
 use serde::{Deserialize, Serialize};
 
-/// Tolerâncias de modelagem. Centralizadas para que todos os módulos concordem
-/// sobre "o mesmo ponto" (crítico na derivação do modelo analítico).
+/// Modeling tolerances. Centralized so that every module agrees on what
+/// "the same point" means (critical when deriving the analytical model).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Tolerance {
-    /// Distância abaixo da qual dois pontos são considerados coincidentes (m).
+    /// Distance below which two points are considered coincident (m).
     pub length: f64,
 }
 
 impl Default for Tolerance {
     fn default() -> Self {
-        Self { length: 1e-4 } // 0,1 mm
+        Self { length: 1e-4 } // 0.1 mm
     }
 }
 
@@ -48,7 +48,7 @@ impl From<[f64; 3]> for Point3 {
     }
 }
 
-/// Eixo de uma barra (viga, pilar, diagonal).
+/// Axis of a member (beam, column, brace).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Line3 {
     pub start: Point3,
@@ -64,7 +64,7 @@ impl Line3 {
         self.start.distance(&self.end)
     }
 
-    /// Projeção horizontal desprezível => elemento vertical.
+    /// Negligible horizontal projection => vertical member.
     pub fn is_vertical(&self, tol: &Tolerance) -> bool {
         let dx = self.end.x - self.start.x;
         let dy = self.end.y - self.start.y;

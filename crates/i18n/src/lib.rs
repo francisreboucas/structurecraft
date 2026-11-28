@@ -1,11 +1,11 @@
-//! `i18n`: mensagens localizadas, sistemas de unidades e formatação regional.
+//! `i18n`: localized messages, unit systems and regional formatting.
 //!
-//! - Arquivos em `locales/<tag>.ftl` usando o **subconjunto simples do Fluent**
-//!   (`chave = texto com { $arg }`). Migrar para `fluent-bundle` (plurais, gênero,
-//!   seletores) na Fase 2 não exige reescrever as traduções.
-//! - Tradutores contribuem só com `.ftl`; o teste `parity` garante que toda chave
-//!   de `en-US` (referência) exista nos demais idiomas.
-//! - O núcleo trabalha sempre em SI; aqui ficam as conversões de **exibição**.
+//! - Files in `locales/<tag>.ftl` use the **simple subset of Fluent**
+//!   (`key = text with { $arg }`). Migrating to `fluent-bundle` (plurals, gender,
+//!   selectors) in Phase 2 does not require rewriting the translations.
+//! - Translators contribute only `.ftl` files; the `parity` test ensures that every key
+//!   in `en-US` (the reference) exists in the other languages.
+//! - The core always works in SI; the **display** conversions live here.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -73,8 +73,8 @@ fn catalog(locale: Locale) -> &'static HashMap<String, String> {
     cell.get_or_init(|| parse_ftl(locale.source()))
 }
 
-/// Traduz `key` com argumentos nomeados. Fallback: idioma de referência, depois a própria chave
-/// (nunca entra em pânico — uma tradução faltante não pode derrubar um cálculo).
+/// Translates `key` with named arguments. Fallback: the reference language, then the key itself
+/// (never panics — a missing translation must not bring down a calculation).
 pub fn tr(locale: Locale, key: &str, args: &[(&str, &str)]) -> String {
     let template = catalog(locale)
         .get(key)
@@ -93,7 +93,7 @@ pub fn keys(locale: Locale) -> Vec<String> {
     k
 }
 
-/// Chaves presentes na referência e ausentes em `locale`.
+/// Keys present in the reference and missing from `locale`.
 pub fn missing_keys(locale: Locale) -> Vec<String> {
     let have = catalog(locale);
     keys(Locale::REFERENCE)
@@ -102,13 +102,13 @@ pub fn missing_keys(locale: Locale) -> Vec<String> {
         .collect()
 }
 
-/// Grandezas físicas para formatação.
+/// Physical quantities for formatting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quantity {
-    /// Comprimentos de modelo (vãos, cotas).
+    /// Model lengths (spans, elevations).
     Length,
-    /// Dimensões de seção.
+    /// Section dimensions.
     SectionLength,
     Area,
     Force,
@@ -119,8 +119,8 @@ pub enum Quantity {
     Ratio,
 }
 
-/// Presets de unidades: `SiKn` (m, kN, MPa), `MksTf` (tf, kgf/cm² — familiar a usuários
-/// de softwares brasileiros tradicionais), `Imperial` (ft, kip, ksi).
+/// Unit presets: `SiKn` (m, kN, MPa), `MksTf` (tf, kgf/cm² — familiar to users
+/// of traditional Brazilian software), `Imperial` (ft, kip, ksi).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnitSystem {
@@ -139,7 +139,7 @@ impl UnitSystem {
         }
     }
 
-    /// (rótulo, fator SI→exibição, casas decimais).
+    /// (label, SI→display factor, decimal places).
     pub fn unit(self, q: Quantity) -> (&'static str, f64, usize) {
         const TF: f64 = 9_806.65;
         const KIP: f64 = 4_448.221_615;
@@ -172,7 +172,7 @@ impl UnitSystem {
     }
 }
 
-/// Preferências de apresentação de um usuário/sessão.
+/// Display preferences of a user/session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Formatter {
     pub locale: Locale,
@@ -193,7 +193,7 @@ impl Formatter {
         }
     }
 
-    /// Formata um valor em SI na unidade de exibição: `quantity(Moment, 125_000.0)` → "125,00 kN·m".
+    /// Formats an SI value in the display unit: `quantity(Moment, 125_000.0)` → "125,00 kN·m" (pt-BR).
     pub fn quantity(&self, q: Quantity, si: f64) -> String {
         let (label, factor, dec) = self.units.unit(q);
         let n = self.number(si * factor, dec);
@@ -223,8 +223,8 @@ mod tests {
 
     #[test]
     fn interpolation_and_fallback() {
-        let s = tr(Locale::PtBr, "issue.zero_length", &[("element", "V1")]);
-        assert!(s.contains("V1") && !s.contains('$'), "{s}");
+        let s = tr(Locale::PtBr, "issue.zero_length", &[("element", "B1")]);
+        assert!(s.contains("B1") && !s.contains('$'), "{s}");
         assert_eq!(tr(Locale::PtBr, "no.such.key", &[]), "no.such.key");
     }
 

@@ -1,9 +1,10 @@
-//! Combinações normais conforme ABNT NBR 8681 (simplificadas para o MVP).
+//! Normal combinations per ABNT NBR 8681 (simplified for the MVP).
 //!
-//! ELU: γg·ΣG + γq·Q1 + γq·Σψ0·Qj (cada variável como principal), γg = γq = 1,4.
-//! ELS quase-permanente: ΣG + Σψ2·Qj (ψ2 = 0,3 sobrecarga; 0 vento).
-//! Coeficientes diferenciados por tipo de ação (estruturas metálicas, pré-moldados…)
-//! ficam para a Fase 2 (tabelas por norma + escolha do usuário).
+//! ELU (ULS): γg·ΣG + γq·Q1 + γq·Σψ0·Qj (each variable action taken as the leading one),
+//! γg = γq = 1.4.
+//! ELS (SLS) quasi-permanent: ΣG + Σψ2·Qj (ψ2 = 0.3 live load; 0 wind).
+//! Factors differentiated by action type (steel structures, precast…)
+//! are left for Phase 2 (per-code tables + user choice).
 
 use core_bim::{Combination, LimitState, LoadCase, LoadNature};
 

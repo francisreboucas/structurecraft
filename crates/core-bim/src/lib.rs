@@ -1,13 +1,13 @@
-//! `core-bim`: o modelo físico BIM e sua história.
+//! `core-bim`: the physical BIM model and its history.
 //!
-//! Princípios:
-//! - **IDs estáveis** (UUID) para toda entidade; nomes/marcas ("V101", "P1") são atributos.
-//! - **Toda mutação é um `Op` reversível** com estado `before`/`after` (diff explícito).
-//!   Isso dá undo/redo, dry-run, preview para agentes e concorrência otimista de graça.
-//! - **Journal append-only** com autoria (`human` vs `agent:<modelo>`), origem (GUI/CLI/MCP)
-//!   e intenção declarada. Undo é registrado como transação compensatória, nunca apaga história.
-//! - Núcleo **estável e pequeno**; dados específicos de domínio (armaduras, parâmetros de
-//!   ligação) vivem em `Element::ext` com chaves namespaced, tipadas pelos crates de domínio.
+//! Principles:
+//! - **Stable IDs** (UUID) for every entity; names/marks ("B101", "C1") are attributes.
+//! - **Every mutation is a reversible `Op`** with `before`/`after` state (explicit diff).
+//!   This gives undo/redo, dry-run, agent previews and optimistic concurrency for free.
+//! - **Append-only journal** with authorship (`human` vs `agent:<model>`), origin (GUI/CLI/MCP)
+//!   and declared intent. Undo is recorded as a compensating transaction; history is never erased.
+//! - **Small, stable core**; domain-specific data (reinforcement, connection parameters)
+//!   lives in `Element::ext` under namespaced keys, typed by the domain crates.
 
 pub mod document;
 pub mod element;

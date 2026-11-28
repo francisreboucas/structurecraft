@@ -1,38 +1,44 @@
-# Contribuindo
+# Contributing
 
-## Por onde entrar
-| Perfil | Onde | Exemplo de primeiro PR |
+## Language
+Everything in the project is in **English**: code, identifiers, comments, docs, tests and commit messages.
+Other languages exist only as translations of user-facing text, in `crates/i18n/locales/*.ftl` (`en-US` is the
+reference). A parity test (and `stcad i18n check`) fails if a locale is missing a key or has an extra one.
+
+## Where to start
+| Profile | Where | Example first PR |
 |---|---|---|
-| Engenheiro(a) de aço | `crates/steel-domain` | FLT (NBR 8800 Anexo G), novo template de ligação |
-| Engenheiro(a) de concreto | `crates/concrete-domain` | VRd3/estribos, flecha com Branson |
-| Normas estrangeiras | novo crate `codes-eurocode3` com `impl DesignCode` | EN 1993-1-1 flexão |
-| Tradução | `crates/i18n/locales/*.ftl` | novo idioma (es-ES) |
-| CLI/MCP | `crates/cli`, `crates/mcp-server` | `export ifc`, tool `explain_check` |
-| Numérico | `crates/analysis-engine` | solver de pórtico 3D |
+| Steel engineer | `crates/steel-domain` | LTB (NBR 8800 Annex G), new connection template |
+| Concrete engineer | `crates/concrete-domain` | VRd3/stirrups, deflection with Branson |
+| Foreign design codes | new crate `codes-eurocode3` with `impl DesignCode` | EN 1993-1-1 bending |
+| Translation | `crates/i18n/locales/*.ftl` | new language (es-ES) |
+| CLI/MCP | `crates/cli`, `crates/mcp-server` | `export ifc`, `explain_check` tool |
+| Desktop app | `crates/ui-shell` | plan view per level, keyboard shortcuts |
+| Numerics | `crates/analysis-engine` | 3D frame solver |
 
-## Regras para normas (obrigatórias)
-1. Cada verificação informa o item da norma em `clause` e usa uma chave i18n `check.*`.
-2. Toda simplificação é declarada em `notes` (chave `note.*`), em todos os idiomas.
-3. Todo PR inclui teste de benchmark com o valor de referência e a **fonte** (exemplo resolvido, livro, norma).
-4. Não copie texto de norma protegida por direitos autorais; cite o item.
+## Rules for design codes (mandatory)
+1. Every check reports the code clause in `clause` and uses an i18n key `check.*`.
+2. Every simplification is declared in `notes` (key `note.*`), in all locales.
+3. Every PR includes a benchmark test with the reference value and its **source** (worked example, textbook, standard).
+4. Do not copy copyrighted text from standards; cite the clause.
 
-## Contratos estáveis (mudança exige RFC em `docs/rfcs/`)
+## Stable contracts (changes require an RFC in `docs/rfcs/`)
 `core_bim::{Element, ElementKind, Op, TxMeta}`, `design_codes::DesignCode`, `app_api::Command` (JSON),
-formato `.stcad` (`FORMAT_VERSION` em `core-bim/src/document.rs`) e tools/resources MCP. Campos novos usam `#[serde(default)]`; métodos novos de trait trazem
-implementação padrão.
+the `.stcad` format (`FORMAT_VERSION` in `crates/core-bim/src/document.rs`) and the MCP tools/resources. New fields use
+`#[serde(default)]`; new trait methods come with a default implementation. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Antes de abrir PR
+## Before opening a PR
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 cargo run -p cli -- i18n check
 ```
 
-## Licença das contribuições
-O projeto é `GPL-3.0-or-later`. Ao abrir um PR você declara que tem o direito de enviar o código e concorda
-que ele seja distribuído sob essa licença (*inbound = outbound*). Assine os commits com `git commit -s`
+## License of contributions
+The project is `GPL-3.0-or-later`. By opening a PR you state that you have the right to submit the code and agree
+that it is distributed under that license (*inbound = outbound*). Sign off your commits with `git commit -s`
 (Developer Certificate of Origin, <https://developercertificate.org>).
 
-- Dependências novas precisam ser compatíveis com GPLv3 (MIT, Apache-2.0, BSD, MPL-2.0, LGPL… sim;
-  licenças proprietárias, "non-commercial" ou GPL-2.0-only não).
-- Crates de norma ou catálogo que linkam com o StructureCraft e são distribuídos junto ficam sob a GPL.
-  Ferramentas externas que só conversam via CLI/MCP/arquivo `.stcad` não são afetadas.
+- New dependencies must be GPLv3-compatible (MIT, Apache-2.0, BSD, MPL-2.0, LGPL… yes;
+  proprietary, "non-commercial" or GPL-2.0-only licenses no).
+- Design-code or catalog crates that are linked into StructureCraft and distributed with it are under the GPL.
+  External tools that only talk to it via the CLI, MCP or `.stcad` files are not affected.

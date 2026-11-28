@@ -1,6 +1,6 @@
 [package]
 name = "concrete-domain"
-description = "Concreto armado: materiais, seções, armaduras e verificações (NBR 6118)"
+description = "Reinforced concrete: materials, sections, reinforcement and checks (NBR 6118)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

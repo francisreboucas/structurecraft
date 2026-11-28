@@ -1,13 +1,13 @@
-//! `design-codes`: contrato estável entre o motor e as normas.
+//! `design-codes`: stable contract between the engine and the design codes.
 //!
-//! Uma norma é um `impl DesignCode` registrado no `CodeRegistry`. Implementações vivem
-//! nos crates de domínio (`steel-domain::nbr8800`, `concrete-domain::nbr6118`) ou em crates
-//! externos de terceiros — o contrato é o que estabilizamos (semver), não as implementações.
+//! A design code is an `impl DesignCode` registered in the `CodeRegistry`. Implementations live
+//! in the domain crates (`steel-domain::nbr8800`, `concrete-domain::nbr6118`) or in external
+//! third-party crates — the contract is what we stabilize (semver), not the implementations.
 //!
-//! Regras de contribuição para normas (ver CONTRIBUTING):
-//! 1. Toda verificação cita a cláusula (`clause`) e emite chave i18n (`check`).
-//! 2. Toda hipótese simplificadora vira `notes` (chave i18n) visível ao usuário.
-//! 3. Todo PR inclui casos de benchmark com valores de referência (livro/norma/exemplo resolvido).
+//! Contribution rules for design codes (see CONTRIBUTING):
+//! 1. Every check cites its clause (`clause`) and emits an i18n key (`check`).
+//! 2. Every simplifying assumption becomes a user-visible `notes` entry (i18n key).
+//! 3. Every PR includes benchmark cases with reference values (textbook/standard/worked example).
 
 pub mod nbr8681;
 
@@ -30,17 +30,17 @@ pub struct CheckResult {
     pub element_label: String,
     pub code: String,
     pub clause: String,
-    /// Chave i18n da verificação ("check.bending").
+    /// i18n key of the check ("check.bending").
     pub check: String,
     pub combination: String,
     pub quantity: Quantity,
-    /// Solicitação de cálculo (SI).
+    /// Design demand (SI).
     pub demand: f64,
-    /// Resistência / limite de cálculo (SI).
+    /// Design resistance / limit (SI).
     pub capacity: f64,
     pub utilization: f64,
     pub status: CheckStatus,
-    /// Chaves i18n de hipóteses/observações.
+    /// i18n keys of assumptions/remarks.
     pub notes: Vec<String>,
 }
 
@@ -51,7 +51,7 @@ pub struct CheckContext<'a> {
 }
 
 impl CheckContext<'_> {
-    /// Resultado governante para uma grandeza em um estado-limite.
+    /// Governing result for a quantity in a limit state.
     pub fn governing(
         &self,
         ls: LimitState,
@@ -64,7 +64,7 @@ impl CheckContext<'_> {
             .max_by(|a, b| f(a).abs().total_cmp(&f(b).abs()))
     }
 
-    /// Construtor de `CheckResult` que padroniza utilização e status.
+    /// `CheckResult` builder that standardizes utilization and status.
     #[allow(clippy::too_many_arguments)]
     pub fn result(
         &self,
@@ -103,17 +103,17 @@ impl CheckContext<'_> {
     }
 }
 
-/// Contrato de norma. Mantido pequeno de propósito: cada método novo é breaking change
-/// para implementações de terceiros (adicionar com default impl quando possível).
+/// Design code contract. Kept small on purpose: every new method is a breaking change
+/// for third-party implementations (add it with a default impl when possible).
 pub trait DesignCode: Send + Sync {
-    /// Identificador estável e versionado: "nbr8800:2008".
+    /// Stable, versioned identifier: "nbr8800:2008".
     fn id(&self) -> &'static str;
-    /// Aliases aceitos na CLI/MCP: ["nbr8800"].
+    /// Aliases accepted by the CLI/MCP: ["nbr8800"].
     fn aliases(&self) -> &'static [&'static str] {
         &[]
     }
     fn family(&self) -> MaterialFamily;
-    /// Regras de combinação (default: NBR 8681). Normas estrangeiras sobrescrevem.
+    /// Combination rules (default: NBR 8681). Foreign codes override this.
     fn combinations(&self, cases: &[LoadCase]) -> Vec<Combination> {
         nbr8681::normal_combinations(cases)
     }

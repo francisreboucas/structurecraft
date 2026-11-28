@@ -1,6 +1,6 @@
 [package]
 name = "analysis-engine"
-description = "Modelo analítico derivado do BIM, solvers estruturais e resultados"
+description = "Analytical model derived from the BIM model, structural solvers and results"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

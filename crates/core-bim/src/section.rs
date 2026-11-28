@@ -1,39 +1,39 @@
 use serde::{Deserialize, Serialize};
 
-/// Propriedades geométricas de seção (SI). Preenchidas pelos domínios
-/// (catálogo de perfis, seção retangular de concreto) e consumidas por análise e normas.
+/// Geometric section properties (SI). Filled in by the domains (shape catalog,
+/// rectangular concrete section) and consumed by analysis and design codes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SectionProperties {
-    /// Área bruta (m²).
+    /// Gross area (m²).
     pub area: f64,
-    /// Momento de inércia no eixo de maior inércia (m⁴).
+    /// Moment of inertia about the major axis (m⁴).
     pub i_major: f64,
-    /// Momento de inércia no eixo de menor inércia (m⁴).
+    /// Moment of inertia about the minor axis (m⁴).
     pub i_minor: f64,
-    /// Módulo resistente elástico, eixo maior (m³).
+    /// Elastic section modulus, major axis (m³).
     pub w_el_major: f64,
-    /// Módulo resistente plástico, eixo maior (m³).
+    /// Plastic section modulus, major axis (m³).
     pub z_pl_major: f64,
-    /// Altura total (m).
+    /// Overall depth (m).
     pub depth: f64,
-    /// Largura (mesa ou b do retângulo) (m).
+    /// Width (flange, or b of the rectangle) (m).
     pub width: f64,
-    /// Espessura da alma (m), quando aplicável.
+    /// Web thickness (m), when applicable.
     pub web_thickness: Option<f64>,
 }
 
-/// Propriedades resolvidas de uma barra: seção + material.
+/// Resolved properties of a member: section + material.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MemberProperties {
     pub section: SectionProperties,
-    /// Módulo de elasticidade (Pa).
+    /// Modulus of elasticity (Pa).
     pub e_modulus: f64,
-    /// Peso específico (N/m³).
+    /// Unit weight (N/m³).
     pub unit_weight: f64,
 }
 
 impl MemberProperties {
-    /// Peso próprio por metro (N/m).
+    /// Self-weight per meter (N/m).
     pub fn self_weight(&self) -> f64 {
         self.section.area * self.unit_weight
     }

@@ -6,7 +6,7 @@ use geom_kernel::{Line3, Point3};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Identificador estável de qualquer entidade do modelo.
+/// Stable identifier of any model entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Id(pub Uuid);
@@ -15,7 +15,7 @@ impl Id {
     pub fn new() -> Self {
         Id(Uuid::new_v4())
     }
-    /// Forma curta para UI/CLI (8 hex). Resolução por prefixo em `Model::resolve`.
+    /// Short form for UI/CLI (8 hex digits). Prefix resolution in `Model::resolve`.
     pub fn short(&self) -> String {
         self.0.simple().to_string()[..8].to_string()
     }
@@ -47,8 +47,8 @@ pub enum MaterialFamily {
     Concrete,
 }
 
-/// Referência de material por nome de classe ("A572-50", "C30"). Propriedades
-/// são resolvidas pelos crates de domínio — o núcleo não conhece normas.
+/// Material reference by grade name ("A572-50", "C30"). Properties are
+/// resolved by the domain crates — the core knows nothing about design codes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialRef {
     pub family: MaterialFamily,
@@ -58,9 +58,9 @@ pub struct MaterialRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SectionRef {
-    /// Perfil de catálogo (aço): "W250x25.3".
+    /// Catalog shape (steel): "W250x25.3".
     Catalog { designation: String },
-    /// Seção retangular (concreto), dimensões em m.
+    /// Rectangular section (concrete), dimensions in m.
     Rectangular { b: f64, h: f64 },
 }
 
@@ -81,8 +81,8 @@ pub enum MemberKind {
     Brace,
 }
 
-/// Categorias físicas. Enum fechado de propósito: adicionar categoria é mudança
-/// de contrato (RFC). Variações de domínio vão em `Element::ext` ou em `Connection::params`.
+/// Physical categories. Closed enum on purpose: adding a category is a contract
+/// change (RFC). Domain variations go in `Element::ext` or in `Connection::params`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "category", rename_all = "snake_case")]
 pub enum ElementKind {
@@ -105,8 +105,8 @@ pub enum ElementKind {
         outline: Vec<Point3>,
         thickness: f64,
     },
-    /// Componente paramétrico (estilo "component" do Tekla): `template` é interpretado
-    /// pelo domínio (ex.: "steel.shear_tab"), `params` é o estado serializado.
+    /// Parametric component (Tekla "component" style): `template` is interpreted
+    /// by the domain (e.g. "steel.shear_tab"), `params` is the serialized state.
     Connection {
         template: String,
         members: Vec<Id>,
@@ -117,12 +117,12 @@ pub enum ElementKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Element {
     pub id: Id,
-    /// Marca/nome de projeto: "V101", "P1".
+    /// Design mark/name: "B101", "C1".
     pub name: Option<String>,
     pub level: Option<Id>,
     pub material: MaterialRef,
     pub kind: ElementKind,
-    /// Extensões de domínio com chave namespaced (ex.: "concrete.reinforcement").
+    /// Domain extensions under namespaced keys (e.g. "concrete.reinforcement").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ext: BTreeMap<String, serde_json::Value>,
 }
@@ -149,7 +149,7 @@ impl Element {
         }
     }
 
-    /// Rótulo amigável: marca, se houver, senão ID curto.
+    /// Friendly label: the mark if present, otherwise the short ID.
     pub fn label(&self) -> String {
         self.name.clone().unwrap_or_else(|| self.id.short())
     }

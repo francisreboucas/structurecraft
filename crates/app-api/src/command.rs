@@ -1,9 +1,9 @@
-//! Comandos de domínio: o **contrato público de mutação**.
+//! Domain commands: the **public mutation contract**.
 //!
-//! O mesmo JSON serve para CLI (`stcad apply obra.stcad cmds.json`), MCP
-//! (`propose_changes`) e UI (o palette gera `Command`s). Unidades: SI (m, N/m).
-//! Referências a elementos aceitam UUID, prefixo de UUID ou marca ("V101") — inclusive
-//! elementos criados anteriormente **no mesmo lote**.
+//! The same JSON serves the CLI (`stcad apply project.stcad cmds.json`), MCP
+//! (`propose_changes`) and the UI (the palette produces `Command`s). Units: SI (m, N/m).
+//! Element references accept a UUID, a UUID prefix or a mark ("B101") — including
+//! elements created earlier **in the same batch**.
 
 use core_bim::{MemberKind, SectionRef};
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub enum Command {
         kind: MemberKind,
         start: [f64; 3],
         end: [f64; 3],
-        /// "A572-50", "A36", "C30"…  A família (aço/concreto) é inferida.
+        /// "A572-50", "A36", "C30"…  The family (steel/concrete) is inferred.
         material: String,
         section: SectionRef,
         #[serde(default)]
@@ -38,13 +38,13 @@ pub enum Command {
     DeleteElement {
         element: String,
     },
-    /// Carga linear no sentido da gravidade (N/m).
+    /// Line load in the direction of gravity (N/m).
     AddMemberLoad {
         element: String,
         case: String,
         q: f64,
     },
-    /// Dados de domínio namespaced (ex.: "concrete.reinforcement").
+    /// Namespaced domain data (e.g. "concrete.reinforcement").
     SetExtension {
         element: String,
         key: String,
@@ -66,14 +66,14 @@ impl Command {
     }
 }
 
-/// Metadados de comando para command palette (UI), `--help` (CLI) e descoberta (MCP).
+/// Command metadata for the command palette (UI), `--help` (CLI) and discovery (MCP).
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct CommandSpec {
     pub id: &'static str,
-    /// Chave i18n do título.
+    /// i18n key of the title.
     pub title_key: &'static str,
     pub mutating: bool,
-    /// Sinônimos para busca (multilíngue, jargão regional: "viga", "pilar", "beam", "column").
+    /// Search synonyms (multilingual, regional jargon: "viga", "pilar", "beam", "column").
     pub aliases: &'static [&'static str],
 }
 

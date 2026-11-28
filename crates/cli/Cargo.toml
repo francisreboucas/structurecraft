@@ -1,6 +1,6 @@
 [package]
 name = "cli"
-description = "CLI stcad: modelagem, análise, verificação, auditoria, propostas e servidor MCP"
+description = "stcad CLI: modeling, analysis, code checks, auditing, proposals and MCP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -4,24 +4,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Author, BimError, Id, Model, Op, Origin, Transaction, TxKind, TxMeta, now_ms};
 
-/// Extensão dos arquivos de projeto.
+/// Project file extension.
 pub const FILE_EXTENSION: &str = "stcad";
 
-/// Versão do formato `.stcad`. Incremente quando o schema mudar de forma que builds antigos
-/// não leiam ou descartem dados; campos novos levam `#[serde(default)]` para que arquivos
-/// antigos continuem abrindo.
-/// 1: formato inicial (modelo, journal de autoria, pilhas de undo/redo).
+/// `.stcad` format version. Bump it when the schema changes in a way that older builds
+/// cannot read or would drop data; new fields get `#[serde(default)]` so that older
+/// files keep opening.
+/// 1: initial format (model, authorship journal, undo/redo stacks).
 pub const FORMAT_VERSION: u32 = 1;
 
-/// Maior arquivo de projeto aceito, em bytes. Arquivos são entrada hostil: o tamanho é
-/// conferido antes de ler.
+/// Largest accepted project file, in bytes. Files are hostile input: the size is
+/// checked before reading.
 pub const MAX_FILE_BYTES: u64 = 1 << 30;
 
-/// Modelo + história. É o que vai para disco, dentro do envelope de [`ProjectFile`].
+/// Model + history. This is what goes to disk, inside the [`ProjectFile`] envelope.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {
     pub model: Model,
-    /// Journal append-only: inclui undos/redos como transações compensatórias.
+    /// Append-only journal: includes undos/redos as compensating transactions.
     #[serde(default)]
     pub journal: Vec<Transaction>,
     #[serde(default)]
@@ -30,8 +30,8 @@ pub struct Document {
     redo_stack: Vec<Id>,
 }
 
-/// Envelope do arquivo `.stcad`: um documento RON versionado, no mesmo padrão do `.ccad`
-/// do ConstructCraft (`format_version`, `generator`, `project`).
+/// `.stcad` file envelope: a versioned RON document, following the same pattern as
+/// ConstructCraft's `.ccad` (`format_version`, `generator`, `project`).
 #[derive(Serialize)]
 struct ProjectFileRef<'a> {
     format_version: u32,
@@ -58,7 +58,7 @@ impl Document {
         }
     }
 
-    /// Texto RON do arquivo `.stcad`.
+    /// RON text of the `.stcad` file.
     pub fn to_ron(&self) -> Result<String, BimError> {
         let file = ProjectFileRef {
             format_version: FORMAT_VERSION,
@@ -68,16 +68,12 @@ impl Document {
         let config = ron::ser::PrettyConfig::new()
             .depth_limit(8)
             .indentor("  ".to_string())
-            // LF em todo sistema: o mesmo projeto gera o mesmo arquivo no Windows e no Linux.
-            .new_line(
-                "
-"
-                .to_string(),
-            );
+            // LF on every platform: the same project produces the same file on Windows and Linux.
+            .new_line("\n".to_string());
         Ok(ron::ser::to_string_pretty(&file, config)?)
     }
 
-    /// Lê o texto de um `.stcad`; recusa versões mais novas que este build.
+    /// Reads the text of a `.stcad` file; refuses versions newer than this build.
     pub fn from_ron(text: &str) -> Result<Self, BimError> {
         let file: ProjectFile = ron::from_str(text)?;
         if file.format_version > FORMAT_VERSION {
@@ -86,7 +82,7 @@ impl Document {
                 file.format_version
             )));
         }
-        // Migrações por versão entram aqui (ver `ConstructCraft/crates/cc_core/src/persist.rs`).
+        // Per-version migrations go here (see `ConstructCraft/crates/cc_core/src/persist.rs`).
         Ok(file.project)
     }
 
@@ -94,7 +90,7 @@ impl Document {
         Self::from_ron(&read_text(path, MAX_FILE_BYTES)?)
     }
 
-    /// Escrita atômica (arquivo temporário + rename): um save que falha nunca trunca o original.
+    /// Atomic write (temporary file + rename): a failed save never truncates the original.
     pub fn save(&self, path: &Path) -> Result<(), BimError> {
         let text = self.to_ron()?;
         let tmp = path.with_extension(format!("{FILE_EXTENSION}.tmp"));
@@ -119,7 +115,7 @@ impl Document {
         Ok(self.journal.last().expect("just pushed"))
     }
 
-    /// Commit de transação normal: limpa a pilha de redo.
+    /// Commits a normal transaction: clears the redo stack.
     pub fn commit(&mut self, mut meta: TxMeta, ops: Vec<Op>) -> Result<&Transaction, BimError> {
         meta.kind = TxKind::Normal;
         let id = meta.id;
@@ -174,7 +170,7 @@ impl Document {
     }
 }
 
-/// Texto do arquivo em `path`, recusado acima de `max` bytes antes de ser lido.
+/// Text of the file at `path`, refused before reading if larger than `max` bytes.
 fn read_text(path: &Path, max: u64) -> Result<String, BimError> {
     if std::fs::metadata(path)?.len() > max {
         return Err(BimError::TooLarge(max));
@@ -212,7 +208,7 @@ mod tests {
     fn beam() -> Element {
         Element {
             id: Id::new(),
-            name: Some("V1".into()),
+            name: Some("B1".into()),
             level: None,
             material: MaterialRef {
                 family: MaterialFamily::Steel,
@@ -272,7 +268,7 @@ mod tests {
             },
             Op::Insert {
                 after: Entity::Element(b),
-            }, // duplicado => falha
+            }, // duplicate => fails
         ];
         let m = meta(&doc);
         assert!(doc.commit(m, ops).is_err());
@@ -333,7 +329,7 @@ mod tests {
         assert_eq!(
             back.to_ron().unwrap(),
             text,
-            "estável: salvar de novo não muda nada"
+            "stable: saving again changes nothing"
         );
     }
 

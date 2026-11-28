@@ -1,42 +1,56 @@
 # StructureCraft
 
-Modelagem BIM, análise e dimensionamento estrutural **open-source** (aço e concreto) em Rust.
-Interface gráfica, CLI (`stcad`) e servidor **MCP** para agentes de IA, todos sobre o mesmo núcleo.
+[Leia em português](README.pt-BR.md)
 
-> ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e os catálogos são
-> ilustrativos. **Não use em projeto real.**
+**Open-source** BIM modeling, structural analysis and design (steel and concrete) in Rust.
+A desktop app (`structurecraft`), a CLI (`stcad`) and an **MCP** server for AI agents, all on the same core.
 
-## Início rápido
+> ⚠️ Early stage (v0.1). Design-code checks are subsets with declared assumptions and the catalogs are
+> illustrative. **Do not use it for real projects.**
+
+## Quick start
 
 ```bash
 git clone https://github.com/francisreboucas/structurecraft.git
 cd structurecraft
-cargo build --workspace
-stcad new demo.stcad --name "Demo"
-stcad apply demo.stcad examples/portico-misto.json --intent "Pórtico de exemplo"
+cargo install --path crates/cli        # installs `stcad`
+cargo install --path crates/ui-shell   # installs `structurecraft` (desktop app)
+
+stcad new demo --name "Demo"           # creates demo.stcad
+stcad apply demo.stcad examples/mixed-frame.json --intent "Example frame"
 stcad check demo.stcad --code nbr8800
-stcad --lang en-US --units mks check demo.stcad --code nbr6118
+stcad --lang pt-BR --units mks check demo.stcad --code nbr6118
 stcad log demo.stcad
 ```
 
-### Agente de IA via MCP (Claude Code, por exemplo)
+Open the model in the desktop app (3D viewport, model tree, properties, checks/analysis/issues/history panels):
+
 ```bash
-claude mcp add structurecraft -- stcad mcp /caminho/demo.stcad --mode propose
+structurecraft demo.stcad
+# or, without installing:
+cargo run -p ui-shell --release -- demo.stcad
 ```
-O agente lê o modelo, roda análises e **propõe** mudanças. Você revisa e aplica:
+
+### AI agent via MCP (Claude Code, for example)
+```bash
+claude mcp add structurecraft -- stcad mcp /path/demo.stcad --mode propose
+```
+The agent reads the model, runs analyses and **proposes** changes; it never edits the model directly in `propose`
+mode. Proposals are saved next to the project (`demo.stcad.proposals.json`). Review them in the app's **Proposals**
+tab, which shows each one as a ghost preview in the viewport, or from the CLI:
 ```bash
 stcad proposal list demo.stcad
 stcad proposal apply demo.stcad <token>
 ```
 
-## Estrutura
-Veja [docs/ARQUITETURA.md](docs/ARQUITETURA.md) e [CONTRIBUTING.md](CONTRIBUTING.md).
+## Structure
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Licença
+## License
 Copyright (C) 2026 Francis Rebouças.
 
-StructureCraft é software livre: você pode redistribuí-lo e/ou modificá-lo sob os termos da
-**GNU General Public License**, versão 3 ou (a seu critério) qualquer versão posterior
-(`GPL-3.0-or-later`). Distribuído **sem nenhuma garantia**. Veja [LICENSE](LICENSE).
+StructureCraft is free software: you can redistribute it and/or modify it under the terms of the
+**GNU General Public License** as published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version (`GPL-3.0-or-later`). It is distributed **without any warranty**. See [LICENSE](LICENSE).
 
-Repositório: <https://github.com/francisreboucas/structurecraft>
+Repository: <https://github.com/francisreboucas/structurecraft>

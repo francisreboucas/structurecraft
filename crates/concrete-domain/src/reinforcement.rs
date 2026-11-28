@@ -6,7 +6,7 @@ pub const EXT_KEY: &str = "concrete.reinforcement";
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BarSet {
     pub count: u32,
-    /// Diâmetro (m): 0.010 = ϕ10.
+    /// Diameter (m): 0.010 = ϕ10.
     pub diameter: f64,
 }
 
@@ -16,7 +16,7 @@ impl BarSet {
     }
 }
 
-/// Armadura de viga (MVP: uma camada inferior/superior + estribos).
+/// Beam reinforcement (MVP: one bottom/top layer + stirrups).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BeamReinforcement {
     pub bottom: BarSet,
@@ -24,12 +24,13 @@ pub struct BeamReinforcement {
     pub top: Option<BarSet>,
     pub stirrup_diameter: f64,
     pub stirrup_spacing: f64,
-    /// Cobrimento nominal (m) — depende da classe de agressividade (NBR 6118 Tab. 7.2).
+    /// Nominal cover (m) — depends on the environmental aggressiveness class
+    /// (NBR 6118 Table 7.2).
     pub cover: f64,
 }
 
 impl BeamReinforcement {
-    /// Altura útil d.
+    /// Effective depth d.
     pub fn effective_depth(&self, h: f64) -> f64 {
         h - self.cover - self.stirrup_diameter - self.bottom.diameter / 2.0
     }

@@ -1,6 +1,6 @@
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConcreteGrade {
-    /// Resistência característica à compressão (Pa).
+    /// Characteristic compressive strength (Pa).
     pub fck: f64,
 }
 
@@ -16,7 +16,7 @@ impl ConcreteGrade {
     pub fn fcd(&self) -> f64 {
         self.fck / GAMMA_C
     }
-    /// Módulo secante Ecs (NBR 6118 8.2.8), agregado granítico (αE = 1,0).
+    /// Secant modulus Ecs (NBR 6118 8.2.8), granite aggregate (αE = 1.0).
     pub fn ecs(&self) -> f64 {
         let eci = 5600.0 * self.fck_mpa().sqrt() * 1e6;
         let alpha_i = (0.8 + 0.2 * self.fck_mpa() / 80.0).min(1.0);
@@ -28,10 +28,10 @@ pub fn fyd() -> f64 {
     FYK / GAMMA_S
 }
 
-/// Classes disponíveis no MVP (grupo I).
+/// Classes available in the MVP (group I).
 pub const CLASSES: &[&str] = &["C20", "C25", "C30", "C35", "C40", "C45", "C50"];
 
-/// "C30" → fck = 30 MPa. Classes do grupo I (C20–C50) no MVP.
+/// "C30" → fck = 30 MPa. Group I classes (C20–C50) in the MVP.
 pub fn grade(name: &str) -> Option<ConcreteGrade> {
     let n = name.trim().to_ascii_uppercase();
     let v: f64 = n.strip_prefix('C')?.parse().ok()?;

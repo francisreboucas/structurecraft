@@ -1,6 +1,6 @@
 [package]
 name = "core-bim"
-description = "Entidades BIM, IDs estáveis, transações reversíveis, journal de autoria e formato de arquivo"
+description = "BIM entities, stable IDs, reversible transactions, authorship journal and file format"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

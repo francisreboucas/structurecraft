@@ -1,9 +1,9 @@
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SteelGrade {
     pub name: &'static str,
-    /// Resistência ao escoamento (Pa).
+    /// Yield strength (Pa).
     pub fy: f64,
-    /// Resistência à ruptura (Pa).
+    /// Ultimate tensile strength (Pa).
     pub fu: f64,
     pub e: f64,
 }
@@ -31,7 +31,7 @@ const GRADES: &[SteelGrade] = &[
     },
 ];
 
-/// Nomes dos aços disponíveis (para listas da UI e descoberta via MCP).
+/// Names of the available steel grades (for UI lists and discovery via MCP).
 pub fn grade_names() -> Vec<&'static str> {
     GRADES.iter().map(|g| g.name).collect()
 }

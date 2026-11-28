@@ -1,9 +1,9 @@
-//! Viewport 3D desenhado com o `Painter` do egui.
+//! 3D viewport drawn with egui's `Painter`.
 //!
-//! Barras viram sólidos extrudados ao longo do eixo (perfil I para aço de catálogo, retângulo
-//! para concreto), ordenados por profundidade (algoritmo do pintor). Basta para modelos de
-//! pórticos com milhares de barras; um renderizador wgpu dedicado fica para quando houver
-//! lajes, ligações e cortes (ver `docs/ARQUITETURA.md`).
+//! Members become solids extruded along their axis (I-shape for catalog steel, rectangle
+//! for concrete), sorted by depth (painter's algorithm). This is enough for frame models
+//! with thousands of members; a dedicated wgpu renderer is deferred until there are
+//! slabs, connections and sections (see `docs/ARCHITECTURE.md`).
 
 use std::collections::HashMap;
 
@@ -13,7 +13,7 @@ use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
-// ------------------------------------------------------------------ vetores
+// ------------------------------------------------------------------ vectors
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct V3 {
@@ -57,15 +57,15 @@ impl V3 {
 const Z: V3 = V3::new(0.0, 0.0, 1.0);
 const X: V3 = V3::new(1.0, 0.0, 0.0);
 
-// ------------------------------------------------------------------ câmera
+// ------------------------------------------------------------------ camera
 
-/// Câmera em órbita (Z para cima), perspectiva.
+/// Orbit camera (Z up), perspective.
 #[derive(Debug, Clone, Copy)]
 pub struct Camera {
     pub target: V3,
-    /// Azimute (rad) a partir de +X.
+    /// Azimuth (rad) from +X.
     pub yaw: f64,
-    /// Elevação (rad).
+    /// Elevation (rad).
     pub pitch: f64,
     pub distance: f64,
     pub fov: f64,
@@ -122,7 +122,7 @@ impl Camera {
         (r, u, f)
     }
 
-    /// Enquadra a caixa [min, max].
+    /// Frames the box [min, max].
     pub fn fit(&mut self, min: V3, max: V3) {
         self.target = min.add(max).mul(0.5);
         let radius = (max.sub(min).len() * 0.5).max(1.0);
@@ -152,7 +152,7 @@ impl Projector {
         }
     }
 
-    /// Ponto de tela e profundidade; `None` atrás da câmera.
+    /// Screen point and depth; `None` behind the camera.
     fn project(&self, p: V3) -> Option<(Pos2, f64)> {
         let d = p.sub(self.eye);
         let z = d.dot(self.f);
@@ -168,7 +168,7 @@ impl Projector {
     }
 }
 
-// ------------------------------------------------------------------ cena
+// ------------------------------------------------------------------ scene
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMode {
@@ -197,7 +197,7 @@ impl Default for ViewOptions {
 
 pub struct Scene<'a> {
     pub model: &'a Model,
-    /// Modelo como ficaria com uma proposta aplicada (pré-visualização "fantasma").
+    /// The model as it would be with a proposal applied ("ghost" preview).
     pub ghost: Option<&'a Model>,
     pub utilization: &'a HashMap<Id, f64>,
     pub selected: Option<Id>,
@@ -206,7 +206,7 @@ pub struct Scene<'a> {
 
 #[derive(Default)]
 pub struct ViewportOutput {
-    /// `Some(None)`: clique no vazio (limpa a seleção).
+    /// `Some(None)`: click on empty space (clears the selection).
     pub clicked: Option<Option<Id>>,
     pub fit_requested: bool,
 }
@@ -218,7 +218,7 @@ const GHOST_NEW: Color32 = Color32::from_rgba_premultiplied(200, 110, 20, 150);
 const GHOST_DEL: Color32 = Color32::from_rgba_premultiplied(160, 20, 20, 120);
 const BG_TOP: Color32 = Color32::from_rgb(38, 44, 54);
 
-/// Cor da taxa de utilização: verde → amarelo → laranja → vermelho.
+/// Utilization ratio color: green → yellow → orange → red.
 pub fn utilization_color(u: f64) -> Color32 {
     if u > 1.0 {
         Color32::from_rgb(214, 50, 48)
@@ -231,7 +231,7 @@ pub fn utilization_color(u: f64) -> Color32 {
     }
 }
 
-/// Caixa envolvente dos eixos das barras.
+/// Bounding box of the member axes.
 pub fn bounds(model: &Model) -> Option<(V3, V3)> {
     let mut it = model.elements.values().filter_map(|e| e.axis());
     let a = it.next()?;
@@ -256,7 +256,7 @@ struct Face {
     stroke: Stroke,
 }
 
-/// Sólido de uma barra: lista de quadriláteros 3D (cada caixa = 6 faces).
+/// Solid of a member: list of 3D boxes (each box = 6 faces).
 fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
     let Some(axis) = e.axis() else { return vec![] };
     let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
@@ -265,7 +265,7 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
     if b.sub(a).len() < 1e-9 {
         return vec![];
     }
-    // "altura" da seção: perpendicular ao eixo mais próxima de Z (vigas); pilares usam Y.
+    // section "height": the perpendicular to the axis closest to Z (beams); columns use Y.
     let mut h = Z.sub(u.mul(Z.dot(u)));
     if h.len() < 1e-6 {
         h = V3::new(0.0, 1.0, 0.0);
@@ -274,7 +274,7 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
     let w = u.cross(h).norm();
     let props: Option<SectionProperties> = DomainResolver.resolve(e).ok().map(|p| p.section);
     let (d, bf) = props.map(|s| (s.depth, s.width)).unwrap_or((0.2, 0.2));
-    // retângulo [w0,w1]×[h0,h1] no plano da seção, extrudado de a até b
+    // rectangle [w0,w1]×[h0,h1] in the section plane, extruded from a to b
     let quad = |w0: f64, w1: f64, h0: f64, h1: f64| -> [V3; 8] {
         let c = |p: V3, wv: f64, hv: f64| p.add(w.mul(wv)).add(h.mul(hv));
         [
@@ -293,7 +293,7 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
         props.and_then(|s| s.web_thickness.map(|tw| (s, tw))),
     ) {
         (MaterialFamily::Steel, Some((s, tw))) if s.width > tw => {
-            // espessura de mesa estimada pela área: A = 2·bf·tf + (d − 2tf)·tw
+            // flange thickness estimated from the area: A = 2·bf·tf + (d − 2tf)·tw
             let tf = ((s.area - d * tw) / (2.0 * (bf - tw))).clamp(0.002, d / 4.0);
             vec![
                 quad(-bf / 2.0, bf / 2.0, d / 2.0 - tf, d / 2.0),
@@ -329,7 +329,7 @@ fn push_element(faces: &mut Vec<Face>, pr: &Projector, e: &Element, fill: Color3
         for f in BOX_FACES {
             let p: Vec<V3> = f.iter().map(|&i| bx[i]).collect();
             let n = p[1].sub(p[0]).cross(p[3].sub(p[0])).norm();
-            // normal para fora da caixa
+            // outward normal of the box
             let mid = p.iter().fold(V3::default(), |s, q| s.add(*q)).mul(0.25);
             let n = if n.dot(mid.sub(center)) < 0.0 {
                 n.mul(-1.0)
@@ -337,7 +337,7 @@ fn push_element(faces: &mut Vec<Face>, pr: &Projector, e: &Element, fill: Color3
                 n
             };
             if n.dot(mid.sub(pr.eye)) >= 0.0 {
-                continue; // face de costas
+                continue; // back face
             }
             let Some(proj) = p.iter().map(|q| pr.project(*q)).collect::<Option<Vec<_>>>() else {
                 continue;
@@ -359,14 +359,14 @@ fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (a + ab * t).distance(p)
 }
 
-/// Desenha o viewport e trata navegação e seleção.
+/// Draws the viewport and handles navigation and selection.
 pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) -> ViewportOutput {
     let mut out = ViewportOutput::default();
     let rect = ui.available_rect_before_wrap();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
 
-    // ---- navegação
+    // ---- navigation
     let shift = ui.input(|i| i.modifiers.shift);
     if resp.dragged_by(PointerButton::Middle)
         || (shift && resp.dragged_by(PointerButton::Secondary))
@@ -393,7 +393,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         out.fit_requested = true;
     }
 
-    // ---- fundo
+    // ---- background
     painter.add(Shape::rect_filled(rect, 0.0, BG_TOP));
     let pr = Projector::new(cam, rect);
     let model = scene.model;
@@ -419,7 +419,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
             line(V3::new(x0, y, 0.0), V3::new(x1, y, 0.0), thin);
             y += 1.0;
         }
-        // pavimentos: contorno tracejado + nome
+        // levels: dashed outline + name
         for lv in model.levels.values() {
             let z = lv.elevation;
             let c = [
@@ -447,7 +447,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         }
     }
 
-    // ---- sólidos
+    // ---- solids
     let mut faces = Vec::new();
     let edge = Stroke::new(0.6, Color32::from_black_alpha(90));
     let changed = |id: &Id| -> bool {
@@ -493,7 +493,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         painter.add(Shape::convex_polygon(f.pts, f.fill, f.stroke));
     }
 
-    // ---- cargas e marcas
+    // ---- loads and marks
     let shown = scene.ghost.unwrap_or(model);
     if opts.show_loads {
         for l in shown.member_loads.values() {
@@ -564,7 +564,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
 
     gizmo(&painter, &pr, rect);
 
-    // ---- seleção por clique: barra cujo eixo projetado está mais perto do cursor
+    // ---- click selection: the member whose projected axis is closest to the cursor
     if resp.clicked_by(PointerButton::Primary)
         && let Some(pos) = resp.interact_pointer_pos()
     {

@@ -1,14 +1,15 @@
-//! `steel-domain`: frente de estruturas metálicas (fluxos inspirados em Tekla/ProStructures).
+//! `steel-domain`: the steel structures track (workflows inspired by Tekla/ProStructures).
 //!
-//! - `catalog`: perfis laminados (dados → futuramente arquivos TOML/CSV versionados por fabricante).
-//! - `material`: classes de aço.
-//! - `connection`: ligações paramétricas (componentes) serializadas em `ElementKind::Connection`.
-//! - `nbr8800`: verificações ABNT NBR 8800:2008 (subconjunto do MVP).
+//! - `catalog`: hot-rolled shapes (data → in the future, TOML/CSV files versioned per
+//!   manufacturer).
+//! - `material`: steel grades.
+//! - `connection`: parametric connections (components) serialized into `ElementKind::Connection`.
+//! - `nbr8800`: ABNT NBR 8800:2008 checks (MVP subset).
 
 pub mod catalog;
 pub mod connection;
 pub mod material;
 pub mod nbr8800;
 
-/// Peso específico do aço (N/m³).
+/// Unit weight of steel (N/m³).
 pub const UNIT_WEIGHT: f64 = 77_000.0;

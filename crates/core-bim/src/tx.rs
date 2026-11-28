@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{EntityKey, Id, Op};
 
-/// Quem é responsável pela mudança.
+/// Who is responsible for the change.
 ///
-/// Atenção: a identidade de agente vem do `clientInfo` MCP e é **autodeclarada** —
-/// serve para atribuição/auditoria, não para autenticação.
+/// Note: the agent identity comes from the MCP `clientInfo` and is **self-declared** —
+/// it serves attribution/auditing, not authentication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Author {
@@ -31,7 +31,7 @@ impl fmt::Display for Author {
     }
 }
 
-/// Canal pelo qual a mudança entrou.
+/// Channel through which the change came in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
@@ -52,13 +52,13 @@ pub enum TxKind {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TxMeta {
     pub id: Id,
-    /// Quem aplicou (aprovou) a mudança.
+    /// Who applied (approved) the change.
     pub author: Author,
-    /// Quem propôs, se diferente (ex.: agente propôs, humano aprovou).
+    /// Who proposed it, if different (e.g. an agent proposed, a human approved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposed_by: Option<Author>,
     pub origin: Origin,
-    /// Intenção declarada em linguagem natural ("Lançar vigas do pavimento tipo").
+    /// Declared intent in natural language ("Place beams on the typical floor").
     pub intent: String,
     pub timestamp_ms: u64,
     pub base_revision: u64,

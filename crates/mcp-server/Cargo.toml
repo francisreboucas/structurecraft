@@ -1,6 +1,6 @@
 [package]
 name = "mcp-server"
-description = "Servidor MCP (Model Context Protocol) sobre app-api: tools, resources e prompts com governança"
+description = "MCP (Model Context Protocol) server over app-api: tools, resources and prompts with governance"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

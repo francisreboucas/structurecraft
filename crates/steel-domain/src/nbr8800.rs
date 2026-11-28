@@ -1,9 +1,9 @@
-//! ABNT NBR 8800:2008 — subconjunto do MVP. Hipóteses declaradas em `notes`.
+//! ABNT NBR 8800:2008 — MVP subset. Assumptions are declared in `notes`.
 //!
-//! Implementado: flexão (seção compacta, contida lateralmente), cisalhamento (alma compacta),
-//! compressão com flambagem por flexão (Q = 1, K = 1), flecha (Anexo C).
-//! Pendente (Fase 2): FLT/FLM/FLA (Anexo G completo), flexo-compressão (5.5.1.2),
-//! flambagem local (Anexo F), tração, ligações (6.x).
+//! Implemented: bending (compact section, laterally braced), shear (compact web),
+//! compression with flexural buckling (Q = 1, K = 1), deflection (Annex C).
+//! Pending (Phase 2): FLT/FLM/FLA (lateral-torsional, flange and web local buckling; full Annex G),
+//! combined axial and bending (5.5.1.2), local buckling (Annex F), tension, connections (6.x).
 
 use core_bim::{LimitState, MaterialFamily, MemberKind};
 use design_codes::{CheckContext, CheckResult, DesignCode};
@@ -16,7 +16,7 @@ const ID: &str = "nbr8800:2008";
 
 pub struct Nbr8800;
 
-/// Fator de redução por flambagem global χ (5.3.3).
+/// Global buckling reduction factor χ (5.3.3).
 pub fn chi(lambda0: f64) -> f64 {
     if lambda0 <= 1.5 {
         0.658_f64.powf(lambda0 * lambda0)
@@ -48,7 +48,7 @@ impl DesignCode for Nbr8800 {
                     let m_rd = s.z_pl_major * g.fy / GAMMA_A1;
                     out.push(ctx.result(
                         ID,
-                        "5.4.2.2 / Anexo G",
+                        "5.4.2.2 / Annex G",
                         "check.bending",
                         &r.combination,
                         Quantity::Moment,
@@ -75,7 +75,7 @@ impl DesignCode for Nbr8800 {
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
                     out.push(ctx.result(
                         ID,
-                        "Anexo C, Tab. C.1 (L/350)",
+                        "Annex C, Table C.1 (L/350)",
                         "check.deflection",
                         &r.combination,
                         Quantity::Deflection,
@@ -119,7 +119,7 @@ mod tests {
     fn beam() -> Element {
         Element {
             id: Id::new(),
-            name: Some("V1".into()),
+            name: Some("B1".into()),
             level: None,
             material: MaterialRef {
                 family: MaterialFamily::Steel,
@@ -136,7 +136,7 @@ mod tests {
         }
     }
 
-    /// Benchmark: W250x25,3 / A572-50 -> MRd = Zx*fy/ga1 = 311,1 cm3 * 345 MPa / 1,10 = 97,57 kN.m.
+    /// Benchmark: W250x25.3 / A572-50 -> MRd = Zx*fy/ga1 = 311.1 cm3 * 345 MPa / 1.10 = 97.57 kN.m.
     #[test]
     fn bending_capacity_benchmark() {
         let e = beam();

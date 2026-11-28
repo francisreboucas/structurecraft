@@ -1,9 +1,9 @@
-//! `stcad` — CLI do StructureCraft. Adaptador fino sobre `app-api`.
+//! `stcad` — the StructureCraft CLI. A thin adapter over `app-api`.
 //!
-//! Convenções: entradas de linha de comando em m e kN/m (o mais comum em escritório);
-//! arquivos de comandos (`apply`) e MCP em SI puro (m, N/m). `--json` em qualquer
-//! subcomando para pipelines; códigos de saída estáveis para CI:
-//! 0 ok · 1 erro · 3 verificação reprovada (`check --fail-on-error`).
+//! Conventions: command-line inputs in m and kN/m (the most common in practice);
+//! command files (`apply`) and MCP in pure SI (m, N/m). `--json` on any
+//! subcommand for pipelines; stable exit codes for CI:
+//! 0 ok · 1 error · 3 check failed (`check --fail-on-error`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,13 +20,13 @@ use clap::{Parser, Subcommand, ValueEnum};
     about = "StructureCraft — BIM structural modeling, analysis and design"
 )]
 struct Cli {
-    /// Idioma da saída (pt-BR, en-US). Padrão: idioma do projeto.
+    /// Output language (pt-BR, en-US). Default: the project's language.
     #[arg(long, global = true, env = "STCAD_LANG")]
     lang: Option<String>,
-    /// Unidades de exibição: si | mks | imperial.
+    /// Display units: si | mks | imperial.
     #[arg(long, global = true, default_value = "si")]
     units: String,
-    /// Saída JSON estruturada.
+    /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -35,7 +35,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Cria um projeto novo (.stcad; a extensão é posta se faltar).
+    /// Creates a new project (.stcad; the extension is added if missing).
     New {
         file: PathBuf,
         #[arg(long)]
@@ -43,11 +43,11 @@ enum Cmd {
         #[arg(long, default_value = "en-US")]
         locale: String,
     },
-    /// Resumo do modelo (revisão, pavimentos, contagens, propostas, última alteração).
+    /// Model summary (revision, levels, counts, proposals, last change).
     Info {
         file: PathBuf,
     },
-    /// Lista elementos.
+    /// Lists elements.
     Ls {
         file: PathBuf,
     },
@@ -57,7 +57,7 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
-    /// Aplica um arquivo JSON de comandos (mesmo contrato do MCP). Unidades SI.
+    /// Applies a JSON command file (same contract as MCP). SI units.
     Apply {
         file: PathBuf,
         commands: PathBuf,
@@ -66,24 +66,24 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Consistência geométrica/referencial.
+    /// Geometric/referential consistency.
     Validate {
         file: PathBuf,
     },
-    /// Análise estrutural (todas as combinações).
+    /// Structural analysis (all combinations).
     Analyze {
         file: PathBuf,
     },
-    /// Verificação por norma.
+    /// Design code checks.
     Check {
         file: PathBuf,
         #[arg(long)]
         code: String,
-        /// Sai com código 3 se alguma verificação reprovar (CI).
+        /// Exits with code 3 if any check fails (CI).
         #[arg(long)]
         fail_on_error: bool,
     },
-    /// Journal de auditoria (autor, origem, intenção).
+    /// Audit journal (author, origin, intent).
     Log {
         file: PathBuf,
         #[arg(long, default_value_t = 20)]
@@ -95,19 +95,19 @@ enum Cmd {
     Redo {
         file: PathBuf,
     },
-    /// Propostas pendentes (geralmente criadas por agentes via MCP).
+    /// Pending proposals (usually created by agents via MCP).
     #[command(subcommand)]
     Proposal(ProposalCmd),
-    /// Perfis, classes de aço e concreto disponíveis.
+    /// Available sections, steel grades and concrete classes.
     Catalog,
-    /// Inicia o servidor MCP (stdio) sobre um modelo.
+    /// Starts the MCP server (stdio) on a model.
     Mcp {
         file: PathBuf,
         /// read-only | propose | autonomous
         #[arg(long, default_value = "propose")]
         mode: String,
     },
-    /// Ferramentas de localização.
+    /// Localization tools.
     #[command(subcommand)]
     I18n(I18nCmd),
 }
@@ -118,7 +118,7 @@ enum LevelCmd {
         file: PathBuf,
         #[arg(long)]
         name: String,
-        /// Cota (m).
+        /// Elevation (m).
         #[arg(long)]
         elevation: f64,
     },
@@ -133,12 +133,12 @@ enum KindArg {
 
 #[derive(Subcommand)]
 enum MemberCmd {
-    /// Lança uma barra. Seção: "W250x25.3" (aço) ou "20x50" em cm (concreto).
+    /// Places a member. Section: "W250x25.3" (steel) or "20x50" in cm (concrete).
     Add {
         file: PathBuf,
         #[arg(long, value_enum)]
         kind: KindArg,
-        /// "x,y,z" em m (ou "x;y;z" com vírgula decimal).
+        /// "x,y,z" in m (or "x;y;z" with a decimal comma).
         #[arg(long)]
         from: String,
         #[arg(long)]
@@ -154,7 +154,7 @@ enum MemberCmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Troca a seção de um elemento (por marca ou id).
+    /// Changes an element's section (by mark or id).
     SetSection {
         file: PathBuf,
         element: String,
@@ -166,7 +166,7 @@ enum MemberCmd {
 
 #[derive(Subcommand)]
 enum LoadCmd {
-    /// Carga distribuída em barra, kN/m no sentido da gravidade.
+    /// Distributed load on a member, kN/m in the direction of gravity.
     Add {
         file: PathBuf,
         #[arg(long)]
@@ -189,7 +189,7 @@ enum ProposalCmd {
         file: PathBuf,
         token: String,
     },
-    /// Aprova e aplica (o humano vira `author`, o agente fica como `proposed_by`).
+    /// Approves and applies (the human becomes `author`, the agent stays as `proposed_by`).
     Apply {
         file: PathBuf,
         token: String,
@@ -202,7 +202,7 @@ enum ProposalCmd {
 
 #[derive(Subcommand)]
 enum I18nCmd {
-    /// Verifica paridade de chaves entre idiomas.
+    /// Checks key parity across languages.
     Check,
 }
 
@@ -221,7 +221,7 @@ fn parse_point(s: &str) -> Result<[f64; 3], ApiError> {
     }
 }
 
-/// "W250x25.3" → perfil de catálogo; "20x50" (cm) → retangular, conforme o material.
+/// "W250x25.3" → catalog section; "20x50" (cm) → rectangular, depending on the material.
 fn parse_section(material: Option<&str>, s: &str) -> Result<SectionRef, ApiError> {
     let is_concrete =
         material.is_some_and(|m| app_api::concrete_domain::material::grade(m).is_some());
@@ -295,7 +295,7 @@ fn open(cli: &Cli, file: &Path) -> Result<(Session, Out), ApiError> {
     ))
 }
 
-/// Executa ou só pré-visualiza comandos de um humano via CLI.
+/// Executes, or only previews, a human's commands via the CLI.
 fn run_commands(
     s: &mut Session,
     out: &Out,

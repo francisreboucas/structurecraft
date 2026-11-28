@@ -9,11 +9,11 @@ use crate::{BimError, Element, ElementKind, Id, LoadCase, LoadNature, MemberLoad
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectInfo {
     pub name: String,
-    /// Idioma padrão do projeto (BCP 47), ex. "pt-BR".
+    /// Default project language (BCP 47), e.g. "pt-BR".
     pub locale: String,
 }
 
-/// Pavimento / nível (hierarquia espacial). Fase 2: Site > Building > Storey (IFC).
+/// Storey / level (spatial hierarchy). Phase 2: Site > Building > Storey (IFC).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Level {
     pub id: Id,
@@ -24,8 +24,8 @@ pub struct Level {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub info: ProjectInfo,
-    /// Incrementa a cada transação aplicada. Base da concorrência otimista
-    /// (propostas de agentes, resultados de análise, arquivo em disco).
+    /// Incremented on every applied transaction. Basis of optimistic concurrency
+    /// (agent proposals, analysis results, file on disk).
     pub revision: u64,
     pub levels: BTreeMap<Id, Level>,
     pub elements: BTreeMap<Id, Element>,
@@ -33,7 +33,7 @@ pub struct Model {
     pub member_loads: BTreeMap<Id, MemberLoad>,
 }
 
-/// Qualquer coisa versionável no modelo.
+/// Anything versionable in the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entity", rename_all = "snake_case")]
 pub enum Entity {
@@ -74,8 +74,8 @@ impl Entity {
     }
 }
 
-/// Mutação atômica e reversível. `before` funciona como pré-condição
-/// (compare-and-swap): se o estado atual divergir, a operação é recusada.
+/// Atomic, reversible mutation. `before` acts as a precondition
+/// (compare-and-swap): if the current state differs, the operation is refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -115,7 +115,7 @@ pub enum Severity {
     Error,
 }
 
-/// Problema de consistência. `code` é uma chave i18n ("issue.zero_length").
+/// Consistency problem. `code` is an i18n key ("issue.zero_length").
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Issue {
     pub severity: Severity,
@@ -210,7 +210,7 @@ impl Model {
         }
     }
 
-    /// Aplica uma operação verificando pré-condições. Não altera `revision`.
+    /// Applies one operation, checking preconditions. Does not change `revision`.
     pub fn apply_op(&mut self, op: &Op) -> Result<(), BimError> {
         let key = op.key();
         let current = self.get(&key);
@@ -243,7 +243,7 @@ impl Model {
         Ok(())
     }
 
-    /// Aplica um lote atomicamente (tudo ou nada) e incrementa a revisão.
+    /// Applies a batch atomically (all or nothing) and increments the revision.
     pub fn apply_all(&mut self, ops: &[Op]) -> Result<(), BimError> {
         for (i, op) in ops.iter().enumerate() {
             if let Err(e) = self.apply_op(op) {
@@ -258,8 +258,8 @@ impl Model {
         Ok(())
     }
 
-    /// Resolve referência textual de elemento: UUID completo, prefixo único de UUID
-    /// ou marca/nome exato ("V101"). Usado por CLI e MCP (agentes erram menos com nomes).
+    /// Resolves a textual element reference: full UUID, unique UUID prefix
+    /// or exact mark/name ("B101"). Used by CLI and MCP (agents make fewer mistakes with names).
     pub fn resolve(&self, r: &str) -> Result<Id, BimError> {
         let r = r.trim();
         if let Ok(id) = r.parse::<Id>()
@@ -309,8 +309,8 @@ impl Model {
             .ok_or_else(|| BimError::UnknownRef(r.to_string()))
     }
 
-    /// Validação de consistência geométrica/referencial. Rodada antes de todo commit
-    /// de agente e exposta via CLI (`validate`) e MCP (`validate_model`).
+    /// Geometric/referential consistency validation. Run before every agent commit
+    /// and exposed via CLI (`validate`) and MCP (`validate_model`).
     pub fn validate(&self, tol: &Tolerance) -> Vec<Issue> {
         use Severity::*;
         let mut out = Vec::new();
@@ -397,7 +397,7 @@ impl Model {
         out
     }
 
-    /// Issues de severidade Error presentes em `after` e ausentes em `before`.
+    /// Issues of severity Error present in `after` and absent from `before`.
     pub fn new_errors(before: &[Issue], after: &[Issue]) -> Vec<Issue> {
         let old: BTreeSet<_> = before.iter().collect();
         after

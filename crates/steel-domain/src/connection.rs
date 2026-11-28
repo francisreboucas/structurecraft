@@ -1,6 +1,6 @@
-//! Ligações paramétricas. O núcleo guarda apenas `template` + `params` (JSON);
-//! este módulo dá o tipo forte, a validação e (Fase 3) a geração de chapas/parafusos/soldas.
-//! Novos templates são o ponto de entrada ideal para contribuidores de detalhamento.
+//! Parametric connections. The core stores only `template` + `params` (JSON);
+//! this module provides the strong type, validation and (Phase 3) generation of plates/bolts/welds.
+//! New templates are the ideal entry point for detailing contributors.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub struct BoltSpec {
     /// "ASTM A325", "ISO 4014 8.8"
     pub standard: String,
-    /// Diâmetro nominal (m).
+    /// Nominal diameter (m).
     pub diameter: f64,
 }
 
@@ -19,9 +19,9 @@ pub struct BoltGroup {
     pub bolt: BoltSpec,
     pub rows: u32,
     pub cols: u32,
-    /// Espaçamento vertical entre furos (m).
+    /// Vertical spacing between holes (pitch) (m).
     pub pitch: f64,
-    /// Gabarito horizontal (m).
+    /// Horizontal gauge (m).
     pub gauge: f64,
 }
 
@@ -35,20 +35,20 @@ pub enum Weld {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "template", rename_all = "snake_case")]
 pub enum ConnectionTemplate {
-    /// Chapa de cisalhamento (aleta) viga–pilar/viga–viga.
+    /// Shear tab, beam–column/beam–beam.
     ShearTab {
         plate_thickness: f64,
         plate_height: f64,
         bolts: BoltGroup,
         weld: Weld,
     },
-    /// Chapa de topo.
+    /// End plate.
     EndPlate {
         plate_thickness: f64,
         bolts: BoltGroup,
         weld: Weld,
     },
-    /// Placa de base com chumbadores.
+    /// Base plate with anchor rods.
     BasePlate {
         plate_thickness: f64,
         b: f64,
@@ -66,7 +66,7 @@ impl ConnectionTemplate {
         }
     }
 
-    /// Serializa para `ElementKind::Connection { template, params }`.
+    /// Serializes to `ElementKind::Connection { template, params }`.
     pub fn to_params(&self) -> (String, BTreeMap<String, serde_json::Value>) {
         let v = serde_json::to_value(self).expect("serializable");
         let params = v

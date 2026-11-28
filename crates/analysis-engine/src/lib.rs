@@ -1,12 +1,12 @@
-//! `analysis-engine`: modelo analítico derivado do modelo físico + solvers.
+//! `analysis-engine`: analytical model derived from the physical model + solvers.
 //!
-//! Separação física × analítica (como Tekla/TQS): o usuário modela peças; o modelo
-//! analítico (nós, barras, apoios) é **derivado** e reprodutível a partir da revisão BIM.
-//! Resultados carregam `model_revision` — UI/MCP sabem quando estão obsoletos.
+//! Physical vs. analytical separation (as in Tekla/TQS): the user models physical parts; the
+//! analytical model (nodes, bars, supports) is **derived** and reproducible from the BIM revision.
+//! Results carry `model_revision` — UI/MCP know when they are stale.
 //!
-//! MVP: `SimpleSpanSolver` (vigas biapoiadas + descida de cargas em pilares) apenas para
-//! fechar o fluxo ponta a ponta. Fase 1 substitui por pórtico espacial 3D (rigidez direta,
-//! 6 GDL/nó, matriz esparsa) atrás da mesma trait `Solver`, validado por benchmarks.
+//! MVP: `SimpleSpanSolver` (simply supported beams + load takedown through columns), only to
+//! close the end-to-end workflow. Phase 1 replaces it with a 3D space frame (direct stiffness,
+//! 6 DOF/node, sparse matrix) behind the same `Solver` trait, validated by benchmarks.
 
 use std::collections::BTreeMap;
 
@@ -15,8 +15,8 @@ use core_bim::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Resolve seção + material de um elemento. Implementado em `app-api` delegando aos
-/// domínios — mantém este crate independente de catálogos e normas.
+/// Resolves section + material of an element. Implemented in `app-api` by delegating to
+/// the domains — keeps this crate independent of catalogs and design codes.
 pub trait PropertyResolver {
     fn resolve(&self, e: &Element) -> Result<MemberProperties, String>;
 }
@@ -25,7 +25,7 @@ pub trait PropertyResolver {
 pub struct Node {
     pub index: usize,
     pub position: Point3,
-    /// Base de pilar no nível mais baixo (apoio rotulado/engastado: Fase 1).
+    /// Column base at the lowest level (pinned/fixed support: Phase 1).
     pub support: bool,
 }
 
@@ -34,7 +34,7 @@ pub struct Bar {
     pub element: Id,
     pub label: String,
     pub kind: MemberKind,
-    /// Nó inferior/inicial e superior/final.
+    /// Lower/start node and upper/end node.
     pub n1: usize,
     pub n2: usize,
     pub length: f64,
@@ -50,7 +50,7 @@ pub struct AnalyticalModel {
 }
 
 fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usize {
-    // O(n) por busca; Fase 1: hash espacial (grid) para modelos grandes.
+    // O(n) per lookup; Phase 1: spatial hash (grid) for large models.
     if let Some(n) = nodes.iter().find(|n| n.position.approx_eq(&p, tol)) {
         return n.index;
     }
@@ -63,7 +63,7 @@ fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usize {
     index
 }
 
-/// Deriva o modelo analítico: une extremidades coincidentes (tolerância) em nós.
+/// Derives the analytical model: merges coincident end points (within tolerance) into nodes.
 pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -> AnalyticalModel {
     let mut am = AnalyticalModel {
         model_revision: model.revision,
@@ -111,7 +111,7 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
     am
 }
 
-/// Cargas lineares por (elemento, caso), N/m. Peso próprio entra no caso "G".
+/// Line loads per (element, case), N/m. Self-weight goes into case "G".
 pub type LoadSet = BTreeMap<(Id, String), f64>;
 
 pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: bool) -> LoadSet {
@@ -127,13 +127,13 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
     set
 }
 
-/// Esforços máximos por barra e combinação (SI: N, N·m, m).
+/// Maximum internal forces per bar and combination (SI: N, N·m, m).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemberResult {
     pub element: Id,
     pub combination: String,
     pub limit_state: LimitState,
-    /// Normal (compressão positiva).
+    /// Axial force (compression positive).
     pub n: f64,
     pub v_max: f64,
     pub m_max: f64,
@@ -166,9 +166,9 @@ pub trait Solver {
     ) -> AnalysisResults;
 }
 
-/// Solver didático do MVP. Hipóteses explícitas: vigas biapoiadas com carga uniforme;
-/// pilares recebem reações das vigas que chegam ao seu nó de topo e as transmitem
-/// para baixo. Sem flexão em pilares, sem diagonais, sem efeitos de 2ª ordem.
+/// Didactic MVP solver. Explicit assumptions: simply supported beams under uniform load;
+/// columns receive the reactions of the beams framing into their top node and carry them
+/// down. No bending in columns, no braces, no second-order effects.
 pub struct SimpleSpanSolver;
 
 impl Solver for SimpleSpanSolver {
@@ -214,7 +214,7 @@ impl Solver for SimpleSpanSolver {
                     length: l,
                 });
             }
-            // Descida de cargas: pilares de cima para baixo.
+            // Load takedown: columns from top to bottom.
             let mut cols: Vec<&Bar> = am
                 .bars
                 .iter()
@@ -227,7 +227,7 @@ impl Solver for SimpleSpanSolver {
                     .total_cmp(&am.nodes[a.n2].position.z)
             });
             for b in cols {
-                // carga "q" em pilar = peso próprio linear (N/m) ao longo da altura
+                // load "q" on a column = linear self-weight (N/m) along its height
                 let n = node_load[b.n2] + q_of(b.element, c) * b.length;
                 node_load[b.n1] += n;
                 members.push(MemberResult {

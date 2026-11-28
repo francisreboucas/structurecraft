@@ -1,6 +1,6 @@
 [package]
 name = "app-api"
-description = "Camada de aplicação: comandos, transações, políticas e consultas — fachada única para UI, CLI e MCP"
+description = "Application layer: commands, transactions, policies and queries — the single facade for UI, CLI and MCP"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

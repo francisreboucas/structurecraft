@@ -1,8 +1,8 @@
-//! `structurecraft` — aplicativo gráfico do StructureCraft.
+//! `structurecraft` — the StructureCraft desktop app.
 //!
-//! `structurecraft [projeto.stcad] [--lang pt-BR|en-US]`
+//! `structurecraft [project.stcad] [--lang pt-BR|en-US]`
 
-// Sem janela de console no Windows em builds de release.
+// No console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use ui_shell::app::{Args, StructureApp};

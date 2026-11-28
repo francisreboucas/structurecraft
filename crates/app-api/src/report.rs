@@ -1,4 +1,4 @@
-//! Relatórios textuais localizados, compartilhados por CLI e MCP (paridade de saída).
+//! Localized text reports, shared by CLI and MCP (output parity).
 
 use analysis_engine::AnalysisResults;
 use core_bim::{Issue, LimitState, Model};

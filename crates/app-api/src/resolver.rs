@@ -1,7 +1,7 @@
 use analysis_engine::PropertyResolver;
 use core_bim::{Element, MaterialFamily, MemberProperties, SectionRef};
 
-/// Ponte entre o motor de análise e os domínios (catálogos/materiais).
+/// Bridge between the analysis engine and the domains (catalogs/materials).
 pub struct DomainResolver;
 
 impl PropertyResolver for DomainResolver {

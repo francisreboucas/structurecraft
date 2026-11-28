@@ -1,13 +1,13 @@
-//! Servidor MCP (JSON-RPC 2.0 sobre stdio, mensagens delimitadas por linha).
+//! MCP server (JSON-RPC 2.0 over stdio, line-delimited messages).
 //!
-//! Implementação própria e mínima de propósito: o protocolo é pequeno e isso evita acoplar o
-//! contrato a um SDK em evolução. Migrar para o SDK oficial em Rust (`rmcp`) é trocar este
-//! adaptador — `app-api` não muda.
+//! A deliberately minimal in-house implementation: the protocol is small and this avoids coupling
+//! the contract to an evolving SDK. Migrating to the official Rust SDK (`rmcp`) means replacing
+//! this adapter — `app-api` does not change.
 //!
-//! Governança (ver `app_api::AgentMode`):
-//! - toda mutação passa por `propose_changes` (dry-run + diff + validação + token);
-//! - `commit_proposal` só funciona em modo `autonomous`; em `propose` um humano aplica;
-//! - autoria `agent:<clientInfo.name>` vai para o journal; humano aprovador vira `author`.
+//! Governance (see `app_api::AgentMode`):
+//! - every mutation goes through `propose_changes` (dry-run + diff + validation + token);
+//! - `commit_proposal` only works in `autonomous` mode; in `propose` a human applies;
+//! - authorship `agent:<clientInfo.name>` goes to the journal; the approving human becomes `author`.
 
 use app_api::core_bim::{Author, Id, Origin};
 use app_api::i18n::Formatter;
@@ -24,9 +24,9 @@ pub struct McpServer {
 }
 
 enum ToolError {
-    /// Erro de protocolo (JSON-RPC): ferramenta/argumentos inexistentes.
+    /// Protocol error (JSON-RPC): unknown tool/arguments.
     Protocol(i64, String),
-    /// Erro de execução reportado ao modelo (`isError: true`) para ele corrigir e tentar de novo.
+    /// Execution error reported to the model (`isError: true`) so it can fix it and retry.
     Exec(String),
 }
 
@@ -67,14 +67,14 @@ impl McpServer {
         }
     }
 
-    /// Processa uma mensagem JSON-RPC. `None` para notificações.
+    /// Handles a JSON-RPC message. `None` for notifications.
     pub fn handle(&mut self, msg: &Value) -> Option<Value> {
         let id = msg.get("id").cloned();
         let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
         let params = msg.get("params").cloned().unwrap_or(json!({}));
-        let id = id?; // notificações (initialized, cancelled…) não têm resposta
+        let id = id?; // notifications (initialized, cancelled…) get no response
 
-        // Sincronia com edições externas (CLI/GUI) antes de cada requisição.
+        // Sync with external edits (CLI/GUI) before each request.
         let _ = self.session.refresh();
 
         let result: Result<Value, (i64, String)> = match method {
@@ -283,7 +283,7 @@ impl McpServer {
         )
     }
 
-    /// Loop stdio. stdout é exclusivo do protocolo; logs vão para stderr.
+    /// Stdio loop. stdout is reserved for the protocol; logs go to stderr.
     pub fn run_stdio(mut self) -> std::io::Result<()> {
         let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
@@ -338,7 +338,7 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Geometric/referential consistency issues of the current model.",
           "inputSchema": empty, "annotations": ro },
         { "name": "propose_changes", "title": "Propose changes (dry-run)",
-          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'V101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"V101\"}; {\"op\":\"add_member_load\",\"element\":\"V101\",\"case\":\"Q\",\"q\":5000}.",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}.",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["op"], "properties": {
@@ -460,14 +460,14 @@ mod tests {
             json!({ "name": "propose_changes", "arguments": {
             "intent": "add beam",
             "commands": [{ "op": "create_member", "kind": "beam", "start": [0,0,3], "end": [6,0,3],
-                           "material": "A572-50", "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "V1" }] } }),
+                           "material": "A572-50", "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "B1" }] } }),
         );
         let token = p["result"]["structuredContent"]["token"]
             .as_str()
             .unwrap()
             .to_string();
 
-        // modo padrão = propose: commit pelo agente é recusado como erro de ferramenta
+        // default mode = propose: a commit by the agent is refused as a tool error
         let c = call(
             &mut s,
             "tools/call",

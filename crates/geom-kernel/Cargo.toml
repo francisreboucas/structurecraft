@@ -1,6 +1,6 @@
 [package]
 name = "geom-kernel"
-description = "Primitivas geométricas, tolerâncias e (futuramente) sólidos, cortes, vistas e snaps"
+description = "Geometric primitives, tolerances and (in the future) solids, sections, views and snaps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

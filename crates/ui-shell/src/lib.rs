@@ -1,12 +1,12 @@
-//! `ui-shell`: aplicativo gráfico `structurecraft` (egui + eframe/wgpu) e view-models
-//! independentes de toolkit (testáveis sem GPU), como a busca do command palette.
+//! `ui-shell`: the `structurecraft` desktop app (egui + eframe/wgpu) and toolkit-independent
+//! view-models (testable without a GPU), such as the command palette search.
 //!
-//! egui foi escolhido por ser imediato, multiplataforma e bom para painéis de engenharia, e é o
-//! mesmo toolkit do ConstructCraft. Alternativas: Bevy (ECS pesado demais para CAD) ou
-//! Slint/Tauri (bons para formulários, mais fracos em viewport).
+//! egui was chosen because it is immediate-mode, cross-platform and good for engineering panels,
+//! and it is the same toolkit as ConstructCraft. Alternatives: Bevy (ECS is too heavy for CAD) or
+//! Slint/Tauri (good for forms, weaker for viewports).
 //!
-//! Regra: a UI só produz `app_api::Command` e consome `Session` + `Event`s. Nada de regra de
-//! negócio aqui — é o que mantém paridade com CLI e MCP.
+//! Rule: the UI only produces `app_api::Command`s and consumes `Session` + `Event`s. No business
+//! logic here — that is what keeps parity with the CLI and MCP.
 
 pub mod app;
 pub mod viewport;
@@ -21,8 +21,8 @@ pub struct PaletteEntry {
     pub mutating: bool,
 }
 
-/// Command palette (Ctrl+K / F2): busca por título localizado **e** sinônimos regionais,
-/// para que "viga", "beam" ou "pilar" encontrem o mesmo comando em qualquer idioma.
+/// Command palette (Ctrl+K / F2): searches by localized title **and** regional synonyms,
+/// so that "viga", "beam" or "pilar" find the same command in any language.
 pub fn palette_search(query: &str, locale: Locale) -> Vec<PaletteEntry> {
     let q = query.trim().to_lowercase();
     let matches = |c: &CommandSpec| {

@@ -393,9 +393,9 @@ ui.rb.report = Report|HTML
 ui.ws.br.name = Brazil — ABNT
 ui.ws.br.desc = NBR 8800 (steel), NBR 6118 (concrete), NBR 8681 combinations, SI/MKS units, W shapes.
 ui.ws.us.name = United States — ASCE/AISC/ACI
-ui.ws.us.desc = ASCE 7 (LRFD) combinations, US customary units, W shapes, A992 steel. AISC 360 and ACI 318 not implemented yet.
+ui.ws.us.desc = ASCE 7 (LRFD) combinations, US customary units, W shapes, A992 steel. ACI 318 not implemented yet.
 ui.ws.eu.name = Europe — Eurocodes
-ui.ws.eu.desc = EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 classes. EC2 and EC3 not implemented yet.
+ui.ws.eu.desc = EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 classes. EC2 not implemented yet.
 ui.ws.in.name = India — IS codes
 ui.ws.in.desc = IS 875/IS 456 combinations, E250/E350 steel, M20–M40 concrete. IS 800 and IS 456 not implemented yet.
 ui.ws.title = Workspace
@@ -490,3 +490,19 @@ step.m_fla = Web local buckling resistance
 ui.props.lb = Unbraced length Lb
 ui.props.lb_hint = Distance between lateral braces of the compression flange; L = member length.
 ui.intent.bracing = Lateral bracing of { $element }
+
+## AISC 360 and EN 1993-1-1
+note.no_slender_elements = No slender elements in compression (E7 not checked).
+note.deflection_total = L/360 limit applied to the service combination deflection.
+note.class4 = Class 4 section: EN 1993-1-5 not implemented.
+note.linear_interaction = Linear N + M interaction (conservative) instead of the 6.3.3 k factors.
+note.deflection_national_annex = L/250 limit (usual value; check the National Annex).
+step.lp = Limiting plastic length
+step.lr = Limiting inelastic length
+step.phi = Resistance factor
+step.slenderness = Slenderness
+step.fe = Elastic buckling stress
+step.fcr = Critical stress
+step.mcr = Elastic critical LTB moment
+step.alpha = Imperfection factor
+step.class = Cross-section class

@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "name": "EN 1993-1-1 bending of IPE300 (S355): braced (Mc,Rd) and unbraced 6 m (Mb,Rd)",
+  "source": "EN 1993-1-1:2005 6.2.5 and 6.3.2.2 (general case, curve b for h/b > 2), γM0 = γM1 = 1.0, G = 81 GPa; references computed independently",
+  "workspace": "eu",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "S355",
+      "section": {
+        "type": "catalog",
+        "designation": "IPE300"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "S355",
+      "section": {
+        "type": "catalog",
+        "designation": "IPE300"
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "S355",
+      "section": {
+        "type": "catalog",
+        "designation": "IPE300"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 2000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "steel.design",
+      "value": {
+        "lb": 0.3
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.bending",
+      "code": "ec3",
+      "field": "capacity",
+      "value": 222940.0,
+      "tol": 1e-06
+    }
+  ]
+}

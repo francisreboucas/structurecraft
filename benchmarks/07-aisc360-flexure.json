@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "name": "AISC 360-22 flexure of W250x25.3 (A992): braced and unbraced 6 m",
+  "source": "ANSI/AISC 360-22 F2 (Lp, Lr, F2-2, F2-3/F2-4 with rts, J, Cw) and F3; φb = 0.90; properties from the catalog with tf from the area; references computed independently from the same equations",
+  "workspace": "us",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 2000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "steel.design",
+      "value": {
+        "lb": 0.5
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.bending",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 96596.55,
+      "tol": 1e-06
+    }
+  ]
+}

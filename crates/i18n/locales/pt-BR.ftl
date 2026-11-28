@@ -392,9 +392,9 @@ ui.rb.report = Memorial|HTML
 ui.ws.br.name = Brasil — ABNT
 ui.ws.br.desc = NBR 8800 (aço), NBR 6118 (concreto), combinações NBR 8681, unidades SI/MKS, perfis W.
 ui.ws.us.name = Estados Unidos — ASCE/AISC/ACI
-ui.ws.us.desc = Combinações ASCE 7 (LRFD), unidades imperiais, perfis W, aço A992. AISC 360 e ACI 318 ainda não implementadas.
+ui.ws.us.desc = Combinações ASCE 7 (LRFD), unidades imperiais, perfis W, aço A992. ACI 318 ainda não implementada.
 ui.ws.eu.name = Europa — Eurocódigos
-ui.ws.eu.desc = Combinações EN 1990, perfis IPE/HEA, aços S235–S355, classes C30/37. EC2 e EC3 ainda não implementados.
+ui.ws.eu.desc = Combinações EN 1990, perfis IPE/HEA, aços S235–S355, classes C30/37. EC2 ainda não implementado.
 ui.ws.in.name = Índia — normas IS
 ui.ws.in.desc = Combinações IS 875/IS 456, aços E250/E350, concretos M20–M40. IS 800 e IS 456 ainda não implementadas.
 ui.ws.title = Workspace
@@ -489,3 +489,19 @@ step.m_fla = Momento resistente à FLA
 ui.props.lb = Comprimento destravado Lb
 ui.props.lb_hint = Distância entre travamentos laterais da mesa comprimida; L = comprimento da barra.
 ui.intent.bracing = Travamento lateral de { $element }
+
+## AISC 360 and EN 1993-1-1
+note.no_slender_elements = Sem elementos esbeltos na compressão (E7 não verificada).
+note.deflection_total = Limite L/360 aplicado à flecha da combinação de serviço.
+note.class4 = Seção classe 4: EN 1993-1-5 não implementada.
+note.linear_interaction = Interação linear N + M (a favor da segurança) em vez dos fatores k de 6.3.3.
+note.deflection_national_annex = Limite L/250 (valor usual; confira o Anexo Nacional).
+step.lp = Comprimento limite plástico
+step.lr = Comprimento limite inelástico
+step.phi = Fator de resistência
+step.slenderness = Esbeltez
+step.fe = Tensão de flambagem elástica
+step.fcr = Tensão crítica
+step.mcr = Momento crítico elástico de FLT
+step.alpha = Fator de imperfeição
+step.class = Classe da seção

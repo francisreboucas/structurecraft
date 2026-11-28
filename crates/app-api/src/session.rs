@@ -221,6 +221,8 @@ fn default_codes() -> CodeRegistry {
     let mut r = CodeRegistry::default();
     r.register(Box::new(steel_domain::nbr8800::Nbr8800));
     r.register(Box::new(concrete_domain::nbr6118::Nbr6118));
+    r.register(Box::new(steel_domain::aisc360::Aisc360));
+    r.register(Box::new(steel_domain::ec3::Ec3));
     r
 }
 

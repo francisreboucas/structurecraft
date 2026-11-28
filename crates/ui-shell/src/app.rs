@@ -22,7 +22,7 @@ use egui::{Color32, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 use crate::viewport::{self, Camera, ColorMode, View, ViewOptions};
 use app_api::session::ProposalInfo;
 
-const EXAMPLE: &str = include_str!("../../../examples/portico-misto.json");
+const EXAMPLE: &str = include_str!("../../../examples/mixed-frame.json");
 const RECENT_MAX: usize = 8;
 
 // ------------------------------------------------------------------ estado
@@ -174,7 +174,7 @@ fn system_locale() -> Locale {
             return l;
         }
     }
-    Locale::PtBr
+    Locale::EnUs
 }
 
 impl StructureApp {
@@ -2291,9 +2291,9 @@ fn tra(l: Locale, key: &str, args: &[(&str, &str)]) -> String {
 /// Próxima marca livre: V1, V2… (vigas), P1… (pilares), D1… (diagonais).
 fn next_mark(m: &Model, kind: MemberKind) -> String {
     let prefix = match kind {
-        MemberKind::Beam => "V",
-        MemberKind::Column => "P",
-        MemberKind::Brace => "D",
+        MemberKind::Beam => "B",
+        MemberKind::Column => "C",
+        MemberKind::Brace => "BR",
     };
     let used: BTreeSet<String> = m.elements.values().filter_map(|e| e.name.clone()).collect();
     (1..)
@@ -2426,13 +2426,13 @@ mod tests {
 
     #[test]
     fn marks_skip_used_names() {
-        let mut s = Session::new("t", "pt-BR");
+        let mut s = Session::new("t", "en-US");
         let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
         s.execute(&cmds, &ExecContext::local_human(Origin::Gui, "ex"))
             .unwrap();
-        assert_eq!(next_mark(s.model(), MemberKind::Beam), "V2");
-        assert_eq!(next_mark(s.model(), MemberKind::Column), "P3");
-        assert_eq!(next_mark(s.model(), MemberKind::Brace), "D1");
+        assert_eq!(next_mark(s.model(), MemberKind::Beam), "B2");
+        assert_eq!(next_mark(s.model(), MemberKind::Column), "C3");
+        assert_eq!(next_mark(s.model(), MemberKind::Brace), "BR1");
     }
 
     #[test]

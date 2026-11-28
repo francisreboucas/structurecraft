@@ -1,0 +1,25 @@
+[
+  { "op": "create_level", "name": "Ground", "elevation": 0.0 },
+  { "op": "create_level", "name": "Level 1", "elevation": 3.0 },
+
+  { "op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "SC1", "level": "Ground" },
+  { "op": "create_member", "kind": "column", "start": [6, 0, 0], "end": [6, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "SC2", "level": "Ground" },
+  { "op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [6, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "SB1", "level": "Level 1" },
+  { "op": "add_member_load", "element": "SB1", "case": "G", "q": 4000 },
+  { "op": "add_member_load", "element": "SB1", "case": "Q", "q": 8000 },
+
+  { "op": "create_member", "kind": "column", "start": [0, 8, 0], "end": [0, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.40 }, "name": "C1", "level": "Ground" },
+  { "op": "create_member", "kind": "column", "start": [5, 8, 0], "end": [5, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.40 }, "name": "C2", "level": "Ground" },
+  { "op": "create_member", "kind": "beam", "start": [0, 8, 3], "end": [5, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "B1", "level": "Level 1" },
+  { "op": "add_member_load", "element": "B1", "case": "G", "q": 10000 },
+  { "op": "add_member_load", "element": "B1", "case": "Q", "q": 6000 },
+  { "op": "set_extension", "element": "B1", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.016 }, "top": { "count": 2, "diameter": 0.010 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } }
+]

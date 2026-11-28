@@ -40,7 +40,7 @@ enum Cmd {
         file: PathBuf,
         #[arg(long)]
         name: String,
-        #[arg(long, default_value = "pt-BR")]
+        #[arg(long, default_value = "en-US")]
         locale: String,
     },
     /// Resumo do modelo (revisão, pavimentos, contagens, propostas, última alteração).

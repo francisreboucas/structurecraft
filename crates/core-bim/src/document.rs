@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn commit_undo_redo_keeps_audit_trail() {
-        let mut doc = Document::new(Model::new("t", "pt-BR"));
+        let mut doc = Document::new(Model::new("t", "en-US"));
         let b = beam();
         let m = meta(&doc);
         doc.commit(
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn batch_is_atomic_and_preconditions_hold() {
-        let mut doc = Document::new(Model::new("t", "pt-BR"));
+        let mut doc = Document::new(Model::new("t", "en-US"));
         let b = beam();
         let lvl = Level {
             id: Id::new(),
@@ -282,7 +282,7 @@ mod tests {
 
     #[test]
     fn stale_revision_rejected() {
-        let mut doc = Document::new(Model::new("t", "pt-BR"));
+        let mut doc = Document::new(Model::new("t", "en-US"));
         let mut m = meta(&doc);
         m.base_revision = 7;
         let err = doc
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn stcad_round_trips_model_journal_and_ext() {
-        let mut doc = Document::new(Model::new("t", "pt-BR"));
+        let mut doc = Document::new(Model::new("t", "en-US"));
         let mut b = beam();
         b.ext.insert(
             "concrete.reinforcement".into(),
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn newer_format_versions_are_refused() {
-        let text = Document::new(Model::new("t", "pt-BR"))
+        let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
             .replace("format_version: 1,", "format_version: 99,");

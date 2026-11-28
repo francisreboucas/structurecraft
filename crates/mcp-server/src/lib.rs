@@ -427,7 +427,7 @@ mod tests {
 
     fn server() -> McpServer {
         McpServer::new(
-            Session::new("demo", "pt-BR"),
+            Session::new("demo", "en-US"),
             Formatter::new(Locale::EnUs, UnitSystem::SiKn),
         )
     }

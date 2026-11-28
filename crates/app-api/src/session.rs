@@ -986,7 +986,7 @@ mod tests {
 
     #[test]
     fn agents_cannot_execute_directly_and_propose_mode_needs_human() {
-        let mut s = Session::new("t", "pt-BR");
+        let mut s = Session::new("t", "en-US");
         assert!(matches!(
             s.execute(&[beam_cmd("V1")], &agent()),
             Err(ApiError::Policy(_))
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn stale_proposals_are_refused() {
-        let mut s = Session::new("t", "pt-BR");
+        let mut s = Session::new("t", "en-US");
         s.policy.agent_mode = AgentMode::Autonomous;
         let p = s.preview(&[beam_cmd("V1")], &agent()).unwrap();
         s.execute(
@@ -1028,7 +1028,7 @@ mod tests {
 
     #[test]
     fn batch_can_reference_elements_created_earlier_and_check_runs() {
-        let mut s = Session::new("t", "pt-BR");
+        let mut s = Session::new("t", "en-US");
         let h = ExecContext::local_human(Origin::Cli, "frame");
         s.execute(
             &[
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn invalid_profile_is_rejected_at_planning() {
-        let mut s = Session::new("t", "pt-BR");
+        let mut s = Session::new("t", "en-US");
         let mut c = beam_cmd("V1");
         if let Command::CreateMember { section, .. } = &mut c {
             *section = SectionRef::Catalog {

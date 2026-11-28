@@ -383,7 +383,7 @@ mod tests {
             .unwrap();
         let text = explain_text(sb1, &f);
         assert!(
-            text.contains("311,1 cm³") && text.contains("97,57 kN·m"),
+            text.contains("311,1 cm³") && text.contains("governed by FLT"),
             "{text}"
         );
         let html = html_report(s.model(), &checks, &f, "test");

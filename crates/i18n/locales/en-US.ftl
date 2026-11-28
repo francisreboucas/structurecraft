@@ -471,3 +471,22 @@ ui.intent.nodal_load = Nodal load ({ $case })
 ui.action.export_ifc = Export IFC…
 ui.action.export_dxf = Export DXF (current view)…
 ui.err.dxf_needs_2d = Open a plan or an elevation to export DXF.
+
+## Lateral-torsional and local buckling
+note.lb_member_length = Unbraced length Lb = member length (set steel.design.lb where the member is braced).
+note.cb_one = Moment gradient factor Cb = 1.0 (conservative).
+note.slender_web = Slender web (h/tw > 5.70√(E/fy)): Annex H not implemented.
+step.mr = Moment at first yield
+step.lb = Unbraced length
+step.cb = Moment gradient factor
+step.lambda_ltb = Slenderness for LTB
+step.lambda_p = Plastic slenderness limit
+step.lambda_r = Inelastic slenderness limit
+step.m_flt = LTB resistance
+step.lambda_flange = Flange slenderness
+step.m_flm = Flange local buckling resistance
+step.lambda_web = Web slenderness
+step.m_fla = Web local buckling resistance
+ui.props.lb = Unbraced length Lb
+ui.props.lb_hint = Distance between lateral braces of the compression flange; L = member length.
+ui.intent.bracing = Lateral bracing of { $element }

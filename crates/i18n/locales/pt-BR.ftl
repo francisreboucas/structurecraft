@@ -470,3 +470,22 @@ ui.intent.nodal_load = Carga nodal ({ $case })
 ui.action.export_ifc = Exportar IFC…
 ui.action.export_dxf = Exportar DXF (vista atual)…
 ui.err.dxf_needs_2d = Abra uma planta ou elevação para exportar DXF.
+
+## Lateral-torsional and local buckling
+note.lb_member_length = Comprimento destravado Lb = comprimento da barra (defina steel.design.lb se houver travamentos).
+note.cb_one = Fator de modificação Cb = 1,0 (a favor da segurança).
+note.slender_web = Alma esbelta (h/tw > 5,70√(E/fy)): Anexo H não implementado.
+step.mr = Momento correspondente ao início do escoamento
+step.lb = Comprimento destravado
+step.cb = Fator de modificação para diagrama não uniforme
+step.lambda_ltb = Esbeltez para FLT
+step.lambda_p = Esbeltez limite plástica
+step.lambda_r = Esbeltez limite inelástica
+step.m_flt = Momento resistente à FLT
+step.lambda_flange = Esbeltez da mesa
+step.m_flm = Momento resistente à FLM
+step.lambda_web = Esbeltez da alma
+step.m_fla = Momento resistente à FLA
+ui.props.lb = Comprimento destravado Lb
+ui.props.lb_hint = Distância entre travamentos laterais da mesa comprimida; L = comprimento da barra.
+ui.intent.bracing = Travamento lateral de { $element }

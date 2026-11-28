@@ -196,7 +196,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing
-- [ ] Steel: LTB/FLB/WLB, combined compression and bending, connections (fin plate, end plate, base plate) with checks
+- [x] Steel: LTB/FLB/WLB (Annex G, Lb/Cb per member), combined compression and bending
+- [ ] Steel connections (fin plate, end plate, base plate) with checks
 - [ ] IFC import; container format; Eurocode/AISC as external plugins
 
 **Phase 3 — Production**

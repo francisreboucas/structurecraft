@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "NBR 8800 bending resistance of W250x25.3 (A572-50)",
-  "source": "ABNT NBR 8800:2008 5.4.2.2 / Annex G: MRd = Zx·fy/γa1 = 311.1 cm³ · 345 MPa / 1.10 (catalog value, illustrative)",
+  "source": "ABNT NBR 8800:2008 5.4.2.2 / Annex G: MRd = Zx·fy/γa1 = 311.1 cm³ · 345 MPa / 1.10 (catalog value, illustrative); beam braced every 0.5 m (λ ≤ λp, compact flange and web)",
   "solver": "frame",
   "self_weight": false,
   "commands": [
@@ -95,6 +95,14 @@
       "element": "B1",
       "case": "Q",
       "q": 5000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "steel.design",
+      "value": {
+        "lb": 0.5
+      }
     }
   ],
   "expect": [

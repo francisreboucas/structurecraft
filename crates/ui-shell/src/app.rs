@@ -1851,6 +1851,57 @@ impl StructureApp {
                             },
                         ));
                     }
+                    // steel: lateral bracing for lateral-torsional buckling (NBR 8800 Annex G)
+                    if e.material.family == MaterialFamily::Steel {
+                        let br = app_api::steel_domain::nbr8800::bracing(&e);
+                        let mut cb = br.cb.unwrap_or(1.0);
+                        let (lu, lk) = {
+                            let (label, k, _) = self.units.unit(Quantity::Length);
+                            (label, k)
+                        };
+                        ui.label(tr(self.locale, "ui.props.lb"));
+                        let mut lb_user = br.lb.unwrap_or(0.0) * lk;
+                        let r1 = ui
+                            .add(
+                                egui::DragValue::new(&mut lb_user)
+                                    .range(0.0..=100.0)
+                                    .speed(0.05)
+                                    .suffix(format!(" {lu}"))
+                                    .custom_formatter(|v, _| {
+                                        if v == 0.0 {
+                                            "L".into()
+                                        } else {
+                                            format!("{v:.2}")
+                                        }
+                                    }),
+                            )
+                            .on_hover_text(tr(self.locale, "ui.props.lb_hint"));
+                        let lb = lb_user / lk;
+                        ui.end_row();
+                        ui.label("Cb");
+                        let r2 = ui.add(egui::DragValue::new(&mut cb).range(1.0..=3.0).speed(0.01));
+                        ui.end_row();
+                        let done = |r: &egui::Response| r.drag_stopped() || r.lost_focus();
+                        if (done(&r1) && (lb - br.lb.unwrap_or(0.0)).abs() > 1e-9)
+                            || (done(&r2) && (cb - br.cb.unwrap_or(1.0)).abs() > 1e-9)
+                        {
+                            let mut v = serde_json::Map::new();
+                            if lb > 0.0 {
+                                v.insert("lb".into(), lb.into());
+                            }
+                            if cb != 1.0 {
+                                v.insert("cb".into(), cb.into());
+                            }
+                            cmds.push((
+                                tra(self.locale, "ui.intent.bracing", &[("element", &e.label())]),
+                                Command::SetExtension {
+                                    element: id.to_string(),
+                                    key: app_api::steel_domain::nbr8800::DESIGN_EXT.into(),
+                                    value: serde_json::Value::Object(v),
+                                },
+                            ));
+                        }
+                    }
                 }
 
                 if let Some(a) = e.axis() {

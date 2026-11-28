@@ -782,6 +782,17 @@ impl Session {
                 {
                     return Err("value does not match concrete.reinforcement schema".into());
                 }
+                if key == steel_domain::nbr8800::DESIGN_EXT {
+                    let b: steel_domain::nbr8800::Bracing = serde_json::from_value(value.clone())
+                        .map_err(|_| {
+                        "value does not match steel.design: {\"lb\": m, \"cb\": 1–3}".to_string()
+                    })?;
+                    if b.lb.is_some_and(|l| !(l.is_finite() && l > 0.0))
+                        || b.cb.is_some_and(|c| !(1.0..=3.0).contains(&c))
+                    {
+                        return Err("steel.design needs lb > 0 (m) and 1 ≤ cb ≤ 3".into());
+                    }
+                }
                 let before = el(element)?;
                 let mut after = before.clone();
                 after.ext.insert(key.clone(), value.clone());

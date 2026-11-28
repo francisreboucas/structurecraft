@@ -8,6 +8,7 @@
     "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "SC2", "level": "Ground", "rotation": 90 },
   { "op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [6, 0, 3], "material": "A572-50",
     "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "SB1", "level": "Level 1" },
+  { "op": "set_extension", "element": "SB1", "key": "steel.design", "value": { "lb": 1.5 } },
   { "op": "add_member_load", "element": "SB1", "case": "G", "q": 4000 },
   { "op": "add_member_load", "element": "SB1", "case": "Q", "q": 8000 },
 

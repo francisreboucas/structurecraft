@@ -51,7 +51,9 @@ fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult>
             let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
             let lambda0 = (s.area * g.fy / ne).sqrt();
             let n_rd = chi(lambda0) * s.area * g.fy / GAMMA_A1;
-            let mx_rd = s.z_pl_major * g.fy / GAMMA_A1;
+            let mx_rd = bending_resistance(s, g, r.length, bracing(ctx.element))
+                .map(|x| x.0)
+                .unwrap_or(s.z_pl_major * g.fy / GAMMA_A1);
             let my_rd = z_minor(s) * g.fy / GAMMA_A1;
             let n_sd = r.n.max(0.0);
             let (mx, my) = (r.m_pos.abs().max(r.m_neg.abs()), r.m_minor.abs());
@@ -127,6 +129,168 @@ fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult>
     )
 }
 
+/// Lateral bracing data of a member (`steel.design` extension): unbraced length for lateral-
+/// torsional buckling (m) and moment gradient factor Cb. Defaults: the member length and
+/// Cb = 1.0 (conservative).
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct Bracing {
+    #[serde(default)]
+    pub lb: Option<f64>,
+    #[serde(default)]
+    pub cb: Option<f64>,
+}
+
+pub const DESIGN_EXT: &str = "steel.design";
+
+/// Bracing of an element from its `steel.design` extension.
+pub fn bracing(e: &core_bim::Element) -> Bracing {
+    e.ext
+        .get(DESIGN_EXT)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or(Bracing { lb: None, cb: None })
+}
+
+/// Design bending resistance about the major axis of a doubly symmetric rolled I shape
+/// (Annex G): the least of lateral-torsional (FLT), flange local (FLM) and web local (FLA)
+/// buckling, with its calculation record. `None` for slender webs (Annex H, not covered).
+pub fn bending_resistance(
+    s: &core_bim::SectionProperties,
+    g: &material::SteelGrade,
+    length: f64,
+    br: Bracing,
+) -> Option<(f64, Vec<design_codes::CheckStep>, &'static str)> {
+    let tw = s.web_thickness?;
+    let (e, fy) = (g.e, g.fy);
+    let d = s.depth;
+    let bf = s.width;
+    let tf = ((s.area - d * tw) / (2.0 * (bf - tw))).clamp(0.002, d / 4.0);
+    let h = d - 2.0 * tf;
+    let w = s.w_el_major;
+    let mpl = s.z_pl_major * fy;
+    let sigma_r = 0.3 * fy;
+    let mr = (fy - sigma_r) * w;
+    let iy = s.i_minor;
+    let ry = (iy / s.area).sqrt();
+    let j = (2.0 * bf * tf.powi(3) + h * tw.powi(3)) / 3.0;
+    let cw = iy * (d - tf).powi(2) / 4.0;
+    let lb = br.lb.unwrap_or(length).max(1e-3);
+    let cb = br.cb.unwrap_or(1.0).clamp(1.0, 3.0);
+
+    // FLT (G.2.1)
+    let lam = lb / ry;
+    let lam_p = 1.76 * (e / fy).sqrt();
+    let beta1 = (fy - sigma_r) * w / (e * j);
+    let lam_r = 1.38 * (iy * j).sqrt() / (ry * j * beta1)
+        * (1.0 + (1.0 + 27.0 * cw * beta1 * beta1 / iy).sqrt()).sqrt();
+    let mcr = cb * std::f64::consts::PI.powi(2) * e * iy / (lb * lb)
+        * (cw / iy * (1.0 + 0.039 * j * lb * lb / cw)).sqrt();
+    let m_flt = if lam <= lam_p {
+        mpl
+    } else if lam <= lam_r {
+        (cb * (mpl - (mpl - mr) * (lam - lam_p) / (lam_r - lam_p))).min(mpl)
+    } else {
+        mcr.min(mpl)
+    };
+    // FLM (G.2.2, rolled)
+    let lf = bf / (2.0 * tf);
+    let lf_p = 0.38 * (e / fy).sqrt();
+    let lf_r = 0.83 * (e / (fy - sigma_r)).sqrt();
+    let m_flm = if lf <= lf_p {
+        mpl
+    } else if lf <= lf_r {
+        mpl - (mpl - mr) * (lf - lf_p) / (lf_r - lf_p)
+    } else {
+        0.69 * e * w / (lf * lf)
+    };
+    // FLA (G.2.3)
+    let lw = h / tw;
+    let lw_p = 3.76 * (e / fy).sqrt();
+    let lw_r = 5.70 * (e / fy).sqrt();
+    if lw > lw_r {
+        return None;
+    }
+    let m_fla = if lw <= lw_p {
+        mpl
+    } else {
+        mpl - (mpl - fy * w) * (lw - lw_p) / (lw_r - lw_p)
+    };
+    let (mrk, mode) = [(m_flt, "FLT"), (m_flm, "FLM"), (m_fla, "FLA")]
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("three modes");
+    let m_rd = mrk / GAMMA_A1;
+    use design_codes::CheckStep as S;
+    let steps = vec![
+        S::fixed("Zx", "step.zx", "", s.z_pl_major, 1e6, "cm³", 1),
+        S::q("fy", "step.fy", "", fy, Quantity::Stress),
+        S::q("Mpl", "step.mpl", "Zx · fy", mpl, Quantity::Moment),
+        S::q(
+            "Mr",
+            "step.mr",
+            "(fy − σr) · Wx, σr = 0.3 fy",
+            mr,
+            Quantity::Moment,
+        ),
+        S::q(
+            "Lb",
+            "step.lb",
+            if br.lb.is_some() {
+                "steel.design.lb"
+            } else {
+                "member length"
+            },
+            lb,
+            Quantity::Length,
+        ),
+        S::number(
+            "Cb",
+            "step.cb",
+            if br.cb.is_some() {
+                "steel.design.cb"
+            } else {
+                "1.0 (conservative)"
+            },
+            cb,
+            2,
+        ),
+        S::number("λ", "step.lambda_ltb", "Lb / ry", lam, 1),
+        S::number("λp", "step.lambda_p", "1.76 · √(E/fy)", lam_p, 1),
+        S::number(
+            "λr",
+            "step.lambda_r",
+            "1.38·√(Iy·J)/(ry·J·β1)·√(1 + √(1 + 27·Cw·β1²/Iy))",
+            lam_r,
+            1,
+        ),
+        S::q("MRk,FLT", "step.m_flt", "G.2.1", m_flt, Quantity::Moment),
+        S::number(
+            "bf/2tf",
+            "step.lambda_flange",
+            "λp = 0.38√(E/fy), λr = 0.83√(E/(fy − σr))",
+            lf,
+            2,
+        ),
+        S::q("MRk,FLM", "step.m_flm", "G.2.2", m_flm, Quantity::Moment),
+        S::number(
+            "h/tw",
+            "step.lambda_web",
+            "λp = 3.76√(E/fy), λr = 5.70√(E/fy)",
+            lw,
+            1,
+        ),
+        S::q("MRk,FLA", "step.m_fla", "G.2.3", m_fla, Quantity::Moment),
+        S::number("γa1", "step.gamma_a1", "", GAMMA_A1, 2),
+        S::q(
+            "MRd",
+            "step.mrd",
+            &format!("min(MRk) / γa1 — governed by {mode}"),
+            m_rd,
+            Quantity::Moment,
+        ),
+    ];
+    Some((m_rd, steps, mode))
+}
+
 impl DesignCode for Nbr8800 {
     fn id(&self) -> &'static str {
         ID
@@ -147,32 +311,38 @@ impl DesignCode for Nbr8800 {
         match ctx.element.member_kind() {
             Some(MemberKind::Beam) => {
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.m_max) {
-                    let m_rd = s.z_pl_major * g.fy / GAMMA_A1;
-                    out.push(
-                        ctx.result(
+                    let br = bracing(ctx.element);
+                    let notes: &[&str] = match (br.lb.is_some(), br.cb.is_some()) {
+                        (false, false) => &["note.lb_member_length", "note.cb_one"],
+                        (false, true) => &["note.lb_member_length"],
+                        (true, false) => &["note.cb_one"],
+                        (true, true) => &[],
+                    };
+                    match bending_resistance(s, &g, r.length, br) {
+                        Some((m_rd, steps, _)) => out.push(
+                            ctx.result(
+                                ID,
+                                "5.4.2.2 / Annex G",
+                                "check.bending",
+                                &r.combination,
+                                Quantity::Moment,
+                                r.m_max,
+                                m_rd,
+                                notes,
+                            )
+                            .with_steps(steps),
+                        ),
+                        None => out.push(ctx.result(
                             ID,
-                            "5.4.2.2 / Annex G",
+                            "Annex H",
                             "check.bending",
                             &r.combination,
                             Quantity::Moment,
                             r.m_max,
-                            m_rd,
-                            &["note.braced_compact"],
-                        )
-                        .with_steps(vec![
-                            S::fixed("Zx", "step.zx", "", s.z_pl_major, 1e6, "cm³", 1),
-                            S::q("fy", "step.fy", "", g.fy, Quantity::Stress),
-                            S::number("γa1", "step.gamma_a1", "", GAMMA_A1, 2),
-                            S::q(
-                                "Mpl",
-                                "step.mpl",
-                                "Zx · fy",
-                                s.z_pl_major * g.fy,
-                                Quantity::Moment,
-                            ),
-                            S::q("MRd", "step.mrd", "Mpl / γa1", m_rd, Quantity::Moment),
-                        ]),
-                    );
+                            0.0,
+                            &["note.slender_web"],
+                        )),
+                    }
                 }
                 if let (Some(r), Some(tw)) =
                     (ctx.governing(LimitState::Uls, |r| r.v_max), s.web_thickness)
@@ -319,10 +489,14 @@ mod tests {
         }
     }
 
-    /// Benchmark: W250x25.3 / A572-50 -> MRd = Zx*fy/ga1 = 311.1 cm3 * 345 MPa / 1.10 = 97.57 kN.m.
+    /// Benchmark: W250x25.3 / A572-50 braced at short intervals -> MRd = Zx*fy/ga1 =
+    /// 311.1 cm3 * 345 MPa / 1.10 = 97.57 kN.m (compact flange and web).
     #[test]
     fn bending_capacity_benchmark() {
-        let e = beam();
+        let mut e = beam();
+        // braced every 0.5 m: no lateral-torsional buckling, compact flange and web
+        e.ext
+            .insert(DESIGN_EXT.into(), serde_json::json!({ "lb": 0.5 }));
         let props = MemberProperties {
             section: crate::catalog::lookup("W250x25.3").unwrap(),
             e_modulus: material::E_STEEL,
@@ -357,5 +531,48 @@ mod tests {
     fn chi_is_continuous_at_1_5() {
         let (a, b) = (chi(1.5 - 1e-9), chi(1.5 + 1e-9));
         assert!((a - b).abs() < 2e-3, "{a} vs {b}");
+    }
+
+    /// Annex G regions: short bracing gives the plastic moment, 6 m unbraced is elastic LTB.
+    #[test]
+    fn lateral_torsional_buckling_regions() {
+        let s = crate::catalog::lookup("W250x25.3").unwrap();
+        let g = material::grade("A572-50").unwrap();
+        let (short, _, mode) = bending_resistance(
+            &s,
+            &g,
+            6.0,
+            Bracing {
+                lb: Some(0.5),
+                cb: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(mode, "FLT");
+        assert!((short - s.z_pl_major * g.fy / GAMMA_A1).abs() < 1e-6);
+        let (long, _, _) = bending_resistance(&s, &g, 6.0, Bracing { lb: None, cb: None }).unwrap();
+        assert!(long < 0.25 * short, "{long} vs {short}");
+        // Cb raises the resistance, never above the plastic moment
+        let (cb, _, _) = bending_resistance(
+            &s,
+            &g,
+            6.0,
+            Bracing {
+                lb: Some(1.5),
+                cb: Some(1.3),
+            },
+        )
+        .unwrap();
+        let (one, _, _) = bending_resistance(
+            &s,
+            &g,
+            6.0,
+            Bracing {
+                lb: Some(1.5),
+                cb: None,
+            },
+        )
+        .unwrap();
+        assert!(cb > one && cb <= short + 1e-6);
     }
 }

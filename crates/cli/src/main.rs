@@ -1,4 +1,4 @@
-//! `scraft` — CLI do StructureCraft. Adaptador fino sobre `app-api`.
+//! `stcad` — CLI do StructureCraft. Adaptador fino sobre `app-api`.
 //!
 //! Convenções: entradas de linha de comando em m e kN/m (o mais comum em escritório);
 //! arquivos de comandos (`apply`) e MCP em SI puro (m, N/m). `--json` em qualquer
@@ -15,13 +15,13 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
-    name = "scraft",
+    name = "stcad",
     version,
     about = "StructureCraft — BIM structural modeling, analysis and design"
 )]
 struct Cli {
     /// Idioma da saída (pt-BR, en-US). Padrão: idioma do projeto.
-    #[arg(long, global = true, env = "SCRAFT_LANG")]
+    #[arg(long, global = true, env = "STCAD_LANG")]
     lang: Option<String>,
     /// Unidades de exibição: si | mks | imperial.
     #[arg(long, global = true, default_value = "si")]

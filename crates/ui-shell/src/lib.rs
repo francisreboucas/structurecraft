@@ -1,11 +1,15 @@
-//! `ui-shell`: por ora, apenas **view-models** independentes de toolkit (testáveis sem GPU).
+//! `ui-shell`: aplicativo gráfico `structurecraft` (egui + eframe/wgpu) e view-models
+//! independentes de toolkit (testáveis sem GPU), como a busca do command palette.
 //!
-//! Decisão proposta para a Fase 2: `egui` + `wgpu` (imediato, multiplataforma, ótimo para
-//! painéis de engenharia; viewport 3D próprio em wgpu). Alternativa: Bevy (ECS pesado demais
-//! para CAD) ou Slint/Tauri (bom para formulários, mais fraco em viewport).
+//! egui foi escolhido por ser imediato, multiplataforma e bom para painéis de engenharia, e é o
+//! mesmo toolkit do ConstructCraft. Alternativas: Bevy (ECS pesado demais para CAD) ou
+//! Slint/Tauri (bons para formulários, mais fracos em viewport).
 //!
 //! Regra: a UI só produz `app_api::Command` e consome `Session` + `Event`s. Nada de regra de
 //! negócio aqui — é o que mantém paridade com CLI e MCP.
+
+pub mod app;
+pub mod viewport;
 
 use app_api::i18n::Locale;
 use app_api::{COMMANDS, CommandSpec};

@@ -28,6 +28,9 @@ pub fn fyd() -> f64 {
     FYK / GAMMA_S
 }
 
+/// Classes disponíveis no MVP (grupo I).
+pub const CLASSES: &[&str] = &["C20", "C25", "C30", "C35", "C40", "C45", "C50"];
+
 /// "C30" → fck = 30 MPa. Classes do grupo I (C20–C50) no MVP.
 pub fn grade(name: &str) -> Option<ConcreteGrade> {
     let n = name.trim().to_ascii_uppercase();

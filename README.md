@@ -1,7 +1,7 @@
 # StructureCraft
 
 Modelagem BIM, análise e dimensionamento estrutural **open-source** (aço e concreto) em Rust.
-Interface gráfica, CLI (`scraft`) e servidor **MCP** para agentes de IA, todos sobre o mesmo núcleo.
+Interface gráfica, CLI (`stcad`) e servidor **MCP** para agentes de IA, todos sobre o mesmo núcleo.
 
 > ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e os catálogos são
 > ilustrativos. **Não use em projeto real.**
@@ -12,21 +12,21 @@ Interface gráfica, CLI (`scraft`) e servidor **MCP** para agentes de IA, todos 
 git clone https://github.com/francisreboucas/structurecraft.git
 cd structurecraft
 cargo build --workspace
-scraft new demo.stcad --name "Demo"
-scraft apply demo.stcad examples/portico-misto.json --intent "Pórtico de exemplo"
-scraft check demo.stcad --code nbr8800
-scraft --lang en-US --units mks check demo.stcad --code nbr6118
-scraft log demo.stcad
+stcad new demo.stcad --name "Demo"
+stcad apply demo.stcad examples/portico-misto.json --intent "Pórtico de exemplo"
+stcad check demo.stcad --code nbr8800
+stcad --lang en-US --units mks check demo.stcad --code nbr6118
+stcad log demo.stcad
 ```
 
 ### Agente de IA via MCP (Claude Code, por exemplo)
 ```bash
-claude mcp add structurecraft -- scraft mcp /caminho/demo.stcad --mode propose
+claude mcp add structurecraft -- stcad mcp /caminho/demo.stcad --mode propose
 ```
 O agente lê o modelo, roda análises e **propõe** mudanças. Você revisa e aplica:
 ```bash
-scraft proposal list demo.stcad
-scraft proposal apply demo.stcad <token>
+stcad proposal list demo.stcad
+stcad proposal apply demo.stcad <token>
 ```
 
 ## Estrutura

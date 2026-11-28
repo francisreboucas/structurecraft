@@ -31,6 +31,11 @@ const GRADES: &[SteelGrade] = &[
     },
 ];
 
+/// Nomes dos aços disponíveis (para listas da UI e descoberta via MCP).
+pub fn grade_names() -> Vec<&'static str> {
+    GRADES.iter().map(|g| g.name).collect()
+}
+
 pub fn grade(name: &str) -> Option<SteelGrade> {
     let n = name
         .to_ascii_uppercase()

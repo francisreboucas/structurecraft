@@ -41,7 +41,7 @@
 | `concrete-domain` | classes, armaduras tipadas, NBR 6118 | baixa |
 | `i18n` | `.ftl` (subconjunto Fluent), `Quantity`, `UnitSystem`, `Formatter` | média |
 | `app-api` | `Session`, `Command`, `Policy`, propostas, eventos, relatórios | **alta** (é a API pública) |
-| `cli` | binário `scraft` | alta (scripts de usuários) |
+| `cli` | binário `stcad` | alta (scripts de usuários) |
 | `mcp-server` | JSON-RPC/stdio; tools, resources, prompts | alta (agentes) |
 | `ui-shell` | view-models (palette); Fase 2: egui + wgpu | baixa |
 
@@ -75,14 +75,14 @@ Connection→`IfcElementAssembly` + `IfcMechanicalFastener`; armaduras→`IfcRei
 
 ## 3. CLI e MCP
 
-### CLI `scraft`
+### CLI `stcad`
 ```
-scraft new <f> --name N [--locale pt-BR]      scraft info|ls|validate|analyze <f>
-scraft level add <f> --name --elevation       scraft member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
-scraft member set-section <f> V101 W310x32.7  scraft load add <f> --element V101 --case Q --q 5   (kN/m)
-scraft apply <f> cmds.json [--dry-run]        scraft check <f> --code nbr8800 [--fail-on-error]   (exit 3 → CI)
-scraft log <f>   scraft undo|redo <f>         scraft proposal list|show|apply|reject <f> [token]
-scraft catalog   scraft i18n check            scraft mcp <f> --mode read-only|propose|autonomous
+stcad new <f> --name N [--locale pt-BR]      stcad info|ls|validate|analyze <f>
+stcad level add <f> --name --elevation       stcad member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
+stcad member set-section <f> V101 W310x32.7  stcad load add <f> --element V101 --case Q --q 5   (kN/m)
+stcad apply <f> cmds.json [--dry-run]        stcad check <f> --code nbr8800 [--fail-on-error]   (exit 3 → CI)
+stcad log <f>   stcad undo|redo <f>         stcad proposal list|show|apply|reject <f> [token]
+stcad catalog   stcad i18n check            stcad mcp <f> --mode read-only|propose|autonomous
 Globais: --lang pt-BR|en-US  --units si|mks|imperial  --json
 ```
 Planejado: `export ifc|dxf`, `import ifc`, `bench run`, `script run pipeline.toml`, `diff <rev1> <rev2>`.
@@ -138,7 +138,7 @@ mudar só o adaptador.
 - **Normas plugáveis**: `impl DesignCode` + `registry.register(...)`. Toda verificação cita item da norma (`clause`),
   usa chave i18n (`check.*`) e declara hipóteses (`note.*`), que aparecem no relatório. Sem hipótese escondida.
 - **Benchmarks**: cada norma traz casos com valores de referência (exemplos resolvidos, livros, normas). Fase 1:
-  `benchmarks/<norma>/*.toml` + `scraft bench run` no CI, com tolerância e fonte citada.
+  `benchmarks/<norma>/*.toml` + `stcad bench run` no CI, com tolerância e fonte citada.
 - **Catálogos**: hoje em código (ilustrativos); Fase 1: `catalogs/<fabricante>/*.toml` versionados, com fonte.
 - **Familiar por design**: command palette com sinônimos regionais ("viga", "pilar", "beam"); vocabulário TQS/CYPE
   (pavimento, lançamento, processar) e Tekla (perfil, componente, ligação); presets de unidades `si`, `mks` (tf, kgf/cm²),
@@ -146,7 +146,7 @@ mudar só o adaptador.
 - **Acessibilidade**: contraste AA, navegação total por teclado, cores de status com ícone/texto (daltonismo), escala
   de UI, leitor de tela via AccessKit (integrado ao egui).
 - **i18n**: `.ftl` (subconjunto do Fluent, migrável para `fluent-bundle`); `en-US` é referência; teste de paridade e
-  `scraft i18n check` no CI; o núcleo é sempre SI e a conversão é feita só na exibição.
+  `stcad i18n check` no CI; o núcleo é sempre SI e a conversão é feita só na exibição.
 
 ## 6. Roadmap
 
@@ -154,7 +154,7 @@ mudar só o adaptador.
 - [x] Workspace, `core-bim` com Op/journal/undo, `app-api`, CLI, MCP stdio, i18n pt-BR/en-US
 - [x] NBR 8800 / NBR 6118 (subconjunto), combinações NBR 8681, solver didático
 - [ ] Solver de pórtico espacial 3D (rigidez direta, esparso: `faer`), apoios, liberações, cargas nodais/vento
-- [ ] Benchmarks versionados + `scraft bench`; CI (fmt, clippy, test, i18n check)
+- [ ] Benchmarks versionados + `stcad bench`; CI (fmt, clippy, test, i18n check)
 - [ ] Catálogos em TOML (Gerdau/AISC), schemas JSON gerados (`schemars`) para `Command`
 - [ ] Exportação IFC4 (física) e DXF (planta/elevação)
 

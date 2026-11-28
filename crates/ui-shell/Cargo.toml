@@ -1,14 +1,22 @@
 [package]
 name = "ui-shell"
-description = "Shell gráfico: viewport 3D/2D, command palette, propriedades e assistentes (Fase 2: egui + wgpu)"
+description = "Aplicativo gráfico StructureCraft: viewport 3D, árvore do modelo, propriedades, verificações e revisão de propostas de agentes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[[bin]]
+name = "structurecraft"
+path = "src/main.rs"
+
 [dependencies]
 app-api.workspace = true
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

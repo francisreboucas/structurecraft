@@ -21,7 +21,7 @@ use crate::{ApiError, Command};
 pub enum AgentMode {
     /// Só leitura + dry-run (preview não é armazenado).
     ReadOnly,
-    /// Pode criar propostas; aplicar exige humano (`scraft proposal apply`, ou UI).
+    /// Pode criar propostas; aplicar exige humano (`stcad proposal apply`, ou UI).
     Propose,
     /// Pode aplicar as próprias propostas, desde que não introduzam erros de consistência.
     Autonomous,
@@ -273,6 +273,24 @@ impl Session {
         self.save_proposals()?;
         self.disk_mtime = mtime(&path);
         Ok(())
+    }
+
+    /// Grava o projeto em outro arquivo e passa a trabalhar nele ("Salvar como").
+    /// Sem extensão, recebe `.stcad`. Recusa sobrescrever um arquivo existente que
+    /// não seja o atual, a menos que `overwrite`.
+    pub fn save_as(&mut self, path: &Path, overwrite: bool) -> Result<PathBuf, ApiError> {
+        let path = project_path(path);
+        let same = self.path.as_deref() == Some(path.as_path());
+        if path.exists() && !same && !overwrite {
+            return Err(ApiError::Other(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+        self.path = Some(path.clone());
+        self.disk_mtime = None;
+        self.save()?;
+        Ok(path)
     }
 
     fn save_proposals(&self) -> Result<(), ApiError> {
@@ -713,7 +731,7 @@ impl Session {
         if ctx.author.is_agent() {
             if self.policy.agent_mode != AgentMode::Autonomous {
                 return Err(ApiError::Policy(format!(
-                    "server is in '{:?}' mode: a human must apply it (`scraft proposal apply <file> {token}` or the GUI)",
+                    "server is in '{:?}' mode: a human must apply it (`stcad proposal apply <file> {token}` or the GUI)",
                     self.policy.agent_mode
                 )));
             }

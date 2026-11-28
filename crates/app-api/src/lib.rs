@@ -19,7 +19,7 @@ pub use session::{
 };
 
 // Reexports para adaptadores não dependerem de crates internos diretamente.
-pub use analysis_engine::{AnalysisResults, MemberResult};
+pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver};
 pub use concrete_domain;
 pub use core_bim;
 pub use design_codes::{CheckResult, CheckStatus};

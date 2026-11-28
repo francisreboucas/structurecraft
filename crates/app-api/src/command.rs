@@ -1,6 +1,6 @@
 //! Comandos de domínio: o **contrato público de mutação**.
 //!
-//! O mesmo JSON serve para CLI (`scraft apply obra.stcad cmds.json`), MCP
+//! O mesmo JSON serve para CLI (`stcad apply obra.stcad cmds.json`), MCP
 //! (`propose_changes`) e UI (o palette gera `Command`s). Unidades: SI (m, N/m).
 //! Referências a elementos aceitam UUID, prefixo de UUID ou marca ("V101") — inclusive
 //! elementos criados anteriormente **no mesmo lote**.

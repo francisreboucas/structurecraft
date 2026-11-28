@@ -178,6 +178,17 @@ enum MemberCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Moves a member's end points ("x,y,z" in m).
+    Move {
+        file: PathBuf,
+        element: String,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Changes an element's section (by mark or id).
     SetSection {
         file: PathBuf,
@@ -521,6 +532,27 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &out,
                 vec![cmd],
                 &format!("set section of {element} to {section}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Member(MemberCmd::Move {
+            file,
+            element,
+            from,
+            to,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::SetAxis {
+                element: element.clone(),
+                start: parse_point(from)?,
+                end: parse_point(to)?,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("move {element}"),
                 *dry_run,
             )?;
         }

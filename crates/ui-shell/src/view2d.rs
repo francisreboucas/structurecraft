@@ -17,7 +17,11 @@ use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
-use crate::viewport::{CONCRETE, ColorMode, STEEL, utilization_color};
+use app_api::AnalysisResults;
+
+use crate::viewport::{
+    CONCRETE, ColorMode, Diagram, Legend, STEEL, draw_legend, governing, utilization_color,
+};
 
 /// Which view the central area shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,12 +34,32 @@ pub enum ViewKind {
 }
 
 /// Pan and zoom of a 2D view: `center` in view coordinates (m), `scale` in px per m.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Cam2D {
     pub center: [f64; 2],
     pub scale: f64,
     /// View the camera was last fitted to (refit when the view changes).
     pub fitted: Option<ViewKind>,
+    /// Direct edit in progress (grip or body drag).
+    pub drag: Option<Drag>,
+}
+
+/// A direct edit being dragged: what moves, from where (snapped, view coordinates) and
+/// where the pointer is now (snapped).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drag {
+    pub moving: Moving,
+    pub anchor: [f64; 2],
+    pub current: [f64; 2],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Moving {
+    /// Member ends (element, 0 = start / 1 = end): a grip, with the coincident ends of the
+    /// other members shown in the view unless Alt is held.
+    Ends(Vec<(Id, usize)>),
+    /// Whole members (translation).
+    Members(Vec<Id>),
 }
 
 impl Default for Cam2D {
@@ -44,6 +68,7 @@ impl Default for Cam2D {
             center: [0.0, 0.0],
             scale: 40.0,
             fitted: None,
+            drag: None,
         }
     }
 }
@@ -74,6 +99,9 @@ pub struct Scene2D<'a> {
     pub tool: Tool,
     /// First point of a two-click placement, in world coordinates.
     pub pending: Option<[f64; 3]>,
+    pub diagram: Diagram,
+    pub results: Option<&'a AnalysisResults>,
+    pub legend: &'a Legend,
 }
 
 #[derive(Default)]
@@ -85,7 +113,15 @@ pub struct Output2D {
     /// The pointer position in world coordinates (snapped), for the status bar.
     pub hover: Option<[f64; 3]>,
     pub fit_requested: bool,
+    /// New axes (element, start, end) from a finished direct edit.
+    pub edit: Option<Vec<AxisEdit>>,
 }
+
+/// New axis of a member: (element, start, end) in world coordinates.
+pub type AxisEdit = (Id, [f64; 3], [f64; 3]);
+
+/// A grip: its point (view coordinates) and the member ends it moves.
+type Grip = ([f64; 2], Vec<(Id, usize)>);
 
 const TOL: f64 = 0.02;
 const BG: Color32 = Color32::from_rgb(34, 38, 46);
@@ -349,6 +385,186 @@ pub fn fit(cam: &mut Cam2D, model: &Model, kind: ViewKind, rect: Rect) {
     cam.fitted = Some(kind);
 }
 
+/// New axes of the members a drag moves, in world coordinates.
+fn dragged_axes(model: &Model, frame: Frame, drag: &Drag) -> Vec<AxisEdit> {
+    let (a, b) = (frame.to_world(drag.anchor), frame.to_world(drag.current));
+    let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let shift = |p: [f64; 3]| [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]];
+    let axis = |id: &Id| {
+        model
+            .elements
+            .get(id)
+            .and_then(|e| e.axis())
+            .map(|ax| (p3(&ax.start), p3(&ax.end)))
+    };
+    let mut out: Vec<AxisEdit> = vec![];
+    match &drag.moving {
+        Moving::Members(ids) => {
+            for id in ids {
+                if let Some((s, e)) = axis(id) {
+                    out.push((*id, shift(s), shift(e)));
+                }
+            }
+        }
+        Moving::Ends(ends) => {
+            for (id, which) in ends {
+                let Some((s, e)) = axis(id) else { continue };
+                let entry = match out.iter_mut().find(|x| x.0 == *id) {
+                    Some(x) => x,
+                    None => {
+                        out.push((*id, s, e));
+                        out.last_mut().expect("just pushed")
+                    }
+                };
+                if *which == 0 {
+                    entry.1 = shift(s);
+                } else {
+                    entry.2 = shift(e);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Grips of the selected members in a view: (view point, ends it moves).
+fn grips(
+    model: &Model,
+    frame: Frame,
+    its: &[Item],
+    selection: &BTreeSet<Id>,
+    alone: bool,
+) -> Vec<Grip> {
+    let mut out = vec![];
+    for it in its {
+        match it {
+            Item::Band { e, a, b, .. } if selection.contains(&e.id) => {
+                for (which, p) in [(0usize, *a), (1usize, *b)] {
+                    let mut ends = vec![(e.id, which)];
+                    if !alone {
+                        // coincident ends of the other members shown in this view
+                        for other in its {
+                            if let Item::Band {
+                                e: o, a: oa, b: ob, ..
+                            } = other
+                                && o.id != e.id
+                            {
+                                for (w2, q) in [(0usize, *oa), (1usize, *ob)] {
+                                    if (q[0] - p[0]).abs() < 1e-6 && (q[1] - p[1]).abs() < 1e-6 {
+                                        ends.push((o.id, w2));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.push((p, ends));
+                }
+            }
+            Item::Cut { e, at, .. } | Item::Above { e, at, .. } if selection.contains(&e.id) => {
+                out.push((*at, vec![(e.id, 0), (e.id, 1)]));
+            }
+            _ => {}
+        }
+    }
+    let _ = (model, frame);
+    out
+}
+
+/// Internal-force diagrams on the members of a 2D view, in screen space (the largest value
+/// in the view is drawn 60 px from the member).
+fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene2D) {
+    let Some(res) = scene.results else { return };
+    let d = scene.diagram;
+    if d == Diagram::None {
+        return;
+    }
+    let vals: Vec<(&Item, f64)> = its
+        .iter()
+        .filter_map(|it| {
+            let e = match it {
+                Item::Band { e, .. } | Item::Cut { e, .. } | Item::Above { e, .. } => e,
+            };
+            governing(res, e.id, d)
+                .filter(|v| v.abs() > 1e-9)
+                .map(|v| (it, v))
+        })
+        .collect();
+    let vmax = vals.iter().map(|(_, v)| v.abs()).fold(0.0, f64::max);
+    if vmax <= 0.0 {
+        return;
+    }
+    let (color, q) = match d {
+        Diagram::Moment => (Color32::from_rgb(240, 110, 90), Quantity::Moment),
+        Diagram::Shear => (Color32::from_rgb(110, 200, 140), Quantity::Force),
+        _ => (Color32::from_rgb(200, 140, 240), Quantity::Force),
+    };
+    let font = FontId::proportional(11.0);
+    for (it, v) in vals {
+        match it {
+            Item::Band { e, a, b, .. } => {
+                let (pa, pb) = (sc.pos(*a), sc.pos(*b));
+                let dir = (pb - pa).normalized();
+                let mut n = Vec2::new(-dir.y, dir.x);
+                let beam = e.member_kind() == Some(MemberKind::Beam);
+                // beams: positive values drawn below (screen down); others: to the right
+                if (beam && n.y < 0.0) || (!beam && n.x < 0.0) {
+                    n = -n;
+                }
+                let shape = |t: f32| -> f32 {
+                    match d {
+                        Diagram::Moment if beam => 4.0 * t * (1.0 - t),
+                        Diagram::Shear if beam => 1.0 - 2.0 * t,
+                        _ => 1.0,
+                    }
+                };
+                let k = (v / vmax) as f32 * 60.0;
+                let steps = 24;
+                let pts: Vec<(Pos2, Pos2)> = (0..=steps)
+                    .map(|i| {
+                        let t = i as f32 / steps as f32;
+                        let base = pa.lerp(pb, t);
+                        (base, base + n * k * shape(t))
+                    })
+                    .collect();
+                for w in pts.windows(2) {
+                    painter.add(Shape::convex_polygon(
+                        vec![w[0].0, w[1].0, w[1].1, w[0].1],
+                        color.gamma_multiply(0.25),
+                        Stroke::NONE,
+                    ));
+                }
+                painter.add(Shape::line(
+                    pts.iter().map(|p| p.1).collect(),
+                    Stroke::new(1.5, color),
+                ));
+                let tp = if d == Diagram::Moment && beam {
+                    0.5
+                } else {
+                    0.0
+                };
+                let peak = pa.lerp(pb, tp) + n * k * shape(tp);
+                painter.text(
+                    peak + n * 4.0,
+                    Align2::CENTER_CENTER,
+                    scene.fmt.quantity(q, v),
+                    font.clone(),
+                    color,
+                );
+            }
+            Item::Cut { at, .. } | Item::Above { at, .. } => {
+                // columns seen end-on in plan: the value next to the section
+                painter.text(
+                    sc.pos(*at) + Vec2::new(8.0, 8.0),
+                    Align2::LEFT_TOP,
+                    scene.fmt.quantity(q, v),
+                    font.clone(),
+                    color,
+                );
+            }
+        }
+    }
+}
+
 fn bubble(painter: &egui::Painter, c: Pos2, name: &str) {
     painter.circle(c, 11.0, BG, Stroke::new(1.3, GRID));
     painter.text(
@@ -405,9 +621,17 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         if scroll != 0.0
             && let Some(p) = resp.hover_pos()
         {
-            let before = Screen { rect, cam: *cam }.view(p);
+            let before = Screen {
+                rect,
+                cam: cam.clone(),
+            }
+            .view(p);
             cam.scale = (cam.scale * (scroll as f64 * 0.0015).exp()).clamp(2.0, 2000.0);
-            let after = Screen { rect, cam: *cam }.view(p);
+            let after = Screen {
+                rect,
+                cam: cam.clone(),
+            }
+            .view(p);
             cam.center[0] += before[0] - after[0];
             cam.center[1] += before[1] - after[1];
         }
@@ -415,7 +639,10 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     if resp.double_clicked() {
         out.fit_requested = true;
     }
-    let sc = Screen { rect, cam: *cam };
+    let sc = Screen {
+        rect,
+        cam: cam.clone(),
+    };
     painter.rect_filled(rect, 0.0, BG);
 
     let (min, max) = extent(model, frame).unwrap_or(([-5.0, -5.0], [5.0, 5.0]));
@@ -566,9 +793,11 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
+    diagrams_2d(&painter, &sc, &its, scene);
+
     // ---- snapping and placement
-    let pointer = resp.hover_pos();
-    let snapped: Option<[f64; 2]> = pointer.map(|p| {
+    let pointer = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
+    let snap_at = |p: Pos2| -> [f64; 2] {
         let near = snap_points(model, frame)
             .into_iter()
             .map(|v| (v, sc.pos(v).distance(p)))
@@ -581,10 +810,115 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 [(v[0] * 20.0).round() / 20.0, (v[1] * 20.0).round() / 20.0]
             }
         }
-    });
+    };
+    let snapped: Option<[f64; 2]> = pointer.map(snap_at);
     if let Some(v) = snapped {
         out.hover = Some(frame.to_world(v));
     }
+    // ---- direct editing: grips on the selection, drag a grip or a member
+    if scene.tool == Tool::Select {
+        let alone = ui.input(|i| i.modifiers.alt);
+        let gs = grips(model, frame, &its, scene.selection, alone);
+        for (p, _) in &gs {
+            let r = Rect::from_center_size(sc.pos(*p), Vec2::splat(8.0));
+            painter.rect_filled(r, 1.0, SNAP);
+            painter.rect_stroke(
+                r,
+                1.0,
+                Stroke::new(1.0, Color32::BLACK),
+                egui::StrokeKind::Outside,
+            );
+        }
+        // the drag starts once the pointer has moved: test grips and members where the
+        // button went down
+        if resp.drag_started_by(PointerButton::Primary)
+            && let Some(press) = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| resp.interact_pointer_pos())
+        {
+            let at = snap_at(press);
+            let grip = gs
+                .iter()
+                .map(|(p, ends)| (sc.pos(*p).distance(press), p, ends))
+                .filter(|(d, _, _)| *d < 8.0)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, p, ends)) = grip {
+                cam.drag = Some(Drag {
+                    moving: Moving::Ends(ends.clone()),
+                    anchor: *p,
+                    current: *p,
+                });
+            } else if let Some((id, _)) = hits
+                .iter()
+                .map(|(id, a, b)| {
+                    let d = if a == b {
+                        (a.distance(press) - 6.0).max(0.0)
+                    } else {
+                        seg_dist(press, *a, *b)
+                    };
+                    (*id, d)
+                })
+                .filter(|(_, d)| *d < 9.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+            {
+                let ids: Vec<Id> = if scene.selection.contains(&id) {
+                    hits.iter()
+                        .map(|h| h.0)
+                        .filter(|i| scene.selection.contains(i))
+                        .collect()
+                } else {
+                    out.clicked = Some(Some(id));
+                    vec![id]
+                };
+                cam.drag = Some(Drag {
+                    moving: Moving::Members(ids),
+                    anchor: at,
+                    current: at,
+                });
+            }
+        }
+        if let (Some(drag), Some(at)) = (cam.drag.as_mut(), snapped) {
+            drag.current = at;
+        }
+        if let Some(drag) = &cam.drag {
+            for (_, s3, e3) in dragged_axes(model, frame, drag) {
+                let (pa, pb) = (sc.pos(frame.to_view(s3)), sc.pos(frame.to_view(e3)));
+                if (pa - pb).length() < 1.0 {
+                    painter.rect_stroke(
+                        Rect::from_center_size(pa, Vec2::splat(12.0)),
+                        0.0,
+                        Stroke::new(1.5, SNAP),
+                        egui::StrokeKind::Outside,
+                    );
+                } else {
+                    painter.extend(Shape::dashed_line(
+                        &[pa, pb],
+                        Stroke::new(2.0, SNAP),
+                        6.0,
+                        4.0,
+                    ));
+                }
+            }
+            let c = sc.pos(drag.current);
+            painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+            let a = drag.anchor;
+            let dist = ((drag.current[0] - a[0]).powi(2) + (drag.current[1] - a[1]).powi(2)).sqrt();
+            painter.text(
+                c + Vec2::new(10.0, -10.0),
+                Align2::LEFT_BOTTOM,
+                scene.fmt.quantity(Quantity::Length, dist),
+                FontId::proportional(12.0),
+                SNAP,
+            );
+        }
+        if resp.drag_stopped()
+            && let Some(drag) = cam.drag.take()
+            && drag.current != drag.anchor
+        {
+            out.edit = Some(dragged_axes(model, frame, &drag));
+        }
+    }
+
     if let Tool::Place(kind) = scene.tool {
         if let Some(v) = snapped {
             let c = sc.pos(v);
@@ -617,6 +951,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             out.point = snapped.map(|v| frame.to_world(v));
         }
     } else if resp.clicked_by(PointerButton::Primary)
+        && out.clicked.is_none()
         && let Some(p) = resp.interact_pointer_pos()
     {
         let best = hits
@@ -633,6 +968,14 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         out.clicked = Some(best.map(|b| b.0));
     }
+    draw_legend(
+        &painter,
+        rect,
+        scene.color,
+        scene.diagram,
+        scene.legend,
+        scene.fmt,
+    );
     out
 }
 
@@ -727,6 +1070,39 @@ mod tests {
         for p in [[0.0, 0.0], [6.0, 0.0], [0.0, 8.0], [6.0, 8.0]] {
             assert!(pts.contains(&p), "{p:?}");
         }
+    }
+
+    #[test]
+    fn dragging_a_shared_node_moves_every_end_at_it() {
+        let m = model();
+        let a = m.grids.values().find(|g| g.name == "A").unwrap();
+        let frame = Frame::Elev {
+            dir: a.direction,
+            offset: a.offset,
+        };
+        let its = items(&m, frame);
+        let beam = m
+            .elements
+            .values()
+            .find(|e| e.name.as_deref() == Some("SB1"))
+            .unwrap();
+        let sel = BTreeSet::from([beam.id]);
+        let gs = grips(&m, frame, &its, &sel, false);
+        // the beam's start grip at (0, 3) also carries the top of column SC1
+        let (p, ends) = gs.iter().find(|(p, _)| *p == [0.0, 3.0]).unwrap();
+        assert_eq!(ends.len(), 2);
+        let drag = Drag {
+            moving: Moving::Ends(ends.clone()),
+            anchor: *p,
+            current: [0.0, 3.5],
+        };
+        let new = dragged_axes(&m, frame, &drag);
+        assert_eq!(new.len(), 2);
+        for (_, s, e) in &new {
+            assert!(s[2] == 3.5 || e[2] == 3.5);
+        }
+        // Alt: only the beam
+        assert_eq!(grips(&m, frame, &its, &sel, true)[0].1.len(), 1);
     }
 
     #[test]

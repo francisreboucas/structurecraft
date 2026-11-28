@@ -342,7 +342,7 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["op"], "properties": {
-                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension", "create_grid_line", "delete_grid_line"] } } } } } },
+                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension", "create_grid_line", "delete_grid_line", "set_axis"] } } } } } },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false } },
         { "name": "commit_proposal", "title": "Commit proposal",
           "description": "Applies a stored proposal. Only allowed when the server runs in 'autonomous' mode and the proposal introduces no consistency errors; otherwise a human must apply it.",

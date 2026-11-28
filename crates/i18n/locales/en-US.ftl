@@ -50,6 +50,7 @@ report.assumptions = Assumptions:
 report.summary = { $total } checks, { $fail } failing.
 
 ## Commands (command palette)
+cmd.set_axis = Move member end points
 cmd.create_grid_line = Create grid line
 cmd.delete_grid_line = Delete grid line
 cmd.create_level = Create level
@@ -317,3 +318,7 @@ ui.grid.existing = Existing grid lines (click to delete)
 ui.grid.delete_hint = Delete this grid line
 ui.intent.grid = Create structural grid
 ui.intent.delete_grid = Delete grid line { $name }
+
+## Direct editing
+ui.intent.move = Edit geometry of { $element }
+ui.cancel = Cancel

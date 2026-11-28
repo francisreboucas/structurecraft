@@ -35,6 +35,13 @@ pub enum Command {
         element: String,
         name: String,
     },
+    /// Moves a member's end points (m). Direct editing in the app (grips, dragging,
+    /// coordinates) produces this command.
+    SetAxis {
+        element: String,
+        start: [f64; 3],
+        end: [f64; 3],
+    },
     DeleteElement {
         element: String,
     },
@@ -70,6 +77,7 @@ impl Command {
             Command::CreateMember { .. } => "create_member",
             Command::SetSection { .. } => "set_section",
             Command::Rename { .. } => "rename",
+            Command::SetAxis { .. } => "set_axis",
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::SetExtension { .. } => "set_extension",
@@ -134,6 +142,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.set_extension",
         mutating: true,
         aliases: &["armadura", "ferragem", "rebar", "reinforcement"],
+    },
+    CommandSpec {
+        id: "set_axis",
+        title_key: "cmd.set_axis",
+        mutating: true,
+        aliases: &[
+            "mover",
+            "esticar",
+            "coordenadas",
+            "geometria",
+            "move",
+            "stretch",
+            "coordinates",
+            "geometry",
+        ],
     },
     CommandSpec {
         id: "create_grid_line",

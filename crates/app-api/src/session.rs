@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
 use core_bim::{
     Author, Document, Element, ElementKind, Entity, GridDirection, GridLine, Id, Issue, Level,
-    LoadCase, MaterialFamily, MaterialRef, MemberLoad, Model, Op, Origin, Tolerance, TxKind,
-    TxMeta, now_ms,
+    Line3, LoadCase, MaterialFamily, MaterialRef, MemberLoad, Model, Op, Origin, Point3, Tolerance,
+    TxKind, TxMeta, now_ms,
 };
 use design_codes::{CheckContext, CheckResult, CodeRegistry, nbr8681};
 use serde::{Deserialize, Serialize};
@@ -446,6 +446,30 @@ impl Session {
                     _ => return Err("element has no section".into()),
                 }
                 DomainResolver.resolve(&after)?;
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+            Command::SetAxis {
+                element,
+                start,
+                end,
+            } => {
+                let before = el(element)?;
+                let mut after = before.clone();
+                if start.iter().chain(end.iter()).any(|v| !v.is_finite()) {
+                    return Err("coordinates must be finite".into());
+                }
+                match &mut after.kind {
+                    ElementKind::Member { axis, .. } => {
+                        *axis = Line3::new(Point3::from(*start), Point3::from(*end));
+                    }
+                    _ => return Err("element is not a member".into()),
+                }
+                if after == before {
+                    return Ok(vec![]);
+                }
                 vec![Op::Update {
                     before: Entity::Element(before),
                     after: Entity::Element(after),

@@ -49,6 +49,7 @@ report.assumptions = Hipóteses:
 report.summary = { $total } verificações, { $fail } reprovadas.
 
 ## Comandos (command palette)
+cmd.set_axis = Mover pontos da barra
 cmd.create_grid_line = Criar eixo da grade
 cmd.delete_grid_line = Excluir eixo da grade
 cmd.create_level = Criar pavimento
@@ -316,3 +317,7 @@ ui.grid.existing = Eixos existentes (clique para excluir)
 ui.grid.delete_hint = Excluir este eixo
 ui.intent.grid = Criar eixos da grade
 ui.intent.delete_grid = Excluir eixo { $name }
+
+## Direct editing
+ui.intent.move = Editar geometria de { $element }
+ui.cancel = Cancelar

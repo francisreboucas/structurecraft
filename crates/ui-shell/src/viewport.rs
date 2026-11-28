@@ -643,7 +643,14 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
     {
         diagrams(&painter, &pr, model, res, opts.diagram, scene, bb);
     }
-    legend(&painter, rect, opts, scene);
+    draw_legend(
+        &painter,
+        rect,
+        opts.color,
+        opts.diagram,
+        &scene.legend,
+        scene.fmt,
+    );
     gizmo(&painter, &pr, rect);
 
     // ---- click selection: the member whose projected axis is closest to the cursor
@@ -673,7 +680,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
 }
 
 /// Governing ULS value of a member for a diagram (signed as computed by the solver).
-fn governing(res: &AnalysisResults, id: Id, d: Diagram) -> Option<f64> {
+pub(crate) fn governing(res: &AnalysisResults, id: Id, d: Diagram) -> Option<f64> {
     let pick = |r: &app_api::MemberResult| match d {
         Diagram::Moment => r.m_max,
         Diagram::Shear => r.v_max,
@@ -787,24 +794,31 @@ fn diagrams(
 }
 
 /// Legend in the bottom-right corner: utilization ramp and/or the diagram shown.
-fn legend(painter: &egui::Painter, rect: Rect, opts: &ViewOptions, scene: &Scene) {
+pub(crate) fn draw_legend(
+    painter: &egui::Painter,
+    rect: Rect,
+    color: ColorMode,
+    diagram: Diagram,
+    legend: &Legend,
+    fmt: &Formatter,
+) {
     let mut rows: Vec<(Color32, String)> = vec![];
     let mut title = String::new();
-    if opts.color == ColorMode::Utilization {
-        title = scene.legend.utilization.clone();
-        let f = |v: f64| scene.fmt.number(v, 2);
+    if color == ColorMode::Utilization {
+        title = legend.utilization.clone();
+        let f = |v: f64| fmt.number(v, 2);
         rows = vec![
             (utilization_color(0.5), format!("≤ {}", f(0.7))),
             (utilization_color(0.8), format!("{} – {}", f(0.7), f(0.9))),
             (utilization_color(0.95), format!("{} – {}", f(0.9), f(1.0))),
             (utilization_color(1.5), format!("> {}", f(1.0))),
-            (Color32::from_gray(120), scene.legend.not_checked.clone()),
+            (Color32::from_gray(120), legend.not_checked.clone()),
         ];
     }
-    let diagram = match opts.diagram {
-        Diagram::Moment => Some((Color32::from_rgb(240, 110, 90), scene.legend.moment.clone())),
-        Diagram::Shear => Some((Color32::from_rgb(110, 200, 140), scene.legend.shear.clone())),
-        Diagram::Axial => Some((Color32::from_rgb(200, 140, 240), scene.legend.axial.clone())),
+    let diagram = match diagram {
+        Diagram::Moment => Some((Color32::from_rgb(240, 110, 90), legend.moment.clone())),
+        Diagram::Shear => Some((Color32::from_rgb(110, 200, 140), legend.shear.clone())),
+        Diagram::Axial => Some((Color32::from_rgb(200, 140, 240), legend.axial.clone())),
         Diagram::None => None,
     };
     if rows.is_empty() && diagram.is_none() {

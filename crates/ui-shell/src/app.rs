@@ -170,6 +170,9 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    /// Coordinates being edited in the properties panel: element, start, end, and the axis
+    /// they were loaded from.
+    axis_buf: AxisBuf,
     view_kind: ViewKind,
     cam2d: Cam2D,
     tool: Tool,
@@ -267,6 +270,7 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            axis_buf: (None, [0.0; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),
             view_kind: ViewKind::ThreeD,
             cam2d: Cam2D::default(),
             tool: Tool::Select,
@@ -577,6 +581,38 @@ impl StructureApp {
             // beams chain: the end point starts the next one (Esc stops)
             self.pending = Some(end);
         }
+    }
+
+    /// Runs the new axes of a direct edit as one transaction.
+    fn apply_axes(&mut self, edits: Vec<view2d::AxisEdit>) {
+        if edits.is_empty() {
+            return;
+        }
+        let Some(m) = self.session.as_ref().map(|s| s.model()) else {
+            return;
+        };
+        let label = if edits.len() == 1 {
+            m.elements
+                .get(&edits[0].0)
+                .map(|e| e.label())
+                .unwrap_or_default()
+        } else {
+            tra(
+                self.locale,
+                "ui.sel.count",
+                &[("n", &edits.len().to_string())],
+            )
+        };
+        let intent = tra(self.locale, "ui.intent.move", &[("element", &label)]);
+        let cmds = edits
+            .into_iter()
+            .map(|(id, start, end)| Command::SetAxis {
+                element: id.to_string(),
+                start,
+                end,
+            })
+            .collect();
+        self.run(&intent, cmds);
     }
 
     fn set_session(&mut self, s: Session) {
@@ -1587,12 +1623,63 @@ impl StructureApp {
                             f.quantity(Quantity::Length, v.z)
                         )
                     };
-                    ui.label(tr(self.locale, "ui.props.start"));
-                    ui.label(p(&a.start));
-                    ui.end_row();
-                    ui.label(tr(self.locale, "ui.props.end"));
-                    ui.label(p(&a.end));
-                    ui.end_row();
+                    let _ = p;
+                    // editable end points (user length units); Apply runs set_axis
+                    let (s0, e0) = (
+                        [a.start.x, a.start.y, a.start.z],
+                        [a.end.x, a.end.y, a.end.z],
+                    );
+                    if self.axis_buf.0 != Some(id) || self.axis_buf.3 != (s0, e0) {
+                        self.axis_buf = (Some(id), s0, e0, (s0, e0));
+                    }
+                    let (lu, lk) = {
+                        let (label, k, _) = self.units.unit(Quantity::Length);
+                        (label, k)
+                    };
+                    for (key, which) in [("ui.props.start", 0), ("ui.props.end", 1)] {
+                        ui.label(tr(self.locale, key));
+                        ui.horizontal(|ui| {
+                            let pt = if which == 0 {
+                                &mut self.axis_buf.1
+                            } else {
+                                &mut self.axis_buf.2
+                            };
+                            for v in pt.iter_mut() {
+                                let mut x = *v * lk;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut x)
+                                            .speed(0.05)
+                                            .max_decimals(3)
+                                            .suffix(format!(" {lu}")),
+                                    )
+                                    .changed()
+                                {
+                                    *v = x / lk;
+                                }
+                            }
+                        });
+                        ui.end_row();
+                    }
+                    if (self.axis_buf.1, self.axis_buf.2) != (s0, e0) {
+                        ui.label("");
+                        ui.horizontal(|ui| {
+                            if ui.button(tr(self.locale, "ui.apply")).clicked() {
+                                cmds.push((
+                                    tra(self.locale, "ui.intent.move", &[("element", &e.label())]),
+                                    Command::SetAxis {
+                                        element: id.to_string(),
+                                        start: self.axis_buf.1,
+                                        end: self.axis_buf.2,
+                                    },
+                                ));
+                            }
+                            if ui.button(tr(self.locale, "ui.cancel")).clicked() {
+                                self.axis_buf.0 = None;
+                            }
+                        });
+                        ui.end_row();
+                    }
                 }
             });
 
@@ -2891,6 +2978,9 @@ impl StructureApp {
     }
 }
 
+/// Coordinates being edited: element, start, end, and the axis they were loaded from.
+type AxisBuf = (Option<Id>, [f64; 3], [f64; 3], ([f64; 3], [f64; 3]));
+
 fn tr(l: Locale, key: &str) -> String {
     app_api::i18n::tr(l, key, &[])
 }
@@ -3002,6 +3092,13 @@ impl eframe::App for StructureApp {
             }
             let fmt = self.fmt();
             let s = self.session.as_ref().expect("checked");
+            let legend = viewport::Legend {
+                utilization: tr(self.locale, "ui.legend.utilization"),
+                not_checked: tr(self.locale, "ui.legend.not_checked"),
+                moment: tr(self.locale, "ui.legend.moment"),
+                shear: tr(self.locale, "ui.legend.shear"),
+                axial: tr(self.locale, "ui.legend.axial"),
+            };
             if self.view_kind != ViewKind::ThreeD {
                 let scene = view2d::Scene2D {
                     model: s.model(),
@@ -3013,8 +3110,14 @@ impl eframe::App for StructureApp {
                     fmt: &fmt,
                     tool: self.tool,
                     pending: self.pending,
+                    diagram: self.view.diagram,
+                    results: self.results.as_ref(),
+                    legend: &legend,
                 };
                 let out = view2d::show(ui, &mut self.cam2d, &scene);
+                if let Some(edits) = out.edit {
+                    self.apply_axes(edits);
+                }
                 self.hover = out.hover;
                 if let Some(c) = out.clicked {
                     let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);

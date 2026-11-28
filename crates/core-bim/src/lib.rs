@@ -17,7 +17,7 @@ pub mod model;
 pub mod section;
 pub mod tx;
 
-pub use document::{Document, FORMAT_NAME, FORMAT_VERSION};
+pub use document::{Document, FILE_EXTENSION, FORMAT_VERSION, MAX_FILE_BYTES};
 pub use element::{Element, ElementKind, Id, MaterialFamily, MaterialRef, MemberKind, SectionRef};
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};

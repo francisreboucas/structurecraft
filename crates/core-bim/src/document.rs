@@ -4,29 +4,53 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Author, BimError, Id, Model, Op, Origin, Transaction, TxKind, TxMeta, now_ms};
 
-pub const FORMAT_NAME: &str = "structurecraft";
+/// Extensão dos arquivos de projeto.
+pub const FILE_EXTENSION: &str = "stcad";
+
+/// Versão do formato `.stcad`. Incremente quando o schema mudar de forma que builds antigos
+/// não leiam ou descartem dados; campos novos levam `#[serde(default)]` para que arquivos
+/// antigos continuem abrindo.
+/// 1: formato inicial (modelo, journal de autoria, pilhas de undo/redo).
 pub const FORMAT_VERSION: u32 = 1;
 
-/// Modelo + história. É o que vai para disco (`*.scjson`).
-///
-/// MVP: JSON único legível (diff-friendly em git). Fase 2: container com journal
-/// em arquivo separado append-only e snapshots, para modelos grandes.
+/// Maior arquivo de projeto aceito, em bytes. Arquivos são entrada hostil: o tamanho é
+/// conferido antes de ler.
+pub const MAX_FILE_BYTES: u64 = 1 << 30;
+
+/// Modelo + história. É o que vai para disco, dentro do envelope de [`ProjectFile`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {
-    pub format: String,
-    pub format_version: u32,
     pub model: Model,
     /// Journal append-only: inclui undos/redos como transações compensatórias.
+    #[serde(default)]
     pub journal: Vec<Transaction>,
+    #[serde(default)]
     undo_stack: Vec<Id>,
+    #[serde(default)]
     redo_stack: Vec<Id>,
+}
+
+/// Envelope do arquivo `.stcad`: um documento RON versionado, no mesmo padrão do `.ccad`
+/// do ConstructCraft (`format_version`, `generator`, `project`).
+#[derive(Serialize)]
+struct ProjectFileRef<'a> {
+    format_version: u32,
+    generator: String,
+    project: &'a Document,
+}
+
+#[derive(Deserialize)]
+struct ProjectFile {
+    format_version: u32,
+    #[allow(dead_code)]
+    #[serde(default)]
+    generator: String,
+    project: Document,
 }
 
 impl Document {
     pub fn new(model: Model) -> Self {
         Self {
-            format: FORMAT_NAME.into(),
-            format_version: FORMAT_VERSION,
             model,
             journal: Vec::new(),
             undo_stack: Vec::new(),
@@ -34,28 +58,47 @@ impl Document {
         }
     }
 
-    pub fn load(path: &Path) -> Result<Self, BimError> {
-        let text = std::fs::read_to_string(path)?;
-        let doc: Document = serde_json::from_str(&text)?;
-        if doc.format != FORMAT_NAME {
-            return Err(BimError::UnsupportedFile(format!(
-                "format '{}'",
-                doc.format
-            )));
-        }
-        if doc.format_version > FORMAT_VERSION {
-            return Err(BimError::UnsupportedFile(format!(
-                "format_version {} (this build supports up to {FORMAT_VERSION})",
-                doc.format_version
-            )));
-        }
-        Ok(doc)
+    /// Texto RON do arquivo `.stcad`.
+    pub fn to_ron(&self) -> Result<String, BimError> {
+        let file = ProjectFileRef {
+            format_version: FORMAT_VERSION,
+            generator: format!("StructureCraft {}", env!("CARGO_PKG_VERSION")),
+            project: self,
+        };
+        let config = ron::ser::PrettyConfig::new()
+            .depth_limit(8)
+            .indentor("  ".to_string())
+            // LF em todo sistema: o mesmo projeto gera o mesmo arquivo no Windows e no Linux.
+            .new_line(
+                "
+"
+                .to_string(),
+            );
+        Ok(ron::ser::to_string_pretty(&file, config)?)
     }
 
-    /// Escrita atômica (arquivo temporário + rename).
+    /// Lê o texto de um `.stcad`; recusa versões mais novas que este build.
+    pub fn from_ron(text: &str) -> Result<Self, BimError> {
+        let file: ProjectFile = ron::from_str(text)?;
+        if file.format_version > FORMAT_VERSION {
+            return Err(BimError::UnsupportedFile(format!(
+                "format_version {} (this build supports up to {FORMAT_VERSION})",
+                file.format_version
+            )));
+        }
+        // Migrações por versão entram aqui (ver `ConstructCraft/crates/cc_core/src/persist.rs`).
+        Ok(file.project)
+    }
+
+    pub fn load(path: &Path) -> Result<Self, BimError> {
+        Self::from_ron(&read_text(path, MAX_FILE_BYTES)?)
+    }
+
+    /// Escrita atômica (arquivo temporário + rename): um save que falha nunca trunca o original.
     pub fn save(&self, path: &Path) -> Result<(), BimError> {
-        let tmp = path.with_extension("scjson.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        let text = self.to_ron()?;
+        let tmp = path.with_extension(format!("{FILE_EXTENSION}.tmp"));
+        std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
@@ -129,6 +172,14 @@ impl Document {
         self.undo_stack.push(target);
         Ok(self.journal.last().expect("just pushed"))
     }
+}
+
+/// Texto do arquivo em `path`, recusado acima de `max` bytes antes de ser lido.
+fn read_text(path: &Path, max: u64) -> Result<String, BimError> {
+    if std::fs::metadata(path)?.len() > max {
+        return Err(BimError::TooLarge(max));
+    }
+    Ok(std::fs::read_to_string(path)?)
 }
 
 #[cfg(test)]
@@ -243,5 +294,70 @@ mod tests {
             )
             .unwrap_err();
         assert!(matches!(err, BimError::StaleRevision { .. }));
+    }
+
+    #[test]
+    fn stcad_round_trips_model_journal_and_ext() {
+        let mut doc = Document::new(Model::new("t", "pt-BR"));
+        let mut b = beam();
+        b.ext.insert(
+            "concrete.reinforcement".into(),
+            serde_json::json!({ "bottom": { "count": 3, "diameter": 0.016 }, "cover": 0.03 }),
+        );
+        let m = meta(&doc);
+        doc.commit(
+            m,
+            vec![Op::Insert {
+                after: Entity::Element(b),
+            }],
+        )
+        .unwrap();
+        let id = doc.model.elements.keys().next().copied().unwrap();
+        doc.undo(human(), Origin::Cli).unwrap();
+        doc.redo(human(), Origin::Cli).unwrap();
+
+        let text = doc.to_ron().unwrap();
+        assert!(
+            text.starts_with(
+                "(
+  format_version: 1,
+  generator: \"StructureCraft "
+            ),
+            "{}",
+            &text[..200]
+        );
+        let back = Document::from_ron(&text).unwrap();
+        assert_eq!(back.model.revision, doc.model.revision);
+        assert_eq!(back.journal.len(), 3);
+        assert_eq!(back.model.elements[&id].ext, doc.model.elements[&id].ext);
+        assert_eq!(
+            back.to_ron().unwrap(),
+            text,
+            "estável: salvar de novo não muda nada"
+        );
+    }
+
+    #[test]
+    fn newer_format_versions_are_refused() {
+        let text = Document::new(Model::new("t", "pt-BR"))
+            .to_ron()
+            .unwrap()
+            .replace("format_version: 1,", "format_version: 99,");
+        assert!(matches!(
+            Document::from_ron(&text),
+            Err(BimError::UnsupportedFile(_))
+        ));
+    }
+
+    #[test]
+    fn oversized_files_are_refused_before_reading() {
+        let path = std::env::temp_dir().join(format!("stcad-{}-large.stcad", std::process::id()));
+        std::fs::write(&path, "x".repeat(2048)).unwrap();
+        assert!(matches!(
+            read_text(&path, 1024),
+            Err(BimError::TooLarge(1024))
+        ));
+        assert_eq!(read_text(&path, 4096).unwrap().len(), 2048);
+        let _ = std::fs::remove_file(&path);
     }
 }

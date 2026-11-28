@@ -15,7 +15,7 @@ pub use command::{COMMANDS, Command, CommandSpec};
 pub use error::ApiError;
 pub use session::{
     AgentMode, CommitOutcome, ElementView, Event, ExecContext, ModelSummary, Policy, Proposal,
-    Session,
+    Session, project_path,
 };
 
 // Reexports para adaptadores não dependerem de crates internos diretamente.

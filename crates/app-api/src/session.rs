@@ -189,8 +189,20 @@ fn default_codes() -> CodeRegistry {
     r
 }
 
+/// Propostas pendentes ficam ao lado do projeto: `obra.stcad` → `obra.stcad.proposals.json`.
 fn proposals_path(p: &Path) -> PathBuf {
-    p.with_extension("proposals.json")
+    let mut s = p.as_os_str().to_owned();
+    s.push(".proposals.json");
+    PathBuf::from(s)
+}
+
+/// Caminho de projeto novo: sem extensão, recebe `.stcad`.
+pub fn project_path(p: &Path) -> PathBuf {
+    if p.extension().is_none() {
+        p.with_extension(core_bim::FILE_EXTENSION)
+    } else {
+        p.to_path_buf()
+    }
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -235,6 +247,7 @@ impl Session {
 
     /// Cria arquivo novo (falha se existir).
     pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
+        let path = &project_path(path);
         if path.exists() {
             return Err(ApiError::Other(format!(
                 "{} already exists",
@@ -307,6 +320,11 @@ impl Session {
 
     fn emit(&mut self, e: Event) {
         self.subscribers.retain(|s| s.send(e.clone()).is_ok());
+    }
+
+    /// Arquivo do projeto, se a sessão está ligada a um.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub fn model(&self) -> &Model {

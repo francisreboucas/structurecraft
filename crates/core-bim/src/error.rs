@@ -24,4 +24,10 @@ pub enum BimError {
     Io(#[from] std::io::Error),
     #[error("format: {0}")]
     Format(#[from] serde_json::Error),
+    #[error("invalid file: {0}")]
+    Parse(#[from] ron::error::SpannedError),
+    #[error("serialization error: {0}")]
+    Serialize(#[from] ron::Error),
+    #[error("the file is larger than {} MB", .0 >> 20)]
+    TooLarge(u64),
 }

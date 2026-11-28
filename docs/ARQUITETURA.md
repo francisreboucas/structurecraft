@@ -103,7 +103,7 @@ Planejado: `export_ifc`, `explain_check` (memorial de cálculo passo a passo), `
 
 **UI ao vivo × servidor MCP.** Duas topologias:
 - *(a) Arquivo compartilhado* (MVP, implementado): CLI e MCP são processos separados; concorrência otimista por
-  `mtime` + `revision`; o MCP chama `refresh()` antes de cada requisição; propostas ficam em `*.proposals.json`.
+  `mtime` + `revision`; o MCP chama `refresh()` antes de cada requisição; propostas ficam em `obra.stcad.proposals.json`.
   Simples e robusto, mas sem notificação instantânea e com granularidade de arquivo.
 - *(b) Escritor único* (Fase 2): a UI hospeda a `Session` e expõe MCP via socket local/HTTP. Um único dono do estado,
   eventos em tempo real (o usuário *vê* a proposta do agente como overlay "fantasma" antes de aprovar). Exige UI aberta.
@@ -117,14 +117,18 @@ manda reverificar e o padrão é `propose`. Próximos passos: escopo por pavimen
 assinatura de propostas.
 
 **Estabilidade de contratos para contribuidores.** Estáveis e versionados: `Command` JSON, `DesignCode`, formato
-`.scjson` (`format_version` + migrações), schema MCP. Livres para mudar: solvers, catálogos, UI. Regras: adicionar
+`.stcad` (`format_version` + migrações), schema MCP. Livres para mudar: solvers, catálogos, UI. Regras: adicionar
 métodos de trait com implementação padrão; campos novos com `#[serde(default)]`; quebra só em major + RFC.
 
 **Planejamento por clone do modelo.** O(n) por lote — trivial até dezenas de milhares de elementos; acima disso, trocar
 `BTreeMap` por estruturas persistentes (`im`/`rpds`) sem mudar a API.
 
-**JSON único no disco.** Diff legível no git e fácil de depurar; ruim para modelos grandes/journal longo.
-Fase 2: container (zip/sqlite) com journal separado e snapshots.
+**Arquivo `.stcad` (RON versionado).** Mesmo padrão do `.ccad` do ConstructCraft: um documento RON
+`(format_version, generator, project: (model, journal, undo_stack, redo_stack))`, gravado em arquivo temporário +
+rename, com quebras de linha LF em qualquer sistema, tamanho conferido antes de ler (`MAX_FILE_BYTES`) e recusa de
+versões mais novas que o build. RON é legível e dá diff limpo no git (enums e structs aparecem como no código); o custo
+é ser pior que JSON para outras linguagens lerem — por isso CLI (`--json`) e MCP continuam falando JSON. Para modelos
+grandes ou journal longo, Fase 2: journal em arquivo separado append-only e snapshots.
 
 **MCP próprio × SDK.** Implementação mínima (~400 linhas) evita acoplamento a SDK em evolução; trocar por `rmcp` é
 mudar só o adaptador.

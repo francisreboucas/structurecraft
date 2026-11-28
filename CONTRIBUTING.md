@@ -18,7 +18,7 @@
 
 ## Contratos estáveis (mudança exige RFC em `docs/rfcs/`)
 `core_bim::{Element, ElementKind, Op, TxMeta}`, `design_codes::DesignCode`, `app_api::Command` (JSON),
-formato `.scjson` e tools/resources MCP. Campos novos usam `#[serde(default)]`; métodos novos de trait trazem
+formato `.stcad` (`FORMAT_VERSION` em `core-bim/src/document.rs`) e tools/resources MCP. Campos novos usam `#[serde(default)]`; métodos novos de trait trazem
 implementação padrão.
 
 ## Antes de abrir PR
@@ -35,4 +35,4 @@ que ele seja distribuído sob essa licença (*inbound = outbound*). Assine os co
 - Dependências novas precisam ser compatíveis com GPLv3 (MIT, Apache-2.0, BSD, MPL-2.0, LGPL… sim;
   licenças proprietárias, "non-commercial" ou GPL-2.0-only não).
 - Crates de norma ou catálogo que linkam com o StructureCraft e são distribuídos junto ficam sob a GPL.
-  Ferramentas externas que só conversam via CLI/MCP/arquivo `.scjson` não são afetadas.
+  Ferramentas externas que só conversam via CLI/MCP/arquivo `.stcad` não são afetadas.

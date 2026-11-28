@@ -35,7 +35,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Cria um projeto novo (.scjson).
+    /// Cria um projeto novo (.stcad; a extensão é posta se faltar).
     New {
         file: PathBuf,
         #[arg(long)]
@@ -331,7 +331,11 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
     match &cli.cmd {
         Cmd::New { file, name, locale } => {
             let s = Session::create(file, name, locale)?;
-            println!("created {} (rev {})", file.display(), s.model().revision);
+            let path = s
+                .path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            println!("created {path} (rev {})", s.model().revision);
         }
         Cmd::Info { file } => {
             let (s, out) = open(cli, file)?;

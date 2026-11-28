@@ -1,0 +1,18 @@
+[package]
+name = "core-bim"
+description = "Entidades BIM, IDs estáveis, transações reversíveis, journal de autoria e formato de arquivo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+geom-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

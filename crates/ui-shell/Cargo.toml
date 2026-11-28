@@ -1,0 +1,14 @@
+[package]
+name = "ui-shell"
+description = "Shell gráfico: viewport 3D/2D, command palette, propriedades e assistentes (Fase 2: egui + wgpu)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+app-api.workspace = true
+
+[lints]
+workspace = true

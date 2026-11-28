@@ -1,0 +1,25 @@
+[
+  { "op": "create_level", "name": "Térreo", "elevation": 0.0 },
+  { "op": "create_level", "name": "Pav1", "elevation": 3.0 },
+
+  { "op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "PM1", "level": "Térreo" },
+  { "op": "create_member", "kind": "column", "start": [6, 0, 0], "end": [6, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "PM2", "level": "Térreo" },
+  { "op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [6, 0, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "VM1", "level": "Pav1" },
+  { "op": "add_member_load", "element": "VM1", "case": "G", "q": 4000 },
+  { "op": "add_member_load", "element": "VM1", "case": "Q", "q": 8000 },
+
+  { "op": "create_member", "kind": "column", "start": [0, 8, 0], "end": [0, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.40 }, "name": "P1", "level": "Térreo" },
+  { "op": "create_member", "kind": "column", "start": [5, 8, 0], "end": [5, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.40 }, "name": "P2", "level": "Térreo" },
+  { "op": "create_member", "kind": "beam", "start": [0, 8, 3], "end": [5, 8, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "V1", "level": "Pav1" },
+  { "op": "add_member_load", "element": "V1", "case": "G", "q": 10000 },
+  { "op": "add_member_load", "element": "V1", "case": "Q", "q": 6000 },
+  { "op": "set_extension", "element": "V1", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.016 }, "top": { "count": 2, "diameter": 0.010 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } }
+]

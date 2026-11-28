@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/francisreboucas/structurecraft"
+authors = ["Francis Rebouças <francisreboucas@gmail.com>"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+
+# crates internos
+geom-kernel = { path = "crates/geom-kernel" }
+core-bim = { path = "crates/core-bim" }
+i18n = { path = "crates/i18n" }
+analysis-engine = { path = "crates/analysis-engine" }
+design-codes = { path = "crates/design-codes" }
+steel-domain = { path = "crates/steel-domain" }
+concrete-domain = { path = "crates/concrete-domain" }
+app-api = { path = "crates/app-api" }
+mcp-server = { path = "crates/mcp-server" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,240 @@
+//! `i18n`: mensagens localizadas, sistemas de unidades e formatação regional.
+//!
+//! - Arquivos em `locales/<tag>.ftl` usando o **subconjunto simples do Fluent**
+//!   (`chave = texto com { $arg }`). Migrar para `fluent-bundle` (plurais, gênero,
+//!   seletores) na Fase 2 não exige reescrever as traduções.
+//! - Tradutores contribuem só com `.ftl`; o teste `parity` garante que toda chave
+//!   de `en-US` (referência) exista nos demais idiomas.
+//! - O núcleo trabalha sempre em SI; aqui ficam as conversões de **exibição**.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Locale {
+    #[serde(rename = "pt-BR")]
+    PtBr,
+    #[serde(rename = "en-US")]
+    EnUs,
+}
+
+impl Locale {
+    pub const ALL: [Locale; 2] = [Locale::PtBr, Locale::EnUs];
+    pub const REFERENCE: Locale = Locale::EnUs;
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Locale::PtBr => "pt-BR",
+            Locale::EnUs => "en-US",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Locale> {
+        match s.to_ascii_lowercase().replace('_', "-").as_str() {
+            "pt-br" | "pt" => Some(Locale::PtBr),
+            "en-us" | "en" => Some(Locale::EnUs),
+            _ => None,
+        }
+    }
+
+    fn source(self) -> &'static str {
+        match self {
+            Locale::PtBr => include_str!("../locales/pt-BR.ftl"),
+            Locale::EnUs => include_str!("../locales/en-US.ftl"),
+        }
+    }
+
+    pub fn decimal_separator(self) -> char {
+        match self {
+            Locale::PtBr => ',',
+            Locale::EnUs => '.',
+        }
+    }
+}
+
+fn parse_ftl(src: &str) -> HashMap<String, String> {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect()
+}
+
+fn catalog(locale: Locale) -> &'static HashMap<String, String> {
+    static PT: OnceLock<HashMap<String, String>> = OnceLock::new();
+    static EN: OnceLock<HashMap<String, String>> = OnceLock::new();
+    let cell = match locale {
+        Locale::PtBr => &PT,
+        Locale::EnUs => &EN,
+    };
+    cell.get_or_init(|| parse_ftl(locale.source()))
+}
+
+/// Traduz `key` com argumentos nomeados. Fallback: idioma de referência, depois a própria chave
+/// (nunca entra em pânico — uma tradução faltante não pode derrubar um cálculo).
+pub fn tr(locale: Locale, key: &str, args: &[(&str, &str)]) -> String {
+    let template = catalog(locale)
+        .get(key)
+        .or_else(|| catalog(Locale::REFERENCE).get(key))
+        .cloned()
+        .unwrap_or_else(|| key.to_string());
+    args.iter().fold(template, |acc, (k, v)| {
+        acc.replace(&format!("{{ ${k} }}"), v)
+            .replace(&format!("{{${k}}}"), v)
+    })
+}
+
+pub fn keys(locale: Locale) -> Vec<String> {
+    let mut k: Vec<String> = catalog(locale).keys().cloned().collect();
+    k.sort();
+    k
+}
+
+/// Chaves presentes na referência e ausentes em `locale`.
+pub fn missing_keys(locale: Locale) -> Vec<String> {
+    let have = catalog(locale);
+    keys(Locale::REFERENCE)
+        .into_iter()
+        .filter(|k| !have.contains_key(k))
+        .collect()
+}
+
+/// Grandezas físicas para formatação.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quantity {
+    /// Comprimentos de modelo (vãos, cotas).
+    Length,
+    /// Dimensões de seção.
+    SectionLength,
+    Area,
+    Force,
+    Moment,
+    Stress,
+    LinearLoad,
+    Deflection,
+    Ratio,
+}
+
+/// Presets de unidades: `SiKn` (m, kN, MPa), `MksTf` (tf, kgf/cm² — familiar a usuários
+/// de softwares brasileiros tradicionais), `Imperial` (ft, kip, ksi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitSystem {
+    SiKn,
+    MksTf,
+    Imperial,
+}
+
+impl UnitSystem {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "si" | "si-kn" | "kn" => Some(Self::SiKn),
+            "mks" | "tf" | "mks-tf" => Some(Self::MksTf),
+            "imperial" | "us" => Some(Self::Imperial),
+            _ => None,
+        }
+    }
+
+    /// (rótulo, fator SI→exibição, casas decimais).
+    pub fn unit(self, q: Quantity) -> (&'static str, f64, usize) {
+        const TF: f64 = 9_806.65;
+        const KIP: f64 = 4_448.221_615;
+        const FT: f64 = 0.3048;
+        const IN: f64 = 0.0254;
+        use Quantity::*;
+        match (self, q) {
+            (_, Ratio) => ("", 1.0, 3),
+            (Self::SiKn | Self::MksTf, Length) => ("m", 1.0, 3),
+            (Self::SiKn | Self::MksTf, SectionLength) => ("cm", 100.0, 1),
+            (Self::SiKn | Self::MksTf, Area) => ("cm²", 1e4, 2),
+            (Self::SiKn | Self::MksTf, Deflection) => ("mm", 1e3, 1),
+            (Self::SiKn, Force) => ("kN", 1e-3, 2),
+            (Self::SiKn, Moment) => ("kN·m", 1e-3, 2),
+            (Self::SiKn, Stress) => ("MPa", 1e-6, 1),
+            (Self::SiKn, LinearLoad) => ("kN/m", 1e-3, 2),
+            (Self::MksTf, Force) => ("tf", 1.0 / TF, 2),
+            (Self::MksTf, Moment) => ("tf·m", 1.0 / TF, 2),
+            (Self::MksTf, Stress) => ("kgf/cm²", 1.0 / (TF * 10.0), 1),
+            (Self::MksTf, LinearLoad) => ("tf/m", 1.0 / TF, 3),
+            (Self::Imperial, Length) => ("ft", 1.0 / FT, 2),
+            (Self::Imperial, SectionLength) => ("in", 1.0 / IN, 2),
+            (Self::Imperial, Area) => ("in²", 1.0 / (IN * IN), 2),
+            (Self::Imperial, Deflection) => ("in", 1.0 / IN, 2),
+            (Self::Imperial, Force) => ("kip", 1.0 / KIP, 2),
+            (Self::Imperial, Moment) => ("kip·ft", 1.0 / (KIP * FT), 2),
+            (Self::Imperial, Stress) => ("ksi", 1.0 / 6.894_757e6, 2),
+            (Self::Imperial, LinearLoad) => ("kip/ft", FT / KIP, 3),
+        }
+    }
+}
+
+/// Preferências de apresentação de um usuário/sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Formatter {
+    pub locale: Locale,
+    pub units: UnitSystem,
+}
+
+impl Formatter {
+    pub fn new(locale: Locale, units: UnitSystem) -> Self {
+        Self { locale, units }
+    }
+
+    pub fn number(&self, v: f64, decimals: usize) -> String {
+        let s = format!("{v:.decimals$}");
+        if self.locale.decimal_separator() == ',' {
+            s.replace('.', ",")
+        } else {
+            s
+        }
+    }
+
+    /// Formata um valor em SI na unidade de exibição: `quantity(Moment, 125_000.0)` → "125,00 kN·m".
+    pub fn quantity(&self, q: Quantity, si: f64) -> String {
+        let (label, factor, dec) = self.units.unit(q);
+        let n = self.number(si * factor, dec);
+        if label.is_empty() {
+            n
+        } else {
+            format!("{n} {label}")
+        }
+    }
+
+    pub fn tr(&self, key: &str, args: &[(&str, &str)]) -> String {
+        tr(self.locale, key, args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parity() {
+        for l in Locale::ALL {
+            let missing = missing_keys(l);
+            assert!(missing.is_empty(), "{} missing keys: {missing:?}", l.tag());
+        }
+    }
+
+    #[test]
+    fn interpolation_and_fallback() {
+        let s = tr(Locale::PtBr, "issue.zero_length", &[("element", "V1")]);
+        assert!(s.contains("V1") && !s.contains('$'), "{s}");
+        assert_eq!(tr(Locale::PtBr, "no.such.key", &[]), "no.such.key");
+    }
+
+    #[test]
+    fn units() {
+        let br = Formatter::new(Locale::PtBr, UnitSystem::SiKn);
+        assert_eq!(br.quantity(Quantity::Moment, 125_000.0), "125,00 kN·m");
+        let tf = Formatter::new(Locale::PtBr, UnitSystem::MksTf);
+        assert_eq!(tf.quantity(Quantity::Force, 9_806.65), "1,00 tf");
+        let us = Formatter::new(Locale::EnUs, UnitSystem::Imperial);
+        assert_eq!(us.quantity(Quantity::Length, 0.3048), "1.00 ft");
+    }
+}

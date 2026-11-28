@@ -1,0 +1,3 @@
+/target
+*.scjson.tmp
+*.proposals.json

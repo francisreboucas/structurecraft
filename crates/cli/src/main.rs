@@ -1,0 +1,680 @@
+//! `scraft` — CLI do StructureCraft. Adaptador fino sobre `app-api`.
+//!
+//! Convenções: entradas de linha de comando em m e kN/m (o mais comum em escritório);
+//! arquivos de comandos (`apply`) e MCP em SI puro (m, N/m). `--json` em qualquer
+//! subcomando para pipelines; códigos de saída estáveis para CI:
+//! 0 ok · 1 erro · 3 verificação reprovada (`check --fail-on-error`).
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use app_api::core_bim::{MemberKind, Origin, SectionRef};
+use app_api::i18n::{self, Formatter, Locale, UnitSystem};
+use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, report};
+use clap::{Parser, Subcommand, ValueEnum};
+
+#[derive(Parser)]
+#[command(
+    name = "scraft",
+    version,
+    about = "StructureCraft — BIM structural modeling, analysis and design"
+)]
+struct Cli {
+    /// Idioma da saída (pt-BR, en-US). Padrão: idioma do projeto.
+    #[arg(long, global = true, env = "SCRAFT_LANG")]
+    lang: Option<String>,
+    /// Unidades de exibição: si | mks | imperial.
+    #[arg(long, global = true, default_value = "si")]
+    units: String,
+    /// Saída JSON estruturada.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Cria um projeto novo (.scjson).
+    New {
+        file: PathBuf,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "pt-BR")]
+        locale: String,
+    },
+    /// Resumo do modelo (revisão, pavimentos, contagens, propostas, última alteração).
+    Info {
+        file: PathBuf,
+    },
+    /// Lista elementos.
+    Ls {
+        file: PathBuf,
+    },
+    #[command(subcommand)]
+    Level(LevelCmd),
+    #[command(subcommand)]
+    Member(MemberCmd),
+    #[command(subcommand)]
+    Load(LoadCmd),
+    /// Aplica um arquivo JSON de comandos (mesmo contrato do MCP). Unidades SI.
+    Apply {
+        file: PathBuf,
+        commands: PathBuf,
+        #[arg(long, default_value = "batch apply")]
+        intent: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Consistência geométrica/referencial.
+    Validate {
+        file: PathBuf,
+    },
+    /// Análise estrutural (todas as combinações).
+    Analyze {
+        file: PathBuf,
+    },
+    /// Verificação por norma.
+    Check {
+        file: PathBuf,
+        #[arg(long)]
+        code: String,
+        /// Sai com código 3 se alguma verificação reprovar (CI).
+        #[arg(long)]
+        fail_on_error: bool,
+    },
+    /// Journal de auditoria (autor, origem, intenção).
+    Log {
+        file: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    Undo {
+        file: PathBuf,
+    },
+    Redo {
+        file: PathBuf,
+    },
+    /// Propostas pendentes (geralmente criadas por agentes via MCP).
+    #[command(subcommand)]
+    Proposal(ProposalCmd),
+    /// Perfis, classes de aço e concreto disponíveis.
+    Catalog,
+    /// Inicia o servidor MCP (stdio) sobre um modelo.
+    Mcp {
+        file: PathBuf,
+        /// read-only | propose | autonomous
+        #[arg(long, default_value = "propose")]
+        mode: String,
+    },
+    /// Ferramentas de localização.
+    #[command(subcommand)]
+    I18n(I18nCmd),
+}
+
+#[derive(Subcommand)]
+enum LevelCmd {
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        name: String,
+        /// Cota (m).
+        #[arg(long)]
+        elevation: f64,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum KindArg {
+    Beam,
+    Column,
+    Brace,
+}
+
+#[derive(Subcommand)]
+enum MemberCmd {
+    /// Lança uma barra. Seção: "W250x25.3" (aço) ou "20x50" em cm (concreto).
+    Add {
+        file: PathBuf,
+        #[arg(long, value_enum)]
+        kind: KindArg,
+        /// "x,y,z" em m (ou "x;y;z" com vírgula decimal).
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        material: String,
+        #[arg(long)]
+        section: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Troca a seção de um elemento (por marca ou id).
+    SetSection {
+        file: PathBuf,
+        element: String,
+        section: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum LoadCmd {
+    /// Carga distribuída em barra, kN/m no sentido da gravidade.
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        element: String,
+        #[arg(long, default_value = "Q")]
+        case: String,
+        #[arg(long)]
+        q: f64,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProposalCmd {
+    List {
+        file: PathBuf,
+    },
+    Show {
+        file: PathBuf,
+        token: String,
+    },
+    /// Aprova e aplica (o humano vira `author`, o agente fica como `proposed_by`).
+    Apply {
+        file: PathBuf,
+        token: String,
+    },
+    Reject {
+        file: PathBuf,
+        token: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum I18nCmd {
+    /// Verifica paridade de chaves entre idiomas.
+    Check,
+}
+
+fn parse_point(s: &str) -> Result<[f64; 3], ApiError> {
+    let parts: Vec<String> = if s.contains(';') {
+        s.split(';').map(|p| p.trim().replace(',', ".")).collect()
+    } else {
+        s.split(',').map(|p| p.trim().to_string()).collect()
+    };
+    let v: Result<Vec<f64>, _> = parts.iter().map(|p| p.parse::<f64>()).collect();
+    match v {
+        Ok(v) if v.len() == 3 => Ok([v[0], v[1], v[2]]),
+        _ => Err(ApiError::Other(format!(
+            "invalid point '{s}', expected x,y,z"
+        ))),
+    }
+}
+
+/// "W250x25.3" → perfil de catálogo; "20x50" (cm) → retangular, conforme o material.
+fn parse_section(material: Option<&str>, s: &str) -> Result<SectionRef, ApiError> {
+    let is_concrete =
+        material.is_some_and(|m| app_api::concrete_domain::material::grade(m).is_some());
+    let looks_rect = s.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if is_concrete || (material.is_none() && looks_rect) {
+        let (b, h) = s
+            .to_lowercase()
+            .split_once('x')
+            .and_then(|(b, h)| {
+                Some((
+                    b.trim().replace(',', ".").parse::<f64>().ok()?,
+                    h.trim().replace(',', ".").parse::<f64>().ok()?,
+                ))
+            })
+            .ok_or_else(|| {
+                ApiError::Other(format!(
+                    "invalid rectangular section '{s}', expected BxH in cm"
+                ))
+            })?;
+        Ok(SectionRef::Rectangular {
+            b: b / 100.0,
+            h: h / 100.0,
+        })
+    } else {
+        Ok(SectionRef::Catalog {
+            designation: s.to_string(),
+        })
+    }
+}
+
+struct Out {
+    json: bool,
+    fmt: Formatter,
+}
+
+impl Out {
+    fn print<T: serde::Serialize>(&self, value: &T, text: impl FnOnce() -> String) {
+        if self.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(value).unwrap_or_default()
+            );
+        } else {
+            print!("{}", text());
+        }
+    }
+}
+
+fn formatter(cli: &Cli, project_locale: Option<&str>) -> Formatter {
+    let locale = cli
+        .lang
+        .as_deref()
+        .or(project_locale)
+        .and_then(Locale::parse)
+        .unwrap_or(Locale::EnUs);
+    Formatter::new(
+        locale,
+        UnitSystem::parse(&cli.units).unwrap_or(UnitSystem::SiKn),
+    )
+}
+
+fn open(cli: &Cli, file: &Path) -> Result<(Session, Out), ApiError> {
+    let s = Session::open(file)?;
+    let fmt = formatter(cli, Some(&s.model().info.locale.clone()));
+    Ok((
+        s,
+        Out {
+            json: cli.json,
+            fmt,
+        },
+    ))
+}
+
+/// Executa ou só pré-visualiza comandos de um humano via CLI.
+fn run_commands(
+    s: &mut Session,
+    out: &Out,
+    cmds: Vec<Command>,
+    intent: &str,
+    dry_run: bool,
+) -> Result<(), ApiError> {
+    let ctx = ExecContext::local_human(Origin::Cli, intent);
+    if dry_run {
+        let p = s.preview(&cmds, &ctx)?;
+        out.print(&p, || {
+            format!(
+                "dry-run (proposal {}):\n{}\n{}",
+                p.token,
+                p.diff.join("\n"),
+                report::issues_text(&p.new_errors, &out.fmt)
+            )
+        });
+    } else {
+        let r = s.execute(&cmds, &ctx)?;
+        out.print(&r, || {
+            let mut t = format!("rev {} · {}\n{}\n", r.revision, r.author, r.diff.join("\n"));
+            if !r.warnings.is_empty() {
+                t += &report::issues_text(&r.warnings, &out.fmt);
+            }
+            t
+        });
+    }
+    Ok(())
+}
+
+fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
+    match &cli.cmd {
+        Cmd::New { file, name, locale } => {
+            let s = Session::create(file, name, locale)?;
+            println!("created {} (rev {})", file.display(), s.model().revision);
+        }
+        Cmd::Info { file } => {
+            let (s, out) = open(cli, file)?;
+            let sum = s.summary();
+            out.print(&sum, || {
+                let mut t = format!("{} · rev {} · {}\n", sum.name, sum.revision, sum.locale);
+                for (n, z) in &sum.levels {
+                    t += &format!("  level {n} @ {z:.3} m\n");
+                }
+                for (k, v) in &sum.element_counts {
+                    t += &format!("  {k}: {v}\n");
+                }
+                t += &format!(
+                    "  load cases: {} · member loads: {}\n",
+                    sum.load_cases.join(", "),
+                    sum.member_loads
+                );
+                t += &format!("  design codes: {}\n", sum.design_codes.join(", "));
+                if let Some(l) = &sum.last_change {
+                    t += &format!("  last change: {l}\n");
+                }
+                for p in &sum.pending_proposals {
+                    t += &format!(
+                        "  pending proposal {} by {} ({} ops{}): {}\n",
+                        p.token,
+                        p.by,
+                        p.ops,
+                        if p.stale { ", STALE" } else { "" },
+                        p.intent
+                    );
+                }
+                t
+            });
+        }
+        Cmd::Ls { file } => {
+            let (s, out) = open(cli, file)?;
+            let items = s.elements();
+            out.print(&items, || {
+                items
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{}  {:<8} {:<8} {:<10} {:<10} {}\n",
+                            e.short_id,
+                            e.name.as_deref().unwrap_or("-"),
+                            e.category,
+                            e.material,
+                            e.section.as_deref().unwrap_or("-"),
+                            e.length
+                                .map(|l| out.fmt.quantity(i18n::Quantity::Length, l))
+                                .unwrap_or_default()
+                        )
+                    })
+                    .collect()
+            });
+        }
+        Cmd::Level(LevelCmd::Add {
+            file,
+            name,
+            elevation,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreateLevel {
+                name: name.clone(),
+                elevation: *elevation,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("create level {name}"),
+                false,
+            )?;
+        }
+        Cmd::Member(MemberCmd::Add {
+            file,
+            kind,
+            from,
+            to,
+            material,
+            section,
+            name,
+            level,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let kind = match kind {
+                KindArg::Beam => MemberKind::Beam,
+                KindArg::Column => MemberKind::Column,
+                KindArg::Brace => MemberKind::Brace,
+            };
+            let cmd = Command::CreateMember {
+                kind,
+                start: parse_point(from)?,
+                end: parse_point(to)?,
+                material: material.clone(),
+                section: parse_section(Some(material), section)?,
+                name: name.clone(),
+                level: level.clone(),
+            };
+            let intent =
+                format!("create {kind:?} {}", name.as_deref().unwrap_or("")).to_lowercase();
+            run_commands(&mut s, &out, vec![cmd], intent.trim(), *dry_run)?;
+        }
+        Cmd::Member(MemberCmd::SetSection {
+            file,
+            element,
+            section,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let id = s.model().resolve(element)?;
+            let mat = s.model().elements[&id].material.grade.clone();
+            let cmd = Command::SetSection {
+                element: element.clone(),
+                section: parse_section(Some(&mat), section)?,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("set section of {element} to {section}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Add {
+            file,
+            element,
+            case,
+            q,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddMemberLoad {
+                element: element.clone(),
+                case: case.clone(),
+                q: q * 1000.0,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("load {case} {q} kN/m on {element}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Apply {
+            file,
+            commands,
+            intent,
+            dry_run,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let text =
+                std::fs::read_to_string(commands).map_err(|e| ApiError::Other(e.to_string()))?;
+            let cmds: Vec<Command> = serde_json::from_str(&text)
+                .map_err(|e| ApiError::Other(format!("commands file: {e}")))?;
+            run_commands(&mut s, &out, cmds, intent, *dry_run)?;
+        }
+        Cmd::Validate { file } => {
+            let (s, out) = open(cli, file)?;
+            let issues = s.validate();
+            out.print(&issues, || report::issues_text(&issues, &out.fmt));
+        }
+        Cmd::Analyze { file } => {
+            let (mut s, out) = open(cli, file)?;
+            let r = s.analyze().clone();
+            out.print(&r, || report::analysis_table(&r, s.model(), &out.fmt));
+        }
+        Cmd::Check {
+            file,
+            code,
+            fail_on_error,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let checks = s.check(code)?;
+            out.print(&checks, || report::checks_table(&checks, &out.fmt));
+            if *fail_on_error && checks.iter().any(|c| c.status == CheckStatus::Fail) {
+                return Ok(ExitCode::from(3));
+            }
+        }
+        Cmd::Log { file, limit } => {
+            let (s, out) = open(cli, file)?;
+            let j: Vec<_> = s.document().journal.iter().rev().take(*limit).collect();
+            out.print(&j, || {
+                j.iter()
+                    .map(|t| {
+                        let by = t
+                            .meta
+                            .proposed_by
+                            .as_ref()
+                            .map(|p| format!(" ← proposed by {p}"))
+                            .unwrap_or_default();
+                        format!(
+                            "{} {:<20} {:?}{} · {} ({} ops)\n",
+                            t.meta.id.short(),
+                            t.meta.author.to_string(),
+                            t.meta.origin,
+                            by,
+                            t.meta.intent,
+                            t.ops.len()
+                        )
+                    })
+                    .collect()
+            });
+        }
+        Cmd::Undo { file } | Cmd::Redo { file } => {
+            let (mut s, _out) = open(cli, file)?;
+            let ctx = ExecContext::local_human(Origin::Cli, "");
+            let msg = if matches!(cli.cmd, Cmd::Undo { .. }) {
+                s.undo(&ctx)?
+            } else {
+                s.redo(&ctx)?
+            };
+            println!("{msg} → rev {}", s.model().revision);
+        }
+        Cmd::Proposal(p) => match p {
+            ProposalCmd::List { file } => {
+                let (s, out) = open(cli, file)?;
+                let items = s.proposals();
+                out.print(&items, || {
+                    if items.is_empty() {
+                        return "no pending proposals\n".into();
+                    }
+                    items
+                        .iter()
+                        .map(|p| {
+                            format!(
+                                "{}  {:<28} {} ops{}  {}\n",
+                                p.token,
+                                p.by,
+                                p.ops,
+                                if p.stale { " STALE" } else { "" },
+                                p.intent
+                            )
+                        })
+                        .collect()
+                });
+            }
+            ProposalCmd::Show { file, token } => {
+                let (s, out) = open(cli, file)?;
+                let p = s
+                    .proposal(token)
+                    .ok_or_else(|| ApiError::ProposalNotFound(token.clone()))?;
+                out.print(p, || {
+                    format!(
+                        "{} by {} (base rev {})\nintent: {}\n{}\n{}",
+                        p.token,
+                        p.proposed_by,
+                        p.base_revision,
+                        p.intent,
+                        p.diff.join("\n"),
+                        report::issues_text(&p.new_errors, &out.fmt)
+                    )
+                });
+            }
+            ProposalCmd::Apply { file, token } => {
+                let (mut s, out) = open(cli, file)?;
+                let intent = s
+                    .proposal(token)
+                    .map(|p| p.intent.clone())
+                    .unwrap_or_default();
+                let r = s.commit_proposal(token, &ExecContext::local_human(Origin::Cli, intent))?;
+                out.print(&r, || {
+                    format!(
+                        "applied {token} → rev {} · approved by {}\n{}\n",
+                        r.revision,
+                        r.author,
+                        r.diff.join("\n")
+                    )
+                });
+            }
+            ProposalCmd::Reject { file, token } => {
+                let (mut s, _) = open(cli, file)?;
+                s.reject_proposal(token)?;
+                println!("rejected {token}");
+            }
+        },
+        Cmd::Catalog => {
+            let v = serde_json::json!({
+                "steel_profiles": app_api::steel_domain::catalog::designations(),
+                "steel_grades": ["A36", "A572-50", "AR350"],
+                "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
+            });
+            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+        }
+        Cmd::Mcp { file, mode } => {
+            let mut s = Session::open(file)?;
+            s.policy.agent_mode = mode.parse::<AgentMode>().map_err(ApiError::Other)?;
+            let fmt = formatter(cli, Some(&s.model().info.locale.clone()));
+            mcp_server::McpServer::new(s, fmt)
+                .run_stdio()
+                .map_err(|e| ApiError::Other(e.to_string()))?;
+        }
+        Cmd::I18n(I18nCmd::Check) => {
+            let mut ok = true;
+            for l in Locale::ALL {
+                let missing = i18n::missing_keys(l);
+                println!(
+                    "{}: {} keys, {} missing",
+                    l.tag(),
+                    i18n::keys(l).len(),
+                    missing.len()
+                );
+                for k in &missing {
+                    println!("  - {k}");
+                }
+                ok &= missing.is_empty();
+            }
+            if !ok {
+                return Ok(ExitCode::from(1));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(&cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_points_and_sections() {
+        assert_eq!(parse_point("0,0,3").unwrap(), [0.0, 0.0, 3.0]);
+        assert_eq!(parse_point("1,5; 0; 3,2").unwrap(), [1.5, 0.0, 3.2]);
+        assert_eq!(
+            parse_section(Some("C30"), "20x50").unwrap(),
+            SectionRef::Rectangular { b: 0.2, h: 0.5 }
+        );
+        assert!(matches!(
+            parse_section(Some("A572-50"), "W250x25.3").unwrap(),
+            SectionRef::Catalog { .. }
+        ));
+    }
+}

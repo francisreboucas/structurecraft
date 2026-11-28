@@ -1,0 +1,1027 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::SystemTime;
+
+use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
+use core_bim::{
+    Author, Document, Element, ElementKind, Entity, Id, Issue, Level, LoadCase, MaterialFamily,
+    MaterialRef, MemberLoad, Model, Op, Origin, Tolerance, TxKind, TxMeta, now_ms,
+};
+use design_codes::{CheckContext, CheckResult, CodeRegistry, nbr8681};
+use serde::{Deserialize, Serialize};
+
+use crate::resolver::DomainResolver;
+use crate::{ApiError, Command};
+
+/// Quanto um agente MCP pode fazer. Definido por quem inicia o servidor, nunca pelo agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AgentMode {
+    /// Só leitura + dry-run (preview não é armazenado).
+    ReadOnly,
+    /// Pode criar propostas; aplicar exige humano (`scraft proposal apply`, ou UI).
+    Propose,
+    /// Pode aplicar as próprias propostas, desde que não introduzam erros de consistência.
+    Autonomous,
+}
+
+impl FromStr for AgentMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "read-only" => Ok(Self::ReadOnly),
+            "propose" => Ok(Self::Propose),
+            "autonomous" => Ok(Self::Autonomous),
+            _ => Err(format!(
+                "invalid agent mode '{s}' (read-only | propose | autonomous)"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Policy {
+    pub agent_mode: AgentMode,
+    pub max_ops_per_proposal: usize,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            agent_mode: AgentMode::Propose,
+            max_ops_per_proposal: 500,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecContext {
+    pub author: Author,
+    pub origin: Origin,
+    pub intent: String,
+}
+
+impl ExecContext {
+    /// Usuário local do SO (apenas atribuição local; não sai da máquina).
+    pub fn local_human(origin: Origin, intent: impl Into<String>) -> Self {
+        let user = std::env::var("USERNAME")
+            .or_else(|_| std::env::var("USER"))
+            .unwrap_or_else(|_| "user".into());
+        Self {
+            author: Author::Human { user },
+            origin,
+            intent: intent.into(),
+        }
+    }
+}
+
+/// Mudança planejada e validada, ainda não aplicada (dry-run / proposta de agente).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Proposal {
+    pub token: String,
+    pub base_revision: u64,
+    pub proposed_by: Author,
+    pub origin: Origin,
+    pub intent: String,
+    pub created_ms: u64,
+    pub commands: Vec<Command>,
+    pub ops: Vec<Op>,
+    /// Diff legível ("+ beam V101 W250x25.3 …").
+    pub diff: Vec<String>,
+    /// Erros de consistência que a mudança introduziria.
+    pub new_errors: Vec<Issue>,
+    /// `false` em dry-run puro (modo read-only).
+    pub stored: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommitOutcome {
+    pub tx: Id,
+    pub revision: u64,
+    pub author: String,
+    pub diff: Vec<String>,
+    pub warnings: Vec<Issue>,
+}
+
+/// Eventos para sincronizar UI ao vivo, servidor MCP e outros observadores.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    Committed {
+        revision: u64,
+        tx: Id,
+        author: String,
+        intent: String,
+        touched: usize,
+    },
+    ProposalCreated {
+        token: String,
+        by: String,
+        intent: String,
+    },
+    ProposalRemoved {
+        token: String,
+    },
+    AnalysisCompleted {
+        revision: u64,
+    },
+    ReloadedFromDisk {
+        revision: u64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ElementView {
+    pub id: Id,
+    pub short_id: String,
+    pub name: Option<String>,
+    pub category: String,
+    pub material: String,
+    pub section: Option<String>,
+    pub length: Option<f64>,
+    pub level: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProposalInfo {
+    pub token: String,
+    pub by: String,
+    pub intent: String,
+    pub ops: usize,
+    pub base_revision: u64,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ModelSummary {
+    pub name: String,
+    pub locale: String,
+    pub revision: u64,
+    pub levels: Vec<(String, f64)>,
+    pub element_counts: BTreeMap<String, usize>,
+    pub load_cases: Vec<String>,
+    pub member_loads: usize,
+    pub journal_len: usize,
+    pub last_change: Option<String>,
+    pub pending_proposals: Vec<ProposalInfo>,
+    pub design_codes: Vec<&'static str>,
+    pub analysis_up_to_date: bool,
+}
+
+pub struct Session {
+    doc: Document,
+    path: Option<PathBuf>,
+    disk_mtime: Option<SystemTime>,
+    proposals: BTreeMap<String, Proposal>,
+    pub policy: Policy,
+    codes: CodeRegistry,
+    tol: Tolerance,
+    analysis: Option<AnalysisResults>,
+    subscribers: Vec<Sender<Event>>,
+}
+
+fn default_codes() -> CodeRegistry {
+    let mut r = CodeRegistry::default();
+    r.register(Box::new(steel_domain::nbr8800::Nbr8800));
+    r.register(Box::new(concrete_domain::nbr6118::Nbr6118));
+    r
+}
+
+fn proposals_path(p: &Path) -> PathBuf {
+    p.with_extension("proposals.json")
+}
+
+fn mtime(p: &Path) -> Option<SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
+impl Session {
+    pub fn new(name: &str, locale: &str) -> Self {
+        Self::from_document(Document::new(Model::new(name, locale)))
+    }
+
+    pub fn from_document(doc: Document) -> Self {
+        Self {
+            doc,
+            path: None,
+            disk_mtime: None,
+            proposals: BTreeMap::new(),
+            policy: Policy::default(),
+            codes: default_codes(),
+            tol: Tolerance::default(),
+            analysis: None,
+            subscribers: Vec::new(),
+        }
+    }
+
+    pub fn open(path: &Path) -> Result<Self, ApiError> {
+        let mut s = Self::from_document(Document::load(path)?);
+        s.path = Some(path.to_path_buf());
+        s.disk_mtime = mtime(path);
+        s.proposals = Self::load_proposals(path)?;
+        Ok(s)
+    }
+
+    fn load_proposals(path: &Path) -> Result<BTreeMap<String, Proposal>, ApiError> {
+        let pp = proposals_path(path);
+        if !pp.exists() {
+            return Ok(BTreeMap::new());
+        }
+        let text = std::fs::read_to_string(pp).map_err(core_bim::BimError::from)?;
+        Ok(serde_json::from_str(&text).map_err(core_bim::BimError::from)?)
+    }
+
+    /// Cria arquivo novo (falha se existir).
+    pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
+        if path.exists() {
+            return Err(ApiError::Other(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+        let mut s = Self::new(name, locale);
+        s.path = Some(path.to_path_buf());
+        s.save()?;
+        Ok(s)
+    }
+
+    /// Salva com concorrência otimista no nível de arquivo: se outro processo gravou
+    /// desde a leitura, recusa (o chamador deve `refresh` e repetir).
+    pub fn save(&mut self) -> Result<(), ApiError> {
+        let Some(path) = self.path.clone() else {
+            return Ok(());
+        };
+        if self.disk_mtime.is_some() && mtime(&path) != self.disk_mtime {
+            return Err(ApiError::DiskConflict);
+        }
+        self.doc.save(&path)?;
+        self.save_proposals()?;
+        self.disk_mtime = mtime(&path);
+        Ok(())
+    }
+
+    fn save_proposals(&self) -> Result<(), ApiError> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let pp = proposals_path(path);
+        if self.proposals.is_empty() {
+            if pp.exists() {
+                std::fs::remove_file(pp).map_err(core_bim::BimError::from)?;
+            }
+        } else {
+            let text =
+                serde_json::to_string_pretty(&self.proposals).map_err(core_bim::BimError::from)?;
+            std::fs::write(pp, text).map_err(core_bim::BimError::from)?;
+        }
+        Ok(())
+    }
+
+    /// Recarrega se o arquivo mudou no disco (ex.: humano aplicou proposta pela CLI
+    /// enquanto o servidor MCP está rodando). Retorna `true` se recarregou.
+    pub fn refresh(&mut self) -> Result<bool, ApiError> {
+        let Some(path) = self.path.clone() else {
+            return Ok(false);
+        };
+        if mtime(&path) == self.disk_mtime {
+            // propostas podem mudar sem o modelo mudar (rejeição pela CLI)
+            self.proposals = Self::load_proposals(&path)?;
+            return Ok(false);
+        }
+        self.doc = Document::load(&path)?;
+        self.proposals = Self::load_proposals(&path)?;
+        self.disk_mtime = mtime(&path);
+        self.analysis = None;
+        let rev = self.doc.model.revision;
+        self.emit(Event::ReloadedFromDisk { revision: rev });
+        Ok(true)
+    }
+
+    pub fn subscribe(&mut self) -> Receiver<Event> {
+        let (tx, rx) = channel();
+        self.subscribers.push(tx);
+        rx
+    }
+
+    fn emit(&mut self, e: Event) {
+        self.subscribers.retain(|s| s.send(e.clone()).is_ok());
+    }
+
+    pub fn model(&self) -> &Model {
+        &self.doc.model
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+
+    pub fn codes(&self) -> &CodeRegistry {
+        &self.codes
+    }
+
+    pub fn tolerance(&self) -> &Tolerance {
+        &self.tol
+    }
+
+    // ------------------------------------------------------------------ planejamento
+
+    fn material_ref(grade: &str) -> Option<MaterialRef> {
+        if steel_domain::material::grade(grade).is_some() {
+            Some(MaterialRef {
+                family: MaterialFamily::Steel,
+                grade: grade.to_string(),
+            })
+        } else if concrete_domain::material::grade(grade).is_some() {
+            Some(MaterialRef {
+                family: MaterialFamily::Concrete,
+                grade: grade.to_string(),
+            })
+        } else {
+            None
+        }
+    }
+
+    fn plan_one(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
+        let el = |r: &str| -> Result<Element, String> {
+            let id = m.resolve(r).map_err(|e| e.to_string())?;
+            Ok(m.elements[&id].clone())
+        };
+        let ops = match cmd {
+            Command::CreateLevel { name, elevation } => {
+                if m.levels.values().any(|l| &l.name == name) {
+                    return Err(format!("level '{name}' already exists"));
+                }
+                vec![Op::Insert {
+                    after: Entity::Level(Level {
+                        id: Id::new(),
+                        name: name.clone(),
+                        elevation: *elevation,
+                    }),
+                }]
+            }
+            Command::CreateMember {
+                kind,
+                start,
+                end,
+                material,
+                section,
+                name,
+                level,
+            } => {
+                let mat = Self::material_ref(material)
+                    .ok_or_else(|| format!("unknown material '{material}'"))?;
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                let level = level
+                    .as_deref()
+                    .map(|l| m.resolve_level(l))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                let e = Element {
+                    id: Id::new(),
+                    name: name.clone(),
+                    level,
+                    material: mat,
+                    kind: ElementKind::Member {
+                        kind: *kind,
+                        axis: core_bim::Line3::new((*start).into(), (*end).into()),
+                        section: section.clone(),
+                    },
+                    ext: Default::default(),
+                };
+                DomainResolver.resolve(&e)?; // perfil/material compatíveis?
+                vec![Op::Insert {
+                    after: Entity::Element(e),
+                }]
+            }
+            Command::SetSection { element, section } => {
+                let before = el(element)?;
+                let mut after = before.clone();
+                match &mut after.kind {
+                    ElementKind::Member { section: s, .. } => *s = section.clone(),
+                    _ => return Err("element has no section".into()),
+                }
+                DomainResolver.resolve(&after)?;
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+            Command::Rename { element, name } => {
+                let before = el(element)?;
+                if m.elements
+                    .values()
+                    .any(|e| e.name.as_deref() == Some(name.as_str()) && e.id != before.id)
+                {
+                    return Err(format!("an element named '{name}' already exists"));
+                }
+                let mut after = before.clone();
+                after.name = Some(name.clone());
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+            Command::DeleteElement { element } => {
+                let e = el(element)?;
+                let referencing: Vec<String> = m
+                    .elements
+                    .values()
+                    .filter(|x| matches!(&x.kind, ElementKind::Connection { members, .. } if members.contains(&e.id)))
+                    .map(|x| x.label())
+                    .collect();
+                if !referencing.is_empty() {
+                    return Err(format!(
+                        "referenced by connections {referencing:?}; delete them first"
+                    ));
+                }
+                // cascata: cargas aplicadas na barra
+                let mut ops: Vec<Op> = m
+                    .member_loads
+                    .values()
+                    .filter(|l| l.element == e.id)
+                    .map(|l| Op::Delete {
+                        before: Entity::MemberLoad(l.clone()),
+                    })
+                    .collect();
+                ops.push(Op::Delete {
+                    before: Entity::Element(e),
+                });
+                ops
+            }
+            Command::AddMemberLoad { element, case, q } => {
+                let e = el(element)?;
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                if !q.is_finite() {
+                    return Err("q must be finite".into());
+                }
+                vec![Op::Insert {
+                    after: Entity::MemberLoad(MemberLoad {
+                        id: Id::new(),
+                        element: e.id,
+                        case: case.clone(),
+                        q: *q,
+                    }),
+                }]
+            }
+            Command::SetExtension {
+                element,
+                key,
+                value,
+            } => {
+                if !key.contains('.') {
+                    return Err(
+                        "extension keys must be namespaced, e.g. 'concrete.reinforcement'".into(),
+                    );
+                }
+                if key == concrete_domain::reinforcement::EXT_KEY
+                    && serde_json::from_value::<concrete_domain::reinforcement::BeamReinforcement>(
+                        value.clone(),
+                    )
+                    .is_err()
+                {
+                    return Err("value does not match concrete.reinforcement schema".into());
+                }
+                let before = el(element)?;
+                let mut after = before.clone();
+                after.ext.insert(key.clone(), value.clone());
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+        };
+        Ok(ops)
+    }
+
+    /// Planeja um lote sobre uma cópia do modelo (comandos posteriores enxergam os anteriores).
+    /// Trade-off: clonar o modelo é O(n); Fase 2 usa estruturas persistentes (`im`/`rpds`).
+    fn plan(&self, cmds: &[Command]) -> Result<(Vec<Op>, Model), ApiError> {
+        let mut scratch = self.doc.model.clone();
+        let mut all = Vec::new();
+        for (index, cmd) in cmds.iter().enumerate() {
+            let invalid = |msg: String| ApiError::Invalid {
+                index,
+                op: cmd.op_name().into(),
+                msg,
+            };
+            let ops = Self::plan_one(&scratch, cmd).map_err(invalid)?;
+            for op in &ops {
+                scratch.apply_op(op).map_err(|e| invalid(e.to_string()))?;
+            }
+            all.extend(ops);
+        }
+        Ok((all, scratch))
+    }
+
+    fn describe(m: &Model, e: &Entity) -> String {
+        match e {
+            Entity::Level(l) => format!("level {} @ {:.3} m", l.name, l.elevation),
+            Entity::Element(x) => match &x.kind {
+                ElementKind::Member {
+                    kind,
+                    axis,
+                    section,
+                } => {
+                    let ext = if x.ext.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " [{}]",
+                            x.ext.keys().cloned().collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    format!(
+                        "{} {} {} {} L={:.3} m{ext}",
+                        format!("{kind:?}").to_lowercase(),
+                        x.label(),
+                        section,
+                        x.material.grade,
+                        axis.length()
+                    )
+                }
+                other => format!(
+                    "{} {}",
+                    serde_json::to_value(other)
+                        .ok()
+                        .and_then(|v| v.get("category").and_then(|c| c.as_str().map(String::from)))
+                        .unwrap_or_default(),
+                    x.label()
+                ),
+            },
+            Entity::LoadCase(c) => format!("load case {}", c.id),
+            Entity::MemberLoad(l) => {
+                let target = m
+                    .elements
+                    .get(&l.element)
+                    .map(|e| e.label())
+                    .unwrap_or_else(|| l.element.short());
+                format!("load {} q={:.2} kN/m on {}", l.case, l.q / 1000.0, target)
+            }
+        }
+    }
+
+    fn diff_lines(before: &Model, after: &Model, ops: &[Op]) -> Vec<String> {
+        ops.iter()
+            .map(|op| match op {
+                Op::Insert { after: e } => format!("+ {}", Self::describe(after, e)),
+                Op::Update {
+                    before: b,
+                    after: a,
+                } => {
+                    format!(
+                        "~ {}  →  {}",
+                        Self::describe(before, b),
+                        Self::describe(after, a)
+                    )
+                }
+                Op::Delete { before: e } => format!("- {}", Self::describe(before, e)),
+            })
+            .collect()
+    }
+
+    fn build_proposal(&self, cmds: &[Command], ctx: &ExecContext) -> Result<Proposal, ApiError> {
+        let (ops, scratch) = self.plan(cmds)?;
+        if ops.len() > self.policy.max_ops_per_proposal {
+            return Err(ApiError::Policy(format!(
+                "{} operations exceed the limit of {} per proposal",
+                ops.len(),
+                self.policy.max_ops_per_proposal
+            )));
+        }
+        let before_issues = self.doc.model.validate(&self.tol);
+        let after_issues = scratch.validate(&self.tol);
+        Ok(Proposal {
+            token: Id::new().short(),
+            base_revision: self.doc.model.revision,
+            proposed_by: ctx.author.clone(),
+            origin: ctx.origin,
+            intent: ctx.intent.clone(),
+            created_ms: now_ms(),
+            commands: cmds.to_vec(),
+            diff: Self::diff_lines(&self.doc.model, &scratch, &ops),
+            ops,
+            new_errors: Model::new_errors(&before_issues, &after_issues),
+            stored: false,
+        })
+    }
+
+    // ------------------------------------------------------------------ mutação
+
+    /// Execução direta (humanos via GUI/CLI). Agentes **não** podem usar este caminho.
+    pub fn execute(
+        &mut self,
+        cmds: &[Command],
+        ctx: &ExecContext,
+    ) -> Result<CommitOutcome, ApiError> {
+        if ctx.author.is_agent() {
+            return Err(ApiError::Policy(
+                "agents must use preview + commit_proposal".into(),
+            ));
+        }
+        let p = self.build_proposal(cmds, ctx)?;
+        let warnings = p.new_errors.clone();
+        let mut out = self.commit_ops(p.ops, ctx, None, p.base_revision, &p.intent, p.diff)?;
+        out.warnings = warnings;
+        Ok(out)
+    }
+
+    /// Dry-run: planeja, valida e devolve o diff sem mudar o modelo. Armazena como
+    /// proposta (token) exceto para agentes em modo read-only.
+    pub fn preview(&mut self, cmds: &[Command], ctx: &ExecContext) -> Result<Proposal, ApiError> {
+        let mut p = self.build_proposal(cmds, ctx)?;
+        let store = !(ctx.author.is_agent() && self.policy.agent_mode == AgentMode::ReadOnly);
+        if store {
+            p.stored = true;
+            self.proposals.insert(p.token.clone(), p.clone());
+            self.save_proposals()?;
+            self.emit(Event::ProposalCreated {
+                token: p.token.clone(),
+                by: p.proposed_by.to_string(),
+                intent: p.intent.clone(),
+            });
+        }
+        Ok(p)
+    }
+
+    pub fn proposal(&self, token: &str) -> Option<&Proposal> {
+        self.proposals.get(token)
+    }
+
+    pub fn proposals(&self) -> Vec<ProposalInfo> {
+        self.proposals
+            .values()
+            .map(|p| ProposalInfo {
+                token: p.token.clone(),
+                by: p.proposed_by.to_string(),
+                intent: p.intent.clone(),
+                ops: p.ops.len(),
+                base_revision: p.base_revision,
+                stale: p.base_revision != self.doc.model.revision,
+            })
+            .collect()
+    }
+
+    pub fn reject_proposal(&mut self, token: &str) -> Result<(), ApiError> {
+        self.proposals
+            .remove(token)
+            .ok_or_else(|| ApiError::ProposalNotFound(token.into()))?;
+        self.save_proposals()?;
+        self.emit(Event::ProposalRemoved {
+            token: token.into(),
+        });
+        Ok(())
+    }
+
+    /// Aplica uma proposta. Humanos podem aplicar qualquer proposta (aprovação);
+    /// agentes só as próprias, em modo `autonomous` e sem novos erros de consistência.
+    pub fn commit_proposal(
+        &mut self,
+        token: &str,
+        ctx: &ExecContext,
+    ) -> Result<CommitOutcome, ApiError> {
+        let p = self
+            .proposals
+            .get(token)
+            .cloned()
+            .ok_or_else(|| ApiError::ProposalNotFound(token.into()))?;
+        if ctx.author.is_agent() {
+            if self.policy.agent_mode != AgentMode::Autonomous {
+                return Err(ApiError::Policy(format!(
+                    "server is in '{:?}' mode: a human must apply it (`scraft proposal apply <file> {token}` or the GUI)",
+                    self.policy.agent_mode
+                )));
+            }
+            if ctx.author != p.proposed_by {
+                return Err(ApiError::Policy(
+                    "agents may only commit their own proposals".into(),
+                ));
+            }
+            if !p.new_errors.is_empty() {
+                let codes: Vec<&str> = p.new_errors.iter().map(|i| i.code.as_str()).collect();
+                return Err(ApiError::Rejected(codes.join(", ")));
+            }
+        }
+        if p.base_revision != self.doc.model.revision {
+            return Err(ApiError::StaleProposal {
+                token: token.into(),
+                base: p.base_revision,
+                current: self.doc.model.revision,
+            });
+        }
+        let proposed_by = (p.proposed_by != ctx.author).then(|| p.proposed_by.clone());
+        self.proposals.remove(token);
+        let out = self.commit_ops(p.ops, ctx, proposed_by, p.base_revision, &p.intent, p.diff)?;
+        self.emit(Event::ProposalRemoved {
+            token: token.into(),
+        });
+        Ok(out)
+    }
+
+    fn commit_ops(
+        &mut self,
+        ops: Vec<Op>,
+        ctx: &ExecContext,
+        proposed_by: Option<Author>,
+        base_revision: u64,
+        intent: &str,
+        diff: Vec<String>,
+    ) -> Result<CommitOutcome, ApiError> {
+        let meta = TxMeta {
+            id: Id::new(),
+            author: ctx.author.clone(),
+            proposed_by,
+            origin: ctx.origin,
+            intent: intent.to_string(),
+            timestamp_ms: now_ms(),
+            base_revision,
+            kind: TxKind::Normal,
+        };
+        let tx = self.doc.commit(meta, ops)?;
+        let (tx_id, touched) = (tx.meta.id, tx.ops.len());
+        self.after_commit(tx_id, touched, ctx, intent)?;
+        Ok(CommitOutcome {
+            tx: tx_id,
+            revision: self.doc.model.revision,
+            author: ctx.author.to_string(),
+            diff,
+            warnings: vec![],
+        })
+    }
+
+    fn after_commit(
+        &mut self,
+        tx: Id,
+        touched: usize,
+        ctx: &ExecContext,
+        intent: &str,
+    ) -> Result<(), ApiError> {
+        self.analysis = None;
+        self.save()?;
+        let revision = self.doc.model.revision;
+        self.emit(Event::Committed {
+            revision,
+            tx,
+            author: ctx.author.to_string(),
+            intent: intent.into(),
+            touched,
+        });
+        Ok(())
+    }
+
+    pub fn undo(&mut self, ctx: &ExecContext) -> Result<String, ApiError> {
+        if ctx.author.is_agent() {
+            return Err(ApiError::Policy(
+                "undo/redo is reserved for humans in this version".into(),
+            ));
+        }
+        let tx = self.doc.undo(ctx.author.clone(), ctx.origin)?;
+        let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
+        self.after_commit(id, n, ctx, &intent)?;
+        Ok(intent)
+    }
+
+    pub fn redo(&mut self, ctx: &ExecContext) -> Result<String, ApiError> {
+        if ctx.author.is_agent() {
+            return Err(ApiError::Policy(
+                "undo/redo is reserved for humans in this version".into(),
+            ));
+        }
+        let tx = self.doc.redo(ctx.author.clone(), ctx.origin)?;
+        let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
+        self.after_commit(id, n, ctx, &intent)?;
+        Ok(intent)
+    }
+
+    // ------------------------------------------------------------------ consultas
+
+    pub fn validate(&self) -> Vec<Issue> {
+        self.doc.model.validate(&self.tol)
+    }
+
+    pub fn elements(&self) -> Vec<ElementView> {
+        let m = &self.doc.model;
+        m.elements
+            .values()
+            .map(|e| ElementView {
+                id: e.id,
+                short_id: e.id.short(),
+                name: e.name.clone(),
+                category: match &e.kind {
+                    ElementKind::Member { kind, .. } => format!("{kind:?}").to_lowercase(),
+                    ElementKind::Slab { .. } => "slab".into(),
+                    ElementKind::Footing { .. } => "footing".into(),
+                    ElementKind::Plate { .. } => "plate".into(),
+                    ElementKind::Connection { template, .. } => format!("connection:{template}"),
+                },
+                material: e.material.grade.clone(),
+                section: e.section().map(|s| s.to_string()),
+                length: e.axis().map(|a| a.length()),
+                level: e
+                    .level
+                    .and_then(|l| m.levels.get(&l))
+                    .map(|l| l.name.clone()),
+            })
+            .collect()
+    }
+
+    pub fn summary(&self) -> ModelSummary {
+        let m = &self.doc.model;
+        let mut element_counts = BTreeMap::new();
+        for v in self.elements() {
+            *element_counts.entry(v.category).or_insert(0) += 1;
+        }
+        let mut levels: Vec<(String, f64)> = m
+            .levels
+            .values()
+            .map(|l| (l.name.clone(), l.elevation))
+            .collect();
+        levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+        ModelSummary {
+            name: m.info.name.clone(),
+            locale: m.info.locale.clone(),
+            revision: m.revision,
+            levels,
+            element_counts,
+            load_cases: m.load_cases.keys().cloned().collect(),
+            member_loads: m.member_loads.len(),
+            journal_len: self.doc.journal.len(),
+            last_change: self.doc.journal.last().map(|t| {
+                let by = t
+                    .meta
+                    .proposed_by
+                    .as_ref()
+                    .map(|p| format!(" (proposed by {p})"))
+                    .unwrap_or_default();
+                format!(
+                    "rev {} · {}{} · {}",
+                    m.revision, t.meta.author, by, t.meta.intent
+                )
+            }),
+            pending_proposals: self.proposals(),
+            design_codes: self.codes.ids(),
+            analysis_up_to_date: self
+                .analysis
+                .as_ref()
+                .is_some_and(|a| a.model_revision == m.revision),
+        }
+    }
+
+    /// Roda (ou reaproveita) a análise da revisão atual.
+    pub fn analyze(&mut self) -> &AnalysisResults {
+        let rev = self.doc.model.revision;
+        if self.analysis.as_ref().map(|a| a.model_revision) != Some(rev) {
+            let m = &self.doc.model;
+            let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+            let loads = analysis_engine::collect_loads(m, &am, true);
+            let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+            let combos = nbr8681::normal_combinations(&cases);
+            self.analysis = Some(SimpleSpanSolver.solve(&am, &loads, &combos));
+            self.emit(Event::AnalysisCompleted { revision: rev });
+        }
+        self.analysis.as_ref().expect("just computed")
+    }
+
+    pub fn check(&mut self, code: &str) -> Result<Vec<CheckResult>, ApiError> {
+        if self.codes.get(code).is_none() {
+            return Err(ApiError::UnknownCode(code.into()));
+        }
+        self.analyze();
+        let results = self.analysis.as_ref().expect("analyzed");
+        let code = self.codes.get(code).expect("checked");
+        let mut out = Vec::new();
+        for e in self
+            .doc
+            .model
+            .elements
+            .values()
+            .filter(|e| e.material.family == code.family())
+        {
+            let Ok(props) = DomainResolver.resolve(e) else {
+                continue;
+            };
+            let ctx = CheckContext {
+                element: e,
+                props: &props,
+                results: results.for_element(e.id).collect(),
+            };
+            out.extend(code.check_member(&ctx));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_bim::{MemberKind, SectionRef};
+
+    fn agent() -> ExecContext {
+        ExecContext {
+            author: Author::Agent {
+                model: "test-model".into(),
+                session: "s1".into(),
+            },
+            origin: Origin::Mcp,
+            intent: "agent adds beam".into(),
+        }
+    }
+
+    fn beam_cmd(name: &str) -> Command {
+        Command::CreateMember {
+            kind: MemberKind::Beam,
+            start: [0.0, 0.0, 3.0],
+            end: [6.0, 0.0, 3.0],
+            material: "A572-50".into(),
+            section: SectionRef::Catalog {
+                designation: "W250x25.3".into(),
+            },
+            name: Some(name.into()),
+            level: None,
+        }
+    }
+
+    #[test]
+    fn agents_cannot_execute_directly_and_propose_mode_needs_human() {
+        let mut s = Session::new("t", "pt-BR");
+        assert!(matches!(
+            s.execute(&[beam_cmd("V1")], &agent()),
+            Err(ApiError::Policy(_))
+        ));
+        let p = s.preview(&[beam_cmd("V1")], &agent()).unwrap();
+        assert!(
+            p.stored && s.model().elements.is_empty(),
+            "preview must not mutate"
+        );
+        assert!(matches!(
+            s.commit_proposal(&p.token, &agent()),
+            Err(ApiError::Policy(_))
+        ));
+        let human = ExecContext::local_human(Origin::Cli, "approve");
+        let out = s.commit_proposal(&p.token, &human).unwrap();
+        assert_eq!(out.revision, 1);
+        let tx = s.document().journal.last().unwrap();
+        assert!(
+            tx.meta.proposed_by.as_ref().unwrap().is_agent(),
+            "authorship trail kept"
+        );
+    }
+
+    #[test]
+    fn stale_proposals_are_refused() {
+        let mut s = Session::new("t", "pt-BR");
+        s.policy.agent_mode = AgentMode::Autonomous;
+        let p = s.preview(&[beam_cmd("V1")], &agent()).unwrap();
+        s.execute(
+            &[beam_cmd("V2")],
+            &ExecContext::local_human(Origin::Gui, "human edit"),
+        )
+        .unwrap();
+        assert!(matches!(
+            s.commit_proposal(&p.token, &agent()),
+            Err(ApiError::StaleProposal { .. })
+        ));
+    }
+
+    #[test]
+    fn batch_can_reference_elements_created_earlier_and_check_runs() {
+        let mut s = Session::new("t", "pt-BR");
+        let h = ExecContext::local_human(Origin::Cli, "frame");
+        s.execute(
+            &[
+                beam_cmd("V1"),
+                Command::AddMemberLoad {
+                    element: "V1".into(),
+                    case: "Q".into(),
+                    q: 10_000.0,
+                },
+            ],
+            &h,
+        )
+        .unwrap();
+        let checks = s.check("nbr8800").unwrap();
+        assert!(checks.iter().any(|c| c.check == "check.bending"));
+    }
+
+    #[test]
+    fn invalid_profile_is_rejected_at_planning() {
+        let mut s = Session::new("t", "pt-BR");
+        let mut c = beam_cmd("V1");
+        if let Command::CreateMember { section, .. } = &mut c {
+            *section = SectionRef::Catalog {
+                designation: "W999x1".into(),
+            };
+        }
+        let err = s
+            .execute(&[c], &ExecContext::local_human(Origin::Cli, "x"))
+            .unwrap_err();
+        assert!(matches!(err, ApiError::Invalid { index: 0, .. }), "{err}");
+    }
+}

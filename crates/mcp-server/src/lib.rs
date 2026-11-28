@@ -1,0 +1,486 @@
+//! Servidor MCP (JSON-RPC 2.0 sobre stdio, mensagens delimitadas por linha).
+//!
+//! Implementação própria e mínima de propósito: o protocolo é pequeno e isso evita acoplar o
+//! contrato a um SDK em evolução. Migrar para o SDK oficial em Rust (`rmcp`) é trocar este
+//! adaptador — `app-api` não muda.
+//!
+//! Governança (ver `app_api::AgentMode`):
+//! - toda mutação passa por `propose_changes` (dry-run + diff + validação + token);
+//! - `commit_proposal` só funciona em modo `autonomous`; em `propose` um humano aplica;
+//! - autoria `agent:<clientInfo.name>` vai para o journal; humano aprovador vira `author`.
+
+use app_api::core_bim::{Author, Id, Origin};
+use app_api::i18n::Formatter;
+use app_api::{ApiError, Command, ExecContext, Session, report};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+
+pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+
+pub struct McpServer {
+    session: Session,
+    fmt: Formatter,
+    author: Author,
+}
+
+enum ToolError {
+    /// Erro de protocolo (JSON-RPC): ferramenta/argumentos inexistentes.
+    Protocol(i64, String),
+    /// Erro de execução reportado ao modelo (`isError: true`) para ele corrigir e tentar de novo.
+    Exec(String),
+}
+
+impl From<ApiError> for ToolError {
+    fn from(e: ApiError) -> Self {
+        ToolError::Exec(e.to_string())
+    }
+}
+
+fn text_result(text: String, structured: Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "structuredContent": structured, "isError": false })
+}
+
+fn arg_str<'a>(args: &'a Value, k: &str) -> Result<&'a str, ToolError> {
+    args.get(k)
+        .and_then(Value::as_str)
+        .ok_or_else(|| ToolError::Protocol(-32602, format!("missing string argument '{k}'")))
+}
+
+impl McpServer {
+    pub fn new(session: Session, fmt: Formatter) -> Self {
+        let author = Author::Agent {
+            model: "unknown-agent".into(),
+            session: Id::new().short(),
+        };
+        Self {
+            session,
+            fmt,
+            author,
+        }
+    }
+
+    fn ctx(&self, intent: &str) -> ExecContext {
+        ExecContext {
+            author: self.author.clone(),
+            origin: Origin::Mcp,
+            intent: intent.to_string(),
+        }
+    }
+
+    /// Processa uma mensagem JSON-RPC. `None` para notificações.
+    pub fn handle(&mut self, msg: &Value) -> Option<Value> {
+        let id = msg.get("id").cloned();
+        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = msg.get("params").cloned().unwrap_or(json!({}));
+        let id = id?; // notificações (initialized, cancelled…) não têm resposta
+
+        // Sincronia com edições externas (CLI/GUI) antes de cada requisição.
+        let _ = self.session.refresh();
+
+        let result: Result<Value, (i64, String)> = match method {
+            "initialize" => Ok(self.initialize(&params)),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({ "tools": tool_defs(&self.session) })),
+            "tools/call" => {
+                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(json!({}));
+                match self.call_tool(name, &args) {
+                    Ok(v) => Ok(v),
+                    Err(ToolError::Exec(e)) => {
+                        Ok(json!({ "content": [{ "type": "text", "text": e }], "isError": true }))
+                    }
+                    Err(ToolError::Protocol(code, e)) => Err((code, e)),
+                }
+            }
+            "resources/list" => Ok(json!({ "resources": resource_defs(&self.session) })),
+            "resources/read" => {
+                self.read_resource(params.get("uri").and_then(Value::as_str).unwrap_or(""))
+            }
+            "prompts/list" => Ok(json!({ "prompts": prompt_defs() })),
+            "prompts/get" => get_prompt(&params, &self.fmt),
+            _ => Err((-32601, format!("method not found: {method}"))),
+        };
+        Some(match result {
+            Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
+            Err((code, message)) => {
+                json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+            }
+        })
+    }
+
+    fn initialize(&mut self, params: &Value) -> Value {
+        let client = params.get("clientInfo");
+        let name = client
+            .and_then(|c| c.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("unknown-agent");
+        self.author = Author::Agent {
+            model: name.to_string(),
+            session: Id::new().short(),
+        };
+        let requested = params
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let version = PROTOCOL_VERSIONS
+            .iter()
+            .find(|v| **v == requested)
+            .unwrap_or(&PROTOCOL_VERSIONS[0]);
+        json!({
+            "protocolVersion": version,
+            "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
+            "serverInfo": { "name": "structurecraft", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": format!(
+                "StructureCraft structural BIM model '{}'. Units are SI (m, N, N/m, Pa). \
+                 Read before writing: get_model_summary, list_elements, list_catalog. \
+                 All changes go through propose_changes (dry-run with diff and validation). \
+                 Agent mode: {:?}. In 'Propose' mode you cannot commit: show the diff and token \
+                 to the user, who applies it. Never claim a change was applied unless commit_proposal succeeded. \
+                 Design checks use simplified assumptions listed in each result: always report them.",
+                self.session.model().info.name, self.session.policy.agent_mode
+            )
+        })
+    }
+
+    fn call_tool(&mut self, name: &str, args: &Value) -> Result<Value, ToolError> {
+        let f = self.fmt;
+        match name {
+            "get_model_summary" => {
+                let s = self.session.summary();
+                Ok(text_result(
+                    serde_json::to_string_pretty(&s).unwrap_or_default(),
+                    json!(s),
+                ))
+            }
+            "list_elements" => {
+                let cat = args.get("category").and_then(Value::as_str);
+                let items: Vec<_> = self
+                    .session
+                    .elements()
+                    .into_iter()
+                    .filter(|e| cat.is_none_or(|c| e.category == c))
+                    .collect();
+                Ok(text_result(
+                    serde_json::to_string_pretty(&items).unwrap_or_default(),
+                    json!({ "items": items }),
+                ))
+            }
+            "list_catalog" => {
+                let v = catalog_json();
+                Ok(text_result(v.to_string(), v))
+            }
+            "validate_model" => {
+                let issues = self.session.validate();
+                Ok(text_result(
+                    report::issues_text(&issues, &f),
+                    json!({ "issues": issues }),
+                ))
+            }
+            "propose_changes" => {
+                let intent = arg_str(args, "intent")?;
+                let cmds: Vec<Command> =
+                    serde_json::from_value(args.get("commands").cloned().unwrap_or(json!([])))
+                        .map_err(|e| ToolError::Exec(format!("invalid commands: {e}")))?;
+                if cmds.is_empty() {
+                    return Err(ToolError::Exec("commands must not be empty".into()));
+                }
+                let p = self.session.preview(&cmds, &self.ctx(intent))?;
+                let mut text = format!(
+                    "Proposal {} (base rev {}, stored: {}):\n{}\n",
+                    p.token,
+                    p.base_revision,
+                    p.stored,
+                    p.diff.join("\n")
+                );
+                if !p.new_errors.is_empty() {
+                    text += &format!(
+                        "\nWould introduce errors:\n{}",
+                        report::issues_text(&p.new_errors, &f)
+                    );
+                }
+                Ok(text_result(
+                    text,
+                    json!({ "token": p.token, "stored": p.stored, "base_revision": p.base_revision,
+                            "diff": p.diff, "new_errors": p.new_errors }),
+                ))
+            }
+            "commit_proposal" => {
+                let token = arg_str(args, "token")?;
+                let intent = self
+                    .session
+                    .proposal(token)
+                    .map(|p| p.intent.clone())
+                    .unwrap_or_default();
+                let out = self.session.commit_proposal(token, &self.ctx(&intent))?;
+                Ok(text_result(
+                    format!("Committed rev {} ({})", out.revision, out.tx),
+                    json!(out),
+                ))
+            }
+            "list_proposals" => {
+                let p = self.session.proposals();
+                Ok(text_result(
+                    serde_json::to_string_pretty(&p).unwrap_or_default(),
+                    json!({ "items": p }),
+                ))
+            }
+            "run_analysis" => {
+                let r = self.session.analyze().clone();
+                let text = report::analysis_table(&r, self.session.model(), &f);
+                Ok(text_result(text, json!(r)))
+            }
+            "run_design_checks" => {
+                let code = arg_str(args, "code")?;
+                let only_failing = args
+                    .get("only_failing")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let mut checks = self.session.check(code)?;
+                if only_failing {
+                    checks.retain(|c| c.status == app_api::CheckStatus::Fail);
+                }
+                Ok(text_result(
+                    report::checks_table(&checks, &f),
+                    json!({ "items": checks }),
+                ))
+            }
+            _ => Err(ToolError::Protocol(-32602, format!("unknown tool: {name}"))),
+        }
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Result<Value, (i64, String)> {
+        let body: Value = match uri {
+            "structurecraft://model/summary" => json!(self.session.summary()),
+            "structurecraft://model/elements" => json!(self.session.elements()),
+            "structurecraft://proposals" => json!(self.session.proposals()),
+            "structurecraft://catalog" => catalog_json(),
+            "structurecraft://audit/journal" => {
+                let j: Vec<Value> = self
+                    .session
+                    .document()
+                    .journal
+                    .iter()
+                    .rev()
+                    .take(100)
+                    .map(|t| json!({ "meta": t.meta, "ops": t.ops.len() }))
+                    .collect();
+                json!(j)
+            }
+            "structurecraft://results/analysis" => json!(self.session.analyze()),
+            u if u.starts_with("structurecraft://results/checks/") => {
+                let code = &u["structurecraft://results/checks/".len()..];
+                json!(
+                    self.session
+                        .check(code)
+                        .map_err(|e| (-32602, e.to_string()))?
+                )
+            }
+            _ => return Err((-32002, format!("resource not found: {uri}"))),
+        };
+        Ok(
+            json!({ "contents": [{ "uri": uri, "mimeType": "application/json",
+                                   "text": serde_json::to_string_pretty(&body).unwrap_or_default() }] }),
+        )
+    }
+
+    /// Loop stdio. stdout é exclusivo do protocolo; logs vão para stderr.
+    pub fn run_stdio(mut self) -> std::io::Result<()> {
+        let stdin = std::io::stdin();
+        let mut stdout = std::io::stdout();
+        eprintln!(
+            "structurecraft MCP server ready (mode: {:?})",
+            self.session.policy.agent_mode
+        );
+        for line in stdin.lock().lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let resp = match serde_json::from_str::<Value>(&line) {
+                Ok(msg) => self.handle(&msg),
+                Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null,
+                                        "error": { "code": -32700, "message": format!("parse error: {e}") } })),
+            };
+            if let Some(r) = resp {
+                writeln!(stdout, "{r}")?;
+                stdout.flush()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn catalog_json() -> Value {
+    json!({
+        "steel_profiles": app_api::steel_domain::catalog::designations(),
+        "steel_grades": ["A36", "A572-50", "AR350"],
+        "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
+        "note": "Steel members use section {type:'catalog', designation}. Concrete members use {type:'rectangular', b, h} in meters."
+    })
+}
+
+fn tool_defs(s: &Session) -> Value {
+    let ro = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true });
+    let empty = json!({ "type": "object", "properties": {} });
+    let codes = s.codes().ids();
+    json!([
+        { "name": "get_model_summary", "title": "Model summary",
+          "description": "Project name, revision, levels, element counts, load cases, pending proposals, last change and authorship.",
+          "inputSchema": empty, "annotations": ro },
+        { "name": "list_elements", "title": "List elements",
+          "description": "Physical elements with id, mark (name), category, material, section, length and level.",
+          "inputSchema": { "type": "object", "properties": { "category": { "type": "string", "description": "beam | column | brace | slab | footing | plate | connection:<template>" } } },
+          "annotations": ro },
+        { "name": "list_catalog", "title": "Catalogs",
+          "description": "Valid steel profiles, steel grades and concrete classes. Call before proposing members.",
+          "inputSchema": empty, "annotations": ro },
+        { "name": "validate_model", "title": "Validate model",
+          "description": "Geometric/referential consistency issues of the current model.",
+          "inputSchema": empty, "annotations": ro },
+        { "name": "propose_changes", "title": "Propose changes (dry-run)",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'V101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"V101\"}; {\"op\":\"add_member_load\",\"element\":\"V101\",\"case\":\"Q\",\"q\":5000}.",
+          "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
+              "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
+              "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["op"], "properties": {
+                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension"] } } } } } },
+          "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false } },
+        { "name": "commit_proposal", "title": "Commit proposal",
+          "description": "Applies a stored proposal. Only allowed when the server runs in 'autonomous' mode and the proposal introduces no consistency errors; otherwise a human must apply it.",
+          "inputSchema": { "type": "object", "required": ["token"], "properties": { "token": { "type": "string" } } },
+          "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false } },
+        { "name": "list_proposals", "title": "Pending proposals",
+          "description": "Pending proposals with author and staleness.", "inputSchema": empty, "annotations": ro },
+        { "name": "run_analysis", "title": "Run analysis",
+          "description": "Derives the analytical model and solves all load combinations (does not change the model).",
+          "inputSchema": empty, "annotations": ro },
+        { "name": "run_design_checks", "title": "Run design checks",
+          "description": "Code checks with clause references, utilization ratios and the simplifying assumptions used.",
+          "inputSchema": { "type": "object", "required": ["code"], "properties": {
+              "code": { "type": "string", "enum": codes },
+              "only_failing": { "type": "boolean" } } },
+          "annotations": ro }
+    ])
+}
+
+fn resource_defs(s: &Session) -> Value {
+    let mut v = vec![
+        json!({ "uri": "structurecraft://model/summary", "name": "model-summary", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://model/elements", "name": "model-elements", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://proposals", "name": "pending-proposals", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://audit/journal", "name": "audit-journal", "description": "Last 100 transactions with author, origin, intent", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://catalog", "name": "catalog", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://results/analysis", "name": "analysis-results", "mimeType": "application/json" }),
+    ];
+    for c in s.codes().ids() {
+        v.push(json!({ "uri": format!("structurecraft://results/checks/{c}"), "name": format!("checks-{c}"), "mimeType": "application/json" }));
+    }
+    json!(v)
+}
+
+fn prompt_defs() -> Value {
+    json!([
+        { "name": "review_structure", "title": "Structural review",
+          "description": "Guided review: consistency, analysis, code checks, and a prioritized list of findings.",
+          "arguments": [ { "name": "code", "description": "nbr8800 | nbr6118", "required": true } ] },
+        { "name": "size_members", "title": "Size failing members",
+          "description": "Find failing members and PROPOSE (not commit) the lightest section that passes.",
+          "arguments": [ { "name": "code", "required": true }, { "name": "target_ratio", "description": "max utilization, default 0.9" } ] },
+        { "name": "audit_agent_changes", "title": "Audit AI changes",
+          "description": "Summarize changes made or proposed by agents, from the audit journal." }
+    ])
+}
+
+fn get_prompt(params: &Value, fmt: &Formatter) -> Result<Value, (i64, String)> {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let a = |k: &str, d: &str| args.get(k).and_then(Value::as_str).unwrap_or(d).to_string();
+    let lang = fmt.locale.tag();
+    let text = match name {
+        "review_structure" => format!(
+            "Review the structural model using design code {code}. Steps: (1) get_model_summary and validate_model; \
+             (2) run_analysis and note solver warnings; (3) run_design_checks code={code}; \
+             (4) report a table of failing or near-limit members (ratio > 0.9) with clause references, \
+             (5) list every simplifying assumption reported by the checks. Do not modify the model. Answer in {lang}.",
+            code = a("code", "nbr8800")
+        ),
+        "size_members" => format!(
+            "Using design code {code}, find members with utilization above {r}. Use list_catalog to choose the lightest \
+             adequate section, then call propose_changes with set_section commands (one proposal, clear intent). \
+             Re-check is only valid after a human applies the proposal; do not call commit_proposal unless the user \
+             explicitly asks and the server allows it. Show the diff and token. Answer in {lang}.",
+            code = a("code", "nbr8800"),
+            r = a("target_ratio", "0.9")
+        ),
+        "audit_agent_changes" => format!(
+            "Read structurecraft://audit/journal and structurecraft://proposals. Summarize what agents changed or proposed, \
+             who approved each change, and anything that still needs human review. Answer in {lang}."
+        ),
+        _ => return Err((-32602, format!("unknown prompt: {name}"))),
+    };
+    Ok(json!({ "messages": [{ "role": "user", "content": { "type": "text", "text": text } }] }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_api::i18n::{Locale, UnitSystem};
+
+    fn server() -> McpServer {
+        McpServer::new(
+            Session::new("demo", "pt-BR"),
+            Formatter::new(Locale::EnUs, UnitSystem::SiKn),
+        )
+    }
+
+    fn call(s: &mut McpServer, method: &str, params: Value) -> Value {
+        s.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+            .unwrap()
+    }
+
+    #[test]
+    fn handshake_and_governed_mutation() {
+        let mut s = server();
+        let init = call(
+            &mut s,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18", "clientInfo": { "name": "test-agent", "version": "1" } }),
+        );
+        assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
+        assert!(
+            s.handle(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+                .is_none()
+        );
+
+        let tools = call(&mut s, "tools/list", json!({}));
+        assert!(tools["result"]["tools"].as_array().unwrap().len() >= 8);
+
+        let p = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "propose_changes", "arguments": {
+            "intent": "add beam",
+            "commands": [{ "op": "create_member", "kind": "beam", "start": [0,0,3], "end": [6,0,3],
+                           "material": "A572-50", "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "V1" }] } }),
+        );
+        let token = p["result"]["structuredContent"]["token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // modo padrão = propose: commit pelo agente é recusado como erro de ferramenta
+        let c = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "commit_proposal", "arguments": { "token": token } }),
+        );
+        assert_eq!(c["result"]["isError"], true);
+        assert!(s.session.model().elements.is_empty());
+
+        let unknown = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "nope", "arguments": {} }),
+        );
+        assert_eq!(unknown["error"]["code"], -32602);
+    }
+}

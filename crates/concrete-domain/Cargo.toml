@@ -1,0 +1,21 @@
+[package]
+name = "concrete-domain"
+description = "Concreto armado: materiais, seções, armaduras e verificações (NBR 6118)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+core-bim.workspace = true
+design-codes.workspace = true
+i18n.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+analysis-engine.workspace = true
+
+[lints]
+workspace = true

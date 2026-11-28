@@ -1,0 +1,14 @@
+[package]
+name = "i18n"
+description = "Traduções, terminologia técnica regional, unidades e formatação local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

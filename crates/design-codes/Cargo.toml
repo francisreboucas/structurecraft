@@ -1,0 +1,17 @@
+[package]
+name = "design-codes"
+description = "Contratos (traits) de normas de projeto, registro plugável e regras de combinação"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+core-bim.workspace = true
+analysis-engine.workspace = true
+i18n.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

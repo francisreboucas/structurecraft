@@ -1,0 +1,15 @@
+[package]
+name = "mcp-server"
+description = "Servidor MCP (Model Context Protocol) sobre app-api: tools, resources e prompts com governança"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+app-api.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

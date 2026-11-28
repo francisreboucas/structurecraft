@@ -8,7 +8,7 @@
 use core_bim::{GridDirection, LoadDirection, LoadNature, MemberKind, Releases, SectionRef};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     CreateLevel {
@@ -301,6 +301,20 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
+/// JSON Schema of one command (subschemas inlined), generated from the `Command` type so it
+/// can never drift from what the API accepts. Used by `stcad schema` and the MCP server.
+pub fn command_schema() -> serde_json::Value {
+    let generator = schemars::generate::SchemaSettings::draft07()
+        .with(|s| s.inline_subschemas = true)
+        .into_generator();
+    let mut v =
+        serde_json::to_value(generator.into_root_schema_for::<Command>()).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("$schema");
+    }
+    v
+}
+
 /// Parses grid spacing text into absolute offsets (m): the first number is the start, the
 /// next ones are spacings, `n*s` repeats a spacing. `"0 3*6 4.5"` → `[0, 6, 12, 18, 22.5]`.
 /// Commas are accepted as decimal separators (`"0 4,5"`) and `;` as separators.
@@ -394,6 +408,21 @@ mod tests {
         assert!(parse_spacing("0 -3").is_err());
         assert!(parse_spacing("0 x").is_err());
         assert!(parse_spacing("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn schema_covers_every_operation() {
+        let text = command_schema().to_string();
+        for spec in COMMANDS.iter().filter(|c| c.mutating) {
+            if ["undo", "redo"].contains(&spec.id) {
+                continue;
+            }
+            assert!(
+                text.contains(&format!("\"{}\"", spec.id)),
+                "schema lacks {}",
+                spec.id
+            );
+        }
     }
 
     #[test]

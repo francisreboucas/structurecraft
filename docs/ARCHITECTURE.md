@@ -177,7 +177,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] 3D space-frame solver (direct stiffness, skyline), supports, releases, nodal and horizontal (wind) loads, joint displacements
 - [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
 - [x] Versioned benchmarks + `stcad bench` (`benchmarks/*.json`, run by tests and CI)
-- [ ] TOML catalogs (Gerdau/AISC), generated JSON schemas (`schemars`) for `Command`
+- [x] TOML catalogs (`catalogs/*.toml`, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
 - [ ] IFC4 export (physical) and DXF (plan/elevation)
 
 **Phase 2 — UI and product workflows**

@@ -1,0 +1,63 @@
+# Hot-rolled W shapes (metric designations)
+# Units: d, bf, tw in mm; area in cm²; ix, iy in cm⁴; wx, zx in cm³ (the usual table units).
+
+format = 1
+name = "Hot-rolled W shapes (metric designations)"
+source = "Values transcribed for the MVP from typical manufacturer tables (Gerdau / AISC metric W series); not verified line by line"
+status = "illustrative"  # replace with the manufacturer's official table before real use
+family = "W"
+
+[[shape]]
+designation = "W150x13"
+d = 148.0
+bf = 100.0
+tw = 4.3
+area = 16.6
+ix = 635.0
+iy = 82.0
+wx = 85.8
+zx = 96.4
+
+[[shape]]
+designation = "W200x15"
+d = 200.0
+bf = 100.0
+tw = 4.3
+area = 19.4
+ix = 1305.0
+iy = 87.0
+wx = 130.5
+zx = 147.9
+
+[[shape]]
+designation = "W250x25.3"
+d = 257.0
+bf = 102.0
+tw = 6.1
+area = 32.6
+ix = 3473.0
+iy = 149.0
+wx = 270.2
+zx = 311.1
+
+[[shape]]
+designation = "W310x32.7"
+d = 313.0
+bf = 102.0
+tw = 6.6
+area = 42.1
+ix = 6570.0
+iy = 192.0
+wx = 419.8
+zx = 485.3
+
+[[shape]]
+designation = "W200x46.1"
+d = 203.0
+bf = 203.0
+tw = 7.2
+area = 58.6
+ix = 4543.0
+iy = 1535.0
+wx = 448.6
+zx = 495.3

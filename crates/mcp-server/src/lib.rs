@@ -340,6 +340,7 @@ fn tool_defs(s: &Session) -> Value {
     let ro = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true });
     let empty = json!({ "type": "object", "properties": {} });
     let codes = s.codes().ids();
+    let command = app_api::command_schema();
     json!([
         { "name": "get_model_summary", "title": "Model summary",
           "description": "Project name, revision, levels, element counts, load cases, pending proposals, last change and authorship.",
@@ -358,8 +359,7 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}.",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
-              "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["op"], "properties": {
-                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension", "create_grid_line", "delete_grid_line", "set_axis", "set_rotation", "set_releases", "add_nodal_load", "create_load_case", "delete_load"] } } } } } },
+              "commands": { "type": "array", "minItems": 1, "items": command } } },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false } },
         { "name": "commit_proposal", "title": "Commit proposal",
           "description": "Applies a stored proposal. Only allowed when the server runs in 'autonomous' mode and the proposal introduces no consistency errors; otherwise a human must apply it.",

@@ -13,7 +13,9 @@ pub mod resolver;
 pub mod session;
 pub mod workspace;
 
-pub use command::{COMMANDS, Command, CommandSpec, grid_commands, grid_name, parse_spacing};
+pub use command::{
+    COMMANDS, Command, CommandSpec, command_schema, grid_commands, grid_name, parse_spacing,
+};
 pub use error::ApiError;
 pub use session::{
     AgentMode, CommitOutcome, ElementView, Event, ExecContext, ModelSummary, Policy, Proposal,

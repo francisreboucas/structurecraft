@@ -54,7 +54,9 @@ pub struct Model {
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
 /// coordinate (usually named 1, 2, 3…); `Y` lines are parallel to X and sit at a Y coordinate
 /// (usually named A, B, C…).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum GridDirection {
     X,

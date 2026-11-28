@@ -55,7 +55,7 @@ pub struct MaterialRef {
     pub grade: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SectionRef {
     /// Catalog shape (steel): "W250x25.3".
@@ -73,7 +73,7 @@ impl fmt::Display for SectionRef {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberKind {
     Beam,
@@ -128,7 +128,9 @@ fn is_zero(v: &f64) -> bool {
 
 /// Moment releases at one end of a member: `major` frees the strong-axis bending moment,
 /// `minor` the weak-axis one. Both together make a pinned end.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct EndRelease {
     #[serde(default)]
     pub major: bool,
@@ -151,7 +153,9 @@ impl EndRelease {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct Releases {
     #[serde(default)]
     pub start: EndRelease,

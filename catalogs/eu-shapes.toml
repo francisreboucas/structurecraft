@@ -1,0 +1,63 @@
+# European IPE and HEA shapes
+# Units: d, bf, tw in mm; area in cm²; ix, iy in cm⁴; wx, zx in cm³ (the usual table units).
+
+format = 1
+name = "European IPE and HEA shapes"
+source = "Values transcribed for the MVP from typical European section tables (EN 10365 dimensions); not verified line by line"
+status = "illustrative"  # replace with the manufacturer's official table before real use
+family = "IPE/HE"
+
+[[shape]]
+designation = "IPE200"
+d = 200.0
+bf = 100.0
+tw = 5.6
+area = 28.5
+ix = 1943.0
+iy = 142.0
+wx = 194.0
+zx = 221.0
+
+[[shape]]
+designation = "IPE240"
+d = 240.0
+bf = 120.0
+tw = 6.2
+area = 39.1
+ix = 3892.0
+iy = 284.0
+wx = 324.0
+zx = 367.0
+
+[[shape]]
+designation = "IPE300"
+d = 300.0
+bf = 150.0
+tw = 7.1
+area = 53.8
+ix = 8356.0
+iy = 604.0
+wx = 557.0
+zx = 628.0
+
+[[shape]]
+designation = "HEA200"
+d = 190.0
+bf = 200.0
+tw = 6.5
+area = 53.8
+ix = 3692.0
+iy = 1336.0
+wx = 389.0
+zx = 430.0
+
+[[shape]]
+designation = "HEA240"
+d = 230.0
+bf = 240.0
+tw = 7.5
+area = 76.8
+ix = 7763.0
+iy = 2769.0
+wx = 675.0
+zx = 745.0

@@ -51,6 +51,8 @@ enum Cmd {
     },
     /// Lists the regional workspaces (design codes, combinations, units, catalogs).
     Workspaces,
+    /// Prints the JSON Schema of the commands accepted by `apply` and MCP `propose_changes`.
+    Schema,
     /// Runs the reference benchmarks (models with known results and their sources).
     /// Exits with code 4 when one fails.
     Bench {
@@ -446,6 +448,18 @@ fn run_commands(
 
 fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
     match &cli.cmd {
+        Cmd::Schema => {
+            let schema = serde_json::json!({
+                "$schema": "http://json-schema.org/draft-07/schema#",
+                "title": "StructureCraft command batch",
+                "type": "array",
+                "items": app_api::command_schema(),
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&schema).unwrap_or_default()
+            );
+        }
         Cmd::Bench { dir } => {
             let reports = app_api::bench::run_dir(dir)?;
             if cli.json {

@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "name": "Portal with very stiff columns tends to a fixed-fixed beam",
+  "source": "Beam theory: fixed-fixed beam under uniform load, end moments qL²/12 and midspan qL²/24",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1"
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "q": 10000
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELU",
+      "value": -42000,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELU",
+      "value": 21000,
+      "tol": 0.01
+    }
+  ]
+}

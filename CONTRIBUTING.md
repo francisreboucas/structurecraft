@@ -19,7 +19,7 @@ reference). A parity test (and `stcad i18n check`) fails if a locale is missing 
 ## Rules for design codes (mandatory)
 1. Every check reports the code clause in `clause` and uses an i18n key `check.*`.
 2. Every simplification is declared in `notes` (key `note.*`), in all locales.
-3. Every PR includes a benchmark test with the reference value and its **source** (worked example, textbook, standard).
+3. Every PR includes a benchmark (a `benchmarks/*.json` model or a unit test) with the reference value and its **source** (worked example, textbook, standard).
 4. Do not copy copyrighted text from standards; cite the clause.
 
 ## Stable contracts (changes require an RFC in `docs/rfcs/`)

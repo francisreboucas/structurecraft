@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "name": "Simply supported steel beam (pinned ends on columns)",
+  "source": "Beam theory: M = qL²/8, R = qL/2 (any strength-of-materials textbook, e.g. Hibbeler, Mechanics of Materials, Table of beam formulas)",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "q": 10000
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELU",
+      "value": 63000,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELU",
+      "value": 0.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU",
+      "value": 42000,
+      "tol": 1e-06
+    }
+  ]
+}

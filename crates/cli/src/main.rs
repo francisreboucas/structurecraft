@@ -51,6 +51,12 @@ enum Cmd {
     },
     /// Lists the regional workspaces (design codes, combinations, units, catalogs).
     Workspaces,
+    /// Runs the reference benchmarks (models with known results and their sources).
+    /// Exits with code 4 when one fails.
+    Bench {
+        #[arg(default_value = "benchmarks")]
+        dir: PathBuf,
+    },
     /// Model summary (revision, levels, counts, proposals, last change).
     Info {
         file: PathBuf,
@@ -440,6 +446,41 @@ fn run_commands(
 
 fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
     match &cli.cmd {
+        Cmd::Bench { dir } => {
+            let reports = app_api::bench::run_dir(dir)?;
+            if cli.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&reports).unwrap_or_default()
+                );
+            } else {
+                for r in &reports {
+                    println!("{} {}", if r.passed() { "PASS" } else { "FAIL" }, r.name);
+                    if let Some(e) = &r.error {
+                        println!("     error: {e}");
+                    }
+                    for o in &r.outcomes {
+                        let got = o
+                            .got
+                            .map(|g| format!("{g:.6e}"))
+                            .unwrap_or_else(|| "—".into());
+                        println!(
+                            "     {} {:<48} expected {:.6e}  got {got}  (tol {})",
+                            if o.pass { "ok " } else { "BAD" },
+                            o.label,
+                            o.expected,
+                            o.tol
+                        );
+                    }
+                    println!("     source: {}", r.source);
+                }
+                let failed = reports.iter().filter(|r| !r.passed()).count();
+                println!("\n{} benchmarks, {failed} failing", reports.len());
+            }
+            if reports.iter().any(|r| !r.passed()) {
+                return Ok(ExitCode::from(4));
+            }
+        }
         Cmd::Workspaces => {
             let f = formatter(cli, None);
             for w in app_api::workspace::WORKSPACES {

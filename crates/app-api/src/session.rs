@@ -187,6 +187,7 @@ pub struct Session {
     analysis: Option<AnalysisResults>,
     subscribers: Vec<Sender<Event>>,
     solver: SolverKind,
+    self_weight: bool,
 }
 
 /// Which solver `analyze` uses.
@@ -282,6 +283,7 @@ impl Session {
             analysis: None,
             subscribers: Vec::new(),
             solver: SolverKind::default(),
+            self_weight: true,
         }
     }
 
@@ -1217,6 +1219,15 @@ impl Session {
         self.solver
     }
 
+    /// Includes members' self-weight in case G (default). Benchmarks turn it off to compare
+    /// with hand calculations.
+    pub fn set_self_weight(&mut self, on: bool) {
+        if on != self.self_weight {
+            self.self_weight = on;
+            self.analysis = None;
+        }
+    }
+
     /// Chooses the solver; results are recomputed on the next request.
     pub fn set_solver(&mut self, s: SolverKind) {
         if s != self.solver {
@@ -1230,7 +1241,7 @@ impl Session {
         if self.analysis.as_ref().map(|a| a.model_revision) != Some(rev) {
             let m = &self.doc.model;
             let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
-            let loads = analysis_engine::collect_loads(m, &am, true);
+            let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
             let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
             let combos = (self.workspace().combine)(&cases);
             let r = match self.solver {

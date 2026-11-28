@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "name": "NBR 8800 bending resistance of W250x25.3 (A572-50)",
+  "source": "ABNT NBR 8800:2008 5.4.2.2 / Annex G: MRd = Zx·fy/γa1 = 311.1 cm³ · 345 MPa / 1.10 (catalog value, illustrative)",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 5000
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.bending",
+      "code": "nbr8800",
+      "field": "capacity",
+      "value": 97572.273,
+      "tol": 1e-05
+    },
+    {
+      "element": "B1",
+      "check": "check.shear",
+      "code": "nbr8800",
+      "field": "capacity",
+      "value": 295012.636,
+      "tol": 1e-06
+    }
+  ]
+}

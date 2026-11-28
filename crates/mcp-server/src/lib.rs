@@ -244,6 +244,17 @@ impl McpServer {
                     json!({ "items": checks }),
                 ))
             }
+            "explain_check" => {
+                let element = arg_str(args, "element")?;
+                let code = args.get("code").and_then(Value::as_str);
+                let checks = self.session.explain(element, code)?;
+                let text = checks
+                    .iter()
+                    .map(|c| report::explain_text(c, &f))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Ok(text_result(text, json!({ "items": checks })))
+            }
             _ => Err(ToolError::Protocol(-32602, format!("unknown tool: {name}"))),
         }
     }
@@ -358,6 +369,12 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": { "type": "object", "required": ["code"], "properties": {
               "code": { "type": "string", "enum": codes },
               "only_failing": { "type": "boolean" } } },
+          "annotations": ro },
+        { "name": "explain_check", "title": "Explain checks of an element",
+          "description": "Calculation record of an element's checks: inputs, formulas with the code's symbols, intermediate values, resistance, ratio, clause and assumptions. Use it to justify a result to the user or to understand why a member fails.",
+          "inputSchema": { "type": "object", "required": ["element"], "properties": {
+              "element": { "type": "string", "description": "Mark (e.g. 'B101'), UUID or UUID prefix" },
+              "code": { "type": "string", "enum": codes } } },
           "annotations": ro }
     ])
 }

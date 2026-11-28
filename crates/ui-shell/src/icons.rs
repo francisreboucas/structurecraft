@@ -55,10 +55,11 @@ pub enum Icon {
     PlanView,
     ElevationView,
     Axes,
+    Report,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 41] = [
+    pub const ALL: [Icon; 42] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -100,6 +101,7 @@ impl Icon {
         Icon::PlanView,
         Icon::ElevationView,
         Icon::Axes,
+        Icon::Report,
     ];
 
     fn source(self) -> &'static str {
@@ -150,6 +152,7 @@ impl Icon {
             Icon::PlanView => svg!("plan-view"),
             Icon::ElevationView => svg!("elevation-view"),
             Icon::Axes => svg!("axes"),
+            Icon::Report => svg!("report"),
         }
     }
 }

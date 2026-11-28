@@ -85,6 +85,16 @@ enum Cmd {
         /// Exits with code 3 if any check fails (CI).
         #[arg(long)]
         fail_on_error: bool,
+        /// Prints the calculation record of one element's checks (mark or id).
+        #[arg(long)]
+        explain: Option<String>,
+    },
+    /// Writes an HTML design report (summary + calculation records) for every code.
+    Report {
+        file: PathBuf,
+        /// Output file (.html).
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Audit journal (author, origin, intent).
     Log {
@@ -604,13 +614,33 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             file,
             code,
             fail_on_error,
+            explain,
         } => {
             let (mut s, out) = open(cli, file)?;
+            if let Some(element) = explain {
+                let checks = s.explain(element, Some(code))?;
+                out.print(&checks, || {
+                    checks
+                        .iter()
+                        .map(|c| report::explain_text(c, &out.fmt))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+                return Ok(ExitCode::SUCCESS);
+            }
             let checks = s.check(code)?;
             out.print(&checks, || report::checks_table(&checks, &out.fmt));
             if *fail_on_error && checks.iter().any(|c| c.status == CheckStatus::Fail) {
                 return Ok(ExitCode::from(3));
             }
+        }
+        Cmd::Report { file, out: dest } => {
+            let (mut s, out) = open(cli, file)?;
+            let checks = s.check_all();
+            let generator = format!("stcad {}", env!("CARGO_PKG_VERSION"));
+            let html = report::html_report(s.model(), &checks, &out.fmt, &generator);
+            std::fs::write(dest, html).map_err(|e| ApiError::Other(e.to_string()))?;
+            println!("{} ({} checks)", dest.display(), checks.len());
         }
         Cmd::Log { file, limit } => {
             let (s, out) = open(cli, file)?;

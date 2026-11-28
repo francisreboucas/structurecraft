@@ -6,7 +6,7 @@
 //! combined axial and bending (5.5.1.2), local buckling (Annex F), tension, connections (6.x).
 
 use core_bim::{LimitState, MaterialFamily, MemberKind};
-use design_codes::{CheckContext, CheckResult, DesignCode};
+use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
 use crate::material;
@@ -46,60 +46,136 @@ impl DesignCode for Nbr8800 {
             Some(MemberKind::Beam) => {
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.m_max) {
                     let m_rd = s.z_pl_major * g.fy / GAMMA_A1;
-                    out.push(ctx.result(
-                        ID,
-                        "5.4.2.2 / Annex G",
-                        "check.bending",
-                        &r.combination,
-                        Quantity::Moment,
-                        r.m_max,
-                        m_rd,
-                        &["note.braced_compact"],
-                    ));
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "5.4.2.2 / Annex G",
+                            "check.bending",
+                            &r.combination,
+                            Quantity::Moment,
+                            r.m_max,
+                            m_rd,
+                            &["note.braced_compact"],
+                        )
+                        .with_steps(vec![
+                            S::fixed("Zx", "step.zx", "", s.z_pl_major, 1e6, "cm³", 1),
+                            S::q("fy", "step.fy", "", g.fy, Quantity::Stress),
+                            S::number("γa1", "step.gamma_a1", "", GAMMA_A1, 2),
+                            S::q(
+                                "Mpl",
+                                "step.mpl",
+                                "Zx · fy",
+                                s.z_pl_major * g.fy,
+                                Quantity::Moment,
+                            ),
+                            S::q("MRd", "step.mrd", "Mpl / γa1", m_rd, Quantity::Moment),
+                        ]),
+                    );
                 }
                 if let (Some(r), Some(tw)) =
                     (ctx.governing(LimitState::Uls, |r| r.v_max), s.web_thickness)
                 {
-                    let v_rd = 0.6 * s.depth * tw * g.fy / GAMMA_A1;
-                    out.push(ctx.result(
-                        ID,
-                        "5.4.3.1.1",
-                        "check.shear",
-                        &r.combination,
-                        Quantity::Force,
-                        r.v_max,
-                        v_rd,
-                        &["note.web_compact"],
-                    ));
+                    let aw = s.depth * tw;
+                    let v_pl = 0.6 * aw * g.fy;
+                    let v_rd = v_pl / GAMMA_A1;
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "5.4.3.1.1",
+                            "check.shear",
+                            &r.combination,
+                            Quantity::Force,
+                            r.v_max,
+                            v_rd,
+                            &["note.web_compact"],
+                        )
+                        .with_steps(vec![
+                            S::q("d", "step.depth", "", s.depth, Quantity::SectionLength),
+                            S::fixed("tw", "step.tw", "", tw, 1e3, "mm", 1),
+                            S::q("Aw", "step.aw", "d · tw", aw, Quantity::Area),
+                            S::q("fy", "step.fy", "", g.fy, Quantity::Stress),
+                            S::q("Vpl", "step.vpl", "0.60 · Aw · fy", v_pl, Quantity::Force),
+                            S::q("VRd", "step.vrd", "Vpl / γa1", v_rd, Quantity::Force),
+                        ]),
+                    );
                 }
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
-                    out.push(ctx.result(
-                        ID,
-                        "Annex C, Table C.1 (L/350)",
-                        "check.deflection",
-                        &r.combination,
-                        Quantity::Deflection,
-                        r.deflection,
-                        r.length / 350.0,
-                        &[],
-                    ));
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "Annex C, Table C.1 (L/350)",
+                            "check.deflection",
+                            &r.combination,
+                            Quantity::Deflection,
+                            r.deflection,
+                            r.length / 350.0,
+                            &[],
+                        )
+                        .with_steps(vec![
+                            S::q("L", "step.span", "", r.length, Quantity::Length),
+                            S::q(
+                                "δ",
+                                "step.deflection",
+                                "5 q L⁴ / (384 E I)",
+                                r.deflection,
+                                Quantity::Deflection,
+                            ),
+                            S::q(
+                                "δlim",
+                                "step.deflection_limit",
+                                "L / 350",
+                                r.length / 350.0,
+                                Quantity::Deflection,
+                            ),
+                        ]),
+                    );
                 }
             }
             Some(MemberKind::Column) => {
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.n) {
                     let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
                     let lambda0 = (s.area * g.fy / ne).sqrt();
-                    let n_rd = chi(lambda0) * s.area * g.fy / GAMMA_A1;
-                    out.push(ctx.result(
-                        ID,
-                        "5.3.2 / 5.3.3",
-                        "check.compression",
-                        &r.combination,
-                        Quantity::Force,
-                        r.n,
-                        n_rd,
-                        &["note.q_equal_one", "note.k_equal_one"],
-                    ));
+                    let x = chi(lambda0);
+                    let n_rd = x * s.area * g.fy / GAMMA_A1;
+                    let chi_formula = if lambda0 <= 1.5 {
+                        "0.658^(λ0²)"
+                    } else {
+                        "0.877 / λ0²"
+                    };
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "5.3.2 / 5.3.3",
+                            "check.compression",
+                            &r.combination,
+                            Quantity::Force,
+                            r.n,
+                            n_rd,
+                            &["note.q_equal_one", "note.k_equal_one"],
+                        )
+                        .with_steps(vec![
+                            S::q("Ag", "step.area", "", s.area, Quantity::Area),
+                            S::fixed("Iy", "step.i_minor", "", s.i_minor, 1e8, "cm⁴", 0),
+                            S::q(
+                                "KL",
+                                "step.buckling_length",
+                                "K · L (K = 1.0)",
+                                r.length,
+                                Quantity::Length,
+                            ),
+                            S::q("fy", "step.fy", "", g.fy, Quantity::Stress),
+                            S::q("Ne", "step.ne", "π² · E · Iy / (KL)²", ne, Quantity::Force),
+                            S::number("λ0", "step.lambda0", "√(Q · Ag · fy / Ne)", lambda0, 3),
+                            S::number("χ", "step.chi", chi_formula, x, 3),
+                            S::q(
+                                "NRd",
+                                "step.nrd",
+                                "χ · Q · Ag · fy / γa1",
+                                n_rd,
+                                Quantity::Force,
+                            ),
+                        ]),
+                    );
                 }
             }
             _ => {}

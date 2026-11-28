@@ -22,6 +22,6 @@ pub use session::{
 pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver};
 pub use concrete_domain;
 pub use core_bim;
-pub use design_codes::{CheckResult, CheckStatus};
+pub use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};
 pub use i18n;
 pub use steel_domain;

@@ -42,6 +42,90 @@ pub struct CheckResult {
     pub status: CheckStatus,
     /// i18n keys of assumptions/remarks.
     pub notes: Vec<String>,
+    /// Calculation record: inputs and intermediate values, in order, ending with the
+    /// resistance. Older results and third-party codes may leave it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<CheckStep>,
+}
+
+impl CheckResult {
+    /// Attaches the calculation record.
+    pub fn with_steps(mut self, steps: Vec<CheckStep>) -> Self {
+        self.steps = steps;
+        self
+    }
+}
+
+/// One line of a calculation record: a symbol as written in the code, what it is, the formula
+/// used (empty for input data) and its value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckStep {
+    /// Symbol as written in the code ("MRd", "λ0", "χ").
+    pub symbol: String,
+    /// i18n key of the description ("step.fy").
+    pub label: String,
+    /// Formula in plain text with the code's symbols ("Zx · fy / γa1").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub formula: String,
+    /// Value in SI.
+    pub value: f64,
+    /// How to show the value: a physical quantity (formatted in the user's units) or a fixed
+    /// unit with a factor from SI (e.g. cm³ = 1e6) and decimals.
+    pub unit: StepUnit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StepUnit {
+    Quantity {
+        quantity: Quantity,
+    },
+    Fixed {
+        factor: f64,
+        unit: String,
+        decimals: usize,
+    },
+}
+
+impl CheckStep {
+    /// A value formatted as a physical quantity.
+    pub fn q(symbol: &str, label: &str, formula: &str, value: f64, quantity: Quantity) -> Self {
+        Self {
+            symbol: symbol.into(),
+            label: label.into(),
+            formula: formula.into(),
+            value,
+            unit: StepUnit::Quantity { quantity },
+        }
+    }
+
+    /// A value in a fixed unit (`factor` converts from SI).
+    pub fn fixed(
+        symbol: &str,
+        label: &str,
+        formula: &str,
+        value: f64,
+        factor: f64,
+        unit: &str,
+        decimals: usize,
+    ) -> Self {
+        Self {
+            symbol: symbol.into(),
+            label: label.into(),
+            formula: formula.into(),
+            value,
+            unit: StepUnit::Fixed {
+                factor,
+                unit: unit.into(),
+                decimals,
+            },
+        }
+    }
+
+    /// A dimensionless value.
+    pub fn number(symbol: &str, label: &str, formula: &str, value: f64, decimals: usize) -> Self {
+        Self::fixed(symbol, label, formula, value, 1.0, "", decimals)
+    }
 }
 
 pub struct CheckContext<'a> {
@@ -99,6 +183,7 @@ impl CheckContext<'_> {
                 CheckStatus::Fail
             },
             notes: notes.iter().map(|s| s.to_string()).collect(),
+            steps: vec![],
         }
     }
 }

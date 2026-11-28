@@ -8,7 +8,7 @@
 //! foundations.
 
 use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
-use design_codes::{CheckContext, CheckResult, DesignCode};
+use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
 use crate::{material, reinforcement};
@@ -58,84 +58,271 @@ impl DesignCode for Nbr6118 {
                 let d = rebar.as_ref().map_or(h - 0.05, |r| r.effective_depth(h));
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.m_max) {
                     let md = r.m_max.abs();
-                    out.push(ctx.result(
-                        ID,
-                        "14.6.4.3 / 17.2.2",
-                        "check.bending_ductility",
-                        &r.combination,
-                        Quantity::Moment,
-                        md,
-                        m_lim(b, d, fcd),
-                        &["note.single_reinforcement"],
+                    let base = vec![
+                        S::q("bw", "step.width", "", b, Quantity::SectionLength),
+                        S::q("h", "step.height", "", h, Quantity::SectionLength),
+                        S::q(
+                            "d",
+                            "step.effective_depth",
+                            "h − c − ϕt − ϕl/2",
+                            d,
+                            Quantity::SectionLength,
+                        ),
+                        S::q("fck", "step.fck", "", c.fck, Quantity::Stress),
+                        S::q(
+                            "fcd",
+                            "step.fcd",
+                            "fck / γc (γc = 1.4)",
+                            fcd,
+                            Quantity::Stress,
+                        ),
+                    ];
+                    let mut lim = base.clone();
+                    lim.push(S::q(
+                        "xlim",
+                        "step.xlim",
+                        "0.45 · d",
+                        0.45 * d,
+                        Quantity::SectionLength,
                     ));
+                    lim.push(S::q(
+                        "Mlim",
+                        "step.mlim",
+                        "0.68 · bw · fcd · xlim · (d − 0.4 · xlim)",
+                        m_lim(b, d, fcd),
+                        Quantity::Moment,
+                    ));
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "14.6.4.3 / 17.2.2",
+                            "check.bending_ductility",
+                            &r.combination,
+                            Quantity::Moment,
+                            md,
+                            m_lim(b, d, fcd),
+                            &["note.single_reinforcement"],
+                        )
+                        .with_steps(lim),
+                    );
                     if let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d) {
-                        let as_req = (md / (material::fyd() * (d - 0.4 * x))).max(0.0015 * b * h);
+                        let z = d - 0.4 * x;
+                        let as_calc = md / (material::fyd() * z);
+                        let as_min = 0.0015 * b * h;
+                        let as_req = as_calc.max(as_min);
+                        let mut steps = base.clone();
+                        steps.extend([
+                            S::q("Md", "step.md", "", md, Quantity::Moment),
+                            S::q(
+                                "x",
+                                "step.neutral_axis",
+                                "0.68·bw·fcd·x·(d − 0.4·x) = Md",
+                                x,
+                                Quantity::SectionLength,
+                            ),
+                            S::q(
+                                "z",
+                                "step.lever_arm",
+                                "d − 0.4 · x",
+                                z,
+                                Quantity::SectionLength,
+                            ),
+                            S::q(
+                                "fyd",
+                                "step.fyd",
+                                "fyk / γs (CA-50, γs = 1.15)",
+                                material::fyd(),
+                                Quantity::Stress,
+                            ),
+                            S::q(
+                                "As,calc",
+                                "step.as_calc",
+                                "Md / (fyd · z)",
+                                as_calc,
+                                Quantity::Area,
+                            ),
+                            S::q(
+                                "As,min",
+                                "step.as_min",
+                                "0.15 % · bw · h",
+                                as_min,
+                                Quantity::Area,
+                            ),
+                            S::q(
+                                "As,req",
+                                "step.as_req",
+                                "max(As,calc; As,min)",
+                                as_req,
+                                Quantity::Area,
+                            ),
+                        ]);
                         match &rebar {
-                            Some(rb) => out.push(ctx.result(
-                                ID,
-                                "17.3.5.2.1",
-                                "check.reinforcement",
-                                &r.combination,
-                                Quantity::Area,
-                                as_req,
-                                rb.bottom.area(),
-                                &[],
-                            )),
-                            None => out.push(ctx.result(
-                                ID,
-                                "17.3.5.2.1",
-                                "check.reinforcement",
-                                &r.combination,
-                                Quantity::Area,
-                                as_req,
-                                as_req,
-                                &["note.as_required_reported"],
-                            )),
+                            Some(rb) => {
+                                steps.push(S::q(
+                                    "As,prov",
+                                    "step.as_prov",
+                                    &format!(
+                                        "{} ϕ{:.0}",
+                                        rb.bottom.count,
+                                        rb.bottom.diameter * 1000.0
+                                    ),
+                                    rb.bottom.area(),
+                                    Quantity::Area,
+                                ));
+                                out.push(
+                                    ctx.result(
+                                        ID,
+                                        "17.3.5.2.1",
+                                        "check.reinforcement",
+                                        &r.combination,
+                                        Quantity::Area,
+                                        as_req,
+                                        rb.bottom.area(),
+                                        &[],
+                                    )
+                                    .with_steps(steps),
+                                )
+                            }
+                            None => out.push(
+                                ctx.result(
+                                    ID,
+                                    "17.3.5.2.1",
+                                    "check.reinforcement",
+                                    &r.combination,
+                                    Quantity::Area,
+                                    as_req,
+                                    as_req,
+                                    &["note.as_required_reported"],
+                                )
+                                .with_steps(steps),
+                            ),
                         }
                     }
                 }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let alpha_v2 = 1.0 - c.fck_mpa() / 250.0;
                     let v_rd2 = 0.27 * alpha_v2 * fcd * b * d;
-                    out.push(ctx.result(
-                        ID,
-                        "17.4.2.2 (Model I)",
-                        "check.shear_strut",
-                        &r.combination,
-                        Quantity::Force,
-                        r.v_max,
-                        v_rd2,
-                        &[],
-                    ));
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "17.4.2.2 (Model I)",
+                            "check.shear_strut",
+                            &r.combination,
+                            Quantity::Force,
+                            r.v_max,
+                            v_rd2,
+                            &[],
+                        )
+                        .with_steps(vec![
+                            S::q("bw", "step.width", "", b, Quantity::SectionLength),
+                            S::q("d", "step.effective_depth", "", d, Quantity::SectionLength),
+                            S::q("fck", "step.fck", "", c.fck, Quantity::Stress),
+                            S::q(
+                                "fcd",
+                                "step.fcd",
+                                "fck / γc (γc = 1.4)",
+                                fcd,
+                                Quantity::Stress,
+                            ),
+                            S::number(
+                                "αv2",
+                                "step.alpha_v2",
+                                "1 − fck / 250 (fck in MPa)",
+                                alpha_v2,
+                                3,
+                            ),
+                            S::q(
+                                "VRd2",
+                                "step.vrd2",
+                                "0.27 · αv2 · fcd · bw · d",
+                                v_rd2,
+                                Quantity::Force,
+                            ),
+                        ]),
+                    );
                 }
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
-                    out.push(ctx.result(
-                        ID,
-                        "13.3, Table 13.3 (L/250)",
-                        "check.deflection",
-                        &r.combination,
-                        Quantity::Deflection,
-                        r.deflection,
-                        r.length / 250.0,
-                        &["note.elastic_uncracked"],
-                    ));
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "13.3, Table 13.3 (L/250)",
+                            "check.deflection",
+                            &r.combination,
+                            Quantity::Deflection,
+                            r.deflection,
+                            r.length / 250.0,
+                            &["note.elastic_uncracked"],
+                        )
+                        .with_steps(vec![
+                            S::q("L", "step.span", "", r.length, Quantity::Length),
+                            S::q("Ecs", "step.ecs", "", c.ecs(), Quantity::Stress),
+                            S::q(
+                                "δ",
+                                "step.deflection",
+                                "5 q L⁴ / (384 Ecs Ic)",
+                                r.deflection,
+                                Quantity::Deflection,
+                            ),
+                            S::q(
+                                "δlim",
+                                "step.deflection_limit",
+                                "L / 250",
+                                r.length / 250.0,
+                                Quantity::Deflection,
+                            ),
+                        ]),
+                    );
                 }
             }
             Some(MemberKind::Column) => {
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.n) {
                     let ac = b * h;
                     let as_min = 0.004 * ac;
-                    let n_rd = 0.85 * fcd * ac + as_min * material::fyd().min(420e6);
-                    out.push(ctx.result(
-                        ID,
-                        "17.2.4 / 17.3.5.3",
-                        "check.axial",
-                        &r.combination,
-                        Quantity::Force,
-                        r.n,
-                        n_rd,
-                        &["note.no_slenderness", "note.as_min_assumed"],
-                    ));
+                    let fsd = material::fyd().min(420e6);
+                    let n_rd = 0.85 * fcd * ac + as_min * fsd;
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "17.2.4 / 17.3.5.3",
+                            "check.axial",
+                            &r.combination,
+                            Quantity::Force,
+                            r.n,
+                            n_rd,
+                            &["note.no_slenderness", "note.as_min_assumed"],
+                        )
+                        .with_steps(vec![
+                            S::q("Ac", "step.ac", "b · h", ac, Quantity::Area),
+                            S::q(
+                                "fcd",
+                                "step.fcd",
+                                "fck / γc (γc = 1.4)",
+                                fcd,
+                                Quantity::Stress,
+                            ),
+                            S::q(
+                                "As,min",
+                                "step.as_min_column",
+                                "0.40 % · Ac",
+                                as_min,
+                                Quantity::Area,
+                            ),
+                            S::q(
+                                "σs",
+                                "step.sigma_s",
+                                "min(fyd; 420 MPa) at εc = 2 ‰",
+                                fsd,
+                                Quantity::Stress,
+                            ),
+                            S::q(
+                                "NRd",
+                                "step.nrd_concrete",
+                                "0.85 · fcd · Ac + As · σs",
+                                n_rd,
+                                Quantity::Force,
+                            ),
+                        ]),
+                    );
                 }
             }
             _ => {}

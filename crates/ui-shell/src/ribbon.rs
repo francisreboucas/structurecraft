@@ -66,6 +66,7 @@ pub enum Action {
     ZoomSelection,
     Diagram(Diagram),
     Grids,
+    ExportReport,
     ThreeD,
     Plan(Id),
     Elevation(Id),
@@ -630,6 +631,11 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         let label = format!("{}|({})", t("ui.rb.issues"), st.issues);
         if big(ui, Icon::Validate, None, &label, s, false).clicked() {
             *out = Some(Action::ShowIssues);
+        }
+    });
+    group(ui, &t("ui.ribbon.group.report"), |ui| {
+        if big(ui, Icon::Report, None, &t("ui.rb.report"), s, false).clicked() {
+            *out = Some(Action::ExportReport);
         }
     });
     group(ui, &t("ui.ribbon.group.colors"), |ui| {

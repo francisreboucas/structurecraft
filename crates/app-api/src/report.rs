@@ -2,7 +2,7 @@
 
 use analysis_engine::AnalysisResults;
 use core_bim::{Issue, LimitState, Model};
-use design_codes::{CheckResult, CheckStatus};
+use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};
 use i18n::{Formatter, Quantity};
 
 fn status_label(f: &Formatter, s: CheckStatus) -> String {
@@ -113,4 +113,277 @@ pub fn issues_text(issues: &[Issue], f: &Formatter) -> String {
             format!("[{:?}] {}\n", i.severity, f.tr(&i.code, &args))
         })
         .collect()
+}
+
+/// A step's value in the user's units ("311,1 cm³", "345,0 MPa", "0,658").
+pub fn step_value(step: &CheckStep, f: &Formatter) -> String {
+    match &step.unit {
+        StepUnit::Quantity { quantity } => f.quantity(*quantity, step.value),
+        StepUnit::Fixed {
+            factor,
+            unit,
+            decimals,
+        } => {
+            let n = f.number(step.value * factor, *decimals);
+            if unit.is_empty() {
+                n
+            } else {
+                format!("{n} {unit}")
+            }
+        }
+    }
+}
+
+/// Plain-text calculation record of one check (CLI `check --explain`, MCP `explain_check`,
+/// "copy" in the app).
+pub fn explain_text(c: &CheckResult, f: &Formatter) -> String {
+    let mut out = format!(
+        "{} — {} ({} {})\n{}: {}\n\n",
+        c.element_label,
+        f.tr(&c.check, &[]),
+        c.code.to_uppercase(),
+        c.clause,
+        f.tr("report.combination", &[]),
+        c.combination
+    );
+    for st in &c.steps {
+        let formula = if st.formula.is_empty() {
+            String::new()
+        } else {
+            format!(" = {}", st.formula)
+        };
+        out += &format!(
+            "  {:<8}{:<44} = {}\n",
+            st.symbol,
+            format!("{}{formula}", f.tr(&st.label, &[])),
+            step_value(st, f)
+        );
+    }
+    out += &format!(
+        "\n  {}: {}\n  {}: {}\n  {} = {} / {} = {} → {}\n",
+        f.tr("report.demand", &[]),
+        f.quantity(c.quantity, c.demand),
+        f.tr("report.capacity", &[]),
+        f.quantity(c.quantity, c.capacity),
+        f.tr("report.utilization", &[]),
+        f.quantity(c.quantity, c.demand.abs()),
+        f.quantity(c.quantity, c.capacity),
+        f.number(c.utilization, 3),
+        status_label(f, c.status)
+    );
+    if !c.notes.is_empty() {
+        out += &format!("\n{}\n", f.tr("report.assumptions", &[]));
+        for n in &c.notes {
+            out += &format!("  - {}\n", f.tr(n, &[]));
+        }
+    }
+    out
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Self-contained HTML design report: project summary, the check table sorted by element and
+/// every check's calculation record. Printable (browser → PDF).
+pub fn html_report(
+    model: &Model,
+    checks: &[CheckResult],
+    f: &Formatter,
+    generator: &str,
+) -> String {
+    let t = |k: &str| esc(&f.tr(k, &[]));
+    let fail = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Fail)
+        .count();
+    let worst = checks.iter().map(|c| c.utilization).fold(0.0, f64::max);
+    let mut rows: Vec<&CheckResult> = checks.iter().collect();
+    rows.sort_by(|a, b| {
+        a.element_label
+            .cmp(&b.element_label)
+            .then(b.utilization.total_cmp(&a.utilization))
+    });
+    let color = |u: f64| match u {
+        u if u > 1.0 => "#d6322f",
+        u if u > 0.9 => "#eb8228",
+        u if u > 0.7 => "#d4b82c",
+        _ => "#3f9e55",
+    };
+    let mut h = String::new();
+    h += &format!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{} — {}</title><style>{}</style></head><body>",
+        esc(f.locale.tag()),
+        esc(&model.info.name),
+        t("report.title"),
+        "body{font:14px/1.45 system-ui,sans-serif;margin:32px;color:#1d2330}h1{margin:0 0 4px}h2{margin-top:32px;border-bottom:2px solid #dde3ea;padding-bottom:4px}h3{margin:20px 0 6px}\
+         table{border-collapse:collapse;width:100%;margin:8px 0}th,td{padding:4px 8px;border-bottom:1px solid #e6e9ee;text-align:left;vertical-align:top}\
+         th{background:#f3f5f8}td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.muted{color:#667085}\
+         .bar{display:inline-block;height:10px;border-radius:3px;vertical-align:middle;margin-right:6px}.fail{color:#d6322f;font-weight:600}.pass{color:#3f9e55;font-weight:600}\
+         code{font-family:ui-monospace,monospace;font-size:13px}.box{border:1px solid #e6e9ee;border-radius:6px;padding:8px 14px;margin:10px 0;page-break-inside:avoid}\
+         .warn{background:#fff7e6;border:1px solid #f0c36d;padding:8px 12px;border-radius:6px}"
+    );
+    h += &format!(
+        "<h1>{}</h1><div class=\"muted\">{} · rev {} · {}</div>",
+        esc(&model.info.name),
+        t("report.title"),
+        model.revision,
+        esc(generator)
+    );
+    h += &format!("<p class=\"warn\">{}</p>", t("report.disclaimer"));
+    h += &format!(
+        "<p>{} · {}: <b>{}</b></p>",
+        esc(&f.tr(
+            "report.summary",
+            &[
+                ("total", &checks.len().to_string()),
+                ("fail", &fail.to_string())
+            ]
+        )),
+        t("report.max_ratio"),
+        esc(&f.number(worst, 2))
+    );
+    h += &format!(
+        "<h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>",
+        t("report.checks"),
+        t("report.element"),
+        t("report.check"),
+        t("report.demand"),
+        t("report.capacity"),
+        t("report.utilization"),
+        t("report.status"),
+        t("report.clause")
+    );
+    for c in &rows {
+        let w = (c.utilization.min(1.0) * 60.0).max(2.0);
+        h += &format!(
+            "<tr><td><a href=\"#{id}\">{}</a></td><td>{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td>\
+             <td class=\"n\"><span class=\"bar\" style=\"width:{w:.0}px;background:{}\"></span>{}</td><td class=\"{}\">{}</td><td>{} {}</td></tr>",
+            esc(&c.element_label),
+            t(&c.check),
+            esc(&f.quantity(c.quantity, c.demand)),
+            esc(&f.quantity(c.quantity, c.capacity)),
+            color(c.utilization),
+            esc(&f.number(c.utilization, 2)),
+            if c.status == CheckStatus::Fail {
+                "fail"
+            } else {
+                "pass"
+            },
+            esc(&status_label(f, c.status)),
+            esc(&c.code.to_uppercase()),
+            esc(&c.clause),
+            id = esc(&c.element_label),
+        );
+    }
+    h += "</table>";
+    h += &format!("<h2>{}</h2>", t("report.records"));
+    let mut last = String::new();
+    for c in &rows {
+        if c.element_label != last {
+            h += &format!("<h3 id=\"{0}\">{0}</h3>", esc(&c.element_label));
+            last = c.element_label.clone();
+        }
+        h += &format!(
+            "<div class=\"box\"><b>{}</b> <span class=\"muted\">· {} {} · {}</span><table>",
+            t(&c.check),
+            esc(&c.code.to_uppercase()),
+            esc(&c.clause),
+            esc(&c.combination)
+        );
+        for st in &c.steps {
+            h += &format!(
+                "<tr><td><code>{}</code></td><td>{}</td><td><code>{}</code></td><td class=\"n\">{}</td></tr>",
+                esc(&st.symbol),
+                t(&st.label),
+                esc(&st.formula),
+                esc(&step_value(st, f))
+            );
+        }
+        h += &format!(
+            "<tr><td></td><td><b>{}</b></td><td></td><td class=\"n\"><b>{} / {} = {}</b> <span class=\"{}\">{}</span></td></tr></table>",
+            t("report.utilization"),
+            esc(&f.quantity(c.quantity, c.demand.abs())),
+            esc(&f.quantity(c.quantity, c.capacity)),
+            esc(&f.number(c.utilization, 3)),
+            if c.status == CheckStatus::Fail {
+                "fail"
+            } else {
+                "pass"
+            },
+            esc(&status_label(f, c.status))
+        );
+        if !c.notes.is_empty() {
+            h += &format!("<div class=\"muted\">{} ", t("report.assumptions"));
+            h += &c.notes.iter().map(|n| t(n)).collect::<Vec<_>>().join(" · ");
+            h += "</div>";
+        }
+        h += "</div>";
+    }
+    h += "</body></html>\n";
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, ExecContext, Session};
+    use core_bim::Origin;
+    use i18n::{Locale, UnitSystem};
+
+    fn checks() -> (Session, Vec<CheckResult>) {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let c = s.check_all();
+        (s, c)
+    }
+
+    /// Every record ends with the resistance used in the ratio, so the record and the
+    /// verdict can never disagree.
+    #[test]
+    fn records_end_with_the_capacity() {
+        let (_, checks) = checks();
+        assert!(checks.len() >= 8);
+        for c in &checks {
+            let last = c
+                .steps
+                .last()
+                .unwrap_or_else(|| panic!("{} {} has no record", c.element_label, c.check));
+            assert!(
+                (last.value - c.capacity).abs() <= 1e-9 * c.capacity.abs().max(1.0),
+                "{} {}: last step {} != capacity {}",
+                c.element_label,
+                c.check,
+                last.value,
+                c.capacity
+            );
+        }
+    }
+
+    #[test]
+    fn text_and_html_reports() {
+        let (s, checks) = checks();
+        let f = Formatter::new(Locale::PtBr, UnitSystem::SiKn);
+        let sb1 = checks
+            .iter()
+            .find(|c| c.element_label == "SB1" && c.check == "check.bending")
+            .unwrap();
+        let text = explain_text(sb1, &f);
+        assert!(
+            text.contains("311,1 cm³") && text.contains("97,57 kN·m"),
+            "{text}"
+        );
+        let html = html_report(s.model(), &checks, &f, "test");
+        assert!(html.starts_with("<!doctype html>"));
+        for c in &checks {
+            assert!(html.contains(&format!("id=\"{}\"", c.element_label)));
+        }
+        assert!(!html.contains("<script"));
+    }
 }

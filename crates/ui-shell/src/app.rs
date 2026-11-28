@@ -170,6 +170,10 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    /// Check whose calculation record is open: (element, code, check key).
+    report_check: Option<(Id, String, String)>,
+    /// Checks tab ratio filter: 0 = all, 1 = ratio > 0.9, 2 = failing.
+    ratio_filter: u8,
     /// Coordinates being edited in the properties panel: element, start, end, and the axis
     /// they were loaded from.
     axis_buf: AxisBuf,
@@ -270,6 +274,8 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            report_check: None,
+            ratio_filter: 0,
             axis_buf: (None, [0.0; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),
             view_kind: ViewKind::ThreeD,
             cam2d: Cam2D::default(),
@@ -1088,6 +1094,7 @@ impl StructureApp {
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,
+            Action::ExportReport => self.export_report(ctx),
             Action::SelectSimilar => self.select_similar(true),
             Action::SelectSameKind => self.select_similar(false),
             Action::ClearSelection => self.select(None, false),
@@ -1769,7 +1776,9 @@ impl StructureApp {
             for c in &mine {
                 ui.horizontal(|ui| {
                     ratio_bar(ui, c.utilization, 70.0);
-                    ui.label(tr(self.locale, &c.check));
+                    if ui.link(tr(self.locale, &c.check)).clicked() {
+                        self.report_check = Some((c.element, c.code.clone(), c.check.clone()));
+                    }
                 })
                 .response
                 .on_hover_text(format!(
@@ -1859,6 +1868,16 @@ impl StructureApp {
             ui.selectable_value(&mut self.checks_filter, None, all);
             ui.selectable_value(&mut self.checks_filter, Some("nbr8800"), "NBR 8800");
             ui.selectable_value(&mut self.checks_filter, Some("nbr6118"), "NBR 6118");
+            ui.separator();
+            ui.selectable_value(&mut self.ratio_filter, 0, tr(self.locale, "ui.checks.all"));
+            ui.selectable_value(&mut self.ratio_filter, 1, tr(self.locale, "ui.checks.near"));
+            ui.selectable_value(
+                &mut self.ratio_filter,
+                2,
+                tr(self.locale, "ui.checks.failing"),
+            );
+            ui.separator();
+            ui.weak(tr(self.locale, "ui.checks.click_hint"));
         });
         let f = self.fmt();
         let mut clicked = None;
@@ -1881,10 +1900,16 @@ impl StructureApp {
                 }
                 ui.end_row();
                 let filter = self.checks_filter;
+                let ratio = self.ratio_filter;
                 let mut rows: Vec<_> = self
                     .checks
                     .iter()
                     .filter(|c| filter.is_none_or(|f| c.code == f))
+                    .filter(|c| match ratio {
+                        1 => c.utilization > 0.9,
+                        2 => c.status == CheckStatus::Fail,
+                        _ => true,
+                    })
                     .cloned()
                     .collect();
                 rows.sort_by(|a, b| b.utilization.total_cmp(&a.utilization));
@@ -1895,7 +1920,10 @@ impl StructureApp {
                     {
                         clicked = Some(c.element);
                     }
-                    ui.label(tr(self.locale, &c.check));
+                    if ui.link(tr(self.locale, &c.check)).clicked() {
+                        self.report_check = Some((c.element, c.code.clone(), c.check.clone()));
+                        clicked = Some(c.element);
+                    }
                     ui.label(f.quantity(c.quantity, c.demand));
                     ui.label(f.quantity(c.quantity, c.capacity));
                     ratio_bar(ui, c.utilization, 90.0);
@@ -2219,6 +2247,7 @@ impl StructureApp {
         self.load_window(ctx);
         self.new_window(ctx);
         self.palette_window(ctx);
+        self.report_window(ctx);
         self.grid_window(ctx);
         self.help_window(ctx);
         if self.connect_open {
@@ -2914,6 +2943,160 @@ impl StructureApp {
         if let Some(name) = delete {
             let intent = tra(l, "ui.intent.delete_grid", &[("name", &name)]);
             self.run(&intent, vec![Command::DeleteGridLine { grid: name }]);
+        }
+    }
+
+    /// Calculation record of one check: inputs, formulas, intermediate values, ratio and
+    /// assumptions, with the element's other checks one click away.
+    fn report_window(&mut self, ctx: &egui::Context) {
+        let Some((id, code, check)) = self.report_check.clone() else {
+            return;
+        };
+        let l = self.locale;
+        let f = self.fmt();
+        let mine: Vec<CheckResult> = self
+            .checks
+            .iter()
+            .filter(|c| c.element == id)
+            .cloned()
+            .collect();
+        let Some(c) = mine
+            .iter()
+            .find(|c| c.code == code && c.check == check)
+            .cloned()
+        else {
+            self.report_check = None;
+            return;
+        };
+        let mut open = true;
+        let mut switch = None;
+        egui::Window::new(format!("{} — {}", tr(l, "report.records"), c.element_label))
+            .id(egui::Id::new("check-report"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(620.0)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for o in &mine {
+                        let sel = o.code == code && o.check == check;
+                        let text = RichText::new(tr(l, &o.check))
+                            .color(viewport::utilization_color(o.utilization));
+                        if ui.selectable_label(sel, text).clicked() {
+                            switch = Some((o.element, o.code.clone(), o.check.clone()));
+                        }
+                    }
+                });
+                ui.separator();
+                ui.heading(tr(l, &c.check));
+                ui.weak(format!(
+                    "{} {} · {}: {}",
+                    c.code.to_uppercase(),
+                    c.clause,
+                    tr(l, "report.combination"),
+                    c.combination
+                ));
+                ui.add_space(6.0);
+                if c.steps.is_empty() {
+                    ui.weak(tr(l, "ui.report.no_steps"));
+                }
+                egui::Grid::new("steps")
+                    .striped(true)
+                    .num_columns(4)
+                    .spacing([14.0, 5.0])
+                    .show(ui, |ui| {
+                        for st in &c.steps {
+                            ui.label(RichText::new(&st.symbol).monospace().strong());
+                            ui.label(tr(l, &st.label));
+                            ui.label(RichText::new(&st.formula).monospace().weak());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(app_api::report::step_value(st, &f))
+                                            .monospace(),
+                                    );
+                                },
+                            );
+                            ui.end_row();
+                        }
+                    });
+                ui.separator();
+                egui::Grid::new("result")
+                    .num_columns(2)
+                    .spacing([14.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label(tr(l, "report.demand"));
+                        ui.label(RichText::new(f.quantity(c.quantity, c.demand)).monospace());
+                        ui.end_row();
+                        ui.label(tr(l, "report.capacity"));
+                        ui.label(RichText::new(f.quantity(c.quantity, c.capacity)).monospace());
+                        ui.end_row();
+                        ui.label(RichText::new(tr(l, "report.utilization")).strong());
+                        ui.horizontal(|ui| {
+                            ratio_bar(ui, c.utilization, 110.0);
+                            let (k, col) = match c.status {
+                                CheckStatus::Pass => {
+                                    ("status.pass", Color32::from_rgb(90, 190, 100))
+                                }
+                                CheckStatus::Fail => {
+                                    ("status.fail", Color32::from_rgb(230, 70, 60))
+                                }
+                                CheckStatus::NotApplicable => ("status.na", Color32::GRAY),
+                            };
+                            ui.label(RichText::new(tr(l, k)).color(col).strong());
+                        });
+                        ui.end_row();
+                    });
+                if !c.notes.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(tr(l, "report.assumptions")).strong());
+                    for n in &c.notes {
+                        ui.label(format!("• {}", tr(l, n)));
+                    }
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr(l, "ui.report.copy")).clicked() {
+                        ui.ctx().copy_text(app_api::report::explain_text(&c, &f));
+                    }
+                    ui.weak(tr(l, "ui.report.hint"));
+                });
+            });
+        if let Some(sw) = switch {
+            self.report_check = Some(sw);
+        } else if !open {
+            self.report_check = None;
+        }
+    }
+
+    /// Saves the HTML design report (every code) and opens it in the browser.
+    fn export_report(&mut self, ctx: &egui::Context) {
+        let fmt = self.fmt();
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let name = s.model().info.name.clone();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("HTML", &["html"])
+            .set_file_name(format!("{name} - report.html"))
+            .save_file()
+        else {
+            return;
+        };
+        let checks = s.check_all();
+        let generator = format!("StructureCraft {}", env!("CARGO_PKG_VERSION"));
+        let html = app_api::report::html_report(s.model(), &checks, &fmt, &generator);
+        match std::fs::write(&path, html) {
+            Ok(()) => {
+                self.info(tra(
+                    self.locale,
+                    "ui.status.saved",
+                    &[("file", &path.display().to_string())],
+                ));
+                let url = format!("file:///{}", path.display().to_string().replace('\\', "/"));
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
+            Err(e) => self.error(e.to_string()),
         }
     }
 

@@ -68,6 +68,7 @@ ICONS = {
     "elevation-view": f'<rect x="8" y="9" width="16" height="18" {S} stroke="none"/><path d="M8 27V9h16v18M3 27h26"/>'
                       '<path d="M3 9h3M26 9h3"/>',
     "axes": '<path d="M10 11v18M22 11v18" stroke-dasharray="5 3"/><circle cx="10" cy="6.5" r="4"/><circle cx="22" cy="6.5" r="4"/>',
+    "report": f'<path d="M7 3h12l6 6v20H7z" {S}/><path d="M19 3v6h6M11 15h10M11 19h10M11 23h6"/>',
     "example": f'<rect x="7" y="8" width="18" height="5" rx=".5" {S}/><path d="M7 28V13M25 28V13M3 28h26"/>',
 }
 

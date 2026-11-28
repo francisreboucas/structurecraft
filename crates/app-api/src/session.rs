@@ -993,6 +993,30 @@ impl Session {
         self.analysis.as_ref().expect("just computed")
     }
 
+    /// Checks of every registered design code.
+    pub fn check_all(&mut self) -> Vec<CheckResult> {
+        let ids = self.codes.ids();
+        ids.into_iter()
+            .filter_map(|c| self.check(c).ok())
+            .flatten()
+            .collect()
+    }
+
+    /// Checks of one element (by mark, UUID or prefix) with their calculation records,
+    /// for one code or all of them.
+    pub fn explain(
+        &mut self,
+        element: &str,
+        code: Option<&str>,
+    ) -> Result<Vec<CheckResult>, ApiError> {
+        let id = self.doc.model.resolve(element)?;
+        let checks = match code {
+            Some(c) => self.check(c)?,
+            None => self.check_all(),
+        };
+        Ok(checks.into_iter().filter(|c| c.element == id).collect())
+    }
+
     pub fn check(&mut self, code: &str) -> Result<Vec<CheckResult>, ApiError> {
         if self.codes.get(code).is_none() {
             return Err(ApiError::UnknownCode(code.into()));

@@ -193,7 +193,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Linear 3D frame solver (direct stiffness, skyline, RCM, member splitting, mechanism detection), stations for diagrams
 - [x] Section rotation (column orientation), member end releases, combined axial + bending checks (NBR 8800 5.5.1.2, NBR 6118 17.2.5.2 simplified)
 - [x] AISC 360-22 (United States) and EN 1993-1-1 (Europe) for steel
-- [ ] ACI 318, EN 1992-1-1, IS 800 / IS 456 for the non-Brazilian workspaces
+- [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member
+- [ ] IS 800 / IS 456 for the Indian workspace
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing

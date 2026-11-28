@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "name": "EN 1992-1-1 beam 300×550 (3 ϕ20 bottom, ϕ10 @ 150 stirrups, C30/37) and column 300×300 (4 ϕ20)",
+  "source": "EN 1992-1-1:2004 3.1.7 (λ = 0.8, η = 1), 6.2.3 (VRd,s = VRd,max at the optimum strut, 1 ≤ cot θ ≤ 2.5, ν1 = 0.6(1 − fck/250)), 6.1 (NRd = fcd·Ac + As·σs at 2 ‰); γc = 1.5, γs = 1.15, αcc = 1; closed-form references",
+  "workspace": "eu",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "C30/37",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C30/37",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C30/37",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.55
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 20000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "concrete.reinforcement",
+      "value": {
+        "bottom": {
+          "count": 3,
+          "diameter": 0.02
+        },
+        "stirrup_diameter": 0.01,
+        "stirrup_spacing": 0.15,
+        "cover": 0.04
+      }
+    },
+    {
+      "op": "set_extension",
+      "element": "C1",
+      "key": "concrete.column_reinforcement",
+      "value": {
+        "bars": {
+          "count": 4,
+          "diameter": 0.02
+        },
+        "tie_diameter": 0.008,
+        "tie_spacing": 0.2,
+        "cover": 0.04
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.flexure_bottom",
+      "code": "ec2",
+      "field": "capacity",
+      "value": 186795.925,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "check": "check.shear",
+      "code": "ec2",
+      "field": "capacity",
+      "value": 490105.528,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "check": "check.axial",
+      "code": "ec2",
+      "field": "capacity",
+      "value": 2302654.825,
+      "tol": 1e-06
+    }
+  ]
+}

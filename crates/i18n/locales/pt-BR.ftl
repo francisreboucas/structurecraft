@@ -156,6 +156,8 @@ ui.props.reinforcement = Armadura
 ui.props.bottom = Inferior
 ui.props.top = Superior
 ui.props.stirrups = Estribos
+ui.props.longitudinal = Barras longitudinais
+ui.props.ties = Estribos
 ui.props.cover = cobrimento
 ui.props.loads = Cargas
 ui.props.no_loads = Sem cargas aplicadas (o peso próprio entra no caso G).
@@ -505,3 +507,34 @@ step.fcr = Tensão crítica
 step.mcr = Momento crítico elástico de FLT
 step.alpha = Fator de imperfeição
 step.class = Classe da seção
+
+## ACI 318-19 / EN 1992-1-1 (concreto, outros workspaces)
+check.flexure_bottom = Flexão, momento positivo (armadura inferior)
+check.flexure_top = Flexão, momento negativo (armadura superior)
+note.below_minimum_steel = Armadura fornecida abaixo da mínima da norma.
+note.ductility_exceeded = Linha neutra além do limite de ductilidade (x/d > 0,45); resistência não considerada.
+note.no_bars_at_face = Sem barras na face tracionada.
+note.vc_simplified = Resistência simplificada do concreto ao cisalhamento (força normal desprezada).
+step.av = Área de estribos por espaçamento
+step.beta1 = Fator de profundidade do bloco de tensões
+step.block_depth = Profundidade do bloco de tensões
+step.eps_t = Deformação líquida de tração
+step.k_size = Fator de efeito de escala
+step.rho = Taxa de armadura longitudinal
+step.stirrup = Diâmetro do estribo
+step.vc = Resistência do concreto ao cisalhamento
+step.vs = Resistência dos estribos ao cisalhamento
+step.x_over_d = Profundidade relativa da linha neutra
+note.as_assumed_aci = Pilar sem barras informadas: armadura longitudinal de 1 % de Ag assumida.
+note.as_assumed_ec2 = Pilar sem barras informadas: armadura longitudinal de 0,2 % de Ac assumida.
+note.bars_lumped_faces = Barras do pilar concentradas metade em cada face (barras laterais não contadas à parte).
+note.column_bars_provided = Barras informadas do pilar consideradas.
+note.linear_load_contour = Flexão oblíqua com contorno de carga linear (α = 1, conservador).
+note.min_eccentricity_ec2 = Excentricidade mínima e0 = max(h/30; 20 mm) aplicada em cada eixo.
+note.phi_compression_controlled = φ = 0,65 (controlado por compressão) usado em toda a curva de interação (conservador).
+note.theta_variable = Inclinação variável da biela, melhor ângulo com 1 ≤ cot θ ≤ 2,5.
+step.as_column = Armadura longitudinal do pilar
+step.biaxial_exponent = Expoente da flexão oblíqua
+step.cot_theta = Inclinação da biela cot θ
+step.e0 = Excentricidade mínima
+step.p0 = Resistência axial nominal

@@ -2000,6 +2000,24 @@ impl StructureApp {
                 r.cover * 100.0
             ));
         }
+        if let Some(c) = concrete_domain::reinforcement::column(&e) {
+            ui.separator();
+            ui.label(RichText::new(tr(self.locale, "ui.props.reinforcement")).strong());
+            ui.label(format!(
+                "{}: {} ϕ{:.0}",
+                tr(self.locale, "ui.props.longitudinal"),
+                c.bars.count,
+                c.bars.diameter * 1000.0
+            ));
+            ui.label(format!(
+                "{}: ϕ{:.1} c/{:.0} cm · {} {:.1} cm",
+                tr(self.locale, "ui.props.ties"),
+                c.tie_diameter * 1000.0,
+                c.tie_spacing * 100.0,
+                tr(self.locale, "ui.props.cover"),
+                c.cover * 100.0
+            ));
+        }
 
         // loads
         ui.separator();

@@ -45,3 +45,36 @@ pub fn get(e: &Element) -> Option<BeamReinforcement> {
 pub fn to_value(r: &BeamReinforcement) -> serde_json::Value {
     serde_json::to_value(r).expect("serializable")
 }
+
+pub const COLUMN_EXT_KEY: &str = "concrete.column_reinforcement";
+
+/// Column reinforcement (MVP: longitudinal bars lumped half on each face, plus ties).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnReinforcement {
+    pub bars: BarSet,
+    pub tie_diameter: f64,
+    pub tie_spacing: f64,
+    pub cover: f64,
+}
+
+impl ColumnReinforcement {
+    /// Distance from each face to the centroid of the bars on it.
+    pub fn d_prime(&self) -> f64 {
+        self.cover + self.tie_diameter + self.bars.diameter / 2.0
+    }
+}
+
+pub fn column(e: &Element) -> Option<ColumnReinforcement> {
+    e.ext
+        .get(COLUMN_EXT_KEY)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+
+/// Longitudinal steel of a column for the checks: the provided bars when the element has them,
+/// otherwise `assumed` area at `d_prime`. Returns (total area, d', provided).
+pub fn column_steel(e: &Element, assumed: f64, d_prime: f64) -> (f64, f64, bool) {
+    match column(e) {
+        Some(c) => (c.bars.area(), c.d_prime(), true),
+        None => (assumed, d_prime, false),
+    }
+}

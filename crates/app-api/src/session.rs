@@ -223,6 +223,8 @@ fn default_codes() -> CodeRegistry {
     r.register(Box::new(concrete_domain::nbr6118::Nbr6118));
     r.register(Box::new(steel_domain::aisc360::Aisc360));
     r.register(Box::new(steel_domain::ec3::Ec3));
+    r.register(Box::new(concrete_domain::aci318::Aci318));
+    r.register(Box::new(concrete_domain::ec2::Ec2));
     r
 }
 
@@ -783,6 +785,27 @@ impl Session {
                     .is_err()
                 {
                     return Err("value does not match concrete.reinforcement schema".into());
+                }
+                if key == concrete_domain::reinforcement::COLUMN_EXT_KEY {
+                    let c: concrete_domain::reinforcement::ColumnReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.column_reinforcement: {\"bars\": \
+                             {\"count\", \"diameter\"}, \"tie_diameter\", \"tie_spacing\", \"cover\"}"
+                                .to_string()
+                        })?;
+                    let pos = |v: f64| v.is_finite() && v > 0.0;
+                    if c.bars.count < 4
+                        || !c.bars.count.is_multiple_of(2)
+                        || !pos(c.bars.diameter)
+                        || !pos(c.tie_diameter)
+                        || !pos(c.tie_spacing)
+                        || !pos(c.cover)
+                    {
+                        return Err(
+                            "concrete.column_reinforcement needs an even bar count ≥ 4 and positive sizes (m)"
+                                .into(),
+                        );
+                    }
                 }
                 if key == steel_domain::nbr8800::DESIGN_EXT {
                     let b: steel_domain::nbr8800::Bracing = serde_json::from_value(value.clone())

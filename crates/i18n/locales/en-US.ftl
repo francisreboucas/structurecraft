@@ -157,6 +157,8 @@ ui.props.reinforcement = Reinforcement
 ui.props.bottom = Bottom
 ui.props.top = Top
 ui.props.stirrups = Stirrups
+ui.props.longitudinal = Longitudinal bars
+ui.props.ties = Ties
 ui.props.cover = cover
 ui.props.loads = Loads
 ui.props.no_loads = No applied loads (self-weight goes into case G).
@@ -506,3 +508,34 @@ step.fcr = Critical stress
 step.mcr = Elastic critical LTB moment
 step.alpha = Imperfection factor
 step.class = Cross-section class
+
+## ACI 318-19 / EN 1992-1-1 (concrete, other workspaces)
+check.flexure_bottom = Flexure, sagging (bottom bars)
+check.flexure_top = Flexure, hogging (top bars)
+note.below_minimum_steel = Provided reinforcement is below the code minimum.
+note.ductility_exceeded = Neutral axis depth exceeds the ductility limit (x/d > 0.45); strength not credited.
+note.no_bars_at_face = No bars provided at the tension face.
+note.vc_simplified = Simplified concrete shear strength (axial force neglected).
+step.av = Stirrup area per spacing
+step.beta1 = Stress block depth factor
+step.block_depth = Stress block depth
+step.eps_t = Net tensile strain
+step.k_size = Size effect factor
+step.rho = Longitudinal reinforcement ratio
+step.stirrup = Stirrup diameter
+step.vc = Concrete shear strength
+step.vs = Stirrup shear strength
+step.x_over_d = Relative neutral axis depth
+note.as_assumed_aci = No column bars given: longitudinal reinforcement of 1 % of Ag assumed.
+note.as_assumed_ec2 = No column bars given: longitudinal reinforcement of 0.2 % of Ac assumed.
+note.bars_lumped_faces = Column bars lumped half on each face (side bars not counted separately).
+note.column_bars_provided = Provided column bars used.
+note.linear_load_contour = Biaxial bending with a linear load contour (α = 1, conservative).
+note.min_eccentricity_ec2 = Minimum eccentricity e0 = max(h/30; 20 mm) applied about each axis.
+note.phi_compression_controlled = φ = 0.65 (compression-controlled) used on the whole interaction curve (conservative).
+note.theta_variable = Variable strut inclination, best angle within 1 ≤ cot θ ≤ 2.5.
+step.as_column = Column longitudinal reinforcement
+step.biaxial_exponent = Biaxial bending exponent
+step.cot_theta = Strut inclination cot θ
+step.e0 = Minimum eccentricity
+step.p0 = Nominal axial strength

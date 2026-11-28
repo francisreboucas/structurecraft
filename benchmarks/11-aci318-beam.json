@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "name": "ACI 318-19 beam 300×550 (3 ϕ20 bottom, ϕ10 @ 150 stirrups, f'c = 28 MPa) and tied column 300×300 (4 ϕ20)",
+  "source": "ACI 318-19 22.2 (Whitney block, β1 = 0.85), 21.2.2 (tension-controlled φ = 0.90), 22.5.5.1 (Vc = 0.17√f'c·bw·d), 22.5.8.5 (Vs = Av·fyt·d/s), 22.4.2 (φPn,max = 0.80·0.65·Po); closed-form references",
+  "workspace": "us",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "C28",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C28",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C28",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.55
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 20000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "concrete.reinforcement",
+      "value": {
+        "bottom": {
+          "count": 3,
+          "diameter": 0.02
+        },
+        "stirrup_diameter": 0.01,
+        "stirrup_spacing": 0.15,
+        "cover": 0.04
+      }
+    },
+    {
+      "op": "set_extension",
+      "element": "C1",
+      "key": "concrete.column_reinforcement",
+      "value": {
+        "bars": {
+          "count": 4,
+          "diameter": 0.02
+        },
+        "tie_diameter": 0.008,
+        "tie_spacing": 0.2,
+        "cover": 0.04
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.flexure_bottom",
+      "code": "aci318",
+      "field": "capacity",
+      "value": 164690.327,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "check": "check.shear",
+      "code": "aci318",
+      "field": "capacity",
+      "value": 260810.93,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "check": "check.axial",
+      "code": "aci318",
+      "field": "capacity",
+      "value": 1372737.394,
+      "tol": 1e-06
+    }
+  ]
+}

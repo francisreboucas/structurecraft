@@ -11,7 +11,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement};
+use crate::{material, reinforcement, section};
 
 const ID: &str = "nbr6118:2023";
 
@@ -41,32 +41,22 @@ const EPS_CU: f64 = 0.0035;
 /// (compression positive). Rectangular stress block (0.85·fcd over 0.8·x), εcu = 3.5 ‰,
 /// elastic-perfectly plastic steel. `None` when `nd` exceeds the section's crushing load.
 pub fn m_rd(b: f64, h: f64, as_face: f64, d_prime: f64, fcd: f64, nd: f64) -> Option<f64> {
-    let fyd = material::fyd();
-    let sigma = |y: f64, x: f64| (EPS_CU * (x - y) / x * ES).clamp(-fyd, fyd);
-    let forces = |x: f64| {
-        let a = (0.8 * x).min(h);
-        let fc = 0.85 * fcd * b * a;
-        let (s1, s2) = (sigma(d_prime, x), sigma(h - d_prime, x));
-        let n = fc + as_face * (s1 + s2);
-        let m = fc * (h / 2.0 - a / 2.0) + as_face * s1 * (h / 2.0 - d_prime)
-            - as_face * s2 * (h / 2.0 - d_prime);
-        (n, m)
-    };
-    let n_max = 0.85 * fcd * b * h + 2.0 * as_face * fyd.min(420e6);
-    if nd >= n_max {
-        return None;
+    section::m_resist(b, h, as_face, d_prime, stress_block(fcd), rebar_steel(), nd)
+}
+
+fn stress_block(fcd: f64) -> section::Block {
+    section::Block {
+        stress: 0.85 * fcd,
+        depth_factor: 0.8,
+        eps_cu: EPS_CU,
     }
-    // N grows with x: bisection on the neutral axis depth
-    let (mut lo, mut hi) = (1e-6, 50.0 * h);
-    for _ in 0..200 {
-        let mid = 0.5 * (lo + hi);
-        if forces(mid).0 < nd {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
+}
+
+fn rebar_steel() -> section::Steel {
+    section::Steel {
+        fy: material::fyd(),
+        es: ES,
     }
-    Some(forces(0.5 * (lo + hi)).1.max(0.0))
 }
 
 /// Combined compression and biaxial bending of columns, simplified (17.2.5.2 with α = 1):
@@ -75,7 +65,9 @@ pub fn m_rd(b: f64, h: f64, as_face: f64, d_prime: f64, fcd: f64, nd: f64) -> Op
 /// half on each face) assumed. Worst ULS combination.
 fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<CheckResult> {
     let ac = b * h;
-    let as_face = 0.004 * ac / 2.0;
+    let (as_total, d_prime, provided) =
+        reinforcement::column_steel(ctx.element, 0.004 * ac, COLUMN_D_PRIME);
+    let as_face = as_total / 2.0;
     let worst = ctx
         .results
         .iter()
@@ -87,8 +79,8 @@ fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<Check
             let m1y = nd * (0.015 + 0.03 * b);
             let mx = r.m_pos.abs().max(r.m_neg.abs()).max(m1x);
             let my = r.m_minor.abs().max(m1y);
-            let rx = m_rd(b, h, as_face, COLUMN_D_PRIME, fcd, nd);
-            let ry = m_rd(h, b, as_face, COLUMN_D_PRIME, fcd, nd);
+            let rx = m_rd(b, h, as_face, d_prime, fcd, nd);
+            let ry = m_rd(h, b, as_face, d_prime, fcd, nd);
             let ratio = match (rx, ry) {
                 (Some(x), Some(y)) if x > 0.0 && y > 0.0 => mx / x + my / y,
                 _ => f64::INFINITY,
@@ -118,7 +110,11 @@ fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<Check
             1.0,
             &[
                 "note.no_slenderness",
-                "note.as_min_assumed",
+                if provided {
+                    "note.bars_lumped_faces"
+                } else {
+                    "note.as_min_assumed"
+                },
                 "note.envelope_moments",
             ],
         )
@@ -126,20 +122,24 @@ fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<Check
             S::q("Nd", "step.n_sd", "", nd, Quantity::Force),
             S::q("h", "step.height", "", h, Quantity::SectionLength),
             S::q("b", "step.width", "", b, Quantity::SectionLength),
-            S::q(
-                "d'",
-                "step.d_prime",
-                "",
-                COLUMN_D_PRIME,
-                Quantity::SectionLength,
-            ),
-            S::q(
-                "As",
-                "step.as_min_column",
-                "0.40 % · Ac (half on each face)",
-                2.0 * as_face,
-                Quantity::Area,
-            ),
+            S::q("d'", "step.d_prime", "", d_prime, Quantity::SectionLength),
+            if provided {
+                S::q(
+                    "As",
+                    "step.as_column",
+                    "provided (half on each face)",
+                    as_total,
+                    Quantity::Area,
+                )
+            } else {
+                S::q(
+                    "As",
+                    "step.as_min_column",
+                    "0.40 % · Ac (half on each face)",
+                    as_total,
+                    Quantity::Area,
+                )
+            },
             S::q(
                 "M1d,min,x",
                 "step.m1d_min",
@@ -556,7 +556,8 @@ impl DesignCode for Nbr6118 {
                 }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.n) {
                     let ac = b * h;
-                    let as_min = 0.004 * ac;
+                    let (as_min, _, provided) =
+                        reinforcement::column_steel(ctx.element, 0.004 * ac, COLUMN_D_PRIME);
                     let fsd = material::fyd().min(420e6);
                     let n_rd = 0.85 * fcd * ac + as_min * fsd;
                     out.push(
@@ -568,7 +569,14 @@ impl DesignCode for Nbr6118 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            &["note.no_slenderness", "note.as_min_assumed"],
+                            &[
+                                "note.no_slenderness",
+                                if provided {
+                                    "note.column_bars_provided"
+                                } else {
+                                    "note.as_min_assumed"
+                                },
+                            ],
                         )
                         .with_steps(vec![
                             S::q("Ac", "step.ac", "b · h", ac, Quantity::Area),
@@ -580,9 +588,13 @@ impl DesignCode for Nbr6118 {
                                 Quantity::Stress,
                             ),
                             S::q(
-                                "As,min",
-                                "step.as_min_column",
-                                "0.40 % · Ac",
+                                "As",
+                                if provided {
+                                    "step.as_column"
+                                } else {
+                                    "step.as_min_column"
+                                },
+                                if provided { "provided" } else { "0.40 % · Ac" },
                                 as_min,
                                 Quantity::Area,
                             ),

@@ -45,9 +45,11 @@ f="$OUT/br-abnt.stcad"
 "$STCAD" --lang pt-BR check "$f" --code nbr8800 --explain SC1 > "$OUT/explain-SC1.txt"
 grep -q "5.5.1.2" "$OUT/explain-SC1.txt"
 
-# The other workspaces' steel codes pass on the example too.
+# The other workspaces' steel and concrete codes pass on the example too.
 "$STCAD" check "$OUT/us.stcad" --code aisc360 --fail-on-error | tee "$OUT/aisc360.txt"
 "$STCAD" check "$OUT/eu.stcad" --code ec3 --fail-on-error | tee "$OUT/ec3.txt"
+"$STCAD" check "$OUT/us.stcad" --code aci318 --fail-on-error | tee "$OUT/aci318.txt"
+"$STCAD" check "$OUT/eu.stcad" --code ec2 --fail-on-error | tee "$OUT/ec2.txt"
 
 # Another region's code is refused, not silently used.
 if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then

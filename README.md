@@ -43,8 +43,8 @@ welcome screen asks which one to use for new projects.
 | Workspace | Combinations | Design codes | Units / catalog |
 |---|---|---|---|
 | `br-abnt` Brazil | NBR 8681 | NBR 8800, NBR 6118 | SI (MKS available), W shapes, marks V/P |
-| `us` United States | ASCE 7 (LRFD) | AISC 360-22 (steel); ACI 318 — *planned* | US customary, W shapes, A992 |
-| `eu` Europe | EN 1990 (6.10) | EN 1993-1-1 (steel); EC2 — *planned* | SI, IPE/HEA, S235–S355, C30/37 |
+| `us` United States | ASCE 7 (LRFD) | AISC 360-22 (steel), ACI 318-19 (concrete) | US customary, W shapes, A992 |
+| `eu` Europe | EN 1990 (6.10) | EN 1993-1-1 (steel), EN 1992-1-1 (concrete) | SI, IPE/HEA, S235–S355, C30/37 |
 | `in` India | IS 875 / IS 456 | IS 800, IS 456 — *planned* | SI, E250/E350, M20–M40 |
 
 `stcad workspaces` lists them; `stcad new obra --name "X" --workspace eu` creates a project in one.

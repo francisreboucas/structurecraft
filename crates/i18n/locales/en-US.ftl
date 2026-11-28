@@ -466,3 +466,8 @@ ui.nature.wind = wind
 ui.nature.accidental = accidental
 ui.intent.load_case = Create load case { $case }
 ui.intent.nodal_load = Nodal load ({ $case })
+
+## Exports
+ui.action.export_ifc = Export IFC…
+ui.action.export_dxf = Export DXF (current view)…
+ui.err.dxf_needs_2d = Open a plan or an elevation to export DXF.

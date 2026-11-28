@@ -178,7 +178,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
 - [x] Versioned benchmarks + `stcad bench` (`benchmarks/*.json`, run by tests and CI)
 - [x] TOML catalogs (`catalogs/*.toml`, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
-- [ ] IFC4 export (physical) and DXF (plan/elevation)
+- [x] IFC4 export (physical) and DXF (plan/elevation), validated in CI with IfcOpenShell and ezdxf
 
 **Phase 2 — UI and product workflows**
 - [x] `ui-shell` desktop app (egui/eframe): 3D viewport, model tree, properties, palette, checks/analysis/issues/history panels

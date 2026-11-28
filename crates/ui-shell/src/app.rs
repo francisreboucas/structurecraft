@@ -1209,6 +1209,8 @@ impl StructureApp {
                 }
             }
             Action::ExportReport => self.export_report(ctx),
+            Action::ExportIfc => self.export_ifc(),
+            Action::ExportDxf => self.export_dxf(),
             Action::SelectSimilar => self.select_similar(true),
             Action::SelectSameKind => self.select_similar(false),
             Action::ClearSelection => self.select(None, false),
@@ -3581,6 +3583,66 @@ impl StructureApp {
             self.report_check = Some(sw);
         } else if !open {
             self.report_check = None;
+        }
+    }
+
+    /// Saves the model as IFC4.
+    fn export_ifc(&mut self) {
+        let Some(s) = &self.session else { return };
+        let name = s.model().info.name.clone();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("IFC", &["ifc"])
+            .set_file_name(format!("{name}.ifc"))
+            .save_file()
+        else {
+            return;
+        };
+        let text = app_api::export::ifc(
+            s.model(),
+            &format!("StructureCraft {}", env!("CARGO_PKG_VERSION")),
+        );
+        match std::fs::write(&path, text) {
+            Ok(()) => self.info(tra(
+                self.locale,
+                "ui.status.saved",
+                &[("file", &path.display().to_string())],
+            )),
+            Err(e) => self.error(e.to_string()),
+        }
+    }
+
+    /// Saves the current plan or elevation as DXF.
+    fn export_dxf(&mut self) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let (view, label) = match self.view_kind {
+            ViewKind::Plan(id) => match m.levels.get(&id) {
+                Some(l) => (app_api::export::DxfView::Plan(l.elevation), l.name.clone()),
+                None => return,
+            },
+            ViewKind::Elevation(id) => match m.grids.get(&id) {
+                Some(g) => (
+                    app_api::export::DxfView::Elevation(g.direction, g.offset),
+                    g.name.clone(),
+                ),
+                None => return,
+            },
+            ViewKind::ThreeD => return self.error(tr(self.locale, "ui.err.dxf_needs_2d")),
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("DXF", &["dxf"])
+            .set_file_name(format!("{} - {label}.dxf", m.info.name))
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, app_api::export::dxf(m, view)) {
+            Ok(()) => self.info(tra(
+                self.locale,
+                "ui.status.saved",
+                &[("file", &path.display().to_string())],
+            )),
+            Err(e) => self.error(e.to_string()),
         }
     }
 

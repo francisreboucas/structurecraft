@@ -67,6 +67,8 @@ pub enum Action {
     Diagram(Diagram),
     Grids,
     ExportReport,
+    ExportIfc,
+    ExportDxf,
     Solver(app_api::SolverKind),
     ThreeD,
     Plan(Id),
@@ -384,6 +386,20 @@ fn file_menu(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             "ui.action.save_as",
             st.has_session,
             Action::SaveAs,
+        );
+        item(
+            ui,
+            Icon::Export,
+            "ui.action.export_ifc",
+            st.has_session,
+            Action::ExportIfc,
+        );
+        item(
+            ui,
+            Icon::Export,
+            "ui.action.export_dxf",
+            st.has_session && st.view_kind != ViewKind::ThreeD,
+            Action::ExportDxf,
         );
         ui.separator();
         ui.label(RichText::new(tr(l, "ui.menu.recent")).strong());

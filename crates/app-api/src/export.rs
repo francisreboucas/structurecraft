@@ -1,0 +1,824 @@
+//! Exports: IFC4 (physical model, ISO 10303-21) and DXF (plans and elevations, AutoCAD R12
+//! ASCII).
+//!
+//! IFC: project → site → building → one storey per level; beams, columns and braces as
+//! `IfcBeam` / `IfcColumn` / `IfcMember` with an extruded `IfcIShapeProfileDef` (catalog steel)
+//! or `IfcRectangleProfileDef` (concrete), placed along their axis with the section rotation,
+//! a material per grade and a `StructureCraft` property set (mark, section, rotation). Grid lines
+//! go in an `IfcGrid`. Units are SI (metre).
+//!
+//! DXF: the same drawing as the app's 2D views — grid lines with bubbles and names, members at
+//! their true width, columns as sections, level lines in elevations — on separate layers.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use core_bim::{Element, GridDirection, MaterialFamily, MemberKind, Model, SectionRef};
+
+use crate::PropertyResolver;
+use crate::resolver::DomainResolver;
+
+// ---------------------------------------------------------------------------------- geometry
+
+type V3 = [f64; 3];
+
+fn p3(p: &core_bim::Point3) -> V3 {
+    [p.x, p.y, p.z]
+}
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn len(a: V3) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+fn unit(a: V3) -> V3 {
+    let l = len(a).max(1e-12);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Member axis direction, section depth (`h`) and width (`w`) directions, rotation applied
+/// (same convention as the solver and the app).
+fn section_axes(a: V3, b: V3, rotation: f64) -> (V3, V3, V3) {
+    let u = unit(sub(b, a));
+    let mut h = [-u[0] * u[2], -u[1] * u[2], 1.0 - u[2] * u[2]];
+    h = if len(h) < 1e-6 {
+        [0.0, 1.0, 0.0]
+    } else {
+        unit(h)
+    };
+    let w = cross(u, h);
+    let (s, c) = rotation.to_radians().sin_cos();
+    let h = unit([
+        h[0] * c + w[0] * s,
+        h[1] * c + w[1] * s,
+        h[2] * c + w[2] * s,
+    ]);
+    (u, h, cross(u, h))
+}
+
+/// Section depth, width, web and flange thickness (m); flange thickness estimated from the area
+/// for I shapes, like the solver.
+/// Depth, width and, for I shapes, (web, flange) thickness.
+type SectionDims = (f64, f64, Option<(f64, f64)>);
+
+fn section_dims(e: &Element) -> Option<SectionDims> {
+    let s = DomainResolver.resolve(e).ok()?.section;
+    let web = s.web_thickness.filter(|tw| s.width > *tw).map(|tw| {
+        let tf = ((s.area - s.depth * tw) / (2.0 * (s.width - tw))).clamp(0.002, s.depth / 4.0);
+        (tw, tf)
+    });
+    Some((s.depth, s.width, web))
+}
+
+// ---------------------------------------------------------------------------------- IFC
+
+/// IFC GlobalId: 128 bits in 22 characters of the IFC base-64 alphabet.
+pub fn ifc_guid(id: uuid::Uuid) -> String {
+    const CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+    let n = id.as_u128();
+    let mut out = String::with_capacity(22);
+    out.push(CHARS[(n >> 126) as usize & 0x3] as char);
+    for i in (0..21).rev() {
+        out.push(CHARS[(n >> (i * 6)) as usize & 0x3f] as char);
+    }
+    out
+}
+
+/// STEP string literal: quotes doubled, backslashes doubled, non-ASCII as \X2\…\X0\.
+fn step_str(s: &str) -> String {
+    let mut out = String::from("'");
+    for ch in s.chars() {
+        match ch {
+            '\'' => out.push_str("''"),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                out.push_str("\\X2\\");
+                for u in c.encode_utf16(&mut buf) {
+                    let _ = write!(out, "{u:04X}");
+                }
+                out.push_str("\\X0\\");
+            }
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn real(v: f64) -> String {
+    // STEP reals always carry a decimal point: 3 → "3.", 0.25 → "0.25"
+    let s = format!("{v:.10}");
+    let s = s.trim_end_matches('0');
+    if s.contains('.') {
+        s.to_string()
+    } else {
+        format!("{s}.")
+    }
+}
+
+struct Step {
+    lines: Vec<String>,
+}
+
+impl Step {
+    fn add(&mut self, body: impl Into<String>) -> usize {
+        self.lines.push(body.into());
+        self.lines.len()
+    }
+    fn point(&mut self, p: V3) -> usize {
+        self.add(format!(
+            "IFCCARTESIANPOINT(({},{},{}))",
+            real(p[0]),
+            real(p[1]),
+            real(p[2])
+        ))
+    }
+    fn dir(&mut self, d: V3) -> usize {
+        self.add(format!(
+            "IFCDIRECTION(({},{},{}))",
+            real(d[0]),
+            real(d[1]),
+            real(d[2])
+        ))
+    }
+}
+
+fn guid() -> String {
+    step_str(&ifc_guid(uuid::Uuid::new_v4()))
+}
+
+/// The model as an IFC4 file.
+pub fn ifc(model: &Model, generator: &str) -> String {
+    let mut st = Step { lines: vec![] };
+    let origin = st.point([0.0; 3]);
+    let z = st.dir([0.0, 0.0, 1.0]);
+    let x = st.dir([1.0, 0.0, 0.0]);
+    let wcs = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},#{z},#{x})"));
+    let ctx = st.add(format!(
+        "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#{wcs},$)"
+    ));
+    let body = st.add(format!(
+        "IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#{ctx},$,.MODEL_VIEW.,$)"
+    ));
+    let axis_ctx = st.add(format!(
+        "IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,#{ctx},$,.GRAPH_VIEW.,$)"
+    ));
+    let u_len = st.add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
+    let u_area = st.add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)");
+    let u_vol = st.add("IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)");
+    let u_ang = st.add("IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)");
+    let units = st.add(format!(
+        "IFCUNITASSIGNMENT((#{u_len},#{u_area},#{u_vol},#{u_ang}))"
+    ));
+    let project = st.add(format!(
+        "IFCPROJECT({},$,{},$,$,$,$,(#{ctx}),#{units})",
+        guid(),
+        step_str(&model.info.name)
+    ));
+    let plc = |st: &mut Step, rel: Option<usize>, at: V3| {
+        let p = st.point(at);
+        let a = st.add(format!("IFCAXIS2PLACEMENT3D(#{p},$,$)"));
+        let r = rel.map(|r| format!("#{r}")).unwrap_or_else(|| "$".into());
+        st.add(format!("IFCLOCALPLACEMENT({r},#{a})"))
+    };
+    let site_plc = plc(&mut st, None, [0.0; 3]);
+    let site = st.add(format!(
+        "IFCSITE({},$,'Site',$,$,#{site_plc},$,$,.ELEMENT.,$,$,$,$,$)",
+        guid()
+    ));
+    let bldg_plc = plc(&mut st, Some(site_plc), [0.0; 3]);
+    let bldg = st.add(format!(
+        "IFCBUILDING({},$,'Building',$,$,#{bldg_plc},$,$,.ELEMENT.,$,$,$)",
+        guid()
+    ));
+    st.add(format!(
+        "IFCRELAGGREGATES({},$,$,$,#{project},(#{site}))",
+        guid()
+    ));
+    st.add(format!(
+        "IFCRELAGGREGATES({},$,$,$,#{site},(#{bldg}))",
+        guid()
+    ));
+
+    // storeys (a default one when the model has no levels)
+    let mut levels: Vec<_> = model.levels.values().collect();
+    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+    let mut storeys: BTreeMap<Option<core_bim::Id>, (usize, usize)> = BTreeMap::new();
+    if levels.is_empty() {
+        let p = plc(&mut st, Some(bldg_plc), [0.0; 3]);
+        let s = st.add(format!(
+            "IFCBUILDINGSTOREY({},$,'Level 0',$,$,#{p},$,$,.ELEMENT.,0.)",
+            guid()
+        ));
+        storeys.insert(None, (s, p));
+    }
+    for l in &levels {
+        let p = plc(&mut st, Some(bldg_plc), [0.0, 0.0, l.elevation]);
+        let s = st.add(format!(
+            "IFCBUILDINGSTOREY({},$,{},$,$,#{p},$,$,.ELEMENT.,{})",
+            guid(),
+            step_str(&l.name),
+            real(l.elevation)
+        ));
+        storeys.insert(Some(l.id), (s, p));
+    }
+    let storey_ids: Vec<String> = storeys.values().map(|(s, _)| format!("#{s}")).collect();
+    st.add(format!(
+        "IFCRELAGGREGATES({},$,$,$,#{bldg},({}))",
+        guid(),
+        storey_ids.join(",")
+    ));
+    let first_storey = *storeys.values().next().expect("at least one storey");
+
+    // members
+    let mut contained: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut by_material: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
+    let mut psets = vec![];
+    for e in model.elements.values() {
+        let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
+            continue;
+        };
+        let Some((d, b, web)) = section_dims(e) else {
+            continue;
+        };
+        let (a, bpt) = (p3(&axis.start), p3(&axis.end));
+        let l = len(sub(bpt, a));
+        if l < 1e-6 {
+            continue;
+        }
+        let (u, _h, w) = section_axes(a, bpt, e.rotation());
+        // profile X = section width, profile Y = depth: RefDirection = −w gives Y = u × (−w) = h
+        let ref_dir = [-w[0], -w[1], -w[2]];
+        let section = e.section().map(|s| s.to_string()).unwrap_or_default();
+        let profile = match (e.material.family, web, e.section()) {
+            (MaterialFamily::Steel, Some((tw, tf)), _) => st.add(format!(
+                "IFCISHAPEPROFILEDEF(.AREA.,{},$,{},{},{},{},$,$,$)",
+                step_str(&section),
+                real(b),
+                real(d),
+                real(tw),
+                real(tf)
+            )),
+            (_, _, Some(SectionRef::Rectangular { b: rb, h: rh })) => st.add(format!(
+                "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
+                step_str(&section),
+                real(*rb),
+                real(*rh)
+            )),
+            _ => st.add(format!(
+                "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
+                step_str(&section),
+                real(b),
+                real(d)
+            )),
+        };
+        let solid_pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
+        let solid = st.add(format!(
+            "IFCEXTRUDEDAREASOLID(#{profile},#{solid_pos},#{z},{})",
+            real(l)
+        ));
+        let rep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{body},'Body','SweptSolid',(#{solid}))"
+        ));
+        let p0 = st.point([0.0; 3]);
+        let p1 = st.point([0.0, 0.0, l]);
+        let axis_line = st.add(format!("IFCPOLYLINE((#{p0},#{p1}))"));
+        let axis_rep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{axis_ctx},'Axis','Curve3D',(#{axis_line}))"
+        ));
+        let shape = st.add(format!(
+            "IFCPRODUCTDEFINITIONSHAPE($,$,(#{axis_rep},#{rep}))"
+        ));
+        // placement relative to the storey: local origin at the member's start
+        let (storey, storey_plc) = storeys.get(&e.level).copied().unwrap_or(first_storey);
+        let elev = levels
+            .iter()
+            .find(|lv| Some(lv.id) == e.level)
+            .map(|lv| lv.elevation)
+            .unwrap_or(0.0);
+        let loc = st.point([
+            a[0],
+            a[1],
+            a[2] - if storeys.contains_key(&e.level) && e.level.is_some() {
+                elev
+            } else {
+                0.0
+            },
+        ]);
+        let ax = st.dir(u);
+        let rd = st.dir(ref_dir);
+        let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},#{ax},#{rd})"));
+        let rel = if e.level.is_some() && storeys.contains_key(&e.level) {
+            storey_plc
+        } else {
+            first_storey.1
+        };
+        let placement = st.add(format!("IFCLOCALPLACEMENT(#{rel},#{a3})"));
+        let (entity, ptype) = match kind {
+            MemberKind::Beam => ("IFCBEAM", ".BEAM."),
+            MemberKind::Column => ("IFCCOLUMN", ".COLUMN."),
+            MemberKind::Brace => ("IFCMEMBER", ".BRACE."),
+        };
+        let guid_e = step_str(&ifc_guid(e.id.0));
+        let id = st.add(format!(
+            "{entity}({guid_e},$,{},$,{},#{placement},#{shape},{},{ptype})",
+            step_str(&e.label()),
+            step_str(&section),
+            step_str(&e.label())
+        ));
+        contained
+            .entry(if storeys.contains_key(&e.level) {
+                storey
+            } else {
+                first_storey.0
+            })
+            .or_default()
+            .push(id);
+        let family = match e.material.family {
+            MaterialFamily::Steel => "steel",
+            MaterialFamily::Concrete => "concrete",
+        };
+        by_material
+            .entry((e.material.grade.clone(), family))
+            .or_default()
+            .push(id);
+        psets.push((id, e.label(), section, e.rotation()));
+    }
+    for (storey, items) in &contained {
+        let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();
+        st.add(format!(
+            "IFCRELCONTAINEDINSPATIALSTRUCTURE({},$,$,$,({}),#{storey})",
+            guid(),
+            list.join(",")
+        ));
+    }
+    for ((grade, family), items) in &by_material {
+        let m = st.add(format!("IFCMATERIAL({},$,'{family}')", step_str(grade)));
+        let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();
+        st.add(format!(
+            "IFCRELASSOCIATESMATERIAL({},$,$,$,({}),#{m})",
+            guid(),
+            list.join(",")
+        ));
+    }
+    for (id, mark, section, rotation) in psets {
+        let p1 = st.add(format!(
+            "IFCPROPERTYSINGLEVALUE('Mark',$,IFCLABEL({}),$)",
+            step_str(&mark)
+        ));
+        let p2 = st.add(format!(
+            "IFCPROPERTYSINGLEVALUE('Section',$,IFCLABEL({}),$)",
+            step_str(&section)
+        ));
+        let p3_ = st.add(format!(
+            "IFCPROPERTYSINGLEVALUE('Rotation',$,IFCPLANEANGLEMEASURE({}),$)",
+            real(rotation.to_radians())
+        ));
+        let ps = st.add(format!(
+            "IFCPROPERTYSET({},$,'StructureCraft',$,(#{p1},#{p2},#{p3_}))",
+            guid()
+        ));
+        st.add(format!(
+            "IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{id}),#{ps})",
+            guid()
+        ));
+    }
+
+    // structural grid
+    if !model.grids.is_empty() {
+        let mut ax_lists: [Vec<String>; 2] = [vec![], vec![]];
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for g in model.grids.values() {
+            let i = match g.direction {
+                GridDirection::X => 0,
+                GridDirection::Y => 1,
+            };
+            lo[i] = lo[i].min(g.offset);
+            hi[i] = hi[i].max(g.offset);
+        }
+        for i in 0..2 {
+            if lo[i] > hi[i] {
+                lo[i] = 0.0;
+                hi[i] = 0.0;
+            }
+        }
+        for dir in [GridDirection::X, GridDirection::Y] {
+            for g in model.grid_lines(dir) {
+                let (pa, pb) = match dir {
+                    GridDirection::X => ([g.offset, lo[1] - 2.0], [g.offset, hi[1] + 2.0]),
+                    GridDirection::Y => ([lo[0] - 2.0, g.offset], [hi[0] + 2.0, g.offset]),
+                };
+                let a = st.add(format!(
+                    "IFCCARTESIANPOINT(({},{}))",
+                    real(pa[0]),
+                    real(pa[1])
+                ));
+                let b = st.add(format!(
+                    "IFCCARTESIANPOINT(({},{}))",
+                    real(pb[0]),
+                    real(pb[1])
+                ));
+                let line = st.add(format!("IFCPOLYLINE((#{a},#{b}))"));
+                let gx = st.add(format!("IFCGRIDAXIS({},#{line},.T.)", step_str(&g.name)));
+                ax_lists[if dir == GridDirection::X { 0 } else { 1 }].push(format!("#{gx}"));
+            }
+        }
+        let gp = plc(&mut st, Some(first_storey.1), [0.0; 3]);
+        let axes_all: Vec<String> = ax_lists.iter().flatten().cloned().collect();
+        let gcurves = st.add(format!("IFCGEOMETRICCURVESET(({}))", {
+            // the axes' curves, for viewers that draw the grid
+            axes_all
+                .iter()
+                .map(|a| a.replace('#', ""))
+                .filter_map(|i| i.parse::<usize>().ok())
+                .map(|i| {
+                    // IfcGridAxis(name, curve, sense): the curve is the entity just before
+                    format!("#{}", i - 1)
+                })
+                .collect::<Vec<_>>()
+                .join(",")
+        }));
+        let grep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{axis_ctx},'FootPrint','GeometricCurveSet',(#{gcurves}))"
+        ));
+        let gshape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{grep}))"));
+        let u = if ax_lists[0].is_empty() {
+            "$".to_string()
+        } else {
+            format!("({})", ax_lists[0].join(","))
+        };
+        let v = if ax_lists[1].is_empty() {
+            "$".to_string()
+        } else {
+            format!("({})", ax_lists[1].join(","))
+        };
+        if !ax_lists[0].is_empty() && !ax_lists[1].is_empty() {
+            let grid = st.add(format!(
+                "IFCGRID({},$,'Grid',$,$,#{gp},#{gshape},{u},{v},$,$)",
+                guid()
+            ));
+            st.add(format!(
+                "IFCRELCONTAINEDINSPATIALSTRUCTURE({},$,$,$,(#{grid}),#{})",
+                guid(),
+                first_storey.0
+            ));
+        }
+    }
+
+    let mut out = String::new();
+    out += "ISO-10303-21;\nHEADER;\n";
+    out += "FILE_DESCRIPTION(('ViewDefinition [DesignTransferView]'),'2;1');\n";
+    let _ = writeln!(
+        out,
+        "FILE_NAME({},'',(''),(''),{},{},'');",
+        step_str(&format!("{}.ifc", model.info.name)),
+        step_str(generator),
+        step_str(generator)
+    );
+    out += "FILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    for (i, l) in st.lines.iter().enumerate() {
+        let _ = writeln!(out, "#{}={};", i + 1, l);
+    }
+    out += "ENDSEC;\nEND-ISO-10303-21;\n";
+    out
+}
+
+// ---------------------------------------------------------------------------------- DXF
+
+/// Which 2D view to export.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DxfView {
+    /// Plan at an elevation (m).
+    Plan(f64),
+    /// Elevation along a grid line.
+    Elevation(GridDirection, f64),
+}
+
+struct Dxf {
+    out: String,
+}
+
+impl Dxf {
+    fn pair(&mut self, code: i32, v: impl std::fmt::Display) {
+        let _ = writeln!(self.out, "{code}\n{v}");
+    }
+    fn line(&mut self, layer: &str, a: [f64; 2], b: [f64; 2]) {
+        self.pair(0, "LINE");
+        self.pair(8, layer);
+        self.pair(10, a[0]);
+        self.pair(20, a[1]);
+        self.pair(30, 0.0);
+        self.pair(11, b[0]);
+        self.pair(21, b[1]);
+        self.pair(31, 0.0);
+    }
+    fn poly(&mut self, layer: &str, pts: &[[f64; 2]]) {
+        for i in 0..pts.len() {
+            self.line(layer, pts[i], pts[(i + 1) % pts.len()]);
+        }
+    }
+    fn circle(&mut self, layer: &str, c: [f64; 2], r: f64) {
+        self.pair(0, "CIRCLE");
+        self.pair(8, layer);
+        self.pair(10, c[0]);
+        self.pair(20, c[1]);
+        self.pair(30, 0.0);
+        self.pair(40, r);
+    }
+    fn text(&mut self, layer: &str, at: [f64; 2], h: f64, s: &str, centered: bool) {
+        self.pair(0, "TEXT");
+        self.pair(8, layer);
+        self.pair(10, at[0]);
+        self.pair(20, at[1]);
+        self.pair(30, 0.0);
+        self.pair(40, h);
+        // R12 is ASCII: keep plain characters
+        let plain: String = s
+            .chars()
+            .map(|c| if c.is_ascii() { c } else { '?' })
+            .collect();
+        self.pair(1, plain);
+        if centered {
+            self.pair(72, 1);
+            self.pair(73, 2);
+            self.pair(11, at[0]);
+            self.pair(21, at[1]);
+            self.pair(31, 0.0);
+        }
+    }
+}
+
+/// A plan or an elevation as an R12 ASCII DXF (metres), layers GRID, LEVELS, MEMBERS,
+/// COLUMNS and TEXT.
+pub fn dxf(model: &Model, view: DxfView) -> String {
+    let mut d = Dxf { out: String::new() };
+    d.pair(0, "SECTION");
+    d.pair(2, "HEADER");
+    d.pair(9, "$ACADVER");
+    d.pair(1, "AC1009");
+    d.pair(9, "$INSUNITS");
+    d.pair(70, 6);
+    d.pair(0, "ENDSEC");
+    d.pair(0, "SECTION");
+    d.pair(2, "TABLES");
+    // line types used by the layers
+    d.pair(0, "TABLE");
+    d.pair(2, "LTYPE");
+    d.pair(70, 2);
+    for (name, desc, dashes) in [
+        ("CONTINUOUS", "Solid line", &[][..]),
+        ("DASHDOT", "Dash dot __ . __ .", &[0.8, -0.2, 0.0, -0.2][..]),
+    ] {
+        d.pair(0, "LTYPE");
+        d.pair(2, name);
+        d.pair(70, 0);
+        d.pair(3, desc);
+        d.pair(72, 65);
+        d.pair(73, dashes.len());
+        d.pair(40, dashes.iter().map(|x: &f64| x.abs()).sum::<f64>());
+        for x in dashes {
+            d.pair(49, x);
+        }
+    }
+    d.pair(0, "ENDTAB");
+    d.pair(0, "TABLE");
+    d.pair(2, "LAYER");
+    d.pair(70, 5);
+    for (name, color) in [
+        ("GRID", 5),
+        ("LEVELS", 3),
+        ("MEMBERS", 7),
+        ("COLUMNS", 1),
+        ("TEXT", 2),
+    ] {
+        d.pair(0, "LAYER");
+        d.pair(2, name);
+        d.pair(70, 0);
+        d.pair(62, color);
+        d.pair(
+            6,
+            if name == "GRID" {
+                "DASHDOT"
+            } else {
+                "CONTINUOUS"
+            },
+        );
+    }
+    d.pair(0, "ENDTAB");
+    d.pair(0, "ENDSEC");
+    d.pair(0, "SECTION");
+    d.pair(2, "ENTITIES");
+
+    let tol = 0.02;
+    let to_view = |p: V3| -> [f64; 2] {
+        match view {
+            DxfView::Plan(_) => [p[0], p[1]],
+            DxfView::Elevation(GridDirection::X, _) => [p[1], p[2]],
+            DxfView::Elevation(GridDirection::Y, _) => [p[0], p[2]],
+        }
+    };
+    let in_view = |p: V3| -> bool {
+        match view {
+            DxfView::Plan(z) => (p[2] - z).abs() < tol,
+            DxfView::Elevation(GridDirection::X, o) => (p[0] - o).abs() < tol,
+            DxfView::Elevation(GridDirection::Y, o) => (p[1] - o).abs() < tol,
+        }
+    };
+    let normal: V3 = match view {
+        DxfView::Plan(_) => [0.0, 0.0, 1.0],
+        DxfView::Elevation(GridDirection::X, _) => [1.0, 0.0, 0.0],
+        DxfView::Elevation(GridDirection::Y, _) => [0.0, 1.0, 0.0],
+    };
+    let bounds = |pts: &[[f64; 2]]| {
+        pts.iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            })
+    };
+    let mut pts: Vec<[f64; 2]> = model
+        .elements
+        .values()
+        .filter_map(|e| e.axis())
+        .flat_map(|a| [to_view(p3(&a.start)), to_view(p3(&a.end))])
+        .collect();
+    let (elo, ehi) = bounds(&pts);
+    for g in model.grids.values() {
+        let v = match (view, g.direction) {
+            (DxfView::Plan(_), GridDirection::X) => [g.offset, elo[1].min(ehi[1])],
+            (DxfView::Plan(_), GridDirection::Y) => [elo[0].min(ehi[0]), g.offset],
+            (DxfView::Elevation(GridDirection::X, _), GridDirection::Y) => [g.offset, 0.0],
+            (DxfView::Elevation(GridDirection::Y, _), GridDirection::X) => [g.offset, 0.0],
+            _ => continue,
+        };
+        pts.push(v);
+    }
+    let (mut lo, mut hi) = bounds(&pts);
+    if lo[0] > hi[0] {
+        (lo, hi) = ([-5.0, -5.0], [5.0, 5.0]);
+    }
+    let m = 1.5;
+    let r = 0.3;
+
+    // grid lines with bubbles
+    for g in model.grids.values() {
+        let (a, b) = match (view, g.direction) {
+            (DxfView::Plan(_), GridDirection::X) => ([g.offset, lo[1] - m], [g.offset, hi[1] + m]),
+            (DxfView::Plan(_), GridDirection::Y) => ([lo[0] - m, g.offset], [hi[0] + m, g.offset]),
+            (DxfView::Elevation(GridDirection::X, _), GridDirection::Y)
+            | (DxfView::Elevation(GridDirection::Y, _), GridDirection::X) => {
+                ([g.offset, lo[1] - m / 2.0], [g.offset, hi[1] + m])
+            }
+            _ => continue,
+        };
+        d.line("GRID", a, b);
+        for (end, other) in [(b, a), (a, b)] {
+            let dir = unit([end[0] - other[0], end[1] - other[1], 0.0]);
+            let c = [end[0] + dir[0] * r, end[1] + dir[1] * r];
+            d.circle("GRID", c, r);
+            d.text("TEXT", c, r * 0.9, &g.name, true);
+            if matches!(view, DxfView::Elevation(..)) {
+                break;
+            }
+        }
+    }
+    // level lines in elevations
+    if matches!(view, DxfView::Elevation(..)) {
+        for l in model.levels.values() {
+            d.line("LEVELS", [lo[0] - m, l.elevation], [hi[0] + m, l.elevation]);
+            d.text(
+                "TEXT",
+                [lo[0] - m, l.elevation + 0.1],
+                0.2,
+                &format!("{} {:+.3}", l.name, l.elevation),
+                false,
+            );
+        }
+    }
+    // members
+    for e in model.elements.values() {
+        let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
+            continue;
+        };
+        let Some((depth, width, _)) = section_dims(e) else {
+            continue;
+        };
+        let (a, b) = (p3(&axis.start), p3(&axis.end));
+        let (u, h, w) = section_axes(a, b, e.rotation());
+        if in_view(a) && in_view(b) {
+            // band across the axis within the view plane
+            let n = unit(cross(normal, u));
+            let half = ((depth * (h[0] * n[0] + h[1] * n[1] + h[2] * n[2])).abs()
+                + (width * (w[0] * n[0] + w[1] * n[1] + w[2] * n[2])).abs())
+                / 2.0;
+            let off = [n[0] * half, n[1] * half, n[2] * half];
+            let corners = [
+                to_view([a[0] + off[0], a[1] + off[1], a[2] + off[2]]),
+                to_view([b[0] + off[0], b[1] + off[1], b[2] + off[2]]),
+                to_view([b[0] - off[0], b[1] - off[1], b[2] - off[2]]),
+                to_view([a[0] - off[0], a[1] - off[1], a[2] - off[2]]),
+            ];
+            d.poly("MEMBERS", &corners);
+            let mid = to_view([
+                (a[0] + b[0]) / 2.0,
+                (a[1] + b[1]) / 2.0,
+                (a[2] + b[2]) / 2.0,
+            ]);
+            d.text("TEXT", [mid[0], mid[1] + 0.15], 0.15, &e.label(), true);
+        } else if let (DxfView::Plan(z), MemberKind::Column) = (view, kind) {
+            let (zl, zh) = (a[2].min(b[2]), a[2].max(b[2]));
+            if zl < z - tol && zh > z - tol {
+                let c = [a[0], a[1]];
+                let corner = |sh: f64, sw: f64| {
+                    [
+                        c[0] + h[0] * depth / 2.0 * sh + w[0] * width / 2.0 * sw,
+                        c[1] + h[1] * depth / 2.0 * sh + w[1] * width / 2.0 * sw,
+                    ]
+                };
+                d.poly(
+                    "COLUMNS",
+                    &[
+                        corner(1.0, 1.0),
+                        corner(1.0, -1.0),
+                        corner(-1.0, -1.0),
+                        corner(-1.0, 1.0),
+                    ],
+                );
+                d.text("TEXT", [c[0] + 0.25, c[1] + 0.25], 0.15, &e.label(), false);
+            }
+        }
+    }
+    d.pair(0, "ENDSEC");
+    d.pair(0, "EOF");
+    d.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, ExecContext, Session};
+
+    fn model() -> Model {
+        let mut s = Session::new("Pórtico 'teste'", "en-US");
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.extend(crate::grid_commands("0 5 1", "0 8").unwrap());
+        s.execute(&cmds, &ExecContext::local_human(core_bim::Origin::Cli, "t"))
+            .unwrap();
+        s.model().clone()
+    }
+
+    #[test]
+    fn guid_is_22_ifc_characters() {
+        let g = ifc_guid(uuid::Uuid::from_u128(u128::MAX));
+        assert_eq!(g.len(), 22);
+        assert_eq!(&g[..1], "3");
+        assert!(g[1..].chars().all(|c| c == '$'));
+        assert_eq!(ifc_guid(uuid::Uuid::from_u128(0)), "0".repeat(22));
+    }
+
+    #[test]
+    fn step_strings_escape_quotes_and_unicode() {
+        assert_eq!(step_str("it's"), "'it''s'");
+        assert_eq!(step_str("Pórtico"), "'P\\X2\\00F3\\X0\\rtico'");
+    }
+
+    #[test]
+    fn ifc_has_every_member_and_resolvable_references() {
+        let m = model();
+        let text = ifc(&m, "test");
+        assert!(text.starts_with("ISO-10303-21;"));
+        assert_eq!(text.matches("=IFCBEAM(").count(), 2);
+        assert_eq!(text.matches("=IFCCOLUMN(").count(), 4);
+        assert!(text.contains("IFCGRID("));
+        // every #n referenced is defined
+        let defined = text.lines().filter(|l| l.starts_with('#')).count();
+        for cap in text.split('#').skip(1) {
+            let n: String = cap.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = n.parse::<usize>() {
+                assert!(n >= 1 && n <= defined, "#{n} undefined");
+            }
+        }
+    }
+
+    #[test]
+    fn dxf_plan_and_elevation() {
+        let m = model();
+        let plan = dxf(&m, DxfView::Plan(3.0));
+        assert!(plan.contains("AC1009") && plan.trim_end().ends_with("EOF"));
+        assert!(plan.contains("COLUMNS") && plan.contains("SB1"));
+        let a = m.grids.values().find(|g| g.name == "A").unwrap();
+        let elev = dxf(&m, DxfView::Elevation(a.direction, a.offset));
+        assert!(elev.contains("LEVELS") && elev.contains("SC1"));
+    }
+}

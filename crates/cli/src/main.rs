@@ -51,6 +51,18 @@ enum Cmd {
     },
     /// Lists the regional workspaces (design codes, combinations, units, catalogs).
     Workspaces,
+    /// Exports IFC4 (physical model) or DXF (a plan or an elevation).
+    Export {
+        file: PathBuf,
+        /// Output file: .ifc or .dxf
+        out: PathBuf,
+        /// DXF plan of a level (name).
+        #[arg(long)]
+        plan: Option<String>,
+        /// DXF elevation along a grid line (name).
+        #[arg(long)]
+        elevation: Option<String>,
+    },
     /// Prints the JSON Schema of the commands accepted by `apply` and MCP `propose_changes`.
     Schema,
     /// Runs the reference benchmarks (models with known results and their sources).
@@ -448,6 +460,49 @@ fn run_commands(
 
 fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
     match &cli.cmd {
+        Cmd::Export {
+            file,
+            out: dest,
+            plan,
+            elevation,
+        } => {
+            let (s, _) = open(cli, file)?;
+            let m = s.model();
+            let ext = dest
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let text = match ext.as_str() {
+                "ifc" => app_api::export::ifc(m, &format!("stcad {}", env!("CARGO_PKG_VERSION"))),
+                "dxf" => {
+                    let view = match (plan, elevation) {
+                        (Some(l), None) => {
+                            let id = m.resolve_level(l)?;
+                            app_api::export::DxfView::Plan(m.levels[&id].elevation)
+                        }
+                        (None, Some(g)) => {
+                            let id = m.resolve_grid(g)?;
+                            let g = &m.grids[&id];
+                            app_api::export::DxfView::Elevation(g.direction, g.offset)
+                        }
+                        _ => {
+                            return Err(ApiError::Other(
+                                "DXF needs --plan <level> or --elevation <grid line>".into(),
+                            ));
+                        }
+                    };
+                    app_api::export::dxf(m, view)
+                }
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "unknown export format '.{other}' (use .ifc or .dxf)"
+                    )));
+                }
+            };
+            std::fs::write(dest, text).map_err(|e| ApiError::Other(e.to_string()))?;
+            println!("{}", dest.display());
+        }
         Cmd::Schema => {
             let schema = serde_json::json!({
                 "$schema": "http://json-schema.org/draft-07/schema#",

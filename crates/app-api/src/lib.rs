@@ -8,6 +8,7 @@
 pub mod bench;
 pub mod command;
 pub mod error;
+pub mod export;
 pub mod report;
 pub mod resolver;
 pub mod session;

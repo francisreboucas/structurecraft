@@ -12,7 +12,8 @@ pub const FILE_EXTENSION: &str = "stcad";
 /// files keep opening.
 /// 1: initial format (model, authorship journal, undo/redo stacks).
 /// 2: structural grid lines (`Model::grids`), which older builds would drop.
-pub const FORMAT_VERSION: u32 = 2;
+/// 3: the project workspace (`ProjectInfo::workspace`), which older builds would drop.
+pub const FORMAT_VERSION: u32 = 3;
 
 /// Largest accepted project file, in bytes. Files are hostile input: the size is
 /// checked before reading.
@@ -317,7 +318,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 2,
+  format_version: 3,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -339,7 +340,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 2,", "format_version: 99,");
+            .replace("format_version: 3,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))

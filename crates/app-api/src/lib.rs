@@ -10,6 +10,7 @@ pub mod error;
 pub mod report;
 pub mod resolver;
 pub mod session;
+pub mod workspace;
 
 pub use command::{COMMANDS, Command, CommandSpec, grid_commands, grid_name, parse_spacing};
 pub use error::ApiError;

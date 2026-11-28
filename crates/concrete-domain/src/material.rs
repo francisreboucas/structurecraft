@@ -31,10 +31,12 @@ pub fn fyd() -> f64 {
 /// Classes available in the MVP (group I).
 pub const CLASSES: &[&str] = &["C20", "C25", "C30", "C35", "C40", "C45", "C50"];
 
-/// "C30" → fck = 30 MPa. Group I classes (C20–C50) in the MVP.
+/// "C30" (ABNT), "C30/37" (EN 206, cylinder strength first) or "M30" (IS 456) → fck = 30 MPa.
+/// Group I classes (20–50 MPa) in the MVP.
 pub fn grade(name: &str) -> Option<ConcreteGrade> {
     let n = name.trim().to_ascii_uppercase();
-    let v: f64 = n.strip_prefix('C')?.parse().ok()?;
+    let rest = n.strip_prefix('C').or_else(|| n.strip_prefix('M'))?;
+    let v: f64 = rest.split('/').next()?.trim().parse().ok()?;
     (20.0..=50.0)
         .contains(&v)
         .then_some(ConcreteGrade { fck: v * 1e6 })

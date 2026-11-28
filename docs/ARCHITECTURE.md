@@ -187,6 +187,9 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Member placement by clicking in 2D views, snapping to grid intersections and member ends
 - [x] Direct editing in 2D views: grips at member ends (nodal by default, Alt for the member alone), drag to translate, editable coordinates; one `set_axis` transaction per gesture
 - [x] N/V/M diagrams and legend in plan and elevation views
+- [x] Calculation records for every check (steps with symbols, formulas, values), HTML report, `explain_check`
+- [x] Regional workspaces (`br-abnt`, `us`, `eu`, `in`) stored in the project: codes, combinations, units, catalogs
+- [ ] AISC 360 / ACI 318, Eurocodes 2/3, IS 800 / IS 456 for the non-Brazilian workspaces
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing

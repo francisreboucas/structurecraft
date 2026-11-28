@@ -85,6 +85,8 @@ pub struct State<'a> {
     pub checks_filter: Option<&'static str>,
     /// Number of selected elements (the Selection tab shows while it is not zero).
     pub selection: usize,
+    /// Design codes of the project's workspace ("nbr8800:2008").
+    pub codes: Vec<&'static str>,
     pub view_kind: ViewKind,
     /// Levels (bottom to top) and grid lines, for the 2D view menus.
     pub levels: Vec<(Id, String)>,
@@ -595,12 +597,16 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         }
     });
     group(ui, &t("ui.ribbon.group.design"), |ui| {
-        for (icon, key, code) in [
-            (Icon::CheckSteel, "ui.rb.check_steel", Some("nbr8800")),
-            (Icon::CheckConcrete, "ui.rb.check_concrete", Some("nbr6118")),
-        ] {
-            if big(ui, icon, None, &t(key), s, st.checks_filter == code).clicked() {
-                *out = Some(Action::ShowChecks(code));
+        // one button per design code of the workspace
+        for id in &st.codes {
+            let alias = id.split(':').next().unwrap_or(id);
+            let (icon, label) = match alias {
+                "nbr8800" => (Icon::CheckSteel, t("ui.rb.check_steel")),
+                "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
+                other => (Icon::Utilization, other.to_uppercase()),
+            };
+            if big(ui, icon, None, &label, s, st.checks_filter == Some(alias)).clicked() {
+                *out = Some(Action::ShowChecks(Some(alias)));
             }
         }
         if big(

@@ -42,7 +42,12 @@ enum Cmd {
         name: String,
         #[arg(long, default_value = "en-US")]
         locale: String,
+        /// Regional workspace: br-abnt, us, eu, in (see `stcad workspaces`).
+        #[arg(long, default_value = "br-abnt")]
+        workspace: String,
     },
+    /// Lists the regional workspaces (design codes, combinations, units, catalogs).
+    Workspaces,
     /// Model summary (revision, levels, counts, proposals, last change).
     Info {
         file: PathBuf,
@@ -374,8 +379,32 @@ fn run_commands(
 
 fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
     match &cli.cmd {
-        Cmd::New { file, name, locale } => {
-            let s = Session::create(file, name, locale)?;
+        Cmd::Workspaces => {
+            let f = formatter(cli, None);
+            for w in app_api::workspace::WORKSPACES {
+                let codes = if w.codes.is_empty() {
+                    "—".to_string()
+                } else {
+                    w.codes.join(", ")
+                };
+                println!(
+                    "{:<8} {}\n         {}\n         codes: {codes} · planned: {} · combinations: {} · units: {:?}\n",
+                    w.id,
+                    f.tr(w.name_key, &[]),
+                    f.tr(w.description_key, &[]),
+                    w.planned.join(", "),
+                    w.combinations_name,
+                    w.units
+                );
+            }
+        }
+        Cmd::New {
+            file,
+            name,
+            locale,
+            workspace,
+        } => {
+            let s = Session::create_in(file, name, locale, workspace)?;
             let path = s
                 .path()
                 .map(|p| p.display().to_string())

@@ -42,3 +42,12 @@ that it is distributed under that license (*inbound = outbound*). Sign off your 
   proprietary, "non-commercial" or GPL-2.0-only licenses no).
 - Design-code or catalog crates that are linked into StructureCraft and distributed with it are under the GPL.
   External tools that only talk to it via the CLI, MCP or `.stcad` files are not affected.
+
+## Adding a regional workspace or code
+1. Implement the code as `impl DesignCode` (one crate or module per code) with calculation records
+   (`CheckResult::with_steps`, ending with the resistance) and benchmark tests with sources.
+2. Register it in `Session` (`default_codes`) and list its id in the workspace's `codes` in
+   `crates/app-api/src/workspace.rs` (move it out of `planned`).
+3. A new region adds a `Workspace` entry (combinations, units, grades, classes, profile prefixes,
+   marks) and its `ui.ws.<id>.*` strings in every locale; the workspace test checks the data.
+

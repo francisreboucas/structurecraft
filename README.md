@@ -31,7 +31,25 @@ structurecraft demo.stcad
 cargo run -p ui-shell --release -- demo.stcad
 ```
 
-### AI agent via MCP (Claude Code, for example)
+## Regional workspaces
+
+Structural engineering is regulated locally, so every project lives in a **workspace** that
+bundles the region's design codes, load combinations, units, materials, section catalog and
+mark conventions. The project file stores it and the app loads it when the file opens; the
+welcome screen asks which one to use for new projects.
+
+| Workspace | Combinations | Design codes | Units / catalog |
+|---|---|---|---|
+| `br-abnt` Brazil | NBR 8681 | NBR 8800, NBR 6118 | SI (MKS available), W shapes, marks V/P |
+| `us` United States | ASCE 7 (LRFD) | AISC 360, ACI 318 — *planned* | US customary, W shapes, A992 |
+| `eu` Europe | EN 1990 (6.10) | EC3, EC2 — *planned* | SI, IPE/HEA, S235–S355, C30/37 |
+| `in` India | IS 875 / IS 456 | IS 800, IS 456 — *planned* | SI, E250/E350, M20–M40 |
+
+`stcad workspaces` lists them; `stcad new obra --name "X" --workspace eu` creates a project in one.
+Checks against another region's code are refused instead of silently mixing standards.
+Contributions of the planned codes are welcome (see CONTRIBUTING).
+
+## AI agent via MCP (Claude Code, for example)
 ```bash
 claude mcp add structurecraft -- stcad mcp /path/demo.stcad --mode propose
 ```

@@ -9,6 +9,7 @@
 //! 2. Every simplifying assumption becomes a user-visible `notes` entry (i18n key).
 //! 3. Every PR includes benchmark cases with reference values (textbook/standard/worked example).
 
+pub mod combinations;
 pub mod nbr8681;
 
 use analysis_engine::MemberResult;

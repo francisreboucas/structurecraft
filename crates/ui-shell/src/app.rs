@@ -14,10 +14,7 @@ use app_api::core_bim::{
     TxKind, now_ms,
 };
 use app_api::i18n::{Formatter, Locale, Quantity, UnitSystem};
-use app_api::{
-    ApiError, CheckResult, CheckStatus, Command, ExecContext, Session, concrete_domain,
-    steel_domain,
-};
+use app_api::{ApiError, CheckResult, CheckStatus, Command, ExecContext, Session, concrete_domain};
 use egui::{Color32, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
 use crate::icons::{self, Icon};
@@ -25,6 +22,7 @@ use crate::ribbon::{self, Action};
 use crate::view2d::{self, Cam2D, Tool, ViewKind};
 use crate::viewport::{self, Camera, ColorMode, ViewOptions};
 use app_api::session::ProposalInfo;
+use app_api::workspace::Workspace;
 
 const EXAMPLE: &str = include_str!("../../../examples/mixed-frame.json");
 /// Application icon (window, taskbar and welcome screen). The Windows executable embeds
@@ -170,6 +168,8 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    /// Workspace for new projects (the welcome screen choice).
+    new_workspace: String,
     /// Check whose calculation record is open: (element, code, check key).
     report_check: Option<(Id, String, String)>,
     /// Checks tab ratio filter: 0 = all, 1 = ratio > 0.9, 2 = failing.
@@ -244,7 +244,13 @@ impl StructureApp {
             .unwrap_or(UnitSystem::SiKn);
         let recent = get("recent")
             .and_then(|s| serde_json::from_str::<Vec<PathBuf>>(&s).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| match p.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
+                Some(t) => PathBuf::from(t),
+                None => p,
+            })
+            .collect::<Vec<_>>();
         let mut app = Self {
             logo: None,
             session: None,
@@ -274,6 +280,9 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            new_workspace: get("workspace")
+                .filter(|w| app_api::workspace::find(w).is_some())
+                .unwrap_or_else(|| app_api::core_bim::DEFAULT_WORKSPACE.to_string()),
             report_check: None,
             ratio_filter: 0,
             axis_buf: (None, [0.0; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),
@@ -367,6 +376,11 @@ impl StructureApp {
 
     fn remember(&mut self, p: &Path) {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // Windows canonical paths carry the verbatim prefix; show the usual form
+        let p = match p.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
+            Some(t) => PathBuf::from(t),
+            None => p,
+        };
         self.recent.retain(|r| r != &p);
         self.recent.insert(0, p);
         self.recent.truncate(RECENT_MAX);
@@ -513,6 +527,7 @@ impl StructureApp {
 
     /// A placement click at a snapped world point.
     fn place_point(&mut self, p: [f64; 3]) {
+        let marks = self.ws().marks;
         let Tool::Place(kind) = self.tool else { return };
         let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
             return;
@@ -572,7 +587,7 @@ impl StructureApp {
                 },
             ),
         };
-        let name = next_mark(&m, kind);
+        let name = next_mark(&m, kind, marks);
         let intent = tra(self.locale, "ui.intent.member", &[("element", &name)]);
         let cmd = Command::CreateMember {
             kind,
@@ -621,7 +636,47 @@ impl StructureApp {
         self.run(&intent, cmds);
     }
 
+    /// Workspace of the open project, or the one chosen for new projects.
+    fn ws(&self) -> &'static Workspace {
+        match &self.session {
+            Some(s) => s.workspace(),
+            None => app_api::workspace::workspace(&self.new_workspace),
+        }
+    }
+
     fn set_session(&mut self, s: Session) {
+        // load the project's workspace: units and the catalogs offered when placing members
+        let ws = s.workspace();
+        if app_api::workspace::find(&s.model().info.workspace).is_none() {
+            let msg = tra(
+                self.locale,
+                "ui.ws.unknown",
+                &[
+                    ("id", &s.model().info.workspace),
+                    ("fallback", &tr(self.locale, ws.name_key)),
+                ],
+            );
+            self.error(msg);
+        }
+        self.units = ws.units;
+        let f = &mut self.member_form;
+        if !ws.steel_grades.contains(&f.steel_grade.as_str()) {
+            f.steel_grade = ws.steel_grades[0].to_string();
+        }
+        if !ws.concrete_classes.contains(&f.concrete_class.as_str()) {
+            f.concrete_class = ws.concrete_classes[0].to_string();
+        }
+        let profiles = ws.profiles();
+        if !profiles.contains(&f.profile.as_str()) {
+            f.profile = profiles
+                .iter()
+                .rev()
+                .nth(1)
+                .or(profiles.first())
+                .map(|p| p.to_string())
+                .unwrap_or_default();
+        }
+        self.checks_filter = None;
         self.session = Some(s);
         self.select(None, false);
         self.view_kind = ViewKind::ThreeD;
@@ -674,7 +729,7 @@ impl StructureApp {
             // the system dialog already confirmed the overwrite
             let _ = std::fs::remove_file(&p);
         }
-        match Session::create(&p, name, self.locale.tag()) {
+        match Session::create_in(&p, name, self.locale.tag(), &self.new_workspace) {
             Ok(s) => {
                 self.set_session(s);
                 self.remember(&p);
@@ -723,7 +778,11 @@ impl StructureApp {
             Err(e) => return self.error(e.to_string()),
         };
         let name = tr(self.locale, "ui.example.name");
-        self.set_session(Session::new(&name, self.locale.tag()));
+        self.set_session(Session::new_in(
+            &name,
+            self.locale.tag(),
+            &self.new_workspace,
+        ));
         let intent = tr(self.locale, "ui.example.intent");
         self.run(&intent, cmds);
         self.info(tr(self.locale, "ui.status.example"));
@@ -798,6 +857,7 @@ impl StructureApp {
     }
 
     fn open_member_form(&mut self, kind: MemberKind) {
+        let marks = self.ws().marks;
         let Some(s) = &self.session else { return };
         let m = s.model();
         let mut levels: Vec<_> = m.levels.values().collect();
@@ -817,7 +877,7 @@ impl StructureApp {
             f.start[2] = top.elevation;
             f.end[2] = top.elevation;
         }
-        f.name = next_mark(m, kind);
+        f.name = next_mark(m, kind, marks);
         f.open = true;
     }
 
@@ -1014,6 +1074,11 @@ impl StructureApp {
             recent: &self.recent,
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
+            codes: self
+                .session
+                .as_ref()
+                .map(|s| s.active_codes())
+                .unwrap_or_default(),
             view_kind: self.view_kind,
             levels: self
                 .session
@@ -1330,6 +1395,7 @@ impl StructureApp {
     /// Properties of several selected elements: counts, and a section change applied to all
     /// of them in one transaction when they share a material family.
     fn multi_properties(&mut self, ui: &mut Ui) {
+        let ws = self.ws();
         let Some(s) = &self.session else { return };
         let m = s.model();
         let sel: Vec<_> = self
@@ -1379,7 +1445,7 @@ impl StructureApp {
             egui::ComboBox::from_id_salt("multi-sec")
                 .selected_text(current)
                 .show_ui(ui, |ui| {
-                    for d in steel_domain::catalog::designations() {
+                    for d in ws.profiles() {
                         if ui.selectable_label(false, d).clicked() {
                             new_section = Some(SectionRef::Catalog {
                                 designation: d.to_string(),
@@ -1445,6 +1511,7 @@ impl StructureApp {
     }
 
     fn properties(&mut self, ui: &mut Ui) {
+        let ws = self.ws();
         if self.multi.len() > 1 {
             return self.multi_properties(ui);
         }
@@ -1483,8 +1550,18 @@ impl StructureApp {
                     ui.label(tr(self.locale, "ui.props.load_cases"));
                     ui.label(sum.load_cases.join(", "));
                     ui.end_row();
+                    ui.label(tr(self.locale, "ui.ws.title"));
+                    ui.label(tr(self.locale, s.workspace().name_key));
+                    ui.end_row();
+                    ui.label(tr(self.locale, "ui.ws.combinations"));
+                    ui.label(s.workspace().combinations_name);
+                    ui.end_row();
                     ui.label(tr(self.locale, "ui.props.codes"));
-                    ui.label(sum.design_codes.join(", "));
+                    if sum.design_codes.is_empty() {
+                        ui.weak("—");
+                    } else {
+                        ui.label(sum.design_codes.join(", "));
+                    }
                     ui.end_row();
                 });
             ui.add_space(8.0);
@@ -1550,7 +1627,7 @@ impl StructureApp {
                         egui::ComboBox::from_id_salt("sec")
                             .selected_text(&chosen)
                             .show_ui(ui, |ui| {
-                                for d in steel_domain::catalog::designations() {
+                                for d in ws.profiles() {
                                     ui.selectable_value(&mut chosen, d.to_string(), d);
                                 }
                             });
@@ -1859,6 +1936,19 @@ impl StructureApp {
     }
 
     fn checks_tab(&mut self, ui: &mut Ui) {
+        let ws = self.ws();
+        if ws.codes.is_empty() {
+            ui.colored_label(
+                Color32::from_rgb(235, 170, 60),
+                tr(self.locale, "ui.ws.none"),
+            );
+            ui.weak(format!(
+                "{}: {}",
+                tr(self.locale, "ui.ws.planned"),
+                ws.planned.join(", ")
+            ));
+            return;
+        }
         if self.checks.is_empty() {
             ui.weak(tr(self.locale, "ui.checks.none"));
             return;
@@ -1866,8 +1956,15 @@ impl StructureApp {
         ui.horizontal(|ui| {
             let all = tr(self.locale, "ui.checks.all");
             ui.selectable_value(&mut self.checks_filter, None, all);
-            ui.selectable_value(&mut self.checks_filter, Some("nbr8800"), "NBR 8800");
-            ui.selectable_value(&mut self.checks_filter, Some("nbr6118"), "NBR 6118");
+            let codes = self
+                .session
+                .as_ref()
+                .map(|s| s.active_codes())
+                .unwrap_or_default();
+            for id in codes {
+                let alias = id.split(':').next().unwrap_or(id);
+                ui.selectable_value(&mut self.checks_filter, Some(alias), alias.to_uppercase());
+            }
             ui.separator();
             ui.selectable_value(&mut self.ratio_filter, 0, tr(self.locale, "ui.checks.all"));
             ui.selectable_value(&mut self.ratio_filter, 1, tr(self.locale, "ui.checks.near"));
@@ -1904,7 +2001,7 @@ impl StructureApp {
                 let mut rows: Vec<_> = self
                     .checks
                     .iter()
-                    .filter(|c| filter.is_none_or(|f| c.code == f))
+                    .filter(|c| filter.is_none_or(|f| c.code.starts_with(f)))
                     .filter(|c| match ratio {
                         1 => c.utilization > 0.9,
                         2 => c.status == CheckStatus::Fail,
@@ -1962,6 +2059,11 @@ impl StructureApp {
         };
         let res = s.analyze().clone();
         let m = s.model().clone();
+        ui.weak(format!(
+            "{}: {}",
+            tr(self.locale, "ui.ws.combinations"),
+            self.ws().combinations_name
+        ));
         ui.weak(tra(
             self.locale,
             "ui.analysis.header",
@@ -2256,6 +2358,8 @@ impl StructureApp {
     }
 
     fn member_window(&mut self, ctx: &egui::Context) {
+        let ws = self.ws();
+        let marks = self.ws().marks;
         if !self.member_form.open {
             return;
         }
@@ -2303,7 +2407,7 @@ impl StructureApp {
                                     egui::ComboBox::from_id_salt("grade")
                                         .selected_text(&f.steel_grade)
                                         .show_ui(ui, |ui| {
-                                            for g in steel_domain::material::grade_names() {
+                                            for g in ws.steel_grades.iter().copied() {
                                                 ui.selectable_value(
                                                     &mut f.steel_grade,
                                                     g.to_string(),
@@ -2316,7 +2420,7 @@ impl StructureApp {
                                     egui::ComboBox::from_id_salt("class")
                                         .selected_text(&f.concrete_class)
                                         .show_ui(ui, |ui| {
-                                            for c in concrete_domain::material::CLASSES {
+                                            for c in ws.concrete_classes {
                                                 ui.selectable_value(
                                                     &mut f.concrete_class,
                                                     c.to_string(),
@@ -2334,7 +2438,7 @@ impl StructureApp {
                                 egui::ComboBox::from_id_salt("profile")
                                     .selected_text(&f.profile)
                                     .show_ui(ui, |ui| {
-                                        for d in steel_domain::catalog::designations() {
+                                        for d in ws.profiles() {
                                             ui.selectable_value(&mut f.profile, d.to_string(), d);
                                         }
                                     });
@@ -2491,7 +2595,7 @@ impl StructureApp {
         if self.run(&intent, vec![cmd]) {
             let model = self.session.as_ref().map(|s| s.model().clone());
             if let Some(m) = model {
-                self.member_form.name = next_mark(&m, kind);
+                self.member_form.name = next_mark(&m, kind, marks);
                 // select the newly created one
                 let id = m
                     .elements
@@ -2660,6 +2764,9 @@ impl StructureApp {
             tr(self.locale, "ui.props.name"),
             tr(self.locale, "ui.new.submit"),
         );
+        let locale = self.locale;
+        let lw = tr(locale, "ui.ws.title");
+        let mut ws_choice = self.new_workspace.clone();
         let f = &mut self.new_form;
         egui::Window::new(title)
             .open(&mut open)
@@ -2670,10 +2777,30 @@ impl StructureApp {
                     ui.label(ln);
                     ui.text_edit_singleline(&mut f.name);
                 });
+                ui.horizontal(|ui| {
+                    ui.label(&lw);
+                    let current = app_api::workspace::workspace(&ws_choice);
+                    egui::ComboBox::from_id_salt("new-ws")
+                        .selected_text(tr(locale, current.name_key))
+                        .show_ui(ui, |ui| {
+                            for w in app_api::workspace::WORKSPACES {
+                                ui.selectable_value(
+                                    &mut ws_choice,
+                                    w.id.to_string(),
+                                    tr(locale, w.name_key),
+                                );
+                            }
+                        });
+                });
+                ui.weak(tr(
+                    locale,
+                    app_api::workspace::workspace(&ws_choice).description_key,
+                ));
                 if ui.button(RichText::new(lb).strong()).clicked() {
                     submit = true;
                 }
             });
+        self.new_workspace = ws_choice;
         self.new_form.open = open && !submit;
         if submit {
             let name = self.new_form.name.trim().to_string();
@@ -2749,7 +2876,58 @@ impl StructureApp {
             ui.add(egui::Image::new(&*logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.heading(RichText::new("StructureCraft").size(34.0).strong());
             ui.label(tr(self.locale, "ui.welcome.tagline"));
-            ui.add_space(20.0);
+            ui.add_space(16.0);
+            ui.label(RichText::new(tr(self.locale, "ui.ws.choose")).strong());
+            ui.add_space(6.0);
+            let width = 230.0;
+            let n = app_api::workspace::WORKSPACES.len() as f32;
+            ui.allocate_ui(egui::vec2((width + 8.0) * n, 120.0), |ui| {
+                ui.horizontal(|ui| {
+                    for w in app_api::workspace::WORKSPACES {
+                        let selected = self.new_workspace == w.id;
+                        let stroke = if selected {
+                            egui::Stroke::new(2.0, ui.visuals().selection.bg_fill)
+                        } else {
+                            ui.visuals().widgets.noninteractive.bg_stroke
+                        };
+                        let r = egui::Frame::group(ui.style())
+                            .stroke(stroke)
+                            .show(ui, |ui| {
+                                ui.set_width(width);
+                                ui.set_min_height(104.0);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(tr(self.locale, w.name_key)).strong());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(tr(self.locale, w.description_key))
+                                                .small(),
+                                        )
+                                        .wrap(),
+                                    );
+                                    let codes = if w.codes.is_empty() {
+                                        tr(self.locale, "ui.ws.planned")
+                                    } else {
+                                        w.codes
+                                            .iter()
+                                            .map(|c| {
+                                                c.split(':').next().unwrap_or(c).to_uppercase()
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                    };
+                                    ui.weak(RichText::new(codes).small());
+                                });
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if r.clicked() {
+                            self.new_workspace = w.id.to_string();
+                        }
+                        r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                });
+            });
+            ui.add_space(14.0);
             let big = |ui: &mut Ui, s: String| {
                 ui.add_sized(
                     [260.0, 34.0],
@@ -2782,6 +2960,7 @@ impl StructureApp {
 
     /// Options of the active placement tool: material and section, and what to click next.
     fn tool_strip(&mut self, ui: &mut Ui) {
+        let ws = self.ws();
         let Tool::Place(kind) = self.tool else { return };
         let l = self.locale;
         ui.horizontal(|ui| {
@@ -2808,14 +2987,14 @@ impl StructureApp {
                     egui::ComboBox::from_id_salt("ts-grade")
                         .selected_text(&f.steel_grade)
                         .show_ui(ui, |ui| {
-                            for g in steel_domain::material::grade_names() {
+                            for g in ws.steel_grades.iter().copied() {
                                 ui.selectable_value(&mut f.steel_grade, g.to_string(), g);
                             }
                         });
                     egui::ComboBox::from_id_salt("ts-profile")
                         .selected_text(&f.profile)
                         .show_ui(ui, |ui| {
-                            for d in steel_domain::catalog::designations() {
+                            for d in ws.profiles() {
                                 ui.selectable_value(&mut f.profile, d.to_string(), d);
                             }
                         });
@@ -2824,7 +3003,7 @@ impl StructureApp {
                     egui::ComboBox::from_id_salt("ts-class")
                         .selected_text(&f.concrete_class)
                         .show_ui(ui, |ui| {
-                            for c in concrete_domain::material::CLASSES {
+                            for c in ws.concrete_classes {
                                 ui.selectable_value(&mut f.concrete_class, c.to_string(), *c);
                             }
                         });
@@ -3108,6 +3287,12 @@ impl StructureApp {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| tr(self.locale, "ui.status.unsaved"));
                 ui.weak(format!("{file} · rev {}", s.model().revision));
+                ui.separator();
+                ui.label(
+                    RichText::new(tr(self.locale, s.workspace().name_key))
+                        .small()
+                        .strong(),
+                );
                 if let Some(p) = self.hover {
                     let f = self.fmt();
                     ui.separator();
@@ -3173,11 +3358,13 @@ fn tra(l: Locale, key: &str, args: &[(&str, &str)]) -> String {
 }
 
 /// Next free mark: B1, B2… (beams), C1… (columns), BR1… (braces).
-fn next_mark(m: &Model, kind: MemberKind) -> String {
+/// Next free mark with the workspace's prefixes (beam, column, brace): V1/P1 in Brazil,
+/// B1/C1/BR1 elsewhere.
+fn next_mark(m: &Model, kind: MemberKind, marks: [&str; 3]) -> String {
     let prefix = match kind {
-        MemberKind::Beam => "B",
-        MemberKind::Column => "C",
-        MemberKind::Brace => "BR",
+        MemberKind::Beam => marks[0],
+        MemberKind::Column => marks[1],
+        MemberKind::Brace => marks[2],
     };
     let used: BTreeSet<String> = m.elements.values().filter_map(|e| e.name.clone()).collect();
     (1..)
@@ -3211,6 +3398,7 @@ impl eframe::App for StructureApp {
             UnitSystem::Imperial => "imperial",
         };
         storage.set_string("units", units.into());
+        storage.set_string("workspace", self.new_workspace.clone());
         storage.set_string(
             "recent",
             serde_json::to_string(&self.recent).unwrap_or_default(),
@@ -3374,9 +3562,14 @@ mod tests {
         let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
         s.execute(&cmds, &ExecContext::local_human(Origin::Gui, "ex"))
             .unwrap();
-        assert_eq!(next_mark(s.model(), MemberKind::Beam), "B2");
-        assert_eq!(next_mark(s.model(), MemberKind::Column), "C3");
-        assert_eq!(next_mark(s.model(), MemberKind::Brace), "BR1");
+        let marks = ["B", "C", "BR"];
+        assert_eq!(next_mark(s.model(), MemberKind::Beam, marks), "B2");
+        assert_eq!(next_mark(s.model(), MemberKind::Column, marks), "C3");
+        assert_eq!(next_mark(s.model(), MemberKind::Brace, marks), "BR1");
+        assert_eq!(
+            next_mark(s.model(), MemberKind::Beam, ["V", "P", "CV"]),
+            "V1"
+        );
     }
 
     #[test]

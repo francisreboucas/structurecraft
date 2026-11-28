@@ -382,3 +382,20 @@ ui.report.copy = Copy as text
 ui.report.hint = Values in your units; symbols as in the code.
 ui.ribbon.group.report = Report
 ui.rb.report = Report|HTML
+
+## Workspaces
+ui.ws.br.name = Brazil — ABNT
+ui.ws.br.desc = NBR 8800 (steel), NBR 6118 (concrete), NBR 8681 combinations, SI/MKS units, W shapes.
+ui.ws.us.name = United States — ASCE/AISC/ACI
+ui.ws.us.desc = ASCE 7 (LRFD) combinations, US customary units, W shapes, A992 steel. AISC 360 and ACI 318 not implemented yet.
+ui.ws.eu.name = Europe — Eurocodes
+ui.ws.eu.desc = EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 classes. EC2 and EC3 not implemented yet.
+ui.ws.in.name = India — IS codes
+ui.ws.in.desc = IS 875/IS 456 combinations, E250/E350 steel, M20–M40 concrete. IS 800 and IS 456 not implemented yet.
+ui.ws.title = Workspace
+ui.ws.choose = Choose the regional workspace: design codes, combinations, units and catalogs.
+ui.ws.codes = Design codes
+ui.ws.planned = Planned (not implemented yet)
+ui.ws.combinations = Combinations
+ui.ws.none = No design code implemented in this workspace yet — modeling, combinations and analysis work; checks await contributions.
+ui.ws.unknown = The file asks for workspace '{ $id }', unknown to this version. Using { $fallback }.

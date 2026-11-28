@@ -10,7 +10,7 @@ use core_bim::{
     Line3, LoadCase, MaterialFamily, MaterialRef, MemberLoad, Model, Op, Origin, Point3, Tolerance,
     TxKind, TxMeta, now_ms,
 };
-use design_codes::{CheckContext, CheckResult, CodeRegistry, nbr8681};
+use design_codes::{CheckContext, CheckResult, CodeRegistry};
 use serde::{Deserialize, Serialize};
 
 use crate::resolver::DomainResolver;
@@ -170,6 +170,8 @@ pub struct ModelSummary {
     pub last_change: Option<String>,
     pub pending_proposals: Vec<ProposalInfo>,
     pub design_codes: Vec<&'static str>,
+    /// Regional workspace id ("br-abnt", "us", "eu", "in").
+    pub workspace: &'static str,
     pub analysis_up_to_date: bool,
 }
 
@@ -214,7 +216,29 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 
 impl Session {
     pub fn new(name: &str, locale: &str) -> Self {
-        Self::from_document(Document::new(Model::new(name, locale)))
+        Self::new_in(name, locale, core_bim::DEFAULT_WORKSPACE)
+    }
+
+    /// New in-memory project in a workspace (see [`crate::workspace`]).
+    pub fn new_in(name: &str, locale: &str, workspace: &str) -> Self {
+        let mut m = Model::new(name, locale);
+        m.info.workspace = crate::workspace::workspace(workspace).id.to_string();
+        Self::from_document(Document::new(m))
+    }
+
+    /// The project's workspace.
+    pub fn workspace(&self) -> &'static crate::workspace::Workspace {
+        crate::workspace::workspace(&self.doc.model.info.workspace)
+    }
+
+    /// Design codes available in the project's workspace.
+    pub fn active_codes(&self) -> Vec<&'static str> {
+        let ws = self.workspace();
+        self.codes
+            .ids()
+            .into_iter()
+            .filter(|c| ws.codes.contains(c))
+            .collect()
     }
 
     pub fn from_document(doc: Document) -> Self {
@@ -250,6 +274,19 @@ impl Session {
 
     /// Creates a new file (fails if it exists).
     pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
+        Self::create_in(path, name, locale, core_bim::DEFAULT_WORKSPACE)
+    }
+
+    /// Creates a project file in a workspace.
+    pub fn create_in(
+        path: &Path,
+        name: &str,
+        locale: &str,
+        workspace: &str,
+    ) -> Result<Self, ApiError> {
+        if crate::workspace::find(workspace).is_none() {
+            return Err(ApiError::Other(format!("unknown workspace '{workspace}'")));
+        }
         let path = &project_path(path);
         if path.exists() {
             return Err(ApiError::Other(format!(
@@ -257,7 +294,7 @@ impl Session {
                 path.display()
             )));
         }
-        let mut s = Self::new(name, locale);
+        let mut s = Self::new_in(name, locale, workspace);
         s.path = Some(path.to_path_buf());
         s.save()?;
         Ok(s)
@@ -970,7 +1007,8 @@ impl Session {
                 )
             }),
             pending_proposals: self.proposals(),
-            design_codes: self.codes.ids(),
+            design_codes: self.active_codes(),
+            workspace: self.workspace().id,
             analysis_up_to_date: self
                 .analysis
                 .as_ref()
@@ -986,7 +1024,7 @@ impl Session {
             let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
             let loads = analysis_engine::collect_loads(m, &am, true);
             let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
-            let combos = nbr8681::normal_combinations(&cases);
+            let combos = (self.workspace().combine)(&cases);
             self.analysis = Some(SimpleSpanSolver.solve(&am, &loads, &combos));
             self.emit(Event::AnalysisCompleted { revision: rev });
         }
@@ -995,7 +1033,7 @@ impl Session {
 
     /// Checks of every registered design code.
     pub fn check_all(&mut self) -> Vec<CheckResult> {
-        let ids = self.codes.ids();
+        let ids = self.active_codes();
         ids.into_iter()
             .filter_map(|c| self.check(c).ok())
             .flatten()
@@ -1018,8 +1056,21 @@ impl Session {
     }
 
     pub fn check(&mut self, code: &str) -> Result<Vec<CheckResult>, ApiError> {
-        if self.codes.get(code).is_none() {
+        let Some(found) = self.codes.get(code) else {
             return Err(ApiError::UnknownCode(code.into()));
+        };
+        // checking against another region's standard is refused, not silently done
+        if !self.workspace().codes.contains(&found.id()) {
+            return Err(ApiError::Other(format!(
+                "{} is not available in the '{}' workspace (codes: {})",
+                found.id(),
+                self.workspace().id,
+                if self.workspace().codes.is_empty() {
+                    "none yet".to_string()
+                } else {
+                    self.workspace().codes.join(", ")
+                }
+            )));
         }
         self.analyze();
         let results = self.analysis.as_ref().expect("analyzed");

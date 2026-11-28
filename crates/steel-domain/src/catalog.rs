@@ -1,4 +1,4 @@
-//! Catalog of (hot-rolled) W shapes. **Illustrative values for the MVP** — before real use,
+//! Catalog of hot-rolled I shapes (American W, European IPE/HEA). **Illustrative values for the MVP** — before real use,
 //! replace with official manufacturer data, versioned in `catalogs/*.toml` with the source cited.
 
 use core_bim::SectionProperties;
@@ -72,6 +72,61 @@ const W_SHAPES: &[WShape] = &[
         wx_cm3: 448.6,
         zx_cm3: 495.3,
     },
+    WShape {
+        designation: "IPE200",
+        d_mm: 200.0,
+        bf_mm: 100.0,
+        tw_mm: 5.6,
+        area_cm2: 28.5,
+        ix_cm4: 1943.0,
+        iy_cm4: 142.0,
+        wx_cm3: 194.0,
+        zx_cm3: 221.0,
+    },
+    WShape {
+        designation: "IPE240",
+        d_mm: 240.0,
+        bf_mm: 120.0,
+        tw_mm: 6.2,
+        area_cm2: 39.1,
+        ix_cm4: 3892.0,
+        iy_cm4: 284.0,
+        wx_cm3: 324.0,
+        zx_cm3: 367.0,
+    },
+    WShape {
+        designation: "IPE300",
+        d_mm: 300.0,
+        bf_mm: 150.0,
+        tw_mm: 7.1,
+        area_cm2: 53.8,
+        ix_cm4: 8356.0,
+        iy_cm4: 604.0,
+        wx_cm3: 557.0,
+        zx_cm3: 628.0,
+    },
+    WShape {
+        designation: "HEA200",
+        d_mm: 190.0,
+        bf_mm: 200.0,
+        tw_mm: 6.5,
+        area_cm2: 53.8,
+        ix_cm4: 3692.0,
+        iy_cm4: 1336.0,
+        wx_cm3: 389.0,
+        zx_cm3: 430.0,
+    },
+    WShape {
+        designation: "HEA240",
+        d_mm: 230.0,
+        bf_mm: 240.0,
+        tw_mm: 7.5,
+        area_cm2: 76.8,
+        ix_cm4: 7763.0,
+        iy_cm4: 2769.0,
+        wx_cm3: 675.0,
+        zx_cm3: 745.0,
+    },
 ];
 
 fn normalize(s: &str) -> String {
@@ -100,6 +155,15 @@ pub fn lookup(designation: &str) -> Option<SectionProperties> {
 
 pub fn designations() -> Vec<&'static str> {
     W_SHAPES.iter().map(|w| w.designation).collect()
+}
+
+/// Designations whose name starts with one of `prefixes` ("W", "IPE", "HE"), for regional lists.
+pub fn designations_with(prefixes: &[&str]) -> Vec<&'static str> {
+    W_SHAPES
+        .iter()
+        .map(|w| w.designation)
+        .filter(|d| prefixes.iter().any(|p| d.starts_with(p)))
+        .collect()
 }
 
 #[cfg(test)]

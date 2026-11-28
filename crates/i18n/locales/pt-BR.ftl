@@ -381,3 +381,20 @@ ui.report.copy = Copiar como texto
 ui.report.hint = Valores nas unidades escolhidas; símbolos como na norma.
 ui.ribbon.group.report = Relatório
 ui.rb.report = Memorial|HTML
+
+## Workspaces
+ui.ws.br.name = Brasil — ABNT
+ui.ws.br.desc = NBR 8800 (aço), NBR 6118 (concreto), combinações NBR 8681, unidades SI/MKS, perfis W.
+ui.ws.us.name = Estados Unidos — ASCE/AISC/ACI
+ui.ws.us.desc = Combinações ASCE 7 (LRFD), unidades imperiais, perfis W, aço A992. AISC 360 e ACI 318 ainda não implementadas.
+ui.ws.eu.name = Europa — Eurocódigos
+ui.ws.eu.desc = Combinações EN 1990, perfis IPE/HEA, aços S235–S355, classes C30/37. EC2 e EC3 ainda não implementados.
+ui.ws.in.name = Índia — normas IS
+ui.ws.in.desc = Combinações IS 875/IS 456, aços E250/E350, concretos M20–M40. IS 800 e IS 456 ainda não implementadas.
+ui.ws.title = Workspace
+ui.ws.choose = Escolha o workspace regional: normas, combinações, unidades e catálogos.
+ui.ws.codes = Normas de dimensionamento
+ui.ws.planned = Previstas (ainda não implementadas)
+ui.ws.combinations = Combinações
+ui.ws.none = Nenhuma norma de dimensionamento implementada neste workspace ainda — análise, combinações e modelagem funcionam; as verificações aguardam contribuições.
+ui.ws.unknown = O arquivo pede o workspace '{ $id }', que esta versão não conhece. Usando { $fallback }.

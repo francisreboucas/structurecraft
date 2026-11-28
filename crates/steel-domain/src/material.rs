@@ -24,6 +24,42 @@ const GRADES: &[SteelGrade] = &[
         e: E_STEEL,
     },
     SteelGrade {
+        name: "A992",
+        fy: 345e6,
+        fu: 450e6,
+        e: E_STEEL,
+    },
+    SteelGrade {
+        name: "S235",
+        fy: 235e6,
+        fu: 360e6,
+        e: 210e9,
+    },
+    SteelGrade {
+        name: "S275",
+        fy: 275e6,
+        fu: 430e6,
+        e: 210e9,
+    },
+    SteelGrade {
+        name: "S355",
+        fy: 355e6,
+        fu: 490e6,
+        e: 210e9,
+    },
+    SteelGrade {
+        name: "E250",
+        fy: 250e6,
+        fu: 410e6,
+        e: E_STEEL,
+    },
+    SteelGrade {
+        name: "E350",
+        fy: 350e6,
+        fu: 490e6,
+        e: E_STEEL,
+    },
+    SteelGrade {
         name: "AR350",
         fy: 350e6,
         fu: 450e6,

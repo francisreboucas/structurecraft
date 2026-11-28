@@ -344,7 +344,7 @@ impl DesignCode for Ec2 {
                             Quantity::Force,
                             r.n,
                             n_rd,
-                            &["note.no_slenderness", bars],
+                            &["note.no_second_order", bars],
                         )
                         .with_steps(vec![
                             S::q("Ac", "step.ac", "b · h", ac, Quantity::Area),
@@ -390,7 +390,7 @@ impl DesignCode for Ec2 {
                             ratio,
                             1.0,
                             &[
-                                "note.no_slenderness",
+                                "note.no_second_order",
                                 bars,
                                 "note.min_eccentricity_ec2",
                                 "note.envelope_moments",

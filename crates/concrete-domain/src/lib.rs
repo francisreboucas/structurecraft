@@ -5,12 +5,15 @@
 //! - `nbr6118`: ABNT NBR 6118:2023 checks (MVP subset).
 //! - `aci318`: ACI 318-19 checks (United States, subset).
 //! - `ec2`: EN 1992-1-1:2004 checks (Europe, subset).
+//! - `is456`: IS 456:2000 checks (India, subset).
+//! - `section`: strain-compatibility analysis of rectangular sections shared by the codes.
 //!
 //! Phase 2: storeys as the unit of work (plan-based layout, grillage per storey),
 //! slabs (grillage/shell), foundations, automatic detailing and drawing sheets.
 
 pub mod aci318;
 pub mod ec2;
+pub mod is456;
 pub mod material;
 pub mod nbr6118;
 pub mod reinforcement;

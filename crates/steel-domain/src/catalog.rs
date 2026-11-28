@@ -54,6 +54,7 @@ impl Shape {
 const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/w-shapes.toml"),
     include_str!("../../../catalogs/eu-shapes.toml"),
+    include_str!("../../../catalogs/in-shapes.toml"),
 ];
 
 /// Parses a catalog file, checking that every value is positive and finite.

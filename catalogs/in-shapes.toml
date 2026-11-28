@@ -1,0 +1,63 @@
+# Indian Standard medium weight beams (ISMB)
+# Units: d, bf, tw in mm; area in cm²; ix, iy in cm⁴; wx, zx in cm³ (the usual table units).
+
+format = 1
+name = "Indian Standard medium weight beams (ISMB)"
+source = "Values transcribed for the MVP from typical IS 808 / SP 6(1) section tables; not verified line by line"
+status = "illustrative"  # replace with the official table before real use
+family = "ISMB"
+
+[[shape]]
+designation = "ISMB200"
+d = 200.0
+bf = 100.0
+tw = 5.7
+area = 32.33
+ix = 2235.4
+iy = 150.0
+wx = 223.5
+zx = 253.9
+
+[[shape]]
+designation = "ISMB250"
+d = 250.0
+bf = 125.0
+tw = 6.9
+area = 47.55
+ix = 5131.6
+iy = 334.5
+wx = 410.5
+zx = 465.7
+
+[[shape]]
+designation = "ISMB300"
+d = 300.0
+bf = 140.0
+tw = 7.5
+area = 56.26
+ix = 8603.6
+iy = 453.9
+wx = 573.6
+zx = 651.7
+
+[[shape]]
+designation = "ISMB400"
+d = 400.0
+bf = 140.0
+tw = 8.9
+area = 78.46
+ix = 20458.4
+iy = 622.1
+wx = 1022.9
+zx = 1176.2
+
+[[shape]]
+designation = "ISMB450"
+d = 450.0
+bf = 150.0
+tw = 9.4
+area = 92.27
+ix = 30390.8
+iy = 834.0
+wx = 1350.7
+zx = 1533.4

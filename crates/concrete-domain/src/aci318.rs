@@ -286,7 +286,7 @@ impl DesignCode for Aci318 {
                             Quantity::Force,
                             r.n,
                             phi_pn,
-                            &["note.no_slenderness", bars],
+                            &["note.no_second_order", bars],
                         )
                         .with_steps(vec![
                             S::q("Ag", "step.ac", "b · h", ag, Quantity::Area),
@@ -339,7 +339,7 @@ impl DesignCode for Aci318 {
                             ratio,
                             1.0,
                             &[
-                                "note.no_slenderness",
+                                "note.no_second_order",
                                 bars,
                                 "note.phi_compression_controlled",
                                 "note.linear_load_contour",

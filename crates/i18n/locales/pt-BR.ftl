@@ -30,6 +30,7 @@ note.single_reinforcement = Armadura simples.
 note.as_required_reported = Armadura não definida: informada a As necessária.
 note.elastic_uncracked = Flecha elástica sem fissuração e sem fluência — preliminar.
 note.no_slenderness = Excentricidade mínima e efeitos de 2ª ordem não considerados.
+note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
 note.as_min_assumed = Adotada armadura longitudinal mínima (0,4% Ac).
 
 ## Status
@@ -538,3 +539,14 @@ step.biaxial_exponent = Expoente da flexão oblíqua
 step.cot_theta = Inclinação da biela cot θ
 step.e0 = Excentricidade mínima
 step.p0 = Resistência axial nominal
+
+## IS 800 / IS 456 (Índia)
+note.as_assumed_is456 = Pilar sem barras informadas: armadura longitudinal de 0,8 % de Ag assumida.
+note.linear_interaction_is800 = Interação P + M linear (conservadora) em vez dos fatores de 9.3.2.2.
+note.over_reinforced = Seção superarmada (xu > xu,max): resistência limitada a Mu,lim.
+note.slender_section = Seção esbelta (classe 4): não coberta.
+note.tau_c_formula = τc pela forma fechada da Tabela 19 usada no SP 16.
+step.beta_b = Fator de seção βb
+step.fcc = Tensão crítica elástica de flambagem
+step.mrd_ltb = Resistência à flambagem lateral com torção
+step.tau_c = Tensão de cisalhamento do concreto τc

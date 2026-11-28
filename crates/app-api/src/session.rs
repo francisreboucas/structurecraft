@@ -225,6 +225,8 @@ fn default_codes() -> CodeRegistry {
     r.register(Box::new(steel_domain::ec3::Ec3));
     r.register(Box::new(concrete_domain::aci318::Aci318));
     r.register(Box::new(concrete_domain::ec2::Ec2));
+    r.register(Box::new(steel_domain::is800::Is800));
+    r.register(Box::new(concrete_domain::is456::Is456));
     r
 }
 

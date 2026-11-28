@@ -50,6 +50,8 @@ grep -q "5.5.1.2" "$OUT/explain-SC1.txt"
 "$STCAD" check "$OUT/eu.stcad" --code ec3 --fail-on-error | tee "$OUT/ec3.txt"
 "$STCAD" check "$OUT/us.stcad" --code aci318 --fail-on-error | tee "$OUT/aci318.txt"
 "$STCAD" check "$OUT/eu.stcad" --code ec2 --fail-on-error | tee "$OUT/ec2.txt"
+"$STCAD" check "$OUT/in.stcad" --code is800 --fail-on-error | tee "$OUT/is800.txt"
+"$STCAD" check "$OUT/in.stcad" --code is456 --fail-on-error | tee "$OUT/is456.txt"
 
 # Another region's code is refused, not silently used.
 if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then

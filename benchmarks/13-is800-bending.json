@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "name": "IS 800:2007 bending of ISMB300 (E250): laterally supported and unsupported over 6 m",
+  "source": "IS 800:2007 8.2.1.2 (βb·Zp·fy/γm0 ≤ 1.2·Ze·fy/γm0) and 8.2.2 (Mcr of 8.2.2.1, αLT = 0.21), γm0 = 1.10, G = 76.9 GPa; properties from the catalog with tf from the area; references computed independently",
+  "workspace": "in",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "E250",
+      "section": {
+        "type": "catalog",
+        "designation": "ISMB300"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "E250",
+      "section": {
+        "type": "catalog",
+        "designation": "ISMB300"
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "E250",
+      "section": {
+        "type": "catalog",
+        "designation": "ISMB300"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 2000
+    },
+    {
+      "op": "set_extension",
+      "element": "B1",
+      "key": "steel.design",
+      "value": {
+        "lb": 0.3
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "check": "check.bending",
+      "code": "is800",
+      "field": "capacity",
+      "value": 148113.636,
+      "tol": 1e-06
+    }
+  ]
+}

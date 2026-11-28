@@ -194,7 +194,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Section rotation (column orientation), member end releases, combined axial + bending checks (NBR 8800 5.5.1.2, NBR 6118 17.2.5.2 simplified)
 - [x] AISC 360-22 (United States) and EN 1993-1-1 (Europe) for steel
 - [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member
-- [ ] IS 800 / IS 456 for the Indian workspace
+- [x] IS 800:2007 and IS 456:2000 for the Indian workspace (ISMB catalog)
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing

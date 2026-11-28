@@ -31,6 +31,7 @@ note.single_reinforcement = Singly reinforced section.
 note.as_required_reported = Reinforcement not defined: required As is reported.
 note.elastic_uncracked = Elastic, uncracked deflection (no creep) — preliminary.
 note.no_slenderness = Minimum eccentricity and second-order effects not considered.
+note.no_second_order = Second-order (slenderness) effects not considered.
 note.as_min_assumed = Minimum longitudinal reinforcement (0.4% Ac) assumed.
 
 ## Status
@@ -539,3 +540,14 @@ step.biaxial_exponent = Biaxial bending exponent
 step.cot_theta = Strut inclination cot θ
 step.e0 = Minimum eccentricity
 step.p0 = Nominal axial strength
+
+## IS 800 / IS 456 (India)
+note.as_assumed_is456 = No column bars given: longitudinal reinforcement of 0.8 % of Ag assumed.
+note.linear_interaction_is800 = Linear P + M interaction (conservative) instead of the 9.3.2.2 factors.
+note.over_reinforced = Over-reinforced section (xu > xu,max): strength limited to Mu,lim.
+note.slender_section = Slender section (class 4): not covered.
+note.tau_c_formula = τc from the closed form of Table 19 used in SP 16.
+step.beta_b = Section factor βb
+step.fcc = Elastic buckling stress
+step.mrd_ltb = Lateral-torsional buckling strength
+step.tau_c = Concrete shear stress τc

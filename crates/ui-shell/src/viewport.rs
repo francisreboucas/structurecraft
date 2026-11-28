@@ -72,6 +72,8 @@ pub struct Camera {
     pub pitch: f64,
     pub distance: f64,
     pub fov: f64,
+    /// View being animated to: (yaw, pitch).
+    pub anim: Option<(f64, f64)>,
 }
 
 impl Default for Camera {
@@ -82,8 +84,9 @@ impl Default for Camera {
             pitch: 0.0,
             distance: 20.0,
             fov: 40f64.to_radians(),
+            anim: None,
         };
-        c.set_view(View::Iso);
+        (c.yaw, c.pitch) = View::Iso.angles();
         c
     }
 }
@@ -96,16 +99,46 @@ pub enum View {
     Top,
 }
 
-impl Camera {
-    pub fn set_view(&mut self, v: View) {
-        let (yaw, pitch) = match v {
-            View::Iso => (-55f64, 28f64),
+impl View {
+    /// Camera (yaw, pitch) of the view, in radians.
+    pub fn angles(self) -> (f64, f64) {
+        let (yaw, pitch): (f64, f64) = match self {
+            View::Iso => (-55.0, 28.0),
             View::Front => (-90.0, 0.0),
             View::Side => (0.0, 0.0),
             View::Top => (-90.0, 89.0),
         };
-        self.yaw = yaw.to_radians();
-        self.pitch = pitch.to_radians();
+        (yaw.to_radians(), pitch.to_radians())
+    }
+}
+
+impl Camera {
+    /// Turns the camera to a standard view (animated).
+    pub fn set_view(&mut self, v: View) {
+        self.animate_to(v.angles());
+    }
+
+    /// Starts a smooth turn to (yaw, pitch), taking the short way round.
+    pub fn animate_to(&mut self, (yaw, pitch): (f64, f64)) {
+        let tau = std::f64::consts::TAU;
+        let d = (yaw - self.yaw).rem_euclid(tau);
+        let d = if d > std::f64::consts::PI { d - tau } else { d };
+        self.anim = Some((self.yaw + d, pitch));
+    }
+
+    /// Advances the animation by `dt` seconds; true while it is running.
+    pub fn step(&mut self, dt: f64) -> bool {
+        let Some((yaw, pitch)) = self.anim else {
+            return false;
+        };
+        let k = 1.0 - (-dt * 14.0).exp();
+        self.yaw += (yaw - self.yaw) * k;
+        self.pitch += (pitch - self.pitch) * k;
+        if (yaw - self.yaw).abs() < 1e-3 && (pitch - self.pitch).abs() < 1e-3 {
+            (self.yaw, self.pitch) = (yaw, pitch);
+            self.anim = None;
+        }
+        true
     }
 
     fn eye(&self) -> V3 {
@@ -393,6 +426,14 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
     let rect = ui.available_rect_before_wrap();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
+    let nav = nav_gizmo_input(ui, rect, cam);
+    if let Some(a) = nav.fit {
+        out.fit_requested = a;
+    }
+    let dt = ui.input(|i| i.stable_dt).min(0.1) as f64;
+    if cam.step(dt) {
+        ui.ctx().request_repaint();
+    }
 
     // ---- navigation
     let shift = ui.input(|i| i.modifiers.shift);
@@ -407,6 +448,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
             .add(r.mul(-d.x as f64 * k))
             .add(u.mul(d.y as f64 * k));
     } else if resp.dragged_by(PointerButton::Secondary) {
+        cam.anim = None;
         let d = resp.drag_delta();
         cam.yaw -= d.x as f64 * 0.008;
         cam.pitch = (cam.pitch + d.y as f64 * 0.008).clamp(-1.55, 1.55);
@@ -651,7 +693,7 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         &scene.legend,
         scene.fmt,
     );
-    gizmo(&painter, &pr, rect);
+    nav_gizmo_draw(&painter, &pr, rect, &nav);
 
     // ---- click selection: the member whose projected axis is closest to the cursor
     if resp.clicked_by(PointerButton::Primary)
@@ -935,21 +977,195 @@ pub(crate) fn draw_legend(
     }
 }
 
-fn gizmo(painter: &egui::Painter, pr: &Projector, rect: Rect) {
-    let o = Pos2::new(rect.left() + 42.0, rect.bottom() - 42.0);
-    for (v, c, n) in [
-        (X, Color32::from_rgb(230, 80, 80), "X"),
-        (V3::new(0.0, 1.0, 0.0), Color32::from_rgb(90, 200, 90), "Y"),
-        (Z, Color32::from_rgb(90, 140, 240), "Z"),
-    ] {
-        let d = Vec2::new(v.dot(pr.r) as f32, -v.dot(pr.u) as f32) * 28.0;
-        painter.line_segment([o, o + d], Stroke::new(2.0, c));
-        painter.text(
-            o + d * 1.25,
-            Align2::CENTER_CENTER,
-            n,
-            FontId::proportional(11.0),
-            c,
+// ------------------------------------------------------------------ navigation gizmo
+
+const GIZMO_R: f32 = 48.0;
+const AXIS_R: f32 = 10.0;
+
+/// Gizmo axes: direction, color, label, camera (yaw, pitch) that looks from that side.
+fn gizmo_axes() -> [(V3, Color32, &'static str, (f64, f64)); 6] {
+    let red = Color32::from_rgb(232, 76, 76);
+    let green = Color32::from_rgb(110, 200, 80);
+    let blue = Color32::from_rgb(70, 140, 245);
+    let deg = |y: f64, p: f64| (y.to_radians(), p.to_radians());
+    [
+        (X, red, "X", deg(0.0, 0.0)),
+        (V3::new(0.0, 1.0, 0.0), green, "Y", deg(90.0, 0.0)),
+        (Z, blue, "Z", deg(-90.0, 89.0)),
+        (X.mul(-1.0), red, "-X", deg(180.0, 0.0)),
+        (V3::new(0.0, -1.0, 0.0), green, "-Y", deg(-90.0, 0.0)),
+        (Z.mul(-1.0), blue, "-Z", deg(-90.0, -89.0)),
+    ]
+}
+
+/// What the gizmo did this frame, and what to highlight when drawing it.
+#[derive(Default)]
+struct NavState {
+    hovered_axis: Option<usize>,
+    hovered: bool,
+    hovered_button: Option<usize>,
+    /// `Some(true)`: zoom to fit was asked.
+    fit: Option<bool>,
+}
+
+fn gizmo_center(rect: Rect) -> Pos2 {
+    Pos2::new(rect.right() - GIZMO_R - 16.0, rect.top() + GIZMO_R + 16.0)
+}
+
+/// Home (isometric) and fit buttons under the gizmo.
+fn gizmo_buttons(rect: Rect) -> [Rect; 2] {
+    let c = gizmo_center(rect);
+    let y = c.y + GIZMO_R + 18.0;
+    [
+        Rect::from_center_size(Pos2::new(c.x - 15.0, y), Vec2::splat(26.0)),
+        Rect::from_center_size(Pos2::new(c.x + 15.0, y), Vec2::splat(26.0)),
+    ]
+}
+
+/// Screen offsets of the gizmo axes for the current camera, with their depth (+ = away).
+fn gizmo_layout(cam: &Camera) -> Vec<(usize, Vec2, f64)> {
+    let (r, u, f) = cam.basis();
+    gizmo_axes()
+        .iter()
+        .enumerate()
+        .map(|(i, (v, ..))| {
+            let d = Vec2::new(v.dot(r) as f32, -v.dot(u) as f32) * (GIZMO_R - AXIS_R - 2.0);
+            (i, d, v.dot(f))
+        })
+        .collect()
+}
+
+/// Handles the gizmo: clicking an axis turns the camera to look from that side, dragging on
+/// the gizmo orbits, and the buttons go home (isometric) or zoom to fit.
+fn nav_gizmo_input(ui: &mut Ui, rect: Rect, cam: &mut Camera) -> NavState {
+    let mut st = NavState::default();
+    let c = gizmo_center(rect);
+    let area = Rect::from_center_size(c, Vec2::splat(GIZMO_R * 2.0));
+    let resp = ui.interact(area, ui.id().with("nav-gizmo"), Sense::click_and_drag());
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let inside = pointer.is_some_and(|p| p.distance(c) <= GIZMO_R);
+    st.hovered = inside || resp.dragged();
+    if let Some(p) = pointer {
+        // front-most axis under the pointer
+        let mut best: Option<(usize, f64)> = None;
+        for (i, d, depth) in gizmo_layout(cam) {
+            if p.distance(c + d) <= AXIS_R + 2.0 && best.is_none_or(|b| depth < b.1) {
+                best = Some((i, depth));
+            }
+        }
+        st.hovered_axis = best.map(|b| b.0);
+    }
+    if resp.dragged_by(PointerButton::Primary) || resp.dragged_by(PointerButton::Secondary) {
+        cam.anim = None;
+        let d = resp.drag_delta();
+        cam.yaw -= d.x as f64 * 0.012;
+        cam.pitch = (cam.pitch + d.y as f64 * 0.012).clamp(-1.55, 1.55);
+    } else if resp.clicked()
+        && let Some(i) = st.hovered_axis
+    {
+        cam.animate_to(gizmo_axes()[i].3);
+    }
+    for (k, b) in gizmo_buttons(rect).into_iter().enumerate() {
+        let r = ui.interact(b, ui.id().with(("nav-button", k)), Sense::click());
+        if r.hovered() {
+            st.hovered_button = Some(k);
+        }
+        let r = r.on_hover_text(if k == 0 {
+            "Home (isometric)"
+        } else {
+            "Zoom to fit (F)"
+        });
+        if r.clicked() {
+            if k == 0 {
+                cam.set_view(View::Iso);
+            }
+            st.fit = Some(true);
+        }
+    }
+    if st.hovered || st.hovered_button.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    st
+}
+
+fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavState) {
+    let c = gizmo_center(rect);
+    let bg = if st.hovered {
+        Color32::from_white_alpha(28)
+    } else {
+        Color32::from_white_alpha(10)
+    };
+    painter.circle_filled(c, GIZMO_R, bg);
+    let (r, u, f) = (pr.r, pr.u, pr.f);
+    let mut axes: Vec<(usize, Vec2, f64)> = gizmo_axes()
+        .iter()
+        .enumerate()
+        .map(|(i, (v, ..))| {
+            let d = Vec2::new(v.dot(r) as f32, -v.dot(u) as f32) * (GIZMO_R - AXIS_R - 2.0);
+            (i, d, v.dot(f))
+        })
+        .collect();
+    // far axes first so the near ones are drawn on top
+    axes.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let defs = gizmo_axes();
+    for (i, d, depth) in axes {
+        let (_, color, label, _) = defs[i];
+        let positive = i < 3;
+        let p = c + d;
+        let hot = st.hovered_axis == Some(i);
+        // axes pointing away are dimmer
+        let fade = if depth > 0.0 { 0.55 } else { 1.0 };
+        let col = color.gamma_multiply(fade);
+        if positive {
+            painter.line_segment([c, p], Stroke::new(2.0, col));
+            painter.circle_filled(p, AXIS_R, col);
+            painter.text(
+                p,
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(11.0),
+                Color32::from_gray(20),
+            );
+        } else {
+            painter.circle_filled(p, AXIS_R - 2.0, col.gamma_multiply(0.35));
+            painter.circle_stroke(p, AXIS_R - 2.0, Stroke::new(1.5, col));
+            if hot {
+                painter.text(
+                    p,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(10.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        if hot {
+            painter.circle_stroke(p, AXIS_R + 2.0, Stroke::new(1.5, Color32::WHITE));
+        }
+    }
+    for (k, b) in gizmo_buttons(rect).into_iter().enumerate() {
+        let fill = if st.hovered_button == Some(k) {
+            Color32::from_white_alpha(40)
+        } else {
+            Color32::from_white_alpha(14)
+        };
+        painter.rect_filled(b, 5.0, fill);
+        let icon = if k == 0 {
+            crate::icons::Icon::ViewIso
+        } else {
+            crate::icons::Icon::ZoomFit
+        };
+        let tones = crate::icons::Tones {
+            ink: Color32::from_gray(225),
+            tint: Color32::from_rgb(90, 150, 230),
+        };
+        crate::icons::paint(
+            painter,
+            b.center(),
+            icon,
+            crate::icons::IconSize::Small,
+            tones,
+            None,
         );
     }
 }
@@ -968,6 +1184,23 @@ mod tests {
         assert!((p - rect.center()).length() < 1e-3);
         let behind = cam.eye().add(cam.eye().sub(cam.target));
         assert!(pr.project(behind).is_none());
+    }
+
+    #[test]
+    fn view_animation_takes_the_short_way_and_settles() {
+        let mut cam = Camera {
+            yaw: 170f64.to_radians(),
+            ..Default::default()
+        };
+        cam.animate_to(((-170f64).to_radians(), 0.0));
+        let (target, _) = cam.anim.unwrap();
+        // 20° the short way, not 340° back
+        assert!((target - cam.yaw).abs() < 21f64.to_radians());
+        for _ in 0..200 {
+            cam.step(1.0 / 60.0);
+        }
+        assert!(cam.anim.is_none());
+        assert!((cam.yaw - target).abs() < 1e-9);
     }
 
     #[test]

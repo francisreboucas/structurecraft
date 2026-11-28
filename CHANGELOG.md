@@ -20,6 +20,7 @@ Nothing has been released yet; everything below will make up 0.1.0.
 - **Structural grid.** Grid lines with a name, direction and offset, created from spacing text such as `0 3*6 4.5` (repeats with `n*s`, decimal comma accepted) and named 1, 2, 3… and A, B, C…; `stcad grid add|ls|rm`.
 - **Desktop app `structurecraft`** (egui/eframe 0.36, wgpu):
   - **3D viewport.** Members as extruded I and rectangular sections, orbit/pan/zoom, click selection, colors by material or utilization with a legend, load and mark overlays, level planes and grid axes with bubbles.
+  - **Navigation gizmo.** In the 3D viewport's top-right corner: click ±X, ±Y or ±Z to look from that side, drag on it to orbit, and use its Home (isometric) and Zoom to fit buttons. View changes, from the gizmo or the ribbon, animate smoothly and take the short way round.
   - **2D views.** A plan per level and an elevation per grid line, with grid bubbles, spacing between axes, level marks and members at their true width. PageUp/PageDown step through levels or axes.
   - **Click placement.** Beam, column and brace tools place members by clicking in 2D views, snapping to grid intersections and member ends; beams chain until Esc, and a tool strip sets material and section.
   - **Direct editing.** Grips on the selected members: dragging one moves every member end at that node (Alt moves the member alone), and dragging a member translates the selection. One transaction per gesture. End coordinates are also editable in the properties panel.

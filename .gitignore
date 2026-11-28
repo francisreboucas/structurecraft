@@ -1,3 +1,4 @@
 /target
 *.stcad.tmp
 *.proposals.json
+/dist

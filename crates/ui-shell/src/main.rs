@@ -13,7 +13,8 @@ fn main() -> eframe::Result<()> {
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([900.0, 600.0])
         .with_title("StructureCraft")
-        .with_drag_and_drop(true);
+        .with_drag_and_drop(true)
+        .with_icon(ui_shell::app::app_icon());
     #[cfg(target_os = "linux")]
     let viewport = viewport.with_app_id("structurecraft");
     let options = eframe::NativeOptions {

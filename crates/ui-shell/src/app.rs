@@ -23,6 +23,14 @@ use crate::viewport::{self, Camera, ColorMode, View, ViewOptions};
 use app_api::session::ProposalInfo;
 
 const EXAMPLE: &str = include_str!("../../../examples/mixed-frame.json");
+/// Application icon (window, taskbar and welcome screen). The Windows executable embeds
+/// `assets/icon/icon.ico` through `build.rs`.
+pub const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon/icon.png");
+
+/// Window and taskbar icon.
+pub fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON_PNG).unwrap_or_default()
+}
 const RECENT_MAX: usize = 8;
 
 // ------------------------------------------------------------------ state
@@ -111,6 +119,7 @@ struct Palette {
 }
 
 pub struct StructureApp {
+    logo: Option<egui::TextureHandle>,
     session: Option<Session>,
     locale: Locale,
     units: UnitSystem,
@@ -192,6 +201,7 @@ impl StructureApp {
             .and_then(|s| serde_json::from_str::<Vec<PathBuf>>(&s).ok())
             .unwrap_or_default();
         let mut app = Self {
+            logo: None,
             session: None,
             locale,
             units,
@@ -2195,7 +2205,17 @@ impl StructureApp {
 
     fn welcome(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.18);
+            ui.add_space(ui.available_height() * 0.12);
+            let logo = self.logo.get_or_insert_with(|| {
+                let icon = app_icon();
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                );
+                ui.ctx()
+                    .load_texture("app-logo", image, egui::TextureOptions::LINEAR)
+            });
+            ui.add(egui::Image::new(&*logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.heading(RichText::new("StructureCraft").size(34.0).strong());
             ui.label(tr(self.locale, "ui.welcome.tagline"));
             ui.add_space(20.0);
@@ -2412,6 +2432,13 @@ impl eframe::App for StructureApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_icon_decodes() {
+        let icon = app_icon();
+        assert_eq!((icon.width, icon.height), (512, 512));
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+    }
 
     #[test]
     fn args_parse_file_and_lang() {

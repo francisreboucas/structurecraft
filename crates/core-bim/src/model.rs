@@ -31,6 +31,29 @@ pub struct Model {
     pub elements: BTreeMap<Id, Element>,
     pub load_cases: BTreeMap<String, LoadCase>,
     pub member_loads: BTreeMap<Id, MemberLoad>,
+    /// Structural grid (axes). Older files have none.
+    #[serde(default)]
+    pub grids: BTreeMap<Id, GridLine>,
+}
+
+/// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
+/// coordinate (usually named 1, 2, 3…); `Y` lines are parallel to X and sit at a Y coordinate
+/// (usually named A, B, C…).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridDirection {
+    X,
+    Y,
+}
+
+/// One axis of the structural grid, infinite in plan and through every level.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridLine {
+    pub id: Id,
+    pub name: String,
+    pub direction: GridDirection,
+    /// Coordinate across the line (m): X for `X` lines, Y for `Y` lines.
+    pub offset: f64,
 }
 
 /// Anything versionable in the model.
@@ -41,6 +64,7 @@ pub enum Entity {
     Element(Element),
     LoadCase(LoadCase),
     MemberLoad(MemberLoad),
+    Grid(GridLine),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -50,6 +74,7 @@ pub enum EntityKey {
     Element(Id),
     LoadCase(String),
     MemberLoad(Id),
+    Grid(Id),
 }
 
 impl fmt::Display for EntityKey {
@@ -59,6 +84,7 @@ impl fmt::Display for EntityKey {
             EntityKey::Element(id) => write!(f, "element:{}", id.short()),
             EntityKey::LoadCase(c) => write!(f, "load_case:{c}"),
             EntityKey::MemberLoad(id) => write!(f, "member_load:{}", id.short()),
+            EntityKey::Grid(id) => write!(f, "grid:{}", id.short()),
         }
     }
 }
@@ -70,6 +96,7 @@ impl Entity {
             Entity::Element(e) => EntityKey::Element(e.id),
             Entity::LoadCase(c) => EntityKey::LoadCase(c.id.clone()),
             Entity::MemberLoad(l) => EntityKey::MemberLoad(l.id),
+            Entity::Grid(g) => EntityKey::Grid(g.id),
         }
     }
 }
@@ -164,6 +191,7 @@ impl Model {
             elements: BTreeMap::new(),
             load_cases,
             member_loads: BTreeMap::new(),
+            grids: BTreeMap::new(),
         }
     }
 
@@ -173,6 +201,7 @@ impl Model {
             EntityKey::Element(id) => self.elements.get(id).cloned().map(Entity::Element),
             EntityKey::LoadCase(c) => self.load_cases.get(c).cloned().map(Entity::LoadCase),
             EntityKey::MemberLoad(id) => self.member_loads.get(id).cloned().map(Entity::MemberLoad),
+            EntityKey::Grid(id) => self.grids.get(id).cloned().map(Entity::Grid),
         }
     }
 
@@ -190,6 +219,9 @@ impl Model {
             Entity::MemberLoad(l) => {
                 self.member_loads.insert(l.id, l);
             }
+            Entity::Grid(g) => {
+                self.grids.insert(g.id, g);
+            }
         }
     }
 
@@ -206,6 +238,9 @@ impl Model {
             }
             EntityKey::MemberLoad(id) => {
                 self.member_loads.remove(id);
+            }
+            EntityKey::Grid(id) => {
+                self.grids.remove(id);
             }
         }
     }
@@ -296,6 +331,27 @@ impl Model {
         Err(BimError::UnknownRef(r.to_string()))
     }
 
+    /// Resolves a grid line by UUID, UUID prefix or name ("A", "3").
+    pub fn resolve_grid(&self, r: &str) -> Result<Id, BimError> {
+        if let Ok(id) = r.parse::<Id>()
+            && self.grids.contains_key(&id)
+        {
+            return Ok(id);
+        }
+        self.grids
+            .values()
+            .find(|g| g.name == r || g.id.short() == r)
+            .map(|g| g.id)
+            .ok_or_else(|| BimError::UnknownRef(r.to_string()))
+    }
+
+    /// Grid lines of one direction sorted by offset.
+    pub fn grid_lines(&self, dir: GridDirection) -> Vec<&GridLine> {
+        let mut v: Vec<_> = self.grids.values().filter(|g| g.direction == dir).collect();
+        v.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+        v
+    }
+
     pub fn resolve_level(&self, r: &str) -> Result<Id, BimError> {
         if let Ok(id) = r.parse::<Id>()
             && self.levels.contains_key(&id)
@@ -370,6 +426,20 @@ impl Model {
                 out.push(Issue::new(
                     Warning,
                     "issue.duplicate_name",
+                    None,
+                    &[("name", n.to_string())],
+                ));
+            }
+        }
+        let mut grid_names: BTreeMap<&str, usize> = BTreeMap::new();
+        for g in self.grids.values() {
+            *grid_names.entry(g.name.as_str()).or_default() += 1;
+        }
+        for (n, count) in grid_names {
+            if count > 1 {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.duplicate_grid",
                     None,
                     &[("name", n.to_string())],
                 ));

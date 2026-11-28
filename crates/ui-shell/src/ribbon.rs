@@ -7,10 +7,12 @@
 
 use std::path::PathBuf;
 
+use app_api::core_bim::Id;
 use app_api::i18n::{Locale, UnitSystem};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 
 use crate::icons::{self, Badge, Icon, IconSize, Tones};
+use crate::view2d::ViewKind;
 use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,6 +65,10 @@ pub enum Action {
     ClearSelection,
     ZoomSelection,
     Diagram(Diagram),
+    Grids,
+    ThreeD,
+    Plan(Id),
+    Elevation(Id),
 }
 
 /// What the ribbon needs to know about the app to draw itself.
@@ -78,6 +84,12 @@ pub struct State<'a> {
     pub checks_filter: Option<&'static str>,
     /// Number of selected elements (the Selection tab shows while it is not zero).
     pub selection: usize,
+    pub view_kind: ViewKind,
+    /// Levels (bottom to top) and grid lines, for the 2D view menus.
+    pub levels: Vec<(Id, String)>,
+    pub grids: Vec<(Id, String)>,
+    /// A placement tool is active (member buttons start click placement in 2D views).
+    pub placing: bool,
 }
 
 const BIG_H: f32 = 66.0;
@@ -529,6 +541,9 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         {
             *out = Some(Action::Level);
         }
+        if big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false).clicked() {
+            *out = Some(Action::Grids);
+        }
     });
     group(ui, &t("ui.ribbon.group.members"), |ui| {
         for (icon, key, action) in [
@@ -646,6 +661,60 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
+    group(ui, &t("ui.ribbon.group.views2d"), |ui| {
+        let in_plan = matches!(st.view_kind, ViewKind::Plan(_));
+        let plan = big(
+            ui,
+            Icon::PlanView,
+            None,
+            &t("ui.rb.plan"),
+            s && !st.levels.is_empty(),
+            in_plan,
+        );
+        egui::Popup::menu(&plan).show(|ui| {
+            for (id, name) in st.levels.iter().rev() {
+                if ui
+                    .radio(st.view_kind == ViewKind::Plan(*id), name)
+                    .clicked()
+                {
+                    *out = Some(Action::Plan(*id));
+                    ui.close();
+                }
+            }
+        });
+        let in_elev = matches!(st.view_kind, ViewKind::Elevation(_));
+        let elev = big(
+            ui,
+            Icon::ElevationView,
+            None,
+            &t("ui.rb.elevation"),
+            s && !st.grids.is_empty(),
+            in_elev,
+        );
+        egui::Popup::menu(&elev).show(|ui| {
+            for (id, name) in &st.grids {
+                if ui
+                    .radio(st.view_kind == ViewKind::Elevation(*id), name)
+                    .clicked()
+                {
+                    *out = Some(Action::Elevation(*id));
+                    ui.close();
+                }
+            }
+        });
+        if big(
+            ui,
+            Icon::ViewIso,
+            None,
+            "3D",
+            s,
+            st.view_kind == ViewKind::ThreeD,
+        )
+        .clicked()
+        {
+            *out = Some(Action::ThreeD);
+        }
+    });
     group(ui, &t("ui.ribbon.group.views"), |ui| {
         if big(ui, Icon::ViewIso, None, &t("ui.view.iso"), s, false).clicked() {
             *out = Some(Action::View(View::Iso));

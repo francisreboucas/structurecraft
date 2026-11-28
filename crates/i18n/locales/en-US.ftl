@@ -8,6 +8,7 @@ issue.missing_level = Element { $element } references a level that does not exis
 issue.bad_area = Element { $element } has an invalid outline or thickness.
 issue.dangling_ref = { $element } references missing entity { $target }.
 issue.duplicate_name = The mark { $name } is used by more than one element.
+issue.duplicate_grid = The grid name { $name } is used by more than one grid line.
 issue.unknown_case = Load case { $case } does not exist.
 
 ## Design checks
@@ -49,6 +50,8 @@ report.assumptions = Assumptions:
 report.summary = { $total } checks, { $fail } failing.
 
 ## Commands (command palette)
+cmd.create_grid_line = Create grid line
+cmd.delete_grid_line = Delete grid line
 cmd.create_level = Create level
 cmd.create_member = Create member (beam/column/brace)
 cmd.set_section = Change section
@@ -288,3 +291,29 @@ ui.legend.not_checked = not checked
 ui.legend.moment = Bending moment M (ULS)
 ui.legend.shear = Shear force V (ULS)
 ui.legend.axial = Axial force N (ULS)
+
+## Grid and 2D views
+ui.ribbon.group.views2d = 2D views
+ui.rb.plan = Plan
+ui.rb.elevation = Elevation
+ui.rb.axes = Grid
+ui.tree.views = Views
+ui.tree.plans = Plans
+ui.tree.elevations = Elevations
+ui.tree.no_grids = Create grid lines to get elevations.
+ui.tree.axis = Grid { $name }
+ui.tool.hint_start = Click the start point (snaps to grids and member ends).
+ui.tool.hint_end = Click the end point. Esc ends the chain.
+ui.tool.hint_column = Click the column position: it rises from the level below up to this one.
+ui.tool.finish = Finish (Esc)
+ui.err.column_two_levels = Create at least two levels to place columns in plan.
+ui.err.brace_in_elevation = Place braces in an elevation (view along a grid line).
+ui.grid.title = Structural grid
+ui.grid.help = First number = start, then spacings (m). n*s repeats: 0 3*6 4.5
+ui.grid.x = X lines (1, 2, 3…)
+ui.grid.y = Y lines (A, B, C…)
+ui.grid.create = Create grid
+ui.grid.existing = Existing grid lines (click to delete)
+ui.grid.delete_hint = Delete this grid line
+ui.intent.grid = Create structural grid
+ui.intent.delete_grid = Delete grid line { $name }

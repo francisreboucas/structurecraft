@@ -338,11 +338,11 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Geometric/referential consistency issues of the current model.",
           "inputSchema": empty, "annotations": ro },
         { "name": "propose_changes", "title": "Propose changes (dry-run)",
-          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}.",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate).",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["op"], "properties": {
-                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension"] } } } } } },
+                  "op": { "type": "string", "enum": ["create_level", "create_member", "set_section", "rename", "delete_element", "add_member_load", "set_extension", "create_grid_line", "delete_grid_line"] } } } } } },
           "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false } },
         { "name": "commit_proposal", "title": "Commit proposal",
           "description": "Applies a stored proposal. Only allowed when the server runs in 'autonomous' mode and the proposal introduces no consistency errors; otherwise a human must apply it.",

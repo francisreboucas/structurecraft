@@ -5,7 +5,7 @@
 //! Element references accept a UUID, a UUID prefix or a mark ("B101") — including
 //! elements created earlier **in the same batch**.
 
-use core_bim::{MemberKind, SectionRef};
+use core_bim::{GridDirection, MemberKind, SectionRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +44,17 @@ pub enum Command {
         case: String,
         q: f64,
     },
+    /// One axis of the structural grid. Use [`grid_commands`] to build a whole grid from
+    /// spacing text such as `0 3*6 4.5`.
+    CreateGridLine {
+        name: String,
+        direction: GridDirection,
+        /// Coordinate across the line (m).
+        offset: f64,
+    },
+    DeleteGridLine {
+        grid: String,
+    },
     /// Namespaced domain data (e.g. "concrete.reinforcement").
     SetExtension {
         element: String,
@@ -62,6 +73,8 @@ impl Command {
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::SetExtension { .. } => "set_extension",
+            Command::CreateGridLine { .. } => "create_grid_line",
+            Command::DeleteGridLine { .. } => "delete_grid_line",
         }
     }
 }
@@ -123,6 +136,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         aliases: &["armadura", "ferragem", "rebar", "reinforcement"],
     },
     CommandSpec {
+        id: "create_grid_line",
+        title_key: "cmd.create_grid_line",
+        mutating: true,
+        aliases: &["eixo", "eixos", "grade", "malha", "grid", "axis", "axes"],
+    },
+    CommandSpec {
+        id: "delete_grid_line",
+        title_key: "cmd.delete_grid_line",
+        mutating: true,
+        aliases: &["apagar eixo", "remover eixo", "delete axis", "remove grid"],
+    },
+    CommandSpec {
         id: "analyze",
         title_key: "cmd.analyze",
         mutating: false,
@@ -153,3 +178,108 @@ pub const COMMANDS: &[CommandSpec] = &[
         aliases: &["refazer"],
     },
 ];
+
+/// Parses grid spacing text into absolute offsets (m): the first number is the start, the
+/// next ones are spacings, `n*s` repeats a spacing. `"0 3*6 4.5"` → `[0, 6, 12, 18, 22.5]`.
+/// Commas are accepted as decimal separators (`"0 4,5"`) and `;` as separators.
+pub fn parse_spacing(text: &str) -> Result<Vec<f64>, String> {
+    let num = |t: &str| -> Result<f64, String> {
+        let v: f64 = t
+            .replace(',', ".")
+            .parse()
+            .map_err(|_| format!("'{t}' is not a number"))?;
+        if v.is_finite() {
+            Ok(v)
+        } else {
+            Err(format!("'{t}' is not finite"))
+        }
+    };
+    let mut tokens = text.split([' ', ';', '\t']).filter(|t| !t.is_empty());
+    let Some(first) = tokens.next() else {
+        return Ok(vec![]);
+    };
+    let mut at = num(first)?;
+    let mut out = vec![at];
+    for t in tokens {
+        let (n, s) = match t.split_once('*') {
+            Some((n, s)) => (
+                n.trim()
+                    .parse::<usize>()
+                    .map_err(|_| format!("'{n}' is not a repeat count"))?,
+                num(s.trim())?,
+            ),
+            None => (1, num(t)?),
+        };
+        if s <= 0.0 {
+            return Err(format!("spacing must be positive, got '{t}'"));
+        }
+        if n == 0 || n > 500 || out.len() + n > 1000 {
+            return Err(format!("too many grid lines in '{t}'"));
+        }
+        for _ in 0..n {
+            at += s;
+            out.push(at);
+        }
+    }
+    Ok(out)
+}
+
+/// Default grid names: `X` lines are numbered (1, 2, 3…), `Y` lines lettered (A, B… Z, AA…).
+pub fn grid_name(direction: GridDirection, index: usize) -> String {
+    match direction {
+        GridDirection::X => (index + 1).to_string(),
+        GridDirection::Y => {
+            let mut n = index;
+            let mut s = String::new();
+            loop {
+                s.insert(0, (b'A' + (n % 26) as u8) as char);
+                if n < 26 {
+                    break;
+                }
+                n = n / 26 - 1;
+            }
+            s
+        }
+    }
+}
+
+/// Commands creating a grid from spacing text in both directions (empty text: none).
+pub fn grid_commands(x: &str, y: &str) -> Result<Vec<Command>, String> {
+    let mut out = vec![];
+    for (dir, text) in [(GridDirection::X, x), (GridDirection::Y, y)] {
+        for (i, offset) in parse_spacing(text)?.into_iter().enumerate() {
+            out.push(Command::CreateGridLine {
+                name: grid_name(dir, i),
+                direction: dir,
+                offset,
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_syntax() {
+        assert_eq!(
+            parse_spacing("0 3*6 4.5").unwrap(),
+            vec![0.0, 6.0, 12.0, 18.0, 22.5]
+        );
+        assert_eq!(parse_spacing("2,5; 4,5").unwrap(), vec![2.5, 7.0]);
+        assert!(parse_spacing("0 -3").is_err());
+        assert!(parse_spacing("0 x").is_err());
+        assert!(parse_spacing("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn grid_names() {
+        assert_eq!(grid_name(GridDirection::X, 0), "1");
+        assert_eq!(grid_name(GridDirection::Y, 0), "A");
+        assert_eq!(grid_name(GridDirection::Y, 25), "Z");
+        assert_eq!(grid_name(GridDirection::Y, 26), "AA");
+        assert_eq!(grid_commands("0 6", "0 5 5").unwrap().len(), 5);
+    }
+}

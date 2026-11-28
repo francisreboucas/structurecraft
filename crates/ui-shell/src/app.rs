@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use app_api::core_bim::{
-    Author, Id, MaterialFamily, MemberKind, Model, Origin, SectionRef, Severity, TxKind, now_ms,
+    Author, GridDirection, Id, MaterialFamily, MemberKind, Model, Origin, SectionRef, Severity,
+    TxKind, now_ms,
 };
 use app_api::i18n::{Formatter, Locale, Quantity, UnitSystem};
 use app_api::{
@@ -21,6 +22,7 @@ use egui::{Color32, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 
 use crate::icons::{self, Icon};
 use crate::ribbon::{self, Action};
+use crate::view2d::{self, Cam2D, Tool, ViewKind};
 use crate::viewport::{self, Camera, ColorMode, ViewOptions};
 use app_api::session::ProposalInfo;
 
@@ -91,6 +93,23 @@ impl Default for MemberForm {
     }
 }
 
+/// Grid window: spacing text per direction.
+struct GridForm {
+    open: bool,
+    x: String,
+    y: String,
+}
+
+impl Default for GridForm {
+    fn default() -> Self {
+        Self {
+            open: false,
+            x: "0 3*6".into(),
+            y: "0 2*5".into(),
+        }
+    }
+}
+
 #[derive(Default)]
 struct LevelForm {
     open: bool,
@@ -151,6 +170,13 @@ pub struct StructureApp {
     title: String,
     fit_pending: bool,
     ribbon_tab: ribbon::Tab,
+    view_kind: ViewKind,
+    cam2d: Cam2D,
+    tool: Tool,
+    /// First point of a two-click placement.
+    pending: Option<[f64; 3]>,
+    hover: Option<[f64; 3]>,
+    grid_form: GridForm,
     /// Every selected element; `selected` is the primary one (last clicked).
     multi: BTreeSet<Id>,
     /// Tab to return to when the selection is cleared (contextual Selection tab).
@@ -241,6 +267,12 @@ impl StructureApp {
             title: String::new(),
             fit_pending: false,
             ribbon_tab: ribbon::Tab::default(),
+            view_kind: ViewKind::ThreeD,
+            cam2d: Cam2D::default(),
+            tool: Tool::Select,
+            pending: None,
+            hover: None,
+            grid_form: GridForm::default(),
             multi: BTreeSet::new(),
             tab_before_selection: None,
             results: None,
@@ -411,9 +443,148 @@ impl StructureApp {
         }
     }
 
+    fn set_view(&mut self, kind: ViewKind) {
+        if kind != self.view_kind {
+            self.view_kind = kind;
+            self.cam2d.fitted = None;
+            self.pending = None;
+            if kind == ViewKind::ThreeD {
+                self.tool = Tool::Select;
+            }
+        }
+    }
+
+    /// Next/previous level (plans) or grid line (elevations) for PageUp/PageDown.
+    fn step_view(&mut self, up: bool) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let next = match self.view_kind {
+            ViewKind::Plan(id) => {
+                let mut v: Vec<_> = m.levels.values().collect();
+                v.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+                let i = v.iter().position(|l| l.id == id).unwrap_or(0);
+                let j = if up {
+                    (i + 1).min(v.len().saturating_sub(1))
+                } else {
+                    i.saturating_sub(1)
+                };
+                v.get(j).map(|l| ViewKind::Plan(l.id))
+            }
+            ViewKind::Elevation(id) => {
+                let g = m.grids.get(&id).map(|g| g.direction);
+                let v = g.map(|d| m.grid_lines(d)).unwrap_or_default();
+                let i = v.iter().position(|l| l.id == id).unwrap_or(0);
+                let j = if up {
+                    (i + 1).min(v.len().saturating_sub(1))
+                } else {
+                    i.saturating_sub(1)
+                };
+                v.get(j).map(|l| ViewKind::Elevation(l.id))
+            }
+            ViewKind::ThreeD => None,
+        };
+        if let Some(k) = next {
+            self.set_view(k);
+        }
+    }
+
+    /// Beam/column/brace buttons: in a 2D view they start the click placement tool, in 3D
+    /// they open the placement form.
+    fn member_action(&mut self, kind: MemberKind) {
+        if self.view_kind == ViewKind::ThreeD {
+            self.open_member_form(kind);
+        } else {
+            self.open_member_form(kind);
+            self.member_form.open = false;
+            self.tool = Tool::Place(kind);
+            self.pending = None;
+        }
+    }
+
+    /// A placement click at a snapped world point.
+    fn place_point(&mut self, p: [f64; 3]) {
+        let Tool::Place(kind) = self.tool else { return };
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        let mut levels: Vec<_> = m.levels.values().cloned().collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let (start, end) = match (kind, self.view_kind) {
+            (MemberKind::Column, ViewKind::Plan(lid)) => {
+                // columns placed in a plan rise from the level below up to this level
+                let i = levels.iter().position(|l| l.id == lid).unwrap_or(0);
+                let (base, top) = if i > 0 {
+                    (&levels[i - 1], &levels[i])
+                } else if let Some(next) = levels.get(1) {
+                    (&levels[0], next)
+                } else {
+                    return self.error(tr(self.locale, "ui.err.column_two_levels"));
+                };
+                ([p[0], p[1], base.elevation], [p[0], p[1], top.elevation])
+            }
+            (MemberKind::Brace, ViewKind::Plan(_)) => {
+                return self.error(tr(self.locale, "ui.err.brace_in_elevation"));
+            }
+            _ => match self.pending.take() {
+                None => {
+                    self.pending = Some(p);
+                    return;
+                }
+                Some(a) => (a, p),
+            },
+        };
+        let len = ((end[0] - start[0]).powi(2)
+            + (end[1] - start[1]).powi(2)
+            + (end[2] - start[2]).powi(2))
+        .sqrt();
+        if len < 1e-3 {
+            self.pending = Some(p);
+            return;
+        }
+        let base_z = start[2].min(end[2]);
+        let level = levels
+            .iter()
+            .find(|l| (l.elevation - base_z).abs() < 0.02)
+            .map(|l| l.name.clone());
+        let f = &self.member_form;
+        let (material, section) = match f.family {
+            MaterialFamily::Steel => (
+                f.steel_grade.clone(),
+                SectionRef::Catalog {
+                    designation: f.profile.clone(),
+                },
+            ),
+            MaterialFamily::Concrete => (
+                f.concrete_class.clone(),
+                SectionRef::Rectangular {
+                    b: f.b_cm / 100.0,
+                    h: f.h_cm / 100.0,
+                },
+            ),
+        };
+        let name = next_mark(&m, kind);
+        let intent = tra(self.locale, "ui.intent.member", &[("element", &name)]);
+        let cmd = Command::CreateMember {
+            kind,
+            start,
+            end,
+            material,
+            section,
+            name: Some(name),
+            level,
+        };
+        if self.run(&intent, vec![cmd]) && kind == MemberKind::Beam {
+            // beams chain: the end point starts the next one (Esc stops)
+            self.pending = Some(end);
+        }
+    }
+
     fn set_session(&mut self, s: Session) {
         self.session = Some(s);
         self.select(None, false);
+        self.view_kind = ViewKind::ThreeD;
+        self.tool = Tool::Select;
+        self.pending = None;
         self.checks_rev = None;
         self.ghost = None;
         self.ghost_model = None;
@@ -762,8 +933,20 @@ impl StructureApp {
             self.action_delete();
         }
         if press(Modifiers::NONE, Key::Escape) {
-            self.select(None, false);
-            self.ghost = None;
+            if self.pending.is_some() {
+                self.pending = None;
+            } else if self.tool != Tool::Select {
+                self.tool = Tool::Select;
+            } else {
+                self.select(None, false);
+                self.ghost = None;
+            }
+        }
+        if press(Modifiers::NONE, Key::PageUp) {
+            self.step_view(true);
+        }
+        if press(Modifiers::NONE, Key::PageDown) {
+            self.step_view(false);
         }
         if press(Modifiers::NONE, Key::F) {
             self.fit();
@@ -789,6 +972,29 @@ impl StructureApp {
             recent: &self.recent,
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
+            view_kind: self.view_kind,
+            levels: self
+                .session
+                .as_ref()
+                .map(|s| {
+                    let mut v: Vec<_> = s.model().levels.values().collect();
+                    v.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+                    v.into_iter().map(|l| (l.id, l.name.clone())).collect()
+                })
+                .unwrap_or_default(),
+            grids: self
+                .session
+                .as_ref()
+                .map(|s| {
+                    let m = s.model();
+                    [GridDirection::X, GridDirection::Y]
+                        .into_iter()
+                        .flat_map(|d| m.grid_lines(d))
+                        .map(|g| (g.id, g.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            placing: matches!(self.tool, Tool::Place(_)),
         };
         if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
             let ctx = ui.ctx().clone();
@@ -813,9 +1019,13 @@ impl StructureApp {
                 self.palette.focus = true;
             }
             Action::Level => self.open_level_form(),
-            Action::Beam => self.open_member_form(MemberKind::Beam),
-            Action::Column => self.open_member_form(MemberKind::Column),
-            Action::Brace => self.open_member_form(MemberKind::Brace),
+            Action::Beam => self.member_action(MemberKind::Beam),
+            Action::Column => self.member_action(MemberKind::Column),
+            Action::Brace => self.member_action(MemberKind::Brace),
+            Action::Grids => self.grid_form.open = true,
+            Action::ThreeD => self.set_view(ViewKind::ThreeD),
+            Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
+            Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),
             Action::Load => self.open_load_form(),
             Action::ShowAnalysis => self.tab = BottomTab::Analysis,
             Action::ShowChecks(code) => {
@@ -828,7 +1038,13 @@ impl StructureApp {
             Action::ShowProposals => self.tab = BottomTab::Proposals,
             Action::ConnectAgent => self.connect_open = true,
             Action::View(v) => self.cam.set_view(v),
-            Action::Fit => self.fit(),
+            Action::Fit => {
+                if self.view_kind == ViewKind::ThreeD {
+                    self.fit();
+                } else {
+                    self.cam2d.fitted = None;
+                }
+            }
             Action::Color(c) => self.view.color = c,
             Action::ToggleGrid => self.view.show_grid = !self.view.show_grid,
             Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
@@ -924,6 +1140,49 @@ impl StructureApp {
         ui.horizontal(|ui| {
             ui.heading(&m.info.name);
         });
+        let mut go = None;
+        egui::CollapsingHeader::new(RichText::new(tr(self.locale, "ui.tree.views")).strong())
+            .id_salt("views")
+            .default_open(true)
+            .show(ui, |ui| {
+                if ui
+                    .selectable_label(self.view_kind == ViewKind::ThreeD, "3D")
+                    .clicked()
+                {
+                    go = Some(ViewKind::ThreeD);
+                }
+                let mut levels: Vec<_> = m.levels.values().collect();
+                levels.sort_by(|a, b| b.elevation.total_cmp(&a.elevation));
+                egui::CollapsingHeader::new(tr(self.locale, "ui.tree.plans"))
+                    .id_salt("plans")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for l in levels {
+                            let k = ViewKind::Plan(l.id);
+                            if ui.selectable_label(self.view_kind == k, &l.name).clicked() {
+                                go = Some(k);
+                            }
+                        }
+                    });
+                egui::CollapsingHeader::new(tr(self.locale, "ui.tree.elevations"))
+                    .id_salt("elevations")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        if m.grids.is_empty() {
+                            ui.weak(tr(self.locale, "ui.tree.no_grids"));
+                        }
+                        for d in [GridDirection::X, GridDirection::Y] {
+                            for g in m.grid_lines(d) {
+                                let k = ViewKind::Elevation(g.id);
+                                let label = tra(self.locale, "ui.tree.axis", &[("name", &g.name)]);
+                                if ui.selectable_label(self.view_kind == k, label).clicked() {
+                                    go = Some(k);
+                                }
+                            }
+                        }
+                    });
+            });
+        ui.separator();
         ui.add(
             egui::TextEdit::singleline(&mut self.tree_filter)
                 .hint_text(tr(self.locale, "ui.tree.filter")),
@@ -1019,6 +1278,9 @@ impl StructureApp {
         if let Some(id) = clicked {
             let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             self.select(Some(id), additive);
+        }
+        if let Some(k) = go {
+            self.set_view(k);
         }
     }
 
@@ -1870,6 +2132,7 @@ impl StructureApp {
         self.load_window(ctx);
         self.new_window(ctx);
         self.palette_window(ctx);
+        self.grid_window(ctx);
         self.help_window(ctx);
         if self.connect_open {
             self.connect_window(ctx);
@@ -2401,6 +2664,172 @@ impl StructureApp {
         });
     }
 
+    /// Options of the active placement tool: material and section, and what to click next.
+    fn tool_strip(&mut self, ui: &mut Ui) {
+        let Tool::Place(kind) = self.tool else { return };
+        let l = self.locale;
+        ui.horizontal(|ui| {
+            let kind_key = match kind {
+                MemberKind::Beam => "ui.kind.beam",
+                MemberKind::Column => "ui.kind.column",
+                MemberKind::Brace => "ui.kind.brace",
+            };
+            ui.label(
+                RichText::new(tr(l, kind_key))
+                    .strong()
+                    .color(Color32::from_rgb(80, 200, 240)),
+            );
+            ui.separator();
+            let f = &mut self.member_form;
+            ui.radio_value(&mut f.family, MaterialFamily::Steel, tr(l, "ui.form.steel"));
+            ui.radio_value(
+                &mut f.family,
+                MaterialFamily::Concrete,
+                tr(l, "ui.form.concrete"),
+            );
+            match f.family {
+                MaterialFamily::Steel => {
+                    egui::ComboBox::from_id_salt("ts-grade")
+                        .selected_text(&f.steel_grade)
+                        .show_ui(ui, |ui| {
+                            for g in steel_domain::material::grade_names() {
+                                ui.selectable_value(&mut f.steel_grade, g.to_string(), g);
+                            }
+                        });
+                    egui::ComboBox::from_id_salt("ts-profile")
+                        .selected_text(&f.profile)
+                        .show_ui(ui, |ui| {
+                            for d in steel_domain::catalog::designations() {
+                                ui.selectable_value(&mut f.profile, d.to_string(), d);
+                            }
+                        });
+                }
+                MaterialFamily::Concrete => {
+                    egui::ComboBox::from_id_salt("ts-class")
+                        .selected_text(&f.concrete_class)
+                        .show_ui(ui, |ui| {
+                            for c in concrete_domain::material::CLASSES {
+                                ui.selectable_value(&mut f.concrete_class, c.to_string(), *c);
+                            }
+                        });
+                    ui.add(
+                        egui::DragValue::new(&mut f.b_cm)
+                            .range(5.0..=300.0)
+                            .suffix(" cm"),
+                    );
+                    ui.label("×");
+                    ui.add(
+                        egui::DragValue::new(&mut f.h_cm)
+                            .range(5.0..=300.0)
+                            .suffix(" cm"),
+                    );
+                }
+            }
+            ui.separator();
+            let hint = match (kind, self.pending.is_some()) {
+                (MemberKind::Column, _) if matches!(self.view_kind, ViewKind::Plan(_)) => {
+                    "ui.tool.hint_column"
+                }
+                (_, false) => "ui.tool.hint_start",
+                (_, true) => "ui.tool.hint_end",
+            };
+            ui.weak(tr(l, hint));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button(tr(l, "ui.tool.finish")).clicked() {
+                    self.tool = Tool::Select;
+                    self.pending = None;
+                }
+            });
+        });
+    }
+
+    fn grid_window(&mut self, ctx: &egui::Context) {
+        if !self.grid_form.open {
+            return;
+        }
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        let l = self.locale;
+        let mut open = true;
+        let mut create = None;
+        let mut delete = None;
+        let f = &mut self.grid_form;
+        egui::Window::new(tr(l, "ui.grid.title"))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.label(tr(l, "ui.grid.help"));
+                egui::Grid::new("gridform")
+                    .num_columns(3)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        for (key, text, dir) in [
+                            ("ui.grid.x", &mut f.x, GridDirection::X),
+                            ("ui.grid.y", &mut f.y, GridDirection::Y),
+                        ] {
+                            ui.label(tr(l, key));
+                            ui.add(egui::TextEdit::singleline(text).desired_width(180.0));
+                            match app_api::parse_spacing(text) {
+                                Ok(v) if !v.is_empty() => {
+                                    let first = app_api::grid_name(dir, 0);
+                                    let last = app_api::grid_name(dir, v.len() - 1);
+                                    ui.weak(format!(
+                                        "{first}…{last}: {} → {:.2} m",
+                                        v.len(),
+                                        v.last().copied().unwrap_or(0.0)
+                                    ));
+                                }
+                                Ok(_) => {
+                                    ui.weak("—");
+                                }
+                                Err(e) => {
+                                    ui.colored_label(Color32::from_rgb(235, 90, 80), e);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if ui
+                    .button(RichText::new(tr(l, "ui.grid.create")).strong())
+                    .clicked()
+                {
+                    create = Some(app_api::grid_commands(&f.x, &f.y));
+                }
+                if !m.grids.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new(tr(l, "ui.grid.existing")).strong());
+                    for d in [GridDirection::X, GridDirection::Y] {
+                        ui.horizontal_wrapped(|ui| {
+                            for g in m.grid_lines(d) {
+                                let r = ui
+                                    .button(format!("{}  {:.2}", g.name, g.offset))
+                                    .on_hover_text(tr(l, "ui.grid.delete_hint"));
+                                if r.clicked() {
+                                    delete = Some(g.name.clone());
+                                }
+                            }
+                        });
+                    }
+                }
+            });
+        self.grid_form.open = open;
+        match create {
+            Some(Ok(cmds)) if !cmds.is_empty() => {
+                if self.run(&tr(l, "ui.intent.grid"), cmds) {
+                    self.grid_form.open = false;
+                }
+            }
+            Some(Err(e)) => self.error(e),
+            _ => {}
+        }
+        if let Some(name) = delete {
+            let intent = tra(l, "ui.intent.delete_grid", &[("name", &name)]);
+            self.run(&intent, vec![Command::DeleteGridLine { grid: name }]);
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if let Some(s) = &self.session {
@@ -2409,6 +2838,16 @@ impl StructureApp {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| tr(self.locale, "ui.status.unsaved"));
                 ui.weak(format!("{file} · rev {}", s.model().revision));
+                if let Some(p) = self.hover {
+                    let f = self.fmt();
+                    ui.separator();
+                    ui.monospace(format!(
+                        "x {}  y {}  z {}",
+                        f.quantity(Quantity::Length, p[0]),
+                        f.quantity(Quantity::Length, p[1]),
+                        f.quantity(Quantity::Length, p[2])
+                    ));
+                }
                 if let Some(t) = &self.ghost {
                     ui.colored_label(
                         Color32::from_rgb(255, 170, 60),
@@ -2534,6 +2973,9 @@ impl eframe::App for StructureApp {
         }
 
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        if matches!(self.tool, Tool::Place(_)) && self.session.is_some() {
+            egui::Panel::top("tool-strip").show(ui, |ui| self.tool_strip(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         if self.session.is_some() {
             egui::Panel::left("tree")
@@ -2560,6 +3002,33 @@ impl eframe::App for StructureApp {
             }
             let fmt = self.fmt();
             let s = self.session.as_ref().expect("checked");
+            if self.view_kind != ViewKind::ThreeD {
+                let scene = view2d::Scene2D {
+                    model: s.model(),
+                    kind: self.view_kind,
+                    selection: &self.multi,
+                    errors: &self.errors,
+                    utilization: &self.utilization,
+                    color: self.view.color,
+                    fmt: &fmt,
+                    tool: self.tool,
+                    pending: self.pending,
+                };
+                let out = view2d::show(ui, &mut self.cam2d, &scene);
+                self.hover = out.hover;
+                if let Some(c) = out.clicked {
+                    let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+                    self.select(c, additive);
+                }
+                if let Some(p) = out.point {
+                    self.place_point(p);
+                }
+                if out.fit_requested {
+                    self.cam2d.fitted = None;
+                }
+                return;
+            }
+            self.hover = None;
             let scene = viewport::Scene {
                 model: s.model(),
                 ghost: self.ghost_model.as_ref().map(|g| &g.2),

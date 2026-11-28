@@ -11,6 +11,7 @@
 pub mod app;
 pub mod icons;
 pub mod ribbon;
+pub mod view2d;
 pub mod viewport;
 
 use app_api::i18n::Locale;

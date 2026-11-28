@@ -52,10 +52,13 @@ pub enum Icon {
     DiagramAxial,
     SelectSimilar,
     SelectClear,
+    PlanView,
+    ElevationView,
+    Axes,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 38] = [
+    pub const ALL: [Icon; 41] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -94,6 +97,9 @@ impl Icon {
         Icon::DiagramAxial,
         Icon::SelectSimilar,
         Icon::SelectClear,
+        Icon::PlanView,
+        Icon::ElevationView,
+        Icon::Axes,
     ];
 
     fn source(self) -> &'static str {
@@ -141,6 +147,9 @@ impl Icon {
             Icon::DiagramAxial => svg!("diagram-axial"),
             Icon::SelectSimilar => svg!("select-similar"),
             Icon::SelectClear => svg!("select-clear"),
+            Icon::PlanView => svg!("plan-view"),
+            Icon::ElevationView => svg!("elevation-view"),
+            Icon::Axes => svg!("axes"),
         }
     }
 }

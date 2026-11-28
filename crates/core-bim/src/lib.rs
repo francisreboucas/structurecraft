@@ -22,6 +22,8 @@ pub use element::{Element, ElementKind, Id, MaterialFamily, MaterialRef, MemberK
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};
 pub use loads::{Combination, LimitState, LoadCase, LoadNature, MemberLoad};
-pub use model::{Entity, EntityKey, Issue, Level, Model, Op, ProjectInfo, Severity};
+pub use model::{
+    Entity, EntityKey, GridDirection, GridLine, Issue, Level, Model, Op, ProjectInfo, Severity,
+};
 pub use section::{MemberProperties, SectionProperties};
 pub use tx::{Author, Origin, Transaction, TxKind, TxMeta, now_ms};

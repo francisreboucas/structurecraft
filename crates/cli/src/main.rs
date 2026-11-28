@@ -53,6 +53,9 @@ enum Cmd {
     },
     #[command(subcommand)]
     Level(LevelCmd),
+    /// Structural grid (axes).
+    #[command(subcommand)]
+    Grid(GridCmd),
     #[command(subcommand)]
     Member(MemberCmd),
     #[command(subcommand)]
@@ -122,6 +125,27 @@ enum LevelCmd {
         #[arg(long)]
         elevation: f64,
     },
+}
+
+#[derive(Subcommand)]
+enum GridCmd {
+    /// Adds grid lines from spacing text: the first number is the start, then spacings;
+    /// `n*s` repeats. X lines are numbered (1, 2…), Y lines lettered (A, B…).
+    /// Example: `stcad grid add obra.stcad --x "0 3*6" --y "0 5 5"` (m).
+    Add {
+        file: PathBuf,
+        #[arg(long, default_value = "")]
+        x: String,
+        #[arg(long, default_value = "")]
+        y: String,
+        /// Plan and validate only; print the diff without changing the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Lists grid lines.
+    Ls { file: PathBuf },
+    /// Deletes a grid line by name ("A", "3").
+    Rm { file: PathBuf, grid: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -407,6 +431,45 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &out,
                 vec![cmd],
                 &format!("create level {name}"),
+                false,
+            )?;
+        }
+        Cmd::Grid(GridCmd::Add {
+            file,
+            x,
+            y,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmds = app_api::grid_commands(x, y).map_err(ApiError::Other)?;
+            if cmds.is_empty() {
+                return Err(ApiError::Other("give --x and/or --y spacing".into()));
+            }
+            run_commands(&mut s, &out, cmds, "create grid", *dry_run)?;
+        }
+        Cmd::Grid(GridCmd::Ls { file }) => {
+            let (s, out) = open(cli, file)?;
+            let sum = s.summary();
+            out.print(&sum.grids, || {
+                sum.grids
+                    .iter()
+                    .map(|(n, d, o)| {
+                        format!(
+                            "{n:>4}  {d}  {o:.3} m
+"
+                        )
+                    })
+                    .collect()
+            });
+        }
+        Cmd::Grid(GridCmd::Rm { file, grid }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::DeleteGridLine { grid: grid.clone() };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("delete grid line {grid}"),
                 false,
             )?;
         }

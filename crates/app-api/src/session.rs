@@ -6,8 +6,9 @@ use std::time::SystemTime;
 
 use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
 use core_bim::{
-    Author, Document, Element, ElementKind, Entity, Id, Issue, Level, LoadCase, MaterialFamily,
-    MaterialRef, MemberLoad, Model, Op, Origin, Tolerance, TxKind, TxMeta, now_ms,
+    Author, Document, Element, ElementKind, Entity, GridDirection, GridLine, Id, Issue, Level,
+    LoadCase, MaterialFamily, MaterialRef, MemberLoad, Model, Op, Origin, Tolerance, TxKind,
+    TxMeta, now_ms,
 };
 use design_codes::{CheckContext, CheckResult, CodeRegistry, nbr8681};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,8 @@ pub struct ModelSummary {
     pub locale: String,
     pub revision: u64,
     pub levels: Vec<(String, f64)>,
+    /// Grid lines as (name, direction, offset in m), X lines first.
+    pub grids: Vec<(String, String, f64)>,
     pub element_counts: BTreeMap<String, usize>,
     pub load_cases: Vec<String>,
     pub member_loads: usize,
@@ -507,6 +510,35 @@ impl Session {
                     }),
                 }]
             }
+            Command::CreateGridLine {
+                name,
+                direction,
+                offset,
+            } => {
+                if name.trim().is_empty() {
+                    return Err("grid name must not be empty".into());
+                }
+                if m.grids.values().any(|g| &g.name == name) {
+                    return Err(format!("grid line '{name}' already exists"));
+                }
+                if !offset.is_finite() {
+                    return Err("offset must be finite".into());
+                }
+                vec![Op::Insert {
+                    after: Entity::Grid(GridLine {
+                        id: Id::new(),
+                        name: name.clone(),
+                        direction: *direction,
+                        offset: *offset,
+                    }),
+                }]
+            }
+            Command::DeleteGridLine { grid } => {
+                let id = m.resolve_grid(grid).map_err(|e| e.to_string())?;
+                vec![Op::Delete {
+                    before: Entity::Grid(m.grids[&id].clone()),
+                }]
+            }
             Command::SetExtension {
                 element,
                 key,
@@ -560,6 +592,7 @@ impl Session {
     fn describe(m: &Model, e: &Entity) -> String {
         match e {
             Entity::Level(l) => format!("level {} @ {:.3} m", l.name, l.elevation),
+            Entity::Grid(g) => format!("grid {} ({:?} = {:.3} m)", g.name, g.direction, g.offset),
             Entity::Element(x) => match &x.kind {
                 ElementKind::Member {
                     kind,
@@ -885,6 +918,17 @@ impl Session {
             locale: m.info.locale.clone(),
             revision: m.revision,
             levels,
+            grids: [GridDirection::X, GridDirection::Y]
+                .into_iter()
+                .flat_map(|d| m.grid_lines(d))
+                .map(|g| {
+                    (
+                        g.name.clone(),
+                        format!("{:?}", g.direction).to_lowercase(),
+                        g.offset,
+                    )
+                })
+                .collect(),
             element_counts,
             load_cases: m.load_cases.keys().cloned().collect(),
             member_loads: m.member_loads.len(),

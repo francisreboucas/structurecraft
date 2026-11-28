@@ -89,6 +89,7 @@ cargo run -p ui-shell --release            structurecraft demo.stcad
 ### CLI `stcad`
 ```
 stcad new <f> --name N [--locale en-US]      stcad info|ls|validate|analyze <f>
+stcad grid add <f> --x "0 3*6" --y "0 2*5"   stcad grid ls|rm <f> [name]
 stcad level add <f> --name --elevation       stcad member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
 stcad member set-section <f> B101 W310x32.7  stcad load add <f> --element B101 --case Q --q 5   (kN/m)
 stcad apply <f> cmds.json [--dry-run]        stcad check <f> --code nbr8800 [--fail-on-error]   (exit 3 → CI)
@@ -181,7 +182,10 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 **Phase 2 — UI and product workflows**
 - [x] `ui-shell` desktop app (egui/eframe): 3D viewport, model tree, properties, palette, checks/analysis/issues/history panels
 - [x] Agent proposal review in the app with ghost preview
-- [ ] Dedicated wgpu renderer; plan view per level; direct modeling in the viewport
+- [x] Structural grid (`GridLine` entities, spacing syntax `0 3*6 4.5`, `stcad grid add`)
+- [x] 2D views: plan per level and elevation per grid line, with bubbles, spacing and level marks
+- [x] Member placement by clicking in 2D views, snapping to grid intersections and member ends
+- [ ] Dedicated wgpu renderer; direct editing (move/stretch) in the viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [ ] Concrete: levels, slab grillage, columns with second-order effects, reinforcement detailing
 - [ ] Steel: LTB/FLB/WLB, combined compression and bending, connections (fin plate, end plate, base plate) with checks

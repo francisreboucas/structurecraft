@@ -62,6 +62,12 @@ ICONS = {
     "select-similar": f'<rect x="4" y="4" width="10" height="10" rx="1.5" {S}/><rect x="18" y="4" width="10" height="10" rx="1.5" {S}/>'
                       f'<rect x="4" y="18" width="10" height="10" rx="1.5" {S}/><rect x="18" y="18" width="10" height="10" rx="1.5" stroke-dasharray="2 2.5"/>',
     "select-clear": '<path d="M5 5h6M5 5v6M27 5h-6M27 5v6M5 27h6M5 27v-6M27 27h-6M27 27v-6"/><path d="M12 12l8 8M20 12l-8 8"/>',
+    "plan-view": f'<rect x="5" y="5" width="22" height="22" rx="1" {S}/>'
+                 f'<rect x="3.5" y="3.5" width="5" height="5" {D}/><rect x="23.5" y="3.5" width="5" height="5" {D}/>'
+                 f'<rect x="3.5" y="23.5" width="5" height="5" {D}/><rect x="23.5" y="23.5" width="5" height="5" {D}/>',
+    "elevation-view": f'<rect x="8" y="9" width="16" height="18" {S} stroke="none"/><path d="M8 27V9h16v18M3 27h26"/>'
+                      '<path d="M3 9h3M26 9h3"/>',
+    "axes": '<path d="M10 11v18M22 11v18" stroke-dasharray="5 3"/><circle cx="10" cy="6.5" r="4"/><circle cx="22" cy="6.5" r="4"/>',
     "example": f'<rect x="7" y="8" width="18" height="5" rx=".5" {S}/><path d="M7 28V13M25 28V13M3 28h26"/>',
 }
 

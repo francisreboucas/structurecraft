@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use app_api::AnalysisResults;
 use app_api::PropertyResolver;
 use app_api::core_bim::{
-    Element, Id, LimitState, MaterialFamily, MemberKind, Model, SectionProperties,
+    Element, GridDirection, Id, LimitState, MaterialFamily, MemberKind, Model, SectionProperties,
 };
 use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
@@ -471,6 +471,52 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
                     FontId::proportional(12.0),
                     Color32::from_rgb(140, 170, 200),
                 );
+            }
+        }
+    }
+
+    // ---- structural grid at ground level, with bubbles at both ends
+    if opts.show_grid && !model.grids.is_empty() {
+        let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
+        let gx: Vec<f64> = model
+            .grids
+            .values()
+            .filter(|g| g.direction == GridDirection::X)
+            .map(|g| g.offset)
+            .collect();
+        let gy: Vec<f64> = model
+            .grids
+            .values()
+            .filter(|g| g.direction == GridDirection::Y)
+            .map(|g| g.offset)
+            .collect();
+        let lo = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::min) - 2.0;
+        let hi = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::max) + 2.0;
+        let (x0, x1) = (lo(&gx, min.x), hi(&gx, max.x));
+        let (y0, y1) = (lo(&gy, min.y), hi(&gy, max.y));
+        let col = Color32::from_rgb(120, 150, 185);
+        for g in model.grids.values() {
+            let (a, b) = match g.direction {
+                GridDirection::X => (V3::new(g.offset, y0, 0.0), V3::new(g.offset, y1, 0.0)),
+                GridDirection::Y => (V3::new(x0, g.offset, 0.0), V3::new(x1, g.offset, 0.0)),
+            };
+            if let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b)) {
+                painter.extend(Shape::dashed_line(
+                    &[pa, pb],
+                    Stroke::new(1.0, col),
+                    12.0,
+                    5.0,
+                ));
+                for c in [pa, pb] {
+                    painter.circle(c, 10.0, BG_TOP, Stroke::new(1.2, col));
+                    painter.text(
+                        c,
+                        Align2::CENTER_CENTER,
+                        &g.name,
+                        FontId::proportional(11.0),
+                        Color32::WHITE,
+                    );
+                }
             }
         }
     }

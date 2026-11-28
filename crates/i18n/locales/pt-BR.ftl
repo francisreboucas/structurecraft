@@ -7,6 +7,7 @@ issue.missing_level = O elemento { $element } referencia um pavimento inexistent
 issue.bad_area = O elemento { $element } tem contorno ou espessura inválidos.
 issue.dangling_ref = { $element } referencia a entidade inexistente { $target }.
 issue.duplicate_name = A marca { $name } está em mais de um elemento.
+issue.duplicate_grid = O nome de eixo { $name } está em mais de uma linha da grade.
 issue.unknown_case = O caso de carga { $case } não existe.
 
 ## Verificações
@@ -48,6 +49,8 @@ report.assumptions = Hipóteses:
 report.summary = { $total } verificações, { $fail } reprovadas.
 
 ## Comandos (command palette)
+cmd.create_grid_line = Criar eixo da grade
+cmd.delete_grid_line = Excluir eixo da grade
 cmd.create_level = Criar pavimento
 cmd.create_member = Lançar barra (viga/pilar/diagonal)
 cmd.set_section = Trocar seção
@@ -287,3 +290,29 @@ ui.legend.not_checked = não verificado
 ui.legend.moment = Momento fletor M (ELU)
 ui.legend.shear = Força cortante V (ELU)
 ui.legend.axial = Força normal N (ELU)
+
+## Grid and 2D views
+ui.ribbon.group.views2d = Vistas 2D
+ui.rb.plan = Planta
+ui.rb.elevation = Elevação
+ui.rb.axes = Eixos
+ui.tree.views = Vistas
+ui.tree.plans = Plantas
+ui.tree.elevations = Elevações
+ui.tree.no_grids = Crie eixos para ter elevações.
+ui.tree.axis = Eixo { $name }
+ui.tool.hint_start = Clique no ponto inicial (snap nos eixos e extremidades).
+ui.tool.hint_end = Clique no ponto final. Esc encerra a sequência.
+ui.tool.hint_column = Clique na posição do pilar: ele vai do pavimento de baixo até este.
+ui.tool.finish = Concluir (Esc)
+ui.err.column_two_levels = Crie ao menos dois pavimentos para lançar pilares na planta.
+ui.err.brace_in_elevation = Lance contraventamentos numa elevação (vista de um eixo).
+ui.grid.title = Eixos da grade
+ui.grid.help = Primeiro número = início; depois os espaçamentos (m). n*s repete: 0 3*6 4,5
+ui.grid.x = Eixos X (1, 2, 3…)
+ui.grid.y = Eixos Y (A, B, C…)
+ui.grid.create = Criar eixos
+ui.grid.existing = Eixos existentes (clique para excluir)
+ui.grid.delete_hint = Excluir este eixo
+ui.intent.grid = Criar eixos da grade
+ui.intent.delete_grid = Excluir eixo { $name }

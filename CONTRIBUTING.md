@@ -28,6 +28,8 @@ the `.stcad` format (`FORMAT_VERSION` in `crates/core-bim/src/document.rs`) and 
 `#[serde(default)]`; new trait methods come with a default implementation. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Before opening a PR
+Add a line to `CHANGELOG.md` under *Unreleased* for user-visible changes.
+
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 cargo run -p cli -- i18n check

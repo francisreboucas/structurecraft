@@ -8,8 +8,8 @@ use analysis_engine::frame3d::FrameSolver;
 use analysis_engine::{AnalysisResults, PropertyResolver, SimpleSpanSolver, Solver};
 use core_bim::{
     Author, Document, Element, ElementKind, Entity, GridDirection, GridLine, Id, Issue, Level,
-    Line3, LoadCase, MaterialFamily, MaterialRef, MemberKind, MemberLoad, Model, Op, Origin,
-    Point3, Tolerance, TxKind, TxMeta, now_ms,
+    Line3, LoadCase, MaterialFamily, MaterialRef, MemberKind, MemberLoad, MemberType, Model, Op,
+    Origin, Point3, SectionRef, Tolerance, TxKind, TxMeta, now_ms,
 };
 use design_codes::{CheckContext, CheckResult, CodeRegistry, DesignCode};
 use serde::{Deserialize, Serialize};
@@ -645,12 +645,285 @@ impl Session {
         Ok(ops)
     }
 
+    /// Default name of a type: "Viga W250x25.3 A572-50" (in the project's language), made
+    /// unique among `taken`.
+    fn type_name(
+        m: &Model,
+        kind: MemberKind,
+        material: &MaterialRef,
+        section: &SectionRef,
+        taken: &[&str],
+    ) -> String {
+        let l = crate::i18n::Locale::parse(&m.info.locale).unwrap_or(crate::i18n::Locale::EnUs);
+        let word = match kind {
+            MemberKind::Beam => "ui.kind.beam",
+            MemberKind::Column => "ui.kind.column",
+            MemberKind::Brace => "ui.kind.brace",
+        };
+        let base = format!(
+            "{} {section} {}",
+            crate::i18n::tr(l, word, &[]),
+            material.grade
+        );
+        let free = |n: &str| !taken.contains(&n) && !m.member_types.values().any(|t| t.name == n);
+        if free(&base) {
+            return base;
+        }
+        (2..)
+            .map(|k| format!("{base} ({k})"))
+            .find(|n| free(n))
+            .expect("unbounded")
+    }
+
+    /// The type of a member of `kind` with `material` and `section`: an existing one (in the
+    /// model or among `fresh`, types created earlier in the same command), or a new one, which
+    /// is pushed on `fresh`.
+    fn type_for(
+        m: &Model,
+        kind: MemberKind,
+        material: &MaterialRef,
+        section: &SectionRef,
+        fresh: &mut Vec<MemberType>,
+    ) -> Id {
+        let same =
+            |t: &MemberType| t.kind == kind && &t.material == material && &t.section == section;
+        if let Some(t) = m
+            .member_types
+            .values()
+            .find(|t| same(t))
+            .or(fresh.iter().find(|t| same(t)))
+        {
+            return t.id;
+        }
+        let taken: Vec<&str> = fresh.iter().map(|t| t.name.as_str()).collect();
+        let name = Self::type_name(m, kind, material, section, &taken);
+        let t = MemberType {
+            id: Id::new(),
+            name,
+            kind,
+            material: material.clone(),
+            section: section.clone(),
+        };
+        let id = t.id;
+        fresh.push(t);
+        id
+    }
+
+    fn insert_types(fresh: Vec<MemberType>) -> Vec<Op> {
+        fresh
+            .into_iter()
+            .map(|t| Op::Insert {
+                after: Entity::MemberType(t),
+            })
+            .collect()
+    }
+
+    /// The material and section of a member, set from its type.
+    fn apply_type(e: &mut Element, t: &MemberType) {
+        e.member_type = Some(t.id);
+        e.material = t.material.clone();
+        if let ElementKind::Member { section, .. } = &mut e.kind {
+            *section = t.section.clone();
+        }
+    }
+
+    fn plan_types(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
+        let ty = |r: &str| -> Result<MemberType, String> {
+            let id = m.resolve_type(r).map_err(|e| e.to_string())?;
+            Ok(m.member_types[&id].clone())
+        };
+        let check_pair = |mat: &MaterialRef, sec: &SectionRef| -> Result<(), String> {
+            match (mat.family, sec) {
+                (MaterialFamily::Steel, SectionRef::Catalog { .. })
+                | (MaterialFamily::Concrete, SectionRef::Rectangular { .. }) => Ok(()),
+                _ => Err(format!(
+                    "section {sec} does not suit material {}",
+                    mat.grade
+                )),
+            }
+        };
+        let unique = |name: &str, except: Option<Id>| -> Result<(), String> {
+            if name.trim().is_empty() {
+                return Err("type name cannot be empty".into());
+            }
+            if m.member_types
+                .values()
+                .any(|t| t.name == name && Some(t.id) != except)
+            {
+                return Err(format!("type '{name}' already exists"));
+            }
+            Ok(())
+        };
+        let ops = match cmd {
+            Command::CreateMemberType {
+                name,
+                kind,
+                material,
+                section,
+            } => {
+                unique(name, None)?;
+                let mat = Self::material_ref(material)
+                    .ok_or_else(|| format!("unknown material '{material}'"))?;
+                check_pair(&mat, section)?;
+                vec![Op::Insert {
+                    after: Entity::MemberType(MemberType {
+                        id: Id::new(),
+                        name: name.trim().to_string(),
+                        kind: *kind,
+                        material: mat,
+                        section: section.clone(),
+                    }),
+                }]
+            }
+            Command::SetMemberType {
+                member_type,
+                name,
+                material,
+                section,
+            } => {
+                let before = ty(member_type)?;
+                let mut after = before.clone();
+                if let Some(n) = name {
+                    unique(n, Some(before.id))?;
+                    after.name = n.trim().to_string();
+                }
+                if let Some(g) = material {
+                    after.material =
+                        Self::material_ref(g).ok_or_else(|| format!("unknown material '{g}'"))?;
+                }
+                if let Some(s) = section {
+                    after.section = s.clone();
+                }
+                check_pair(&after.material, &after.section)?;
+                if after == before {
+                    return Ok(vec![]);
+                }
+                let mut ops = vec![Op::Update {
+                    before: Entity::MemberType(before.clone()),
+                    after: Entity::MemberType(after.clone()),
+                }];
+                for e in m.instances_of(before.id) {
+                    let mut x = e.clone();
+                    Self::apply_type(&mut x, &after);
+                    DomainResolver.resolve(&x)?;
+                    if &x != e {
+                        ops.push(Op::Update {
+                            before: Entity::Element(e.clone()),
+                            after: Entity::Element(x),
+                        });
+                    }
+                }
+                ops
+            }
+            Command::DuplicateMemberType {
+                member_type,
+                name,
+                elements,
+            } => {
+                let src = ty(member_type)?;
+                unique(name, None)?;
+                let copy = MemberType {
+                    id: Id::new(),
+                    name: name.trim().to_string(),
+                    ..src.clone()
+                };
+                let mut ops = vec![Op::Insert {
+                    after: Entity::MemberType(copy.clone()),
+                }];
+                for r in elements {
+                    let id = m.resolve(r).map_err(|e| e.to_string())?;
+                    let e = &m.elements[&id];
+                    if e.member_kind() != Some(copy.kind) {
+                        return Err(format!("{} is not a member of the type's kind", e.label()));
+                    }
+                    let mut x = e.clone();
+                    Self::apply_type(&mut x, &copy);
+                    ops.push(Op::Update {
+                        before: Entity::Element(e.clone()),
+                        after: Entity::Element(x),
+                    });
+                }
+                ops
+            }
+            Command::SetElementType {
+                element,
+                member_type,
+            } => {
+                let id = m.resolve(element).map_err(|e| e.to_string())?;
+                let e = &m.elements[&id];
+                let t = ty(member_type)?;
+                if e.member_kind() != Some(t.kind) {
+                    return Err(format!("{} is not a member of the type's kind", e.label()));
+                }
+                let mut x = e.clone();
+                Self::apply_type(&mut x, &t);
+                DomainResolver.resolve(&x)?;
+                if &x == e {
+                    return Ok(vec![]);
+                }
+                vec![Op::Update {
+                    before: Entity::Element(e.clone()),
+                    after: Entity::Element(x),
+                }]
+            }
+            Command::DeleteMemberType { member_type } => {
+                let t = ty(member_type)?;
+                let users: Vec<String> = m.instances_of(t.id).map(|e| e.label()).collect();
+                if !users.is_empty() {
+                    let more = if users.len() > 5 { ", …" } else { "" };
+                    return Err(format!(
+                        "type '{}' is used by {} member(s): {}{more}",
+                        t.name,
+                        users.len(),
+                        users.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                vec![Op::Delete {
+                    before: Entity::MemberType(t),
+                }]
+            }
+            Command::AssignMemberTypes {} => {
+                let mut fresh = Vec::new();
+                let mut updates = Vec::new();
+                let mut untyped: Vec<&Element> = m
+                    .elements
+                    .values()
+                    .filter(|e| e.member_type.is_none() && e.member_kind().is_some())
+                    .collect();
+                untyped.sort_by_key(|e| e.label());
+                for e in untyped {
+                    let (Some(kind), Some(section)) = (e.member_kind(), e.section()) else {
+                        continue;
+                    };
+                    let id = Self::type_for(m, kind, &e.material, section, &mut fresh);
+                    let mut x = e.clone();
+                    x.member_type = Some(id);
+                    updates.push(Op::Update {
+                        before: Entity::Element(e.clone()),
+                        after: Entity::Element(x),
+                    });
+                }
+                let mut ops = Self::insert_types(fresh);
+                ops.extend(updates);
+                ops
+            }
+            _ => unreachable!("not a type command"),
+        };
+        Ok(ops)
+    }
+
     fn plan_one(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
         let el = |r: &str| -> Result<Element, String> {
             let id = m.resolve(r).map_err(|e| e.to_string())?;
             Ok(m.elements[&id].clone())
         };
         let ops = match cmd {
+            Command::CreateMemberType { .. }
+            | Command::SetMemberType { .. }
+            | Command::DuplicateMemberType { .. }
+            | Command::SetElementType { .. }
+            | Command::DeleteMemberType { .. }
+            | Command::AssignMemberTypes {} => Self::plan_types(m, cmd)?,
             Command::CreateLevel { name, elevation } => {
                 if m.levels.values().any(|l| &l.name == name) {
                     return Err(format!("level '{name}' already exists"));
@@ -700,12 +973,30 @@ impl Session {
                 level,
                 rotation,
                 releases,
+                member_type,
             } => {
                 if !rotation.is_finite() {
                     return Err("rotation must be finite".into());
                 }
-                let mat = Self::material_ref(material)
-                    .ok_or_else(|| format!("unknown material '{material}'"))?;
+                // the member's type: the one named, or the one of its kind with this material
+                // and section (created when there is none)
+                let mut fresh = Vec::new();
+                let (ty_id, mat, section) = match member_type {
+                    Some(r) => {
+                        let id = m.resolve_type(r).map_err(|e| e.to_string())?;
+                        let t = &m.member_types[&id];
+                        if t.kind != *kind {
+                            return Err(format!("type '{}' is not a type of this kind", t.name));
+                        }
+                        (id, t.material.clone(), t.section.clone())
+                    }
+                    None => {
+                        let mat = Self::material_ref(material)
+                            .ok_or_else(|| format!("unknown material '{material}'"))?;
+                        let id = Self::type_for(m, *kind, &mat, section, &mut fresh);
+                        (id, mat, section.clone())
+                    }
+                };
                 if let Some(n) = name
                     && m.elements.values().any(|e| e.name.as_deref() == Some(n))
                 {
@@ -717,6 +1008,7 @@ impl Session {
                     .transpose()
                     .map_err(|e| e.to_string())?;
                 let e = Element {
+                    member_type: Some(ty_id),
                     id: Id::new(),
                     name: name.clone(),
                     level,
@@ -724,7 +1016,7 @@ impl Session {
                     kind: ElementKind::Member {
                         kind: *kind,
                         axis: core_bim::Line3::new((*start).into(), (*end).into()),
-                        section: section.clone(),
+                        section,
                         rotation: rotation.rem_euclid(360.0),
                         // braces are pinned unless releases are given
                         releases: releases.unwrap_or(if *kind == MemberKind::Brace {
@@ -736,9 +1028,11 @@ impl Session {
                     ext: Default::default(),
                 };
                 DomainResolver.resolve(&e)?; // section/material compatible?
-                vec![Op::Insert {
+                let mut ops = Self::insert_types(fresh);
+                ops.push(Op::Insert {
                     after: Entity::Element(e),
-                }]
+                });
+                ops
             }
             Command::CreateFooting {
                 column,
@@ -778,6 +1072,7 @@ impl Session {
                 );
                 vec![Op::Insert {
                     after: Entity::Element(Element {
+                        member_type: None,
                         id: Id::new(),
                         name: name.clone(),
                         level: col.level,
@@ -817,6 +1112,7 @@ impl Session {
                 }
                 vec![Op::Insert {
                     after: Entity::Element(Element {
+                        member_type: None,
                         id: Id::new(),
                         name: name.clone(),
                         level: Some(lid),
@@ -877,6 +1173,7 @@ impl Session {
                 let (template, params) = spec.to_params();
                 vec![Op::Insert {
                     after: Entity::Element(Element {
+                        member_type: None,
                         id: Id::new(),
                         name: name.clone(),
                         level: supported.level,
@@ -929,15 +1226,33 @@ impl Session {
             Command::SetSection { element, section } => {
                 let before = el(element)?;
                 let mut after = before.clone();
-                match &mut after.kind {
-                    ElementKind::Member { section: s, .. } => *s = section.clone(),
+                let kind = match &mut after.kind {
+                    ElementKind::Member {
+                        section: s, kind, ..
+                    } => {
+                        *s = section.clone();
+                        *kind
+                    }
                     _ => return Err("element has no section".into()),
-                }
+                };
                 DomainResolver.resolve(&after)?;
-                vec![Op::Update {
+                // a typed member moves to the type with its new section
+                let mut fresh = Vec::new();
+                if before.member_type.is_some() {
+                    after.member_type = Some(Self::type_for(
+                        m,
+                        kind,
+                        &after.material,
+                        section,
+                        &mut fresh,
+                    ));
+                }
+                let mut ops = Self::insert_types(fresh);
+                ops.push(Op::Update {
                     before: Entity::Element(before),
                     after: Entity::Element(after),
-                }]
+                });
+                ops
             }
             Command::SetAxis {
                 element,
@@ -1282,6 +1597,13 @@ impl Session {
         match e {
             Entity::Level(l) => format!("level {} @ {:.3} m", l.name, l.elevation),
             Entity::Grid(g) => format!("grid {} ({:?} = {:.3} m)", g.name, g.direction, g.offset),
+            Entity::MemberType(t) => format!(
+                "type {} ({}, {} {})",
+                t.name,
+                format!("{:?}", t.kind).to_lowercase(),
+                t.section,
+                t.material.grade
+            ),
             Entity::Element(x) => match &x.kind {
                 ElementKind::Member {
                     kind,
@@ -1936,6 +2258,7 @@ mod tests {
 
     fn beam_cmd(name: &str) -> Command {
         Command::CreateMember {
+            member_type: None,
             kind: MemberKind::Beam,
             start: [0.0, 0.0, 3.0],
             end: [6.0, 0.0, 3.0],
@@ -1955,6 +2278,7 @@ mod tests {
         let mut s = Session::new("t", "en-US");
         let h = ExecContext::local_human(Origin::Cli, "storeys");
         let col = |name: &str, z0: f64, z1: f64, level: &str| Command::CreateMember {
+            member_type: None,
             kind: MemberKind::Column,
             start: [0.0, 0.0, z0],
             end: [0.0, 0.0, z1],
@@ -2088,6 +2412,133 @@ mod tests {
         // L2 has no elements: it goes
         s.execute(&[del("L2")], &h).unwrap();
         assert!(s.model().resolve_level("L2").is_err());
+    }
+
+    fn type_of(s: &Session, mark: &str) -> core_bim::MemberType {
+        let id = s.model().resolve(mark).unwrap();
+        let ty = s.model().elements[&id].member_type.expect("typed");
+        s.model().member_types[&ty].clone()
+    }
+
+    #[test]
+    fn new_members_share_the_type_of_their_kind_material_and_section() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "beams");
+        s.execute(&[beam_cmd("B1"), beam_cmd("B2")], &h).unwrap();
+        assert_eq!(s.model().member_types.len(), 1);
+        let t = type_of(&s, "B1");
+        assert_eq!(t, type_of(&s, "B2"));
+        assert_eq!(t.name, "Beam W250x25.3 A572-50");
+        // a new section moves the member to (a new) type of that section
+        s.execute(
+            &[Command::SetSection {
+                element: "B2".into(),
+                section: SectionRef::Catalog {
+                    designation: "W310x32.7".into(),
+                },
+            }],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().member_types.len(), 2);
+        assert_ne!(type_of(&s, "B2").id, t.id);
+        assert!(s.validate().iter().all(|i| i.code != "issue.type_mismatch"));
+    }
+
+    #[test]
+    fn editing_a_type_updates_its_members_in_one_undo() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "types");
+        s.execute(&[beam_cmd("B1"), beam_cmd("B2")], &h).unwrap();
+        let t = type_of(&s, "B1");
+        s.execute(
+            &[Command::SetMemberType {
+                member_type: t.name.clone(),
+                name: Some("V-principal".into()),
+                material: Some("A36".into()),
+                section: Some(SectionRef::Catalog {
+                    designation: "W310x32.7".into(),
+                }),
+            }],
+            &h,
+        )
+        .unwrap();
+        for mark in ["B1", "B2"] {
+            let id = s.model().resolve(mark).unwrap();
+            let e = &s.model().elements[&id];
+            assert_eq!(e.material.grade, "A36");
+            assert_eq!(e.section().unwrap().to_string(), "W310x32.7");
+        }
+        assert_eq!(type_of(&s, "B1").name, "V-principal");
+        s.undo(&h).unwrap();
+        let id = s.model().resolve("B2").unwrap();
+        assert_eq!(s.model().elements[&id].material.grade, "A572-50");
+    }
+
+    #[test]
+    fn duplicate_switch_and_delete_types() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "types");
+        s.execute(&[beam_cmd("B1"), beam_cmd("B2")], &h).unwrap();
+        let t = type_of(&s, "B1");
+        s.execute(
+            &[Command::DuplicateMemberType {
+                member_type: t.name.clone(),
+                name: "Copy".into(),
+                elements: vec!["B2".into()],
+            }],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(type_of(&s, "B2").name, "Copy");
+        // a type in use is not deleted; switched back, the copy can go
+        let del = Command::DeleteMemberType {
+            member_type: "Copy".into(),
+        };
+        assert!(s.execute(std::slice::from_ref(&del), &h).is_err());
+        s.execute(
+            &[
+                Command::SetElementType {
+                    element: "B2".into(),
+                    member_type: t.name.clone(),
+                },
+                del,
+            ],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().member_types.len(), 1);
+        // the kind must match
+        let mut col = beam_cmd("C1");
+        if let Command::CreateMember { kind, .. } = &mut col {
+            *kind = MemberKind::Column;
+        }
+        s.execute(&[col], &h).unwrap();
+        assert!(
+            s.execute(
+                &[Command::SetElementType {
+                    element: "C1".into(),
+                    member_type: t.name.clone(),
+                }],
+                &h
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn untyped_members_of_older_files_get_types() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "types");
+        s.execute(&[beam_cmd("B1"), beam_cmd("B2")], &h).unwrap();
+        // as in a file written before types existed
+        s.doc.model.member_types.clear();
+        for e in s.doc.model.elements.values_mut() {
+            e.member_type = None;
+        }
+        s.execute(&[Command::AssignMemberTypes {}], &h).unwrap();
+        assert_eq!(s.model().member_types.len(), 1);
+        assert_eq!(type_of(&s, "B1"), type_of(&s, "B2"));
     }
 
     #[test]

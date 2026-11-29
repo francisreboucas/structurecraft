@@ -777,6 +777,11 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         ] {
             fire(big(ui, icon, None, &t(key), s, false), action, out);
         }
+        fire(
+            big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
+            Action::TypeProperties,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
         fire(
@@ -1245,6 +1250,18 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 st.properties_open,
             ),
             Action::ShowPanel(Panel::Properties),
+            out,
+        );
+        fire(
+            big(
+                ui,
+                Icon::Material,
+                None,
+                &t("ui.rb.type_properties"),
+                true,
+                false,
+            ),
+            Action::TypeProperties,
             out,
         );
         fire(

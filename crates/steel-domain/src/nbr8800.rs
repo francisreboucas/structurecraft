@@ -482,6 +482,7 @@ mod tests {
 
     fn beam() -> Element {
         Element {
+            member_type: None,
             id: Id::new(),
             name: Some("B1".into()),
             level: None,

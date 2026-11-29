@@ -75,6 +75,10 @@ pub enum Action {
     ToggleQuickAccess(&'static str),
     /// Collapse the ribbon to its tab titles, or expand it again.
     ToggleRibbon,
+    /// Open the Type Properties dialog (on the selected member's type).
+    TypeProperties,
+    /// Give every member without a type one (files from before types existed).
+    AssignTypes,
     /// Show the File page (backstage), or leave it.
     FileMenu,
     /// Open the Preferences window.
@@ -368,6 +372,8 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Units(UnitSystem::Imperial), "ui.cmd.units_imperial")
             .icon(Icon::Units)
             .always(),
+        cmd(A::TypeProperties, "ui.cmd.type_properties").icon(Icon::Material),
+        cmd(A::AssignTypes, "ui.cmd.assign_types").icon(Icon::Material),
         cmd(A::Preferences, "ui.cmd.preferences")
             .icon(Icon::Settings)
             .keys(&[ctrl(Key::Comma)])

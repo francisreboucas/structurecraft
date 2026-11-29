@@ -541,6 +541,7 @@ mod tests {
         let (a, t, q) = (6.0, 0.15, 10e3);
         let p = |x, y| Point3::new(x, y, 0.0);
         let slab = Element {
+            member_type: None,
             id: Id::new(),
             name: Some("S1".into()),
             level: None,
@@ -617,6 +618,7 @@ mod tests {
             p(0.0, 5.0),
         ];
         let slab = Element {
+            member_type: None,
             id: Id::new(),
             name: Some("SL".into()),
             level: None,

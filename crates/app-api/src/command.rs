@@ -50,7 +50,48 @@ pub enum Command {
         /// End moment releases; rigid when omitted (braces are pinned when omitted).
         #[serde(default)]
         releases: Option<Releases>,
+        /// Member type (name or id). Given, the member takes the type's material and section
+        /// (`material` and `section` are then ignored); omitted, the member gets the type of
+        /// its kind with that material and section, created when there is none.
+        #[serde(default)]
+        member_type: Option<String>,
     },
+    /// A member type: what members of one kind share (material and section).
+    CreateMemberType {
+        name: String,
+        kind: MemberKind,
+        material: String,
+        section: SectionRef,
+    },
+    /// Edits a member type; a new material or section goes to every member of the type.
+    SetMemberType {
+        member_type: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        material: Option<String>,
+        #[serde(default)]
+        section: Option<SectionRef>,
+    },
+    /// Copies a type under a new name; the listed members (of the same kind) switch to the copy.
+    DuplicateMemberType {
+        member_type: String,
+        name: String,
+        #[serde(default)]
+        elements: Vec<String>,
+    },
+    /// Gives a member another type of its kind (it takes the type's material and section).
+    SetElementType {
+        element: String,
+        member_type: String,
+    },
+    /// Deletes a member type; refused while members use it.
+    DeleteMemberType {
+        member_type: String,
+    },
+    /// Gives every member without a type one: the type of its kind with its material and
+    /// section, created when there is none (files from before types existed).
+    AssignMemberTypes {},
     /// Rotates a member's section about its axis (degrees).
     SetRotation {
         element: String,
@@ -168,6 +209,12 @@ impl Command {
         match self {
             Command::CreateLevel { .. } => "create_level",
             Command::SetLevel { .. } => "set_level",
+            Command::CreateMemberType { .. } => "create_member_type",
+            Command::SetMemberType { .. } => "set_member_type",
+            Command::DuplicateMemberType { .. } => "duplicate_member_type",
+            Command::SetElementType { .. } => "set_element_type",
+            Command::DeleteMemberType { .. } => "delete_member_type",
+            Command::AssignMemberTypes { .. } => "assign_member_types",
             Command::DeleteLevel { .. } => "delete_level",
             Command::CreateMember { .. } => "create_member",
             Command::SetSection { .. } => "set_section",
@@ -239,6 +286,19 @@ pub const COMMANDS: &[CommandSpec] = &[
         mutating: true,
         aliases: &[
             "viga", "pilar", "diagonal", "barra", "beam", "column", "brace", "member",
+        ],
+    },
+    CommandSpec {
+        id: "set_member_type",
+        title_key: "cmd.set_member_type",
+        mutating: true,
+        aliases: &[
+            "tipo",
+            "tipo de barra",
+            "família",
+            "type",
+            "member type",
+            "family",
         ],
     },
     CommandSpec {

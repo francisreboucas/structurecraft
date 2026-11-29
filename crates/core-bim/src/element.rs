@@ -182,6 +182,9 @@ pub struct Element {
     pub level: Option<Id>,
     pub material: MaterialRef,
     pub kind: ElementKind,
+    /// The member's type (`Model::member_types`); members of older files have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_type: Option<Id>,
     /// Domain extensions under namespaced keys (e.g. "concrete.reinforcement").
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ext: BTreeMap<String, serde_json::Value>,

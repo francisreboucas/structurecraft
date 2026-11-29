@@ -4,7 +4,10 @@ use std::fmt;
 use geom_kernel::Tolerance;
 use serde::{Deserialize, Serialize};
 
-use crate::{BimError, Element, ElementKind, Id, LoadCase, LoadNature, MemberLoad, NodalLoad};
+use crate::{
+    BimError, Element, ElementKind, Id, LoadCase, LoadNature, MaterialRef, MemberKind, MemberLoad,
+    NodalLoad, SectionRef,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectInfo {
@@ -49,6 +52,9 @@ pub struct Model {
     /// Structural grid (axes). Older files have none.
     #[serde(default)]
     pub grids: BTreeMap<Id, GridLine>,
+    /// Member types. Older files have none (their members are untyped).
+    #[serde(default)]
+    pub member_types: BTreeMap<Id, MemberType>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -73,6 +79,19 @@ pub struct GridLine {
     pub offset: f64,
 }
 
+/// A member type: what members of one kind share (material and section), edited in one place.
+/// Members point at their type (`Element::member_type`) and keep a copy of its material and
+/// section, so that analysis and design read a member alone; commands keep the copies in step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemberType {
+    pub id: Id,
+    /// Unique among types: "W250x25.3 A572-50", "V 20x50".
+    pub name: String,
+    pub kind: MemberKind,
+    pub material: MaterialRef,
+    pub section: SectionRef,
+}
+
 /// Anything versionable in the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entity", rename_all = "snake_case")]
@@ -83,6 +102,7 @@ pub enum Entity {
     MemberLoad(MemberLoad),
     NodalLoad(NodalLoad),
     Grid(GridLine),
+    MemberType(MemberType),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -94,6 +114,7 @@ pub enum EntityKey {
     MemberLoad(Id),
     NodalLoad(Id),
     Grid(Id),
+    MemberType(Id),
 }
 
 impl fmt::Display for EntityKey {
@@ -105,6 +126,7 @@ impl fmt::Display for EntityKey {
             EntityKey::MemberLoad(id) => write!(f, "member_load:{}", id.short()),
             EntityKey::NodalLoad(id) => write!(f, "nodal_load:{}", id.short()),
             EntityKey::Grid(id) => write!(f, "grid:{}", id.short()),
+            EntityKey::MemberType(id) => write!(f, "member_type:{}", id.short()),
         }
     }
 }
@@ -118,6 +140,7 @@ impl Entity {
             Entity::MemberLoad(l) => EntityKey::MemberLoad(l.id),
             Entity::NodalLoad(l) => EntityKey::NodalLoad(l.id),
             Entity::Grid(g) => EntityKey::Grid(g.id),
+            Entity::MemberType(t) => EntityKey::MemberType(t.id),
         }
     }
 }
@@ -218,6 +241,7 @@ impl Model {
             member_loads: BTreeMap::new(),
             nodal_loads: BTreeMap::new(),
             grids: BTreeMap::new(),
+            member_types: BTreeMap::new(),
         }
     }
 
@@ -229,6 +253,7 @@ impl Model {
             EntityKey::MemberLoad(id) => self.member_loads.get(id).cloned().map(Entity::MemberLoad),
             EntityKey::NodalLoad(id) => self.nodal_loads.get(id).cloned().map(Entity::NodalLoad),
             EntityKey::Grid(id) => self.grids.get(id).cloned().map(Entity::Grid),
+            EntityKey::MemberType(id) => self.member_types.get(id).cloned().map(Entity::MemberType),
         }
     }
 
@@ -252,6 +277,9 @@ impl Model {
             Entity::Grid(g) => {
                 self.grids.insert(g.id, g);
             }
+            Entity::MemberType(t) => {
+                self.member_types.insert(t.id, t);
+            }
         }
     }
 
@@ -274,6 +302,9 @@ impl Model {
             }
             EntityKey::Grid(id) => {
                 self.grids.remove(id);
+            }
+            EntityKey::MemberType(id) => {
+                self.member_types.remove(id);
             }
         }
     }
@@ -398,6 +429,27 @@ impl Model {
             .ok_or_else(|| BimError::UnknownRef(r.to_string()))
     }
 
+    /// A member type by name, UUID or UUID prefix.
+    pub fn resolve_type(&self, r: &str) -> Result<Id, BimError> {
+        if let Ok(id) = r.parse::<Id>()
+            && self.member_types.contains_key(&id)
+        {
+            return Ok(id);
+        }
+        self.member_types
+            .values()
+            .find(|t| t.name == r || t.id.short() == r)
+            .map(|t| t.id)
+            .ok_or_else(|| BimError::UnknownRef(r.to_string()))
+    }
+
+    /// The members of a type.
+    pub fn instances_of(&self, ty: Id) -> impl Iterator<Item = &Element> {
+        self.elements
+            .values()
+            .filter(move |e| e.member_type == Some(ty))
+    }
+
     /// Geometric/referential consistency validation. Run before every agent commit
     /// and exposed via CLI (`validate`) and MCP (`validate_model`).
     pub fn validate(&self, tol: &Tolerance) -> Vec<Issue> {
@@ -408,6 +460,29 @@ impl Model {
         for e in self.elements.values() {
             if let Some(n) = e.name.as_deref() {
                 *names.entry(n).or_default() += 1;
+            }
+            if let Some(ty) = e.member_type {
+                match self.member_types.get(&ty) {
+                    None => out.push(Issue::new(
+                        Error,
+                        "issue.dangling_ref",
+                        Some(e.id),
+                        &[("element", e.label()), ("target", ty.short())],
+                    )),
+                    Some(t)
+                        if e.member_kind() != Some(t.kind)
+                            || e.material != t.material
+                            || e.section() != Some(&t.section) =>
+                    {
+                        out.push(Issue::new(
+                            Warning,
+                            "issue.type_mismatch",
+                            Some(e.id),
+                            &[("element", e.label()), ("type", t.name.clone())],
+                        ))
+                    }
+                    Some(_) => {}
+                }
             }
             if let Some(l) = e.level
                 && !self.levels.contains_key(&l)
@@ -459,6 +534,20 @@ impl Model {
                 out.push(Issue::new(
                     Warning,
                     "issue.duplicate_name",
+                    None,
+                    &[("name", n.to_string())],
+                ));
+            }
+        }
+        let mut type_names: BTreeMap<&str, usize> = BTreeMap::new();
+        for t in self.member_types.values() {
+            *type_names.entry(t.name.as_str()).or_default() += 1;
+        }
+        for (n, count) in type_names {
+            if count > 1 {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.duplicate_type",
                     None,
                     &[("name", n.to_string())],
                 ));

@@ -19,7 +19,9 @@ pub const FILE_EXTENSION: &str = "stcad";
 /// 5: nodal loads and horizontal member loads, which older builds would drop.
 /// 6: long journals in an append-only sidecar (`project.stcad.journal`), which older builds
 ///    would not read.
-pub const FORMAT_VERSION: u32 = 6;
+/// 7: member types (`Model::member_types`, `Element::member_type`), which older builds would
+///    drop.
+pub const FORMAT_VERSION: u32 = 7;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -422,6 +424,7 @@ mod tests {
 
     fn beam() -> Element {
         Element {
+            member_type: None,
             id: Id::new(),
             name: Some("B1".into()),
             level: None,
@@ -533,7 +536,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 6,
+  format_version: 7,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -555,7 +558,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 6,", "format_version: 99,");
+            .replace("format_version: 7,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))

@@ -451,11 +451,25 @@ impl StructureApp {
                 .collect(),
             _ => vec![],
         };
+        let type_label = tr(l, "ui.types.type");
+        let mut kind_types: Vec<(Id, String)> = m
+            .member_types
+            .values()
+            .filter(|x| Some(x.kind) == e.member_kind())
+            .map(|x| (x.id, x.name.clone()))
+            .collect();
+        kind_types.sort_by(|a, b| a.1.cmp(&b.1));
+        let current_type: Option<(Id, String)> = e
+            .member_type
+            .and_then(|ty| m.member_types.get(&ty))
+            .map(|x| (x.id, x.name.clone()));
         let subtitle = format!("{} · {}", tr(l, kind_key), level_name);
         self.props_header(ui, icon, &e.label(), &subtitle, &e.id.to_string());
         let filter = Filter(self.props_filter.trim().to_lowercase());
         let t = crate::theme::of(ui);
 
+        let mut open_type = false;
+        let mut assign = false;
         let mut cmds: Vec<(String, Command)> = vec![];
         if self.rename_buf.0 != Some(id) {
             self.rename_buf = (Some(id), e.name.clone().unwrap_or_default());
@@ -539,6 +553,54 @@ impl StructureApp {
                             if filter.row(&cat, &fields[1]) {
                                 label(ui, &fields[1]);
                                 value(ui, tr(l, kind_key));
+                                ui.end_row();
+                            }
+                            if e.member_kind().is_some() && filter.row(&cat, &type_label) {
+                                label(ui, &type_label);
+                                ui.horizontal(|ui| match &current_type {
+                                    Some((current_id, current_name)) => {
+                                        let mut picked = *current_id;
+                                        egui::ComboBox::from_id_salt("elem-type")
+                                            .width(150.0)
+                                            .truncate()
+                                            .selected_text(current_name)
+                                            .show_ui(ui, |ui| {
+                                                for (tid, name) in &kind_types {
+                                                    ui.selectable_value(&mut picked, *tid, name);
+                                                }
+                                            });
+                                        if picked != *current_id {
+                                            cmds.push((
+                                                tra(
+                                                    l,
+                                                    "ui.intent.element_type",
+                                                    &[("element", &e.label())],
+                                                ),
+                                                Command::SetElementType {
+                                                    element: id.to_string(),
+                                                    member_type: picked.to_string(),
+                                                },
+                                            ));
+                                        }
+                                        if ui
+                                            .small_button(tr(l, "ui.types.edit"))
+                                            .on_hover_text(tr(l, "ui.cmd.type_properties"))
+                                            .clicked()
+                                        {
+                                            open_type = true;
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(
+                                            RichText::new(tr(l, "ui.types.untyped"))
+                                                .italics()
+                                                .weak(),
+                                        );
+                                        if ui.small_button(tr(l, "ui.types.assign")).clicked() {
+                                            assign = true;
+                                        }
+                                    }
+                                });
                                 ui.end_row();
                             }
                             if filter.row(&cat, &fields[2]) {
@@ -1036,6 +1098,13 @@ impl StructureApp {
 
         for (intent, c) in cmds {
             self.run(&intent, vec![c]);
+        }
+        let ctx = ui.ctx().clone();
+        if assign {
+            self.dispatch(&ctx, Action::AssignTypes);
+        }
+        if open_type {
+            self.dispatch(&ctx, Action::TypeProperties);
         }
     }
 }

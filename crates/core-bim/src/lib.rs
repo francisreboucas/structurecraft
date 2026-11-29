@@ -30,8 +30,8 @@ pub use loads::{
     Combination, LimitState, LoadCase, LoadDirection, LoadNature, MemberLoad, NodalLoad,
 };
 pub use model::{
-    DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, Model, Op,
-    ProjectInfo, Severity,
+    DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, MemberType, Model,
+    Op, ProjectInfo, Severity,
 };
 pub use section::{MemberProperties, SectionProperties};
 pub use tx::{Author, Origin, Transaction, TxKind, TxMeta, now_ms};

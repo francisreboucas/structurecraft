@@ -3,6 +3,7 @@ use crate::app::dialog::{self, Choice, Footer, Spec};
 
 mod forms;
 mod levels;
+pub(crate) mod types;
 
 impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
@@ -15,6 +16,7 @@ impl StructureApp {
         self.grid_window(ctx);
         self.help_window(ctx);
         self.preferences_window(ctx);
+        self.type_window(ctx);
         if self.connect_open {
             self.connect_window(ctx);
         }
@@ -31,6 +33,7 @@ impl StructureApp {
             || self.connect_open
             || self.report_check.is_some()
             || self.prefs.is_some()
+            || self.type_form.ty.is_some()
     }
 
     pub(crate) fn help_window(&mut self, ctx: &egui::Context) {

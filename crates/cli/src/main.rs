@@ -1172,6 +1172,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 KindArg::Brace => MemberKind::Brace,
             };
             let cmd = Command::CreateMember {
+                member_type: None,
                 kind,
                 start: parse_point(from)?,
                 end: parse_point(to)?,

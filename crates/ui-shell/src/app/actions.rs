@@ -205,6 +205,7 @@ impl StructureApp {
         let name = next_mark(&m, kind, marks);
         let intent = tra(self.locale, "ui.intent.member", &[("element", &name)]);
         let cmd = Command::CreateMember {
+            member_type: None,
             kind,
             start,
             end,
@@ -512,6 +513,7 @@ impl StructureApp {
         let typing = ctx.memory(|m| m.focused().is_some())
             || self.palette.open
             || self.prefs.is_some()
+            || self.type_form.ty.is_some()
             || self.backstage.is_some()
             || self.new_form.open
             || self.level_form.open
@@ -704,6 +706,24 @@ impl StructureApp {
                     Some(_) => None,
                     None => Some(backstage::Page::Recent),
                 }
+            }
+            Action::TypeProperties => {
+                // a project from before types: give its members types first
+                let untyped = self.session.as_ref().is_some_and(|s| {
+                    s.model().member_types.is_empty()
+                        && s.model()
+                            .elements
+                            .values()
+                            .any(|e| e.member_kind().is_some())
+                });
+                if untyped {
+                    self.dispatch(ctx, Action::AssignTypes);
+                }
+                self.open_type_properties();
+            }
+            Action::AssignTypes => {
+                let intent = tr(self.locale, "ui.intent.assign_types");
+                self.run(&intent, vec![Command::AssignMemberTypes {}]);
             }
             Action::Preferences => {
                 self.backstage = None;

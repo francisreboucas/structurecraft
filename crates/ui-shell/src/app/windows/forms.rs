@@ -78,6 +78,61 @@ impl StructureApp {
             );
 
             dialog::section(ui, &t("ui.form.sec.material"));
+            let same_kind: Vec<&app_api::core_bim::MemberType> = m
+                .member_types
+                .values()
+                .filter(|x| x.kind == f.kind)
+                .collect();
+            if !same_kind.is_empty() {
+                let (grade, section) = match f.family {
+                    MaterialFamily::Steel => (
+                        f.steel_grade.clone(),
+                        SectionRef::Catalog {
+                            designation: f.profile.clone(),
+                        },
+                    ),
+                    MaterialFamily::Concrete => (
+                        f.concrete_class.clone(),
+                        SectionRef::Rectangular {
+                            b: f.b_cm / 100.0,
+                            h: f.h_cm / 100.0,
+                        },
+                    ),
+                };
+                let current = same_kind
+                    .iter()
+                    .find(|x| x.material.grade == grade && x.section == section)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_else(|| t("ui.types.new_from_section"));
+                dialog::field(
+                    ui,
+                    &t("ui.types.type"),
+                    Some(&t("ui.types.pick_hint")),
+                    |ui| {
+                        egui::ComboBox::from_id_salt("member-type")
+                            .width(260.0)
+                            .selected_text(current)
+                            .show_ui(ui, |ui| {
+                                for x in &same_kind {
+                                    if ui.selectable_label(false, &x.name).clicked() {
+                                        f.family = x.material.family;
+                                        match (&x.section, x.material.family) {
+                                            (SectionRef::Catalog { designation }, _) => {
+                                                f.steel_grade = x.material.grade.clone();
+                                                f.profile = designation.clone();
+                                            }
+                                            (SectionRef::Rectangular { b, h }, _) => {
+                                                f.concrete_class = x.material.grade.clone();
+                                                f.b_cm = b * 100.0;
+                                                f.h_cm = h * 100.0;
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                    },
+                );
+            }
             dialog::field(ui, &t("ui.props.material"), None, |ui| {
                 dialog::segmented(
                     ui,
@@ -366,6 +421,7 @@ impl StructureApp {
         let kind = f.kind;
         let keep = f.keep_open;
         let cmd = Command::CreateMember {
+            member_type: None,
             kind,
             start,
             end,

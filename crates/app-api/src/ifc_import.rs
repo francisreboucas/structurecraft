@@ -725,6 +725,7 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
         let level = container.get(&id).and_then(|s| storey_name.get(s)).cloned();
         let round = |p: V3| p.map(|v| (v * 1e6).round() / 1e6);
         out.commands.push(Command::CreateMember {
+            member_type: None,
             kind,
             start: round(start),
             end: round(end),

@@ -193,6 +193,8 @@ pub struct StructureApp {
     panel_homes: HashMap<Panel, Vec<Panel>>,
     /// The File page (backstage) shown over the window, and which page.
     backstage: Option<backstage::Page>,
+    /// The Type Properties dialog.
+    type_form: windows::types::TypeForm,
     /// The open Preferences window.
     prefs: Option<preferences::PrefsDialog>,
     /// Commands added to the quick access toolbar (registry label keys).
@@ -358,6 +360,7 @@ impl StructureApp {
             log: Vec::new(),
             backstage: None,
             prefs: None,
+            type_form: Default::default(),
             quick_access: get("quick_access")
                 .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                 .unwrap_or_default()
@@ -939,6 +942,7 @@ mod tests {
         include_str!("preferences.rs"),
         include_str!("settings.rs"),
         include_str!("windows/levels.rs"),
+        include_str!("windows/types.rs"),
         include_str!("dialog.rs"),
         include_str!("panels/model_view.rs"),
         include_str!("../ribbon.rs"),

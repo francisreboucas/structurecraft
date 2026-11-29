@@ -78,6 +78,7 @@ impl StructureApp {
             ui.close();
             self.request_panel(PanelOp::Show(Panel::Properties));
         }
+        self.menu_cmd(ui, Action::TypeProperties);
         let worst = self.worst_check(id);
         let r = ui.add_enabled(
             worst.is_some(),

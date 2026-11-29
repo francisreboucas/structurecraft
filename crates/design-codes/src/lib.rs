@@ -221,6 +221,16 @@ pub trait DesignCode: Send + Sync {
     fn check_footing(&self, _ctx: &CheckContext, _footing: &Element) -> Vec<CheckResult> {
         vec![]
     }
+    /// Punching of `slab` around the column `ctx.element` that supports it without beams;
+    /// `above` is the column standing on the slab there, if any. None by default.
+    fn check_slab_punching(
+        &self,
+        _ctx: &CheckContext,
+        _slab: &Element,
+        _above: Option<&CheckContext>,
+    ) -> Vec<CheckResult> {
+        vec![]
+    }
 }
 
 #[derive(Default)]

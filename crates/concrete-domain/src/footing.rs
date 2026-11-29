@@ -49,7 +49,7 @@ pub enum Family {
 
 /// Plan dimensions of the column along X and Y and the eccentricities of its base forces:
 /// the strong-axis moment acts along the section depth, which turns with the section rotation.
-fn column_plan(col: &Element, depth: f64, width: f64) -> (f64, f64, f64, f64) {
+pub(crate) fn column_plan(col: &Element, depth: f64, width: f64) -> (f64, f64, f64, f64) {
     let (s, c) = col.rotation().to_radians().sin_cos();
     let (s, c) = (s.abs(), c.abs());
     (depth * s + width * c, depth * c + width * s, s, c)
@@ -63,19 +63,19 @@ fn base(r: &MemberResult) -> (f64, f64, f64) {
     }
 }
 
-struct Punch {
-    cx: f64,
-    cy: f64,
-    d: f64,
-    rho: f64,
-    /// Net ultimate soil pressure (Pa) and column load (N).
-    q: f64,
-    n: f64,
-    fck: f64,
+pub(crate) struct Punch {
+    pub cx: f64,
+    pub cy: f64,
+    pub d: f64,
+    pub rho: f64,
+    /// Net ultimate pressure inside the perimeter (Pa) and column load (N).
+    pub q: f64,
+    pub n: f64,
+    pub fck: f64,
 }
 
 /// Punching: (demand stress, capacity stress, clause, record).
-fn punching(f: Family, p: &Punch) -> (f64, f64, &'static str, Vec<S>) {
+pub(crate) fn punching(f: Family, p: &Punch) -> (f64, f64, &'static str, Vec<S>) {
     let fck_mpa = p.fck / 1e6;
     let (cx, cy, d) = (p.cx, p.cy, p.d);
     match f {

@@ -206,6 +206,158 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
     out
 }
 
+/// Punching of a flat slab around a supporting column (no beams framing into its top): the
+/// force is the column's axial force at the slab minus that of the column above; the control
+/// perimeter of each code is cut to the part inside the slab (edge and corner columns), and the
+/// slab load inside it is not deducted (conservative). d and ρ come from the top bars.
+pub fn punching(
+    f: crate::footing::Family,
+    code: &str,
+    ctx: &CheckContext,
+    slab: &Element,
+    above: Option<&CheckContext>,
+) -> Vec<CheckResult> {
+    use crate::footing::{Family, Punch, column_plan, punching as punch};
+    let ElementKind::Slab {
+        outline,
+        thickness: h,
+    } = &slab.kind
+    else {
+        return vec![];
+    };
+    let Some(c) = crate::material::grade(&slab.material.grade) else {
+        return vec![];
+    };
+    let Some(axis) = ctx.element.axis() else {
+        return vec![];
+    };
+    let top = axis.upper();
+    let poly: Vec<(f64, f64)> = outline.iter().map(|p| (p.x, p.y)).collect();
+    let rebar = get(slab);
+    let cover = rebar.as_ref().map_or(DEFAULT_COVER, |r| r.cover);
+    let (tx, ty) = rebar.as_ref().map_or((None, None), |r| (r.top_x, r.top_y));
+    let dx = h - cover - tx.map_or(DEFAULT_BAR, |l| l.diameter) / 2.0;
+    let dy = h
+        - cover
+        - tx.map_or(DEFAULT_BAR, |l| l.diameter)
+        - ty.map_or(DEFAULT_BAR, |l| l.diameter) / 2.0;
+    let d = (dx + dy) / 2.0;
+    let rho = match (tx, ty) {
+        (Some(x), Some(y)) => (x.area() / dx * (y.area() / dy)).sqrt(),
+        _ => 0.0015,
+    };
+    let (cx, cy, _, _) = column_plan(
+        ctx.element,
+        ctx.props.section.depth,
+        ctx.props.section.width,
+    );
+    // force transferred by the slab in each ULS combination
+    let force = |r: &MemberResult| {
+        let below = r.stations.last().map_or(r.n, |s| s.n);
+        let up = above
+            .and_then(|a| a.results.iter().find(|x| x.combination == r.combination))
+            .map_or(0.0, |x| x.stations.first().map_or(x.n, |s| s.n));
+        below - up
+    };
+    let Some(r) = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .max_by(|a, b| force(a).total_cmp(&force(b)))
+    else {
+        return vec![];
+    };
+    let n = force(r);
+    if n <= 0.0 {
+        return vec![];
+    }
+    // part of the control perimeter inside the slab: sample the rounded rectangle around the column
+    let dist = match f {
+        Family::Aci318 | Family::Is456 => d / 2.0,
+        Family::Ec2 | Family::Nbr6118 => 2.0 * d,
+    };
+    let samples = 144;
+    let inside_count = (0..samples)
+        .filter(|k| {
+            let t = *k as f64 / samples as f64 * std::f64::consts::TAU;
+            let (sx, sy) = (t.cos(), t.sin());
+            // point on the offset outline in direction t (rectangle grown by `dist`)
+            let rx = cx / 2.0 + dist;
+            let ry = cy / 2.0 + dist;
+            let k = (sx.abs() / rx).max(sy.abs() / ry).max(1e-12);
+            analysis_engine::grillage::inside((top.x + sx / k, top.y + sy / k), &poly)
+        })
+        .count();
+    let fraction = (inside_count as f64 / samples as f64).max(0.25);
+    let p = Punch {
+        cx,
+        cy,
+        d,
+        rho,
+        q: 0.0,
+        n,
+        fck: c.fck,
+    };
+    let (demand, cap, clause, mut steps) = punch(f, &p);
+    let effective = demand / fraction;
+    steps.insert(
+        0,
+        S::q(
+            "F",
+            "step.v_punch",
+            "N(column below) − N(column above)",
+            n,
+            Quantity::Force,
+        ),
+    );
+    steps.insert(
+        1,
+        S::q(
+            "d",
+            "step.effective_depth",
+            "top bars, (dx + dy)/2",
+            d,
+            Quantity::SectionLength,
+        ),
+    );
+    steps.push(S::number(
+        "k",
+        "step.perimeter_fraction",
+        "part of the perimeter inside the slab",
+        fraction,
+        2,
+    ));
+    steps.push(S::q(
+        "v,eff",
+        "step.v_stress",
+        "v / k",
+        effective,
+        Quantity::Stress,
+    ));
+    steps.push(S::q("vRd", "step.v_stress_rd", "", cap, Quantity::Stress));
+    let mut notes = vec!["note.punching_slab"];
+    if rebar
+        .as_ref()
+        .is_none_or(|r| r.top_x.is_none() || r.top_y.is_none())
+    {
+        notes.push("note.punching_rho_min");
+    }
+    vec![
+        ctx.result(
+            code,
+            clause,
+            "check.slab_punching",
+            &r.combination,
+            Quantity::Stress,
+            effective,
+            cap,
+            &notes,
+        )
+        .with_steps(steps)
+        .on(slab),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

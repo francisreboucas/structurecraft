@@ -619,7 +619,7 @@ check.slab_bottom_x = Slab bending, bottom bars along X
 check.slab_bottom_y = Slab bending, bottom bars along Y
 check.slab_top_x = Slab bending, top bars along X
 check.slab_top_y = Slab bending, top bars along Y
-note.slab_grillage = Slab analysed by the grillage analogy (moments per metre, no Poisson coupling).
+note.slab_grillage = Slab analysed by the grillage analogy (moments per metre averaged over 1 m bands, no Poisson coupling).
 note.slab_as_min_assumed = No slab bars given: the code minimum reinforcement is assumed.
 step.as_slab = Reinforcement per metre
 step.m_slab = Design moment per metre
@@ -678,3 +678,7 @@ bom.kind.footings = footings
 ui.connect.host = Host agents in this app (single writer)
 ui.connect.host_hint = While on, `stcad mcp` on this project relays to the app: agents work on what you see, their proposals appear at once, and only the app writes the file.
 ui.connect.hosting = Hosting · { $count } agent(s) connected
+check.slab_punching = Slab punching around a column
+note.punching_slab = Flat-slab punching: control perimeter cut to the slab at edges and corners, slab load inside it not deducted, moment transfer not included.
+note.punching_rho_min = No top bars in both directions: ρ = 0.15 % assumed for the punching strength.
+step.perimeter_fraction = Perimeter inside the slab

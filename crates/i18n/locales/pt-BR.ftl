@@ -618,7 +618,7 @@ check.slab_bottom_x = Flexão da laje, armadura inferior em X
 check.slab_bottom_y = Flexão da laje, armadura inferior em Y
 check.slab_top_x = Flexão da laje, armadura superior em X
 check.slab_top_y = Flexão da laje, armadura superior em Y
-note.slab_grillage = Laje analisada por analogia de grelha (momentos por metro, sem acoplamento de Poisson).
+note.slab_grillage = Laje analisada por analogia de grelha (momentos por metro com média em faixas de 1 m, sem acoplamento de Poisson).
 note.slab_as_min_assumed = Laje sem armadura informada: armadura mínima da norma adotada.
 step.as_slab = Armadura por metro
 step.m_slab = Momento de cálculo por metro
@@ -677,3 +677,7 @@ bom.kind.footings = sapatas
 ui.connect.host = Hospedar agentes neste app (escritor único)
 ui.connect.host_hint = Ligado, o `stcad mcp` deste projeto passa pelo app: os agentes trabalham no que você vê, as propostas aparecem na hora e só o app grava o arquivo.
 ui.connect.hosting = Hospedando · { $count } agente(s) conectado(s)
+check.slab_punching = Punção da laje junto ao pilar
+note.punching_slab = Punção de laje lisa: perímetro crítico cortado pela laje nas bordas e cantos, carga da laje dentro dele não descontada, transferência de momento não incluída.
+note.punching_rho_min = Sem armadura superior nas duas direções: ρ = 0,15 % adotado na resistência à punção.
+step.perimeter_fraction = Parcela do perímetro dentro da laje

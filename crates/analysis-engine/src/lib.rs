@@ -127,9 +127,22 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
         .values()
         .filter(|e| matches!(e.kind, ElementKind::Slab { .. }))
     {
+        // the slab gets nodes where member ends touch its plane (column tops, beam ends)
+        let z = match &e.kind {
+            ElementKind::Slab { outline, .. } => outline.first().map_or(0.0, |p| p.z),
+            _ => 0.0,
+        };
+        let snap: Vec<(f64, f64)> = model
+            .elements
+            .values()
+            .filter_map(|m| m.axis())
+            .flat_map(|a| [a.start, a.end])
+            .filter(|p| (p.z - z).abs() <= tol.length)
+            .map(|p| (p.x, p.y))
+            .collect();
         let added = resolver
             .resolve(e)
-            .and_then(|props| grillage::add_slab(&mut am, e, &props, tol));
+            .and_then(|props| grillage::add_slab(&mut am, e, &props, tol, &snap));
         if let Err(msg) = added {
             am.warnings.push(format!("{}: {msg}", e.label()));
         }

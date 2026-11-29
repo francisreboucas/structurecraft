@@ -217,6 +217,29 @@ impl std::str::FromStr for SolverKind {
     }
 }
 
+/// Whether a beam frames into (ends at or passes through) the point `p`.
+fn beam_at(model: &core_bim::Model, p: &core_bim::Point3, tol: &Tolerance) -> bool {
+    model.elements.values().any(|e| {
+        e.member_kind() == Some(MemberKind::Beam)
+            && e.axis().is_some_and(|a| {
+                let (s, t) = (a.start, a.end);
+                if s.approx_eq(p, tol) || t.approx_eq(p, tol) {
+                    return true;
+                }
+                // on the segment
+                let (dx, dy, dz) = (t.x - s.x, t.y - s.y, t.z - s.z);
+                let l2 = dx * dx + dy * dy + dz * dz;
+                if l2 <= 0.0 {
+                    return false;
+                }
+                let k =
+                    (((p.x - s.x) * dx + (p.y - s.y) * dy + (p.z - s.z) * dz) / l2).clamp(0.0, 1.0);
+                let q = core_bim::Point3::new(s.x + k * dx, s.y + k * dy, s.z + k * dz);
+                q.approx_eq(p, tol)
+            })
+    })
+}
+
 /// The column whose lower end stands at `p` (a footing's position).
 pub fn footing_column<'a>(
     model: &'a core_bim::Model,
@@ -1627,6 +1650,54 @@ impl Session {
                 results: results.for_element(col.id).collect(),
             };
             out.extend(code.check_footing(&ctx, ft));
+        }
+        // flat slabs: punching around the columns that support them without beams
+        for sl in model
+            .elements
+            .values()
+            .filter(|e| e.material.family == code.family())
+        {
+            let ElementKind::Slab { outline, .. } = &sl.kind else {
+                continue;
+            };
+            let Some(z) = outline.first().map(|p| p.z) else {
+                continue;
+            };
+            let poly: Vec<(f64, f64)> = outline.iter().map(|p| (p.x, p.y)).collect();
+            for col in model
+                .elements
+                .values()
+                .filter(|e| e.member_kind() == Some(MemberKind::Column))
+            {
+                let Some(top) = col.axis().map(|a| a.upper()) else {
+                    continue;
+                };
+                if (top.z - z).abs() > self.tol.length
+                    || !analysis_engine::grillage::inside((top.x, top.y), &poly)
+                    || beam_at(model, &top, &self.tol)
+                {
+                    continue;
+                }
+                let Ok(props) = DomainResolver.resolve(col) else {
+                    continue;
+                };
+                let ctx = CheckContext {
+                    element: col,
+                    props: &props,
+                    results: results.for_element(col.id).collect(),
+                };
+                let above = footing_column(model, &top, &self.tol);
+                let above_props = above.and_then(|a| DomainResolver.resolve(a).ok());
+                let above_ctx = match (above, &above_props) {
+                    (Some(a), Some(p)) => Some(CheckContext {
+                        element: a,
+                        props: p,
+                        results: results.for_element(a.id).collect(),
+                    }),
+                    _ => None,
+                };
+                out.extend(code.check_slab_punching(&ctx, sl, above_ctx.as_ref()));
+            }
         }
         Ok(out)
     }

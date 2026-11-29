@@ -184,6 +184,15 @@ impl DesignCode for Ec2 {
         MaterialFamily::Concrete
     }
 
+    fn check_slab_punching(
+        &self,
+        ctx: &CheckContext,
+        slab: &core_bim::Element,
+        above: Option<&CheckContext>,
+    ) -> Vec<CheckResult> {
+        crate::slab::punching(crate::footing::Family::Ec2, ID, ctx, slab, above)
+    }
+
     fn check_footing(&self, ctx: &CheckContext, footing: &core_bim::Element) -> Vec<CheckResult> {
         crate::footing::check(crate::footing::Family::Ec2, ID, ctx, footing)
     }

@@ -22,9 +22,10 @@ rfd = "0.17.2"
 resvg = { version = "0.45.1", default-features = false }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
+sha2 = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 
-# crates internos
+# internal crates
 geom-kernel = { path = "crates/geom-kernel" }
 core-bim = { path = "crates/core-bim" }
 i18n = { path = "crates/i18n" }

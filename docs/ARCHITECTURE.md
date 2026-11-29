@@ -210,4 +210,5 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)
 - [ ] Detailing and drawings (steel: parts/assembly; concrete: reinforcement)
 - [ ] Finite-element slabs/shells, foundations, composite structures
-- [ ] Traceable calculation report; multi-user collaboration over the journal
+- [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)
+- [ ] Multi-user collaboration over the journal

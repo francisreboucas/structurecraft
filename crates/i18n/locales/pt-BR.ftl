@@ -645,3 +645,13 @@ bom.total_plates = Chapas
 bom.total_concrete = Concreto
 bom.total_rebar = Armadura
 bom.note = Quantidades líquidas: comprimentos entre nós, barras sem traspasse, ancoragem ou ganchos, sem perdas.
+
+## Rastreabilidade do relatório
+report.trace = Rastreabilidade
+report.fingerprint = Impressão digital do modelo (SHA-256)
+report.revision = Revisão do modelo
+report.workspace = Workspace
+report.solver = Solver
+report.codes = Normas
+report.verify_hint = Confira se este relatório corresponde a um projeto com: stcad report projeto.stcad --verify relatorio.html
+report.last_change = Última alteração na rev { $rev } por { $author }: { $intent }

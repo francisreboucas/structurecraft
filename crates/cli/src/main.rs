@@ -141,8 +141,12 @@ enum Cmd {
     Report {
         file: PathBuf,
         /// Output file (.html).
-        #[arg(long)]
-        out: PathBuf,
+        #[arg(long, required_unless_present = "verify")]
+        out: Option<PathBuf>,
+        /// Checks that a report was computed from this project as it is now (same model
+        /// fingerprint); exits with 5 when it was not.
+        #[arg(long, conflicts_with = "out")]
+        verify: Option<PathBuf>,
     },
     /// Audit journal (author, origin, intent).
     Log {
@@ -1181,11 +1185,50 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 return Ok(ExitCode::from(3));
             }
         }
-        Cmd::Report { file, out: dest } => {
+        Cmd::Report {
+            file,
+            verify: Some(report_file),
+            ..
+        } => {
+            let (s, _) = open(cli, file)?;
+            let html = std::fs::read_to_string(report_file)
+                .map_err(|e| ApiError::Other(format!("{}: {e}", report_file.display())))?;
+            let Some(tr) = report::read_trace(&html) else {
+                return Err(ApiError::Other(
+                    "the report has no StructureCraft trace".into(),
+                ));
+            };
+            let now = report::model_fingerprint(s.model());
+            if tr.fingerprint == now {
+                println!(
+                    "match: {} was computed from rev {} of '{}' ({})",
+                    report_file.display(),
+                    tr.revision,
+                    tr.project,
+                    &now[..16]
+                );
+            } else {
+                eprintln!(
+                    "mismatch: the report was computed from rev {} ({}…); the project is now rev {} ({}…)",
+                    tr.revision,
+                    &tr.fingerprint[..16.min(tr.fingerprint.len())],
+                    s.model().revision,
+                    &now[..16]
+                );
+                std::process::exit(5);
+            }
+        }
+        Cmd::Report { out: None, .. } => unreachable!("clap requires --out or --verify"),
+        Cmd::Report {
+            file,
+            out: Some(dest),
+            ..
+        } => {
             let (mut s, out) = open(cli, file)?;
             let checks = s.check_all();
             let generator = format!("stcad {}", env!("CARGO_PKG_VERSION"));
-            let html = report::html_report(s.model(), &checks, &out.fmt, &generator);
+            let html =
+                report::html_report(s.model(), &checks, &out.fmt, &report::trace(&s, &generator));
             std::fs::write(dest, html).map_err(|e| ApiError::Other(e.to_string()))?;
             println!("{} ({} checks)", dest.display(), checks.len());
         }

@@ -302,14 +302,103 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Self-contained HTML design report: project summary, the check table sorted by element and
-/// every check's calculation record. Printable (browser → PDF).
-pub fn html_report(
-    model: &Model,
-    checks: &[CheckResult],
-    f: &Formatter,
-    generator: &str,
-) -> String {
+/// The last change of an element in the journal.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct ElementTrace {
+    pub element: String,
+    pub revision: u64,
+    pub author: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposed_by: Option<String>,
+    pub intent: String,
+}
+
+/// What a report was computed from, so it can be matched to a model state later: the model's
+/// SHA-256 fingerprint and revision, workspace, solver, design codes, generator and, per element,
+/// the last change with its author.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct Trace {
+    pub project: String,
+    pub revision: u64,
+    pub fingerprint: String,
+    pub workspace: String,
+    pub solver: String,
+    pub codes: Vec<String>,
+    pub generator: String,
+    pub elements: Vec<ElementTrace>,
+}
+
+/// SHA-256 of the model's canonical JSON (every map in the model is ordered), in hex.
+pub fn model_fingerprint(model: &Model) -> String {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(model).unwrap_or_default();
+    Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn trace(session: &crate::Session, generator: &str) -> Trace {
+    let model = session.model();
+    let mut last: std::collections::BTreeMap<core_bim::Id, ElementTrace> = Default::default();
+    for tx in &session.document().journal {
+        for key in tx.touched() {
+            if let core_bim::EntityKey::Element(id) = key {
+                last.insert(
+                    id,
+                    ElementTrace {
+                        element: String::new(),
+                        revision: tx.meta.base_revision + 1,
+                        author: tx.meta.author.to_string(),
+                        proposed_by: tx.meta.proposed_by.as_ref().map(|a| a.to_string()),
+                        intent: tx.meta.intent.clone(),
+                    },
+                );
+            }
+        }
+    }
+    let mut elements: Vec<ElementTrace> = model
+        .elements
+        .values()
+        .filter_map(|e| {
+            last.remove(&e.id).map(|mut t| {
+                t.element = e.label();
+                t
+            })
+        })
+        .collect();
+    elements.sort_by(|a, b| a.element.cmp(&b.element));
+    Trace {
+        project: model.info.name.clone(),
+        revision: model.revision,
+        fingerprint: model_fingerprint(model),
+        workspace: session.workspace().id.to_string(),
+        solver: format!("{:?}", session.solver()),
+        codes: session
+            .active_codes()
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+        generator: generator.to_string(),
+        elements,
+    }
+}
+
+/// The trace embedded in a report written by [`html_report`], if any.
+pub fn read_trace(html: &str) -> Option<Trace> {
+    let start = html.find(TRACE_OPEN)? + TRACE_OPEN.len();
+    let end = html[start..].find(TRACE_CLOSE)? + start;
+    serde_json::from_str(&html[start..end]).ok()
+}
+
+const TRACE_OPEN: &str = "<!--structurecraft-trace ";
+const TRACE_CLOSE: &str = " -->";
+
+/// Self-contained HTML design report: project summary, traceability (model fingerprint,
+/// revision, workspace, solver, codes, per-element authorship), the check table sorted by element,
+/// the material list and every check's calculation record. Printable (browser → PDF).
+pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: &Trace) -> String {
+    let generator = trace.generator.as_str();
     let t = |k: &str| esc(&f.tr(k, &[]));
     let fail = checks
         .iter()
@@ -349,6 +438,28 @@ pub fn html_report(
         esc(generator)
     );
     h += &format!("<p class=\"warn\">{}</p>", t("report.disclaimer"));
+    // traceability: what this report was computed from (machine-readable copy for --verify)
+    h += &format!(
+        "<h2>{}</h2><table><tr><td>{}</td><td><code>{}</code></td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table><p class=\"muted\">{}</p>",
+        t("report.trace"),
+        t("report.fingerprint"),
+        esc(&trace.fingerprint),
+        t("report.revision"),
+        trace.revision,
+        t("report.workspace"),
+        esc(&trace.workspace),
+        t("report.solver"),
+        esc(&trace.solver),
+        t("report.codes"),
+        esc(&trace.codes.join(", ")),
+        t("report.verify_hint")
+    );
+    // machine-readable copy in a comment; "--" escaped inside the JSON so it cannot close it
+    h += TRACE_OPEN;
+    h += &serde_json::to_string(trace)
+        .unwrap_or_default()
+        .replace("--", r"-\u002d");
+    h += TRACE_CLOSE;
     h += &format!(
         "<p>{} · {}: <b>{}</b></p>",
         esc(&f.tr(
@@ -401,6 +512,19 @@ pub fn html_report(
     for c in &rows {
         if c.element_label != last {
             h += &format!("<h3 id=\"{0}\">{0}</h3>", esc(&c.element_label));
+            if let Some(et) = trace.elements.iter().find(|e| e.element == c.element_label) {
+                h += &format!(
+                    "<div class=\"muted\">{}</div>",
+                    esc(&f.tr(
+                        "report.last_change",
+                        &[
+                            ("rev", &et.revision.to_string()),
+                            ("author", &et.author),
+                            ("intent", &et.intent)
+                        ]
+                    ))
+                );
+            }
             last = c.element_label.clone();
         }
         h += &format!(
@@ -495,11 +619,16 @@ mod tests {
             text.contains("311,1 cm³") && text.contains("governed by FLT"),
             "{text}"
         );
-        let html = html_report(s.model(), &checks, &f, "test");
+        let html = html_report(s.model(), &checks, &f, &trace(&s, "test"));
         assert!(html.starts_with("<!doctype html>"));
         for c in &checks {
             assert!(html.contains(&format!("id=\"{}\"", c.element_label)));
         }
         assert!(!html.contains("<script"));
+        // the embedded trace reads back and pins the model state
+        let tr = read_trace(&html).expect("trace");
+        assert_eq!(tr, trace(&s, "test"));
+        assert_eq!(tr.fingerprint, model_fingerprint(s.model()));
+        assert_eq!(tr.fingerprint.len(), 64);
     }
 }

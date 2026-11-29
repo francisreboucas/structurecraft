@@ -646,3 +646,13 @@ bom.total_plates = Plates
 bom.total_concrete = Concrete
 bom.total_rebar = Reinforcement
 bom.note = Net quantities: member lengths between nodes, bars without laps, anchorages or hooks, no waste.
+
+## Report traceability
+report.trace = Traceability
+report.fingerprint = Model fingerprint (SHA-256)
+report.revision = Model revision
+report.workspace = Workspace
+report.solver = Solver
+report.codes = Design codes
+report.verify_hint = Check that this report matches a project with: stcad report project.stcad --verify report.html
+report.last_change = Last changed in rev { $rev } by { $author }: { $intent }

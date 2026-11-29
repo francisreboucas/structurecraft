@@ -3783,7 +3783,12 @@ impl StructureApp {
         };
         let checks = s.check_all();
         let generator = format!("StructureCraft {}", env!("CARGO_PKG_VERSION"));
-        let html = app_api::report::html_report(s.model(), &checks, &fmt, &generator);
+        let html = app_api::report::html_report(
+            s.model(),
+            &checks,
+            &fmt,
+            &app_api::report::trace(s, &generator),
+        );
         match std::fs::write(&path, html) {
             Ok(()) => {
                 self.info(tra(

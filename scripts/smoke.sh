@@ -37,6 +37,7 @@ for ws in br-abnt us eu in; do
   done
   "$STCAD" --json info "$f" > "$OUT/$ws-info.json"
   "$STCAD" report "$f" --out "$OUT/$ws-report.html"
+  "$STCAD" report "$f" --verify "$OUT/$ws-report.html"
 done
 
 # Brazil is the workspace with design codes: every check must pass on the example.

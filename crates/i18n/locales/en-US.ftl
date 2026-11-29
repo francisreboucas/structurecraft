@@ -615,7 +615,7 @@ report.materials = Material list
 bom.steel = Steel members
 bom.concrete = Concrete
 bom.rebar = Reinforcement
-bom.plates = Connection plates
+bom.plates = Plates
 bom.bolts = Bolts and anchor rods
 bom.grade = Grade
 bom.profile = Profile
@@ -975,3 +975,18 @@ ui.types.assign = Give types
 ui.types.none_yet = The project has no member types yet: place a member and it gets one.
 ui.types.new_from_section = New type (from material and section)
 ui.types.pick_hint = Picking a type fills material and section; a new combination makes a new type.
+
+## RFC 0003: parametric sections and plates
+issue.bad_section = { $element }: { $section } is not a valid section.
+issue.nonstandard_plate = { $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
+check.not_covered = Not checked (section not covered)
+note.section_not_covered = This code checks I shapes only; hollow sections and bars are analysed but not checked.
+step.plate_thickness_suggested = Suggested commercial thickness
+cmd.create_plate = Create plate
+cmd.set_plate_thickness = Change plate thickness
+bom.plates_by_thickness = Plates by thickness
+bom.plate = Plate
+ui.props.thickness = Thickness
+ui.props.plate_nonstandard = Not a commercial thickness of the workspace's series.
+ui.intent.plate_thickness = Change { $element } to { $plate }
+ui.status.checks_ok_unchecked = { $n } checks OK · { $u } not checked

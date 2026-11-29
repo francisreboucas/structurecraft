@@ -190,9 +190,7 @@ impl StructureApp {
         let (material, section) = match f.family {
             MaterialFamily::Steel => (
                 f.steel_grade.clone(),
-                SectionRef::Catalog {
-                    designation: f.profile.clone(),
-                },
+                super::dialog::steel_section(&f.profile),
             ),
             MaterialFamily::Concrete => (
                 f.concrete_class.clone(),

@@ -159,7 +159,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
   uses an i18n key (`check.*`) and declares its assumptions (`note.*`), which appear in the report. No hidden assumptions.
 - **Benchmarks**: each design code ships cases with reference values (worked examples, textbooks, standards). Phase 1:
   `benchmarks/<code>/*.toml` + `stcad bench run` in CI, with tolerance and cited source.
-- **Catalogs**: currently in code (illustrative); Phase 1: versioned `catalogs/<manufacturer>/*.toml`, with source.
+- **Catalogs**: versioned `catalogs/*.toml` with source and status (format 2: dimensions, welded and hollow tables, plate thickness series); parametric sections (RFC 0003) need no table.
 - **Familiar by design**: command palette with regional synonyms ("beam", "column", "viga", "pilar"); TQS/CYPE vocabulary
   (level, layout, process) and Tekla vocabulary (profile, component, connection); unit presets `si`, `mks` (tf, kgf/cm²),
   `imperial`; configurable shortcuts; every result is clickable and leads to the element; no modal blocks the viewport.

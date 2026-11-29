@@ -189,22 +189,19 @@ impl StructureApp {
                 );
             });
             dialog::field(ui, &t("ui.props.section"), None, |ui| match &ty.section {
-                SectionRef::Catalog { designation } => {
-                    let mut d = designation.clone();
-                    if dialog::search_combo(
+                SectionRef::Catalog { .. } | SectionRef::Parametric(_) => {
+                    let now = ty.section.to_string();
+                    let mut d = now.clone();
+                    if dialog::section_combo(
                         ui,
                         "type-profile",
                         200.0,
                         &mut d,
                         &profiles,
                         &t("ui.form.search_profile"),
-                    ) && &d != designation
+                    ) && d != now
                     {
-                        cmds.push(set(
-                            None,
-                            None,
-                            Some(SectionRef::Catalog { designation: d }),
-                        ));
+                        cmds.push(set(None, None, Some(dialog::steel_section(&d))));
                     }
                 }
                 SectionRef::Rectangular { b, h } => {

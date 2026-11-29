@@ -202,6 +202,23 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// A steel plate (RFC 0003): `outline` is a plane polygon [[x, y, z], …] (m) and
+    /// `thickness` (m) any value; `validate` warns when it is not in the workspace's series of
+    /// commercial thicknesses. Plates are not analysed.
+    CreatePlate {
+        outline: Vec<[f64; 3]>,
+        thickness: f64,
+        material: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+    },
+    /// Changes a plate's thickness (m).
+    SetPlateThickness {
+        element: String,
+        thickness: f64,
+    },
 }
 
 impl Command {
@@ -233,7 +250,30 @@ impl Command {
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
+            Command::CreatePlate { .. } => "create_plate",
+            Command::SetPlateThickness { .. } => "set_plate_thickness",
         }
+    }
+
+    /// The command with its parametric sections rounded to 0.1 mm (RFC 0003), so that equal
+    /// sections compare equal and members find their existing type.
+    pub fn normalized(&self) -> Command {
+        let norm = |s: &SectionRef| match s {
+            SectionRef::Parametric(p) => SectionRef::Parametric(p.normalized()),
+            other => other.clone(),
+        };
+        let mut c = self.clone();
+        match &mut c {
+            Command::CreateMember { section, .. }
+            | Command::CreateMemberType { section, .. }
+            | Command::SetSection { section, .. } => *section = norm(section),
+            Command::SetMemberType {
+                section: Some(section),
+                ..
+            } => *section = norm(section),
+            _ => {}
+        }
+        c
     }
 }
 
@@ -336,6 +376,23 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.create_slab",
         mutating: true,
         aliases: &["laje", "lajes", "piso", "slab", "floor slab", "deck"],
+    },
+    CommandSpec {
+        id: "create_plate",
+        title_key: "cmd.create_plate",
+        mutating: true,
+        aliases: &["chapa", "placa", "plate", "steel plate"],
+    },
+    CommandSpec {
+        id: "set_plate_thickness",
+        title_key: "cmd.set_plate_thickness",
+        mutating: true,
+        aliases: &[
+            "espessura",
+            "espessura da chapa",
+            "thickness",
+            "plate thickness",
+        ],
     },
     CommandSpec {
         id: "create_connection",

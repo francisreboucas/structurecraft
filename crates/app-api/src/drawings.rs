@@ -430,7 +430,68 @@ fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<(f64, f64, f64)> 
     out
 }
 
-/// Shop drawing of a steel member (elevation with holes, section) or of a connection's plate.
+/// Shop drawing of a steel member that is not an I shape (hollow section or bar): elevation
+/// outline and its section beside it (RFC 0003).
+fn shop_plain(
+    mut d: Dxf,
+    e: &Element,
+    section: &SectionRef,
+    l: f64,
+    s: &core_bim::SectionProperties,
+) -> String {
+    let depth = s.depth;
+    d.poly("STEEL", &[[0.0, 0.0], [l, 0.0], [l, depth], [0.0, depth]]);
+    let wall = steel_domain::shape::wall_thickness(s);
+    if let Some(t) = wall {
+        d.line("STEEL", [0.0, t], [l, t]);
+        d.line("STEEL", [0.0, depth - t], [l, depth - t]);
+    }
+    d.text(
+        "TEXT",
+        [0.0, depth + 0.12],
+        0.06,
+        &format!(
+            "{}  {}  {}  L={:.3} m  {:.1} kg",
+            e.label(),
+            section,
+            e.material.grade,
+            l,
+            s.area * STEEL_DENSITY * l
+        ),
+        false,
+    );
+    let ox = l + 0.4;
+    let (w, h) = (s.width, depth);
+    match s.shape {
+        core_bim::ShapeClass::Chs => {
+            d.circle("STEEL", [ox + w / 2.0, h / 2.0], w / 2.0);
+            if let Some(t) = wall {
+                d.circle("STEEL", [ox + w / 2.0, h / 2.0], w / 2.0 - t);
+            }
+        }
+        core_bim::ShapeClass::Solid if (w - h).abs() < 1e-9 && s.area < 0.8 * w * h => {
+            d.circle("STEEL", [ox + w / 2.0, h / 2.0], w / 2.0);
+        }
+        _ => {
+            d.poly("STEEL", &[[ox, 0.0], [ox + w, 0.0], [ox + w, h], [ox, h]]);
+            if let Some(t) = wall {
+                d.poly(
+                    "STEEL",
+                    &[
+                        [ox + t, t],
+                        [ox + w - t, t],
+                        [ox + w - t, h - t],
+                        [ox + t, h - t],
+                    ],
+                );
+            }
+        }
+    }
+    d.end()
+}
+
+/// Shop drawing of a steel member (elevation with holes, section), of a connection's plate or
+/// of a plate element (its outline in its own plane).
 fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
     use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
     let mut d = Dxf::begin(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2)]);
@@ -442,7 +503,9 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     &crate::resolver::DomainResolver,
                     e,
                 )?;
-            let s = steel_domain::shape::IShape::from(&props.section).ok_or("not an I shape")?;
+            let Some(s) = steel_domain::shape::IShape::from(&props.section) else {
+                return Ok(shop_plain(d, e, section, axis.length(), &props.section));
+            };
             let l = axis.length();
             let mass = props.section.area * STEEL_DENSITY * l;
             // elevation: outline and flange lines
@@ -584,7 +647,8 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 [0.0, h + 0.06],
                 th,
                 &format!(
-                    "{} ({})  PL {:.0}x{:.0}x{:.0}  {}  {:.1} kg",
+                    "{} ({})  {} {:.0}x{:.0}x{:.0}  {}  {:.1} kg",
+                    crate::bom::plate_name(model, t),
                     e.label(),
                     of,
                     t * 1000.0,
@@ -592,6 +656,55 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     h * 1000.0,
                     e.material.grade,
                     w * h * t * STEEL_DENSITY
+                ),
+                false,
+            );
+        }
+        ElementKind::Plate { outline, thickness } if outline.len() >= 3 => {
+            // the outline in the plate's plane: x along the first edge, y across it
+            let p = |q: &core_bim::Point3| [q.x, q.y, q.z];
+            let o = p(&outline[0]);
+            let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let norm = |a: [f64; 3]| {
+                let l = dot(a, a).sqrt().max(1e-12);
+                [a[0] / l, a[1] / l, a[2] / l]
+            };
+            let mut n = [0.0; 3];
+            for i in 0..outline.len() {
+                let (a, b) = (p(&outline[i]), p(&outline[(i + 1) % outline.len()]));
+                n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+                n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+                n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+            }
+            let area = dot(n, n).sqrt() / 2.0;
+            let n = norm(n);
+            let u = norm(sub(p(&outline[1]), o));
+            let v = [
+                n[1] * u[2] - n[2] * u[1],
+                n[2] * u[0] - n[0] * u[2],
+                n[0] * u[1] - n[1] * u[0],
+            ];
+            let pts: Vec<[f64; 2]> = outline
+                .iter()
+                .map(|q| {
+                    let r = sub(p(q), o);
+                    [dot(r, u), dot(r, v)]
+                })
+                .collect();
+            let top = pts.iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+            d.poly("STEEL", &pts);
+            d.text(
+                "TEXT",
+                [0.0, top + 0.06],
+                th,
+                &format!(
+                    "{}  {}  {}  {:.3} m²  {:.1} kg",
+                    e.label(),
+                    crate::bom::plate_name(model, *thickness),
+                    e.material.grade,
+                    area,
+                    area * thickness * STEEL_DENSITY
                 ),
                 false,
             );

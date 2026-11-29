@@ -423,6 +423,7 @@ fn scale(s: &SectionProperties, width: f64) -> SectionProperties {
         depth: h,
         width,
         web_thickness: None,
+        ..Default::default()
     }
 }
 
@@ -565,6 +566,7 @@ mod tests {
                 depth: t,
                 width: 1.0,
                 web_thickness: None,
+                ..Default::default()
             },
             e_modulus: 30e9,
             unit_weight: 25e3,
@@ -643,6 +645,7 @@ mod tests {
                     depth: 0.12,
                     width: 1.0,
                     web_thickness: None,
+                    ..Default::default()
                 },
                 1.0,
             ),

@@ -85,12 +85,9 @@ impl StructureApp {
                 .collect();
             if !same_kind.is_empty() {
                 let (grade, section) = match f.family {
-                    MaterialFamily::Steel => (
-                        f.steel_grade.clone(),
-                        SectionRef::Catalog {
-                            designation: f.profile.clone(),
-                        },
-                    ),
+                    MaterialFamily::Steel => {
+                        (f.steel_grade.clone(), dialog::steel_section(&f.profile))
+                    }
                     MaterialFamily::Concrete => (
                         f.concrete_class.clone(),
                         SectionRef::Rectangular {
@@ -125,6 +122,10 @@ impl StructureApp {
                                                 f.concrete_class = x.material.grade.clone();
                                                 f.b_cm = b * 100.0;
                                                 f.h_cm = h * 100.0;
+                                            }
+                                            (SectionRef::Parametric(p), _) => {
+                                                f.steel_grade = x.material.grade.clone();
+                                                f.profile = p.to_string();
                                             }
                                         }
                                     }
@@ -167,7 +168,7 @@ impl StructureApp {
             });
             dialog::field(ui, &t("ui.props.section"), None, |ui| match f.family {
                 MaterialFamily::Steel => {
-                    dialog::search_combo(
+                    dialog::section_combo(
                         ui,
                         "profile",
                         200.0,
@@ -399,12 +400,7 @@ impl StructureApp {
             (f.start, f.end, lvl(f.level).map(|lv| lv.name.clone()))
         };
         let (material, section) = match f.family {
-            MaterialFamily::Steel => (
-                f.steel_grade.clone(),
-                SectionRef::Catalog {
-                    designation: f.profile.clone(),
-                },
-            ),
+            MaterialFamily::Steel => (f.steel_grade.clone(), dialog::steel_section(&f.profile)),
             MaterialFamily::Concrete => (
                 f.concrete_class.clone(),
                 SectionRef::Rectangular {

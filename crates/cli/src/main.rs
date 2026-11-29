@@ -501,10 +501,18 @@ fn parse_point(s: &str) -> Result<[f64; 3], ApiError> {
     }
 }
 
-/// "W250x25.3" → catalog section; "20x50" (cm) → rectangular, depending on the material.
+/// "W250x25.3" → catalog section; "PS 500x250x8x16", "RHS 200x100x8", "CHS 168.3x6.4",
+/// "FB 100x12.5", "RB 25" (mm) → parametric steel section when not in the catalogs;
+/// "20x50" (cm) → rectangular, depending on the material.
 fn parse_section(material: Option<&str>, s: &str) -> Result<SectionRef, ApiError> {
     let is_concrete =
         material.is_some_and(|m| app_api::concrete_domain::material::grade(m).is_some());
+    if !is_concrete
+        && app_api::steel_domain::catalog::lookup(s).is_none()
+        && let Some(p) = app_api::core_bim::ParametricSection::parse(s)
+    {
+        return Ok(SectionRef::Parametric(p));
+    }
     let looks_rect = s.chars().next().is_some_and(|c| c.is_ascii_digit());
     if is_concrete || (material.is_none() && looks_rect) {
         let (b, h) = s
@@ -1567,8 +1575,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             }
         },
         Cmd::Catalog => {
+            let series: Vec<_> = app_api::steel_domain::catalog::plate_series_ids()
+                .into_iter()
+                .filter_map(app_api::workspace::plate_series_info)
+                .collect();
             let v = serde_json::json!({
                 "steel_profiles": app_api::steel_domain::catalog::designations(),
+                "parametric_families": app_api::workspace::parametric_families(),
+                "plate_series": series,
                 "steel_grades": ["A36", "A572-50", "AR350"],
                 "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
             });

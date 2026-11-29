@@ -85,9 +85,16 @@ impl StructureApp {
                         clicked = Some(c.element);
                     }
                     r.context_menu(|ui| self.check_menu(ui, c.element, &c.code, &c.check));
-                    ui.label(f.quantity(c.quantity, c.demand));
-                    ui.label(f.quantity(c.quantity, c.capacity));
-                    ratio_bar(ui, c.utilization, 90.0);
+                    if c.status == CheckStatus::NotApplicable && c.combination.is_empty() {
+                        // not checked (a section the code does not cover): no numbers
+                        ui.weak("—");
+                        ui.weak("—");
+                        ui.weak("—");
+                    } else {
+                        ui.label(f.quantity(c.quantity, c.demand));
+                        ui.label(f.quantity(c.quantity, c.capacity));
+                        ratio_bar(ui, c.utilization, 90.0);
+                    }
                     let (k, col) = match c.status {
                         CheckStatus::Pass => ("status.pass", crate::theme::of(ui).ok),
                         CheckStatus::Fail => ("status.fail", crate::theme::of(ui).error),

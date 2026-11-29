@@ -28,6 +28,16 @@ const DEFAULT_LEVER: f64 = 0.05;
 const DEFAULT_FC: f64 = 25e6;
 
 impl Family {
+    /// The plate thickness series of the code's region (RFC 0003).
+    pub fn plate_series(self) -> &'static str {
+        match self {
+            Family::Nbr8800 => "br",
+            Family::Aisc360 => "us",
+            Family::Ec3 => "eu",
+            Family::Is800 => "in",
+        }
+    }
+
     /// Standard hole diameter for a bolt of diameter `d`.
     fn hole(self, d: f64) -> f64 {
         d + match self {
@@ -606,6 +616,20 @@ pub fn check(
                 let nn = (b - 0.8 * s.bf) / 2.0;
                 let (a, bb) = if m >= nn { (m, nn) } else { (nn, m) };
                 let (treq, cl, f) = family.plate_thickness(q, a.max(0.0), bb.max(0.0), plate.fy);
+                // the next thickness sold in the region, when the given one is not enough
+                let suggested = (treq > *t)
+                    .then(|| crate::catalog::plate_series(family.plate_series()))
+                    .flatten()
+                    .and_then(|ps| ps.at_least(treq).map(|ts| (ps, ts)))
+                    .map(|(ps, ts)| {
+                        S::q(
+                            "t,sug",
+                            "step.plate_thickness_suggested",
+                            ps.name(),
+                            ts,
+                            Quantity::SectionLength,
+                        )
+                    });
                 push(
                     "check.base_plate_bending",
                     cl,
@@ -637,7 +661,10 @@ pub fn check(
                             Quantity::SectionLength,
                         ),
                         S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(suggested)
+                    .collect(),
                 );
             }
             let na = (anchors.rows * anchors.cols) as f64;

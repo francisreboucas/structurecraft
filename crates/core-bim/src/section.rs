@@ -1,8 +1,33 @@
 use serde::{Deserialize, Serialize};
 
+/// How a steel section is made; design codes classify welded sections differently.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fabrication {
+    #[default]
+    Rolled,
+    Welded,
+    ColdFormed,
+}
+
+/// The geometric family of a section, for checks and drawings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeClass {
+    /// I or H shape (and the default for catalog rows).
+    #[default]
+    I,
+    /// Rectangular hollow.
+    Rhs,
+    /// Circular hollow.
+    Chs,
+    /// Solid rectangle or round (concrete rectangles, flat and round bars).
+    Solid,
+}
+
 /// Geometric section properties (SI). Filled in by the domains (shape catalog,
 /// rectangular concrete section) and consumed by analysis and design codes.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct SectionProperties {
     /// Gross area (m²).
     pub area: f64,
@@ -20,6 +45,20 @@ pub struct SectionProperties {
     pub width: f64,
     /// Web thickness (m), when applicable.
     pub web_thickness: Option<f64>,
+    /// Flange thickness (m) when known exactly (catalog format 2, parametric sections);
+    /// otherwise the I-shape checks estimate it from the area.
+    #[serde(default)]
+    pub flange_thickness: Option<f64>,
+    /// Torsion constant J (m⁴) when known; otherwise the solver estimates it.
+    #[serde(default)]
+    pub torsion_constant: Option<f64>,
+    /// Warping constant Iw (m⁶) when known; otherwise the I-shape checks estimate it.
+    #[serde(default)]
+    pub warping_constant: Option<f64>,
+    #[serde(default)]
+    pub fabrication: Fabrication,
+    #[serde(default)]
+    pub shape: ShapeClass,
 }
 
 /// Resolved properties of a member: section + material.

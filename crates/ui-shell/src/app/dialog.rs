@@ -458,6 +458,90 @@ pub(crate) fn coords(ui: &mut Ui, p: &mut [f64; 3], n: usize, unit: &str, k: f64
     }
 }
 
+/// A steel section from what the user picked or typed: a catalog designation, else a parametric
+/// designation ("PS 500x250x8x16", RFC 0003), else the text as a catalog designation (which the
+/// session then refuses as an unknown profile).
+pub(crate) fn steel_section(text: &str) -> SectionRef {
+    let text = text.trim();
+    if app_api::steel_domain::catalog::lookup(text).is_none()
+        && let Some(p) = app_api::core_bim::ParametricSection::parse(text)
+    {
+        return SectionRef::Parametric(p);
+    }
+    SectionRef::Catalog {
+        designation: text.to_string(),
+    }
+}
+
+/// A steel section picker: the catalog profiles with a search field that also takes a
+/// parametric designation ("PS 500x250x8x16", "RHS 200x100x8", "CHS 168.3x6.4", "FB 100x12.5",
+/// "RB 25"; mm). A typed designation that parses is offered as the first item, or the reason it
+/// is not a valid section is shown.
+pub(crate) fn section_combo(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    value: &mut String,
+    items: &[String],
+    hint: &str,
+) -> bool {
+    let mut changed = false;
+    let query_id = egui::Id::new((id, "query"));
+    egui::ComboBox::from_id_salt(id)
+        .width(width)
+        .height(300.0)
+        .selected_text(value.as_str())
+        .show_ui(ui, |ui| {
+            let mut q: String = ui.data(|d| d.get_temp(query_id)).unwrap_or_default();
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut q)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY),
+            );
+            if !r.has_focus() && q.is_empty() {
+                r.request_focus();
+            }
+            ui.separator();
+            if app_api::steel_domain::catalog::lookup(&q).is_none()
+                && let Some(p) = app_api::core_bim::ParametricSection::parse(&q)
+            {
+                match p.validate() {
+                    Ok(()) => {
+                        let d = p.to_string();
+                        let pick = ui.selectable_label(*value == d, RichText::new(&d).strong());
+                        if pick.clicked()
+                            || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        {
+                            *value = d;
+                            changed = true;
+                            q.clear();
+                            ui.close();
+                        }
+                    }
+                    Err(e) => {
+                        ui.label(RichText::new(e).color(crate::theme::of(ui).error));
+                    }
+                }
+                ui.separator();
+            }
+            let ql = q.to_lowercase();
+            let mut shown = 0;
+            for it in items.iter().filter(|i| i.to_lowercase().contains(&ql)) {
+                shown += 1;
+                if ui.selectable_label(value == it, it).clicked() {
+                    *value = it.clone();
+                    changed = true;
+                    ui.close();
+                }
+            }
+            if shown == 0 {
+                ui.weak("—");
+            }
+            ui.data_mut(|d| d.insert_temp(query_id, q));
+        });
+    changed
+}
+
 /// A combo box with a search field at the top of its list (long catalogs: profiles, elements).
 pub(crate) fn search_combo(
     ui: &mut Ui,

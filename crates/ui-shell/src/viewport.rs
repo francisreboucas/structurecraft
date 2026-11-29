@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use crate::theme::scene::{self, *};
 use app_api::AnalysisResults;
 use app_api::PropertyResolver;
+use app_api::core_bim::ShapeClass;
 use app_api::core_bim::{
     Element, GridDirection, Id, LimitState, MaterialFamily, MemberKind, Model, SectionProperties,
 };
@@ -350,6 +351,42 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
         let (a, c) = (f(x0), f(x1));
         return vec![[a[0], a[1], a[2], a[3], c[0], c[1], c[2], c[3]]];
     }
+    // steel plates: the outline as a fan of triangles (degenerate quads) extruded along the
+    // plate's normal by its thickness
+    if let app_api::core_bim::ElementKind::Plate { outline, thickness } = &e.kind {
+        let pts: Vec<V3> = outline.iter().map(|p| V3::new(p.x, p.y, p.z)).collect();
+        if pts.len() < 3 {
+            return vec![];
+        }
+        let mut n = V3::default();
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            n = n.add(V3::new(
+                (a.y - b.y) * (a.z + b.z),
+                (a.z - b.z) * (a.x + b.x),
+                (a.x - b.x) * (a.y + b.y),
+            ));
+        }
+        if n.len() < 1e-12 {
+            return vec![];
+        }
+        let off = n.norm().mul(*thickness);
+        return (1..pts.len() - 1)
+            .map(|i| {
+                let (p0, p1, p2) = (pts[0], pts[i], pts[i + 1]);
+                [
+                    p0,
+                    p1,
+                    p2,
+                    p2,
+                    p0.add(off),
+                    p1.add(off),
+                    p2.add(off),
+                    p2.add(off),
+                ]
+            })
+            .collect();
+    }
     // slabs: the box of the outline (top at the level, thickness downwards)
     if let app_api::core_bim::ElementKind::Slab { outline, thickness } = &e.kind {
         let Some(first) = outline.first() else {
@@ -408,18 +445,59 @@ fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
             c(b, w0, h1),
         ]
     };
+    // any quadrilateral (w, h) in the section plane, extruded from a to b
+    let prism = |q: [(f64, f64); 4]| -> [V3; 8] {
+        let c = |p: V3, (wv, hv): (f64, f64)| p.add(w.mul(wv)).add(h.mul(hv));
+        [
+            c(a, q[0]),
+            c(a, q[1]),
+            c(a, q[2]),
+            c(a, q[3]),
+            c(b, q[0]),
+            c(b, q[1]),
+            c(b, q[2]),
+            c(b, q[3]),
+        ]
+    };
+    // a ring between radii ri and ro as 16 segments (ri = 0: a solid round)
+    let ring = |ro: f64, ri: f64| -> Vec<[V3; 8]> {
+        const N: usize = 16;
+        (0..N)
+            .map(|k| {
+                let t0 = k as f64 / N as f64 * std::f64::consts::TAU;
+                let t1 = (k + 1) as f64 / N as f64 * std::f64::consts::TAU;
+                let p = |r: f64, t: f64| (r * t.cos(), r * t.sin());
+                prism([p(ro, t0), p(ro, t1), p(ri, t1), p(ri, t0)])
+            })
+            .collect()
+    };
+    let Some(s) = props.filter(|_| e.material.family == MaterialFamily::Steel) else {
+        return vec![quad(-bf / 2.0, bf / 2.0, -d / 2.0, d / 2.0)];
+    };
+    let wall = app_api::steel_domain::shape::wall_thickness(&s);
     match (
-        e.material.family,
-        props.and_then(|s| s.web_thickness.map(|tw| (s, tw))),
+        app_api::steel_domain::shape::IShape::from(&s),
+        s.shape,
+        wall,
     ) {
-        (MaterialFamily::Steel, Some((s, tw))) if s.width > tw => {
-            // flange thickness estimated from the area: A = 2·bf·tf + (d − 2tf)·tw
-            let tf = ((s.area - d * tw) / (2.0 * (bf - tw))).clamp(0.002, d / 4.0);
+        (Some(i), _, _) => {
+            let (tw, tf) = (i.tw, i.tf);
             vec![
                 quad(-bf / 2.0, bf / 2.0, d / 2.0 - tf, d / 2.0),
                 quad(-bf / 2.0, bf / 2.0, -d / 2.0, -d / 2.0 + tf),
                 quad(-tw / 2.0, tw / 2.0, -d / 2.0 + tf, d / 2.0 - tf),
             ]
+        }
+        (None, ShapeClass::Rhs, Some(t)) => vec![
+            quad(-bf / 2.0, bf / 2.0, d / 2.0 - t, d / 2.0),
+            quad(-bf / 2.0, bf / 2.0, -d / 2.0, -d / 2.0 + t),
+            quad(-bf / 2.0, -bf / 2.0 + t, -d / 2.0 + t, d / 2.0 - t),
+            quad(bf / 2.0 - t, bf / 2.0, -d / 2.0 + t, d / 2.0 - t),
+        ],
+        (None, ShapeClass::Chs, Some(t)) => ring(d / 2.0, d / 2.0 - t),
+        // a solid square-bounded section lighter than its box is a round bar
+        (None, ShapeClass::Solid, _) if (d - bf).abs() < 1e-9 && s.area < 0.8 * d * bf => {
+            ring(d / 2.0, 0.0)
         }
         _ => vec![quad(-bf / 2.0, bf / 2.0, -d / 2.0, d / 2.0)],
     }

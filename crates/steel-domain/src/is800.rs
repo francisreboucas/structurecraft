@@ -1,4 +1,5 @@
-//! IS 800:2007 (limit state method) — subset for rolled doubly symmetric I shapes, with
+//! IS 800:2007 (limit state method) — subset for doubly symmetric I shapes, rolled or welded
+//! (welded flange limits of Table 2, αLT = 0.49 and the welded classes of Table 10), with
 //! calculation records. Implemented: section classification (Table 2), design bending strength
 //! of laterally supported beams (8.2.1.2, with the 1.2·Ze·fy/γm0 limit of simply supported
 //! beams) and laterally unsupported beams (8.2.2, elastic Mcr of 8.2.2.1 and αLT = 0.21 for rolled
@@ -22,13 +23,19 @@ const G_STEEL: f64 = 76.9e9;
 
 pub struct Is800;
 
-/// Section class (Table 2): 1 plastic, 2 compact, 3 semi-compact, 4 slender. Rolled flange
-/// outstand b/tf with b = bf/2, web d/tw with the neutral axis at mid-depth.
+/// Section class (Table 2): 1 plastic, 2 compact, 3 semi-compact, 4 slender. Flange outstand
+/// b/tf with b = bf/2 (rolled 9.4ε/10.5ε/15.7ε, welded 8.4ε/9.4ε/13.6ε), web d/tw with the
+/// neutral axis at mid-depth.
 pub fn class(s: &IShape, fy: f64) -> u8 {
     let eps = (250e6 / fy).sqrt();
     let f = (s.bf / 2.0) / s.tf;
     let w = s.h / s.tw;
-    let flange = [9.4, 10.5, 15.7]
+    let limits = if s.welded {
+        [8.4, 9.4, 13.6]
+    } else {
+        [9.4, 10.5, 15.7]
+    };
+    let flange = limits
         .iter()
         .position(|k| f <= k * eps)
         .map_or(4, |i| i as u8 + 1);
@@ -53,10 +60,11 @@ pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8) -> (f64, Vec<S>) 
     let mcr =
         (pi2 * e * s.iy / (llt * llt) * (G_STEEL * s.j + pi2 * e * s.cw / (llt * llt))).sqrt();
     let lambda = (beta_b * s.zx * fy / mcr).sqrt();
+    let alpha_lt = if s.welded { 0.49 } else { 0.21 };
     let chi_lt = if lambda <= 0.4 {
         1.0
     } else {
-        chi(0.21, lambda)
+        chi(alpha_lt, lambda)
     };
     let unsupported = beta_b * s.zx * chi_lt * fy / GAMMA_M0;
     let md = supported.min(unsupported);
@@ -99,7 +107,17 @@ pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8) -> (f64, Vec<S>) 
             lambda,
             3,
         ),
-        S::number("χLT", "step.chi", "αLT = 0.21 (rolled)", chi_lt, 3),
+        S::number(
+            "χLT",
+            "step.chi",
+            if s.welded {
+                "αLT = 0.49 (welded)"
+            } else {
+                "αLT = 0.21 (rolled)"
+            },
+            chi_lt,
+            3,
+        ),
         S::q(
             "Md,LT",
             "step.mrd_ltb",
@@ -117,7 +135,13 @@ pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
     let r = s.ry;
     let fcc = std::f64::consts::PI.powi(2) * e / (l / r).powi(2);
     let lambda = (fy / fcc).sqrt();
-    let alpha = if s.d / s.bf > 1.2 { 0.34 } else { 0.49 };
+    // Table 10, y-y: rolled class b (h/bf > 1.2) or c; welded class c (tf ≤ 40 mm) or d
+    let (alpha, curve) = match (s.welded, s.d / s.bf > 1.2, s.tf <= 0.040) {
+        (false, true, _) => (0.34, "class b (rolled, y-y, h/bf > 1.2)"),
+        (false, false, _) => (0.49, "class c (rolled, y-y, h/bf ≤ 1.2)"),
+        (true, _, true) => (0.49, "class c (welded, y-y, tf ≤ 40 mm)"),
+        (true, _, false) => (0.76, "class d (welded, y-y, tf > 40 mm)"),
+    };
     let x = chi(alpha, lambda);
     let pd = s.area * x * fy / GAMMA_M0;
     let steps = vec![
@@ -125,17 +149,7 @@ pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
         S::number("KL/r", "step.slenderness", "K = 1, minor axis", l / r, 1),
         S::q("fcc", "step.fcc", "π²E/(KL/r)²", fcc, Quantity::Stress),
         S::number("λ", "step.lambda0", "√(fy/fcc)", lambda, 3),
-        S::number(
-            "α",
-            "step.alpha",
-            if s.d / s.bf > 1.2 {
-                "class b (y-y, h/bf > 1.2)"
-            } else {
-                "class c (y-y, h/bf ≤ 1.2)"
-            },
-            alpha,
-            2,
-        ),
+        S::number("α", "step.alpha", curve, alpha, 2),
         S::number("χ", "step.chi", "1/(φ + √(φ² − λ²))", x, 3),
         S::q("Pd", "step.nrd", "Ae·χ·fy/γm0", pd, Quantity::Force),
     ];
@@ -171,7 +185,7 @@ impl DesignCode for Is800 {
             return vec![];
         };
         let Some(s) = IShape::from(&ctx.props.section) else {
-            return vec![];
+            return vec![ctx.not_covered(ID, "note.section_not_covered")];
         };
         let (fy, e) = (g.fy, g.e);
         let cls = class(&s, fy);
@@ -363,5 +377,30 @@ mod tests {
         assert!((md - expect).abs() / expect < 1e-9);
         let (long, _) = bending(&s, g.fy, g.e, 8.0, cls);
         assert!(long < 0.6 * md);
+    }
+
+    /// PS 500x300x8x12.5 (bf/2tf = 12, h/tw = 59.4, kc = 0.519) in A572-50, used by the
+    /// welded-section benchmarks; `welded = false` gives the same geometry as a rolled row.
+    fn ps_500x300(welded: bool) -> core_bim::SectionProperties {
+        let mut s = crate::shape::parametric(&core_bim::ParametricSection::WeldedI {
+            d: 0.5,
+            bf: 0.3,
+            tw: 0.008,
+            tf: 0.0125,
+        });
+        if !welded {
+            s.fabrication = core_bim::Fabrication::Rolled;
+        }
+        s
+    }
+
+    /// Table 2 flange outstand b/tf = 12 with ε = √(250/345) = 0.851: rolled limits 8.0, 8.9,
+    /// 13.4 give semi-compact (3); welded limits 7.2, 8.0, 11.6 give slender (4).
+    #[test]
+    fn welded_flanges_have_tighter_limits() {
+        let w = IShape::from(&ps_500x300(true)).unwrap();
+        let r = IShape::from(&ps_500x300(false)).unwrap();
+        assert_eq!(class(&r, 345e6), 3);
+        assert_eq!(class(&w, 345e6), 4);
     }
 }

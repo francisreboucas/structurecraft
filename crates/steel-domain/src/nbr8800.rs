@@ -10,6 +10,7 @@ use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
 use crate::material;
+use crate::shape::IShape;
 
 pub const GAMMA_A1: f64 = 1.10;
 const ID: &str = "nbr8800:2008";
@@ -25,16 +26,12 @@ pub fn chi(lambda0: f64) -> f64 {
     }
 }
 
-/// Plastic modulus about the minor axis of an I shape, from its area and web (flange thickness
-/// estimated like the frame solver does): Zy = bf²·tf/2 + (d − 2tf)·tw²/4.
+/// Plastic modulus about the minor axis of an I shape: Zy = bf²·tf/2 + (d − 2tf)·tw²/4, with
+/// tf from the catalog or the parametric section, or estimated from the area.
 fn z_minor(s: &core_bim::SectionProperties) -> f64 {
-    match s.web_thickness {
-        Some(tw) if s.width > tw => {
-            let tf = ((s.area - s.depth * tw) / (2.0 * (s.width - tw))).clamp(0.002, s.depth / 4.0);
-            s.width * s.width * tf / 2.0 + (s.depth - 2.0 * tf) * tw * tw / 4.0
-        }
-        _ => s.width * s.width * s.depth / 4.0,
-    }
+    IShape::from(s)
+        .map(|i| i.zy)
+        .unwrap_or(s.width * s.width * s.depth / 4.0)
 }
 
 /// Combined axial force and bending (5.5.1.2), worst ULS combination:
@@ -150,29 +147,27 @@ pub fn bracing(e: &core_bim::Element) -> Bracing {
         .unwrap_or(Bracing { lb: None, cb: None })
 }
 
-/// Design bending resistance about the major axis of a doubly symmetric rolled I shape
-/// (Annex G): the least of lateral-torsional (FLT), flange local (FLM) and web local (FLA)
-/// buckling, with its calculation record. `None` for slender webs (Annex H, not covered).
+/// Design bending resistance about the major axis of a doubly symmetric I shape, rolled or
+/// welded (Annex G): the least of lateral-torsional (FLT), flange local (FLM) and web local
+/// (FLA) buckling, with its calculation record. Welded flanges use kc in FLM (Table G.1).
+/// `None` for slender webs (Annex H, not covered).
 pub fn bending_resistance(
     s: &core_bim::SectionProperties,
     g: &material::SteelGrade,
     length: f64,
     br: Bracing,
 ) -> Option<(f64, Vec<design_codes::CheckStep>, &'static str)> {
-    let tw = s.web_thickness?;
+    let i = IShape::from(s)?;
     let (e, fy) = (g.e, g.fy);
-    let d = s.depth;
-    let bf = s.width;
-    let tf = ((s.area - d * tw) / (2.0 * (bf - tw))).clamp(0.002, d / 4.0);
-    let h = d - 2.0 * tf;
+    let (tw, tf, h) = (i.tw, i.tf, i.h);
+    let welded = s.fabrication == core_bim::Fabrication::Welded;
     let w = s.w_el_major;
     let mpl = s.z_pl_major * fy;
     let sigma_r = 0.3 * fy;
     let mr = (fy - sigma_r) * w;
     let iy = s.i_minor;
     let ry = (iy / s.area).sqrt();
-    let j = (2.0 * bf * tf.powi(3) + h * tw.powi(3)) / 3.0;
-    let cw = iy * (d - tf).powi(2) / 4.0;
+    let (j, cw) = (i.j, i.cw);
     let lb = br.lb.unwrap_or(length).max(1e-3);
     let cb = br.cb.unwrap_or(1.0).clamp(1.0, 3.0);
 
@@ -191,14 +186,22 @@ pub fn bending_resistance(
     } else {
         mcr.min(mpl)
     };
-    // FLM (G.2.2, rolled)
-    let lf = bf / (2.0 * tf);
+    // FLM (Table G.1): rolled λr = 0.83√(E/(fy − σr)), Mcr = 0.69·E·W/λ²; welded
+    // λr = 0.95√(E/((fy − σr)/kc)), Mcr = 0.90·E·kc·W/λ², kc = 4/√(h/tw) in [0.35, 0.76]
+    let lf = i.bf / (2.0 * tf);
     let lf_p = 0.38 * (e / fy).sqrt();
-    let lf_r = 0.83 * (e / (fy - sigma_r)).sqrt();
+    let kc = (4.0 / (h / tw).sqrt()).clamp(0.35, 0.76);
+    let lf_r = if welded {
+        0.95 * (e / ((fy - sigma_r) / kc)).sqrt()
+    } else {
+        0.83 * (e / (fy - sigma_r)).sqrt()
+    };
     let m_flm = if lf <= lf_p {
         mpl
     } else if lf <= lf_r {
         mpl - (mpl - mr) * (lf - lf_p) / (lf_r - lf_p)
+    } else if welded {
+        0.90 * e * kc * w / (lf * lf)
     } else {
         0.69 * e * w / (lf * lf)
     };
@@ -266,7 +269,11 @@ pub fn bending_resistance(
         S::number(
             "bf/2tf",
             "step.lambda_flange",
-            "λp = 0.38√(E/fy), λr = 0.83√(E/(fy − σr))",
+            if welded {
+                "λp = 0.38√(E/fy), λr = 0.95√(E·kc/(fy − σr)), kc = 4/√(h/tw)"
+            } else {
+                "λp = 0.38√(E/fy), λr = 0.83√(E/(fy − σr))"
+            },
             lf,
             2,
         ),
@@ -320,6 +327,9 @@ impl DesignCode for Nbr8800 {
             return vec![];
         };
         let s = &ctx.props.section;
+        if IShape::from(s).is_none() {
+            return vec![ctx.not_covered(ID, "note.section_not_covered")];
+        }
         let mut out = Vec::new();
         match ctx.element.member_kind() {
             Some(MemberKind::Beam) => {
@@ -589,5 +599,37 @@ mod tests {
         )
         .unwrap();
         assert!(cb > one && cb <= short + 1e-6);
+    }
+
+    /// PS 500x300x8x12.5 (bf/2tf = 12, h/tw = 59.4, kc = 0.519) in A572-50, used by the
+    /// welded-section benchmarks; `welded = false` gives the same geometry as a rolled row.
+    fn ps_500x300(welded: bool) -> core_bim::SectionProperties {
+        let mut s = crate::shape::parametric(&core_bim::ParametricSection::WeldedI {
+            d: 0.5,
+            bf: 0.3,
+            tw: 0.008,
+            tf: 0.0125,
+        });
+        if !welded {
+            s.fabrication = core_bim::Fabrication::Rolled;
+        }
+        s
+    }
+
+    /// FLM of a welded flange (Table G.1, λr = 0.95√(E·kc/(fy − σr))) by hand: λ = 12,
+    /// λp = 9.149, λr = 19.70, MRd = 644.43 kN·m; the same geometry rolled (λr = 23.89) gives
+    /// 664.46 kN·m.
+    #[test]
+    fn welded_flange_local_buckling() {
+        let g = crate::material::grade("A572-50").unwrap();
+        let br = Bracing {
+            lb: Some(0.3),
+            cb: None,
+        };
+        let (w, _, mode) = bending_resistance(&ps_500x300(true), &g, 6.0, br).unwrap();
+        let (r, _, _) = bending_resistance(&ps_500x300(false), &g, 6.0, br).unwrap();
+        assert_eq!(mode, "FLM");
+        assert!((w - 644_427.9).abs() / w < 1e-4, "{w}");
+        assert!((r - 664_455.0).abs() / r < 1e-4, "{r}");
     }
 }

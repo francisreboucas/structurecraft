@@ -736,6 +736,7 @@ impl Session {
             match (mat.family, sec) {
                 (MaterialFamily::Steel, SectionRef::Catalog { .. })
                 | (MaterialFamily::Concrete, SectionRef::Rectangular { .. }) => Ok(()),
+                (MaterialFamily::Steel, SectionRef::Parametric(p)) => p.validate(),
                 _ => Err(format!(
                     "section {sec} does not suit material {}",
                     mat.grade
@@ -1085,6 +1086,59 @@ impl Session {
                         },
                         ext,
                     }),
+                }]
+            }
+            Command::CreatePlate {
+                outline,
+                thickness,
+                material,
+                name,
+                level,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Steel)
+                    .ok_or_else(|| format!("'{material}' is not a steel grade"))?;
+                check_plate_thickness(*thickness)?;
+                let pts: Vec<core_bim::Point3> = outline
+                    .iter()
+                    .map(|p| core_bim::Point3::new(p[0], p[1], p[2]))
+                    .collect();
+                check_plate_outline(&pts)?;
+                let lid = level
+                    .as_deref()
+                    .map(|l| m.resolve_level(l).map_err(|e| e.to_string()))
+                    .transpose()?;
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        member_type: None,
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: lid,
+                        material: mat,
+                        kind: ElementKind::Plate {
+                            outline: pts,
+                            thickness: *thickness,
+                        },
+                        ext: Default::default(),
+                    }),
+                }]
+            }
+            Command::SetPlateThickness { element, thickness } => {
+                let before = el(element)?;
+                let mut after = before.clone();
+                match &mut after.kind {
+                    ElementKind::Plate { thickness: t, .. } => *t = *thickness,
+                    _ => return Err(format!("{} is not a plate", before.label())),
+                }
+                check_plate_thickness(*thickness)?;
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
                 }]
             }
             Command::CreateSlab {
@@ -1584,7 +1638,7 @@ impl Session {
                 op: cmd.op_name().into(),
                 msg,
             };
-            let ops = Self::plan_one(&scratch, cmd).map_err(invalid)?;
+            let ops = Self::plan_one(&scratch, &cmd.normalized()).map_err(invalid)?;
             for op in &ops {
                 scratch.apply_op(op).map_err(|e| invalid(e.to_string()))?;
             }
@@ -1917,8 +1971,39 @@ impl Session {
 
     // ------------------------------------------------------------------ queries
 
+    /// Model consistency plus the domain warnings the core cannot know about: plates and
+    /// connection plates whose thickness is not in the workspace's series (RFC 0003).
     pub fn validate(&self) -> Vec<Issue> {
-        self.doc.model.validate(&self.tol)
+        let mut out = self.doc.model.validate(&self.tol);
+        let Some(series) = self.workspace().plates() else {
+            return out;
+        };
+        for e in self.doc.model.elements.values() {
+            let t = match &e.kind {
+                ElementKind::Plate { thickness, .. } => Some(*thickness),
+                ElementKind::Connection { params, .. } => {
+                    steel_domain::connection::ConnectionSpec::from_params(params)
+                        .ok()
+                        .map(|c| c.template.plate_thickness())
+                }
+                _ => None,
+            };
+            if let Some(t) = t.filter(|t| *t > 0.0 && !series.contains(*t)) {
+                let mut args = std::collections::BTreeMap::new();
+                args.insert("element".into(), e.label());
+                args.insert("thickness".into(), steel_domain::catalog::mm_text(t));
+                args.insert("series".into(), series.name().into());
+                let next = series.at_least(t).map(|s| series.label(s));
+                args.insert("suggested".into(), next.unwrap_or_else(|| "—".into()));
+                out.push(Issue {
+                    severity: core_bim::Severity::Warning,
+                    code: "issue.nonstandard_plate".into(),
+                    entity: Some(e.id),
+                    args,
+                });
+            }
+        }
+        out
     }
 
     pub fn elements(&self) -> Vec<ElementView> {
@@ -2238,6 +2323,46 @@ pub(crate) fn element_checks(
         }
     }
     out
+}
+
+/// A plate thickness must be positive and below 0.5 m (a larger number is a units mistake).
+fn check_plate_thickness(t: f64) -> Result<(), String> {
+    if t.is_finite() && t > 0.0 && t < 0.5 {
+        Ok(())
+    } else {
+        Err("plate thickness must be between 0 and 0.5 m".into())
+    }
+}
+
+/// A plate outline needs at least 3 finite points enclosing an area, all in one plane (1 mm).
+fn check_plate_outline(pts: &[core_bim::Point3]) -> Result<(), String> {
+    if pts.len() < 3
+        || pts
+            .iter()
+            .any(|p| !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()))
+    {
+        return Err("a plate outline needs at least 3 finite points".into());
+    }
+    // Newell's normal: its length is twice the polygon's area
+    let mut n = [0.0; 3];
+    for (i, a) in pts.iter().enumerate() {
+        let b = pts[(i + 1) % pts.len()];
+        n[0] += (a.y - b.y) * (a.z + b.z);
+        n[1] += (a.z - b.z) * (a.x + b.x);
+        n[2] += (a.x - b.x) * (a.y + b.y);
+    }
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if len < 1e-6 {
+        return Err("a plate outline must enclose an area".into());
+    }
+    let p0 = pts[0];
+    let off = |p: &core_bim::Point3| {
+        ((p.x - p0.x) * n[0] + (p.y - p0.y) * n[1] + (p.z - p0.z) * n[2]) / len
+    };
+    if pts.iter().any(|p| off(p).abs() > 1e-3) {
+        return Err("a plate outline must lie in one plane".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2627,5 +2752,173 @@ mod tests {
             .execute(&[c], &ExecContext::local_human(Origin::Cli, "x"))
             .unwrap_err();
         assert!(matches!(err, ApiError::Invalid { index: 0, .. }), "{err}");
+    }
+
+    fn parametric(text: &str) -> SectionRef {
+        SectionRef::Parametric(core_bim::ParametricSection::parse(text).unwrap())
+    }
+
+    /// Parametric sections are rounded to 0.1 mm, share types when equal, are refused when
+    /// impossible, and a welded I is design-checked while a hollow section reports
+    /// `check.not_covered` (RFC 0003).
+    #[test]
+    fn parametric_sections_are_typed_checked_or_reported() {
+        let mut s = Session::new("t", "en-US");
+        s.set_solver(SolverKind::SimpleSpan);
+        let h = ExecContext::local_human(Origin::Cli, "parametric");
+        let beam = |name: &str, section: SectionRef| {
+            let mut c = beam_cmd(name);
+            if let Command::CreateMember { section: sec, .. } = &mut c {
+                *sec = section;
+            }
+            c
+        };
+        let off = SectionRef::Parametric(core_bim::ParametricSection::WeldedI {
+            d: 0.500_02,
+            bf: 0.25,
+            tw: 0.008,
+            tf: 0.016,
+        });
+        s.execute(
+            &[
+                beam("V1", parametric("PS 500x250x8x16")),
+                beam("V2", off),
+                beam("V3", parametric("RHS 200x100x8")),
+                Command::AddMemberLoad {
+                    element: "V1".into(),
+                    case: "Q".into(),
+                    q: 10_000.0,
+                    direction: Default::default(),
+                },
+                Command::AddMemberLoad {
+                    element: "V3".into(),
+                    case: "Q".into(),
+                    q: 1_000.0,
+                    direction: Default::default(),
+                },
+            ],
+            &h,
+        )
+        .unwrap();
+        let ty = |n: &str| {
+            let e = s
+                .model()
+                .elements
+                .values()
+                .find(|e| e.label() == n)
+                .unwrap();
+            e.member_type.unwrap()
+        };
+        assert_eq!(ty("V1"), ty("V2"));
+        assert_ne!(ty("V1"), ty("V3"));
+        let bad = s.execute(&[beam("V4", parametric("PS 30x250x8x16"))], &h);
+        assert!(bad.is_err());
+        let checks = s.check("nbr8800").unwrap();
+        let of = |n: &str| -> Vec<&CheckResult> {
+            checks.iter().filter(|c| c.element_label == n).collect()
+        };
+        assert!(of("V1").iter().any(|c| c.check == "check.bending"));
+        let v3 = of("V3");
+        assert_eq!(v3.len(), 1);
+        assert_eq!(v3[0].check, "check.not_covered");
+        assert_eq!(v3[0].status, design_codes::CheckStatus::NotApplicable);
+    }
+
+    /// Plates: created in a plane, thickness changed, a thickness outside the workspace's series
+    /// warns with the next one, and the material list groups plates by thickness.
+    #[test]
+    fn plates_follow_the_thickness_series() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "plates");
+        let plate = |name: &str, t: f64, z: f64| Command::CreatePlate {
+            outline: vec![[0.0, 0.0, z], [0.4, 0.0, z], [0.4, 0.3, z], [0.0, 0.3, z]],
+            thickness: t,
+            material: "A36".into(),
+            name: Some(name.into()),
+            level: None,
+        };
+        s.execute(&[plate("CH1", 0.0125, 0.0), plate("CH2", 0.0125, 1.0)], &h)
+            .unwrap();
+        let warn = |s: &Session| {
+            s.validate()
+                .into_iter()
+                .filter(|i| i.code == "issue.nonstandard_plate")
+                .collect::<Vec<_>>()
+        };
+        assert!(warn(&s).is_empty());
+        s.execute(
+            &[Command::SetPlateThickness {
+                element: "CH2".into(),
+                thickness: 0.0113,
+            }],
+            &h,
+        )
+        .unwrap();
+        let w = warn(&s);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].args["suggested"], "12.5");
+        // not plane, not steel, absurd thickness
+        let skew = Command::CreatePlate {
+            outline: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.1],
+                [0.0, 1.0, 0.0],
+            ],
+            thickness: 0.01,
+            material: "A36".into(),
+            name: None,
+            level: None,
+        };
+        assert!(s.execute(&[skew], &h).is_err());
+        let mut concrete = plate("CH3", 0.01, 2.0);
+        if let Command::CreatePlate { material, .. } = &mut concrete {
+            *material = "C30".into();
+        }
+        assert!(s.execute(&[concrete], &h).is_err());
+        assert!(s.execute(&[plate("CH4", 2.0, 3.0)], &h).is_err());
+        let bom = crate::bom::material_list(s.model());
+        assert_eq!(bom.plates.len(), 2);
+        assert_eq!(bom.plate_groups.len(), 2);
+        let g = bom
+            .plate_groups
+            .iter()
+            .find(|g| g.name == "CH 12.5")
+            .unwrap();
+        assert_eq!(g.count, 1);
+        assert!((g.area - 0.12).abs() < 1e-9);
+        assert!((g.mass - 0.12 * 0.0125 * 7850.0).abs() < 1e-9);
+    }
+
+    /// A base plate thinner than required gets the next thickness of the series in its record.
+    #[test]
+    fn thin_base_plates_get_a_commercial_thickness() {
+        let text = include_str!("../../../examples/mixed-frame.json").replacen(
+            "\"plate_thickness\": 0.025",
+            "\"plate_thickness\": 0.004",
+            1,
+        );
+        let cmds: Vec<Command> = serde_json::from_str(&text).unwrap();
+        let mut s = Session::new("t", "en-US");
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let checks = s.check("nbr8800").unwrap();
+        let bp = checks
+            .iter()
+            .find(|c| c.check == "check.base_plate_bending" && c.capacity < 0.005)
+            .expect("the thin base plate is checked");
+        assert!(bp.demand > 0.004, "required {}", bp.demand);
+        let sug = bp
+            .steps
+            .iter()
+            .find(|x| x.label == "step.plate_thickness_suggested")
+            .expect("a suggested thickness");
+        let series = steel_domain::catalog::plate_series("br").unwrap();
+        assert_eq!(series.at_least(bp.demand), Some(sug.value));
+        assert!(
+            s.validate()
+                .iter()
+                .any(|i| i.code == "issue.nonstandard_plate")
+        );
     }
 }

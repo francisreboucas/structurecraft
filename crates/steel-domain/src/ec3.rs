@@ -1,4 +1,7 @@
-//! EN 1993-1-1:2005 (Eurocode 3) — subset for rolled doubly symmetric I shapes, recommended
+//! EN 1993-1-1:2005 (Eurocode 3) — subset for doubly symmetric I shapes, rolled or welded
+//! (buckling curves from Tables 6.2 and 6.4 by fabrication; the flange outstand c is taken as
+//! (b − tw)/2 for both, conservative since neither the root radius nor the weld is deducted),
+//! recommended
 //! values (γM0 = γM1 = 1.0), with calculation records. Implemented: cross-section class
 //! (flange and web in bending, 5.5), bending resistance (6.2.5) with lateral-torsional buckling
 //! by the general method (6.3.2.2, C1 from Cb), shear (6.2.6), flexural buckling about the minor
@@ -58,7 +61,14 @@ pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) 
     let mcr = c1 * pi2 * e * s.iy / (lb * lb)
         * (s.cw / s.iy + lb * lb * G_STEEL * s.j / (pi2 * e * s.iy)).sqrt();
     let lambda = (w * fy / mcr).sqrt();
-    let alpha = if s.d / s.bf <= 2.0 { 0.21 } else { 0.34 };
+    // Table 6.4 (general case): rolled I curve a (h/b ≤ 2) or b; welded I curve c or d
+    let slender = s.d / s.bf > 2.0;
+    let (alpha, curve) = match (s.welded, slender) {
+        (false, false) => (0.21, "curve a (rolled, h/b ≤ 2)"),
+        (false, true) => (0.34, "curve b (rolled, h/b > 2)"),
+        (true, false) => (0.49, "curve c (welded, h/b ≤ 2)"),
+        (true, true) => (0.76, "curve d (welded, h/b > 2)"),
+    };
     let chi_lt = if lambda <= 0.2 {
         1.0
     } else {
@@ -76,17 +86,7 @@ pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) 
             Quantity::Moment,
         ),
         S::number("λ̄LT", "step.lambda_ltb", "√(W·fy/Mcr)", lambda, 3),
-        S::number(
-            "αLT",
-            "step.alpha",
-            if s.d / s.bf <= 2.0 {
-                "curve a (h/b ≤ 2)"
-            } else {
-                "curve b (h/b > 2)"
-            },
-            alpha,
-            2,
-        ),
+        S::number("αLT", "step.alpha", curve, alpha, 2),
         S::number(
             "χLT",
             "step.chi",
@@ -109,7 +109,13 @@ pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) 
 pub fn buckling(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
     let ncr = std::f64::consts::PI.powi(2) * e * s.iy / (l * l);
     let lambda = (s.area * fy / ncr).sqrt();
-    let alpha = if s.d / s.bf > 1.2 { 0.34 } else { 0.49 };
+    // Table 6.2, z-z: rolled I curve b (h/b > 1.2) or c; welded I curve c (tf ≤ 40 mm) or d
+    let (alpha, curve) = match (s.welded, s.d / s.bf > 1.2, s.tf <= 0.040) {
+        (false, true, _) => (0.34, "curve b (rolled, z-z, h/b > 1.2)"),
+        (false, false, _) => (0.49, "curve c (rolled, z-z, h/b ≤ 1.2)"),
+        (true, _, true) => (0.49, "curve c (welded, z-z, tf ≤ 40 mm)"),
+        (true, _, false) => (0.76, "curve d (welded, z-z, tf > 40 mm)"),
+    };
     let x = if lambda <= 0.2 {
         1.0
     } else {
@@ -120,17 +126,7 @@ pub fn buckling(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
         S::q("A", "step.area", "", s.area, Quantity::Area),
         S::q("Ncr", "step.ne", "π²EIz/L²", ncr, Quantity::Force),
         S::number("λ̄", "step.lambda0", "√(A·fy/Ncr)", lambda, 3),
-        S::number(
-            "α",
-            "step.alpha",
-            if s.d / s.bf > 1.2 {
-                "curve b (z-z, h/b > 1.2)"
-            } else {
-                "curve c (z-z, h/b ≤ 1.2)"
-            },
-            alpha,
-            2,
-        ),
+        S::number("α", "step.alpha", curve, alpha, 2),
         S::number("χ", "step.chi", "1/(Φ + √(Φ² − λ̄²))", x, 3),
         S::q("Nb,Rd", "step.nrd", "χ · A · fy / γM1", nb, Quantity::Force),
     ];
@@ -161,7 +157,7 @@ impl DesignCode for Ec3 {
             return vec![];
         };
         let Some(s) = IShape::from(&ctx.props.section) else {
-            return vec![];
+            return vec![ctx.not_covered(ID, "note.section_not_covered")];
         };
         let (fy, e) = (g.fy, g.e);
         let cls = class(&s, fy);
@@ -403,5 +399,32 @@ mod tests {
     fn chi_matches_the_curve_formula() {
         // λ̄ = 1.0, curve b (α = 0.34): Φ = 0.5·(1 + 0.34·0.8 + 1) = 1.136, χ = 0.5970
         assert!((chi(0.34, 1.0, 0.2) - 0.5970).abs() < 1e-4);
+    }
+
+    /// PS 500x300x8x12.5 (bf/2tf = 12, h/tw = 59.4, kc = 0.519) in A572-50, used by the
+    /// welded-section benchmarks; `welded = false` gives the same geometry as a rolled row.
+    fn ps_500x300(welded: bool) -> core_bim::SectionProperties {
+        let mut s = crate::shape::parametric(&core_bim::ParametricSection::WeldedI {
+            d: 0.5,
+            bf: 0.3,
+            tw: 0.008,
+            tf: 0.0125,
+        });
+        if !welded {
+            s.fabrication = core_bim::Fabrication::Rolled;
+        }
+        s
+    }
+
+    /// Flexural buckling about z-z, L = 4 m, by hand: λ̄ = 0.7494; welded I (Table 6.2,
+    /// tf ≤ 40 mm) curve c, Nb,Rd = 2705.3 kN; rolled with h/b > 1.2 curve b, 2943.8 kN.
+    #[test]
+    fn welded_sections_use_their_buckling_curve() {
+        let w = IShape::from(&ps_500x300(true)).unwrap();
+        let r = IShape::from(&ps_500x300(false)).unwrap();
+        let (nw, _) = buckling(&w, 345e6, 200e9, 4.0);
+        let (nr, _) = buckling(&r, 345e6, 200e9, 4.0);
+        assert!((nw - 2_705_254.5).abs() / nw < 1e-4, "{nw}");
+        assert!((nr - 2_943_781.2).abs() / nr < 1e-4, "{nr}");
     }
 }

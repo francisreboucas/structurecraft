@@ -37,6 +37,8 @@ pub struct Workspace {
     pub profile_prefixes: &'static [&'static str],
     /// Mark prefixes for beams, columns and braces.
     pub marks: [&'static str; 3],
+    /// Id of the series of commercial plate thicknesses (`catalogs/plates-*.toml`).
+    pub plate_series: &'static str,
 }
 
 fn asce7(c: &[LoadCase]) -> Vec<Combination> {
@@ -62,8 +64,9 @@ pub const WORKSPACES: &[Workspace] = &[
         combine: nbr8681::normal_combinations,
         steel_grades: &["A572-50", "A36", "AR350"],
         concrete_classes: &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        profile_prefixes: &["W"],
+        profile_prefixes: &["W", "VS"],
         marks: ["V", "P", "CV"],
+        plate_series: "br",
     },
     Workspace {
         id: "us",
@@ -79,6 +82,7 @@ pub const WORKSPACES: &[Workspace] = &[
         concrete_classes: &["C21", "C28", "C35", "C42"],
         profile_prefixes: &["W"],
         marks: ["B", "C", "BR"],
+        plate_series: "us",
     },
     Workspace {
         id: "eu",
@@ -96,6 +100,7 @@ pub const WORKSPACES: &[Workspace] = &[
         ],
         profile_prefixes: &["IPE", "HE"],
         marks: ["B", "C", "BR"],
+        plate_series: "eu",
     },
     Workspace {
         id: "in",
@@ -111,6 +116,7 @@ pub const WORKSPACES: &[Workspace] = &[
         concrete_classes: &["M20", "M25", "M30", "M35", "M40"],
         profile_prefixes: &["ISMB", "W"],
         marks: ["B", "C", "BR"],
+        plate_series: "in",
     },
 ];
 
@@ -124,9 +130,55 @@ pub fn find(id: &str) -> Option<&'static Workspace> {
     WORKSPACES.iter().find(|w| w.id.eq_ignore_ascii_case(id))
 }
 
+/// The parametric section families (RFC 0003) for discovery (MCP `list_catalog`, `stcad
+/// catalog`): parameters in metres, the limits checked and an example section.
+pub fn parametric_families() -> serde_json::Value {
+    serde_json::json!([
+        {"family": "welded_i", "prefix": "PS", "params": ["d", "bf", "tw", "tf"],
+         "meaning": "doubly symmetric welded I: depth, flange width, web and flange thickness",
+         "limits": "2·tf < d, tw < bf", "checked": true,
+         "example": {"type": "parametric", "family": "welded_i", "d": 0.5, "bf": 0.25, "tw": 0.008, "tf": 0.016}},
+        {"family": "rhs", "prefix": "RHS", "params": ["h", "b", "t"],
+         "meaning": "rectangular hollow section (sharp corners): height, width, wall",
+         "limits": "2·t < min(h, b)", "checked": false,
+         "example": {"type": "parametric", "family": "rhs", "h": 0.2, "b": 0.1, "t": 0.008}},
+        {"family": "chs", "prefix": "CHS", "params": ["d", "t"],
+         "meaning": "circular hollow section: outside diameter, wall",
+         "limits": "2·t < d", "checked": false,
+         "example": {"type": "parametric", "family": "chs", "d": 0.1683, "t": 0.0064}},
+        {"family": "flat_bar", "prefix": "FB", "params": ["b", "t"],
+         "meaning": "flat bar: width (the depth at rotation 0) and thickness",
+         "limits": "positive", "checked": false,
+         "example": {"type": "parametric", "family": "flat_bar", "b": 0.1, "t": 0.0125}},
+        {"family": "round_bar", "prefix": "RB", "params": ["d"],
+         "meaning": "solid round bar: diameter",
+         "limits": "positive", "checked": false,
+         "example": {"type": "parametric", "family": "round_bar", "d": 0.025}}
+    ])
+}
+
+/// A plate thickness series for discovery: thicknesses in mm and their names.
+pub fn plate_series_info(id: &str) -> Option<serde_json::Value> {
+    let s = steel_domain::catalog::plate_series(id)?;
+    let t = s.thicknesses();
+    Some(serde_json::json!({
+        "id": s.id(),
+        "name": s.name(),
+        "source": s.source(),
+        "status": s.status(),
+        "thicknesses_mm": t.iter().map(|v| v * 1000.0).collect::<Vec<_>>(),
+        "labels": t.iter().map(|v| s.label(*v)).collect::<Vec<_>>(),
+    }))
+}
+
 impl Workspace {
     pub fn profiles(&self) -> Vec<&'static str> {
         steel_domain::catalog::designations_with(self.profile_prefixes)
+    }
+
+    /// The workspace's series of commercial plate thicknesses.
+    pub fn plates(&self) -> Option<steel_domain::catalog::PlateSeries> {
+        steel_domain::catalog::plate_series(self.plate_series)
     }
 }
 
@@ -152,6 +204,7 @@ mod tests {
                 );
             }
             assert!(!w.profiles().is_empty(), "{} has no profiles", w.id);
+            assert!(w.plates().is_some(), "{} has no plate series", w.id);
             let cases = core_bim::Model::new("t", "en-US")
                 .load_cases
                 .into_values()

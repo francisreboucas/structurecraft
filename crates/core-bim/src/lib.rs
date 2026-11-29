@@ -14,6 +14,7 @@ pub mod element;
 pub mod error;
 pub mod loads;
 pub mod model;
+pub mod parametric;
 pub mod section;
 pub mod tx;
 
@@ -33,5 +34,6 @@ pub use model::{
     DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, MemberType, Model,
     Op, ProjectInfo, Severity,
 };
-pub use section::{MemberProperties, SectionProperties};
+pub use parametric::ParametricSection;
+pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};
 pub use tx::{Author, Origin, Transaction, TxKind, TxMeta, now_ms};

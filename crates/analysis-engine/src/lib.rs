@@ -475,6 +475,7 @@ mod tests {
                 depth: 0.3,
                 width: 0.15,
                 web_thickness: Some(0.006),
+                ..Default::default()
             },
             e_modulus: 200e9,
             unit_weight: 0.0,

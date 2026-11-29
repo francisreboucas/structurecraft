@@ -306,8 +306,22 @@ impl StructureApp {
                         let n = fails.to_string();
                         (tra(l, "ui.status.fails", &[("n", &n)]), t.error)
                     } else {
-                        let n = self.checks.len().to_string();
-                        (tra(l, "ui.status.checks_ok", &[("n", &n)]), t.ok)
+                        // checks that did not run (sections a code does not cover) are not OK
+                        let unchecked = self
+                            .checks
+                            .iter()
+                            .filter(|c| c.check == "check.not_covered")
+                            .count();
+                        let n = (self.checks.len() - unchecked).to_string();
+                        if unchecked > 0 {
+                            let u = unchecked.to_string();
+                            (
+                                tra(l, "ui.status.checks_ok_unchecked", &[("n", &n), ("u", &u)]),
+                                t.warn,
+                            )
+                        } else {
+                            (tra(l, "ui.status.checks_ok", &[("n", &n)]), t.ok)
+                        }
                     };
                     if chip(ui, &text, col).clicked() {
                         act = Some(Action::ShowChecks(None));

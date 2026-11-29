@@ -79,13 +79,17 @@ fn local_axes(a: V3, b: V3, rotation: f64) -> [V3; 3] {
     [x, y, z]
 }
 
-/// Torsion constant: thin-walled I shape (flange thickness from the area) or rectangle.
+/// Torsion constant: the section's own when known (catalog format 2, parametric sections),
+/// else thin-walled I shape (flange thickness from the area) or rectangle.
 fn torsion_constant(bar: &Bar) -> f64 {
     let s = &bar.props.section;
     // grillage strips: half the strip's own constant, b·t³/6, so the two directions together
     // give the plate's torsional rigidity (Hambly)
     if bar.strip.is_some() {
         return s.width * s.depth.powi(3) / 6.0;
+    }
+    if let Some(j) = s.torsion_constant {
+        return j;
     }
     match s.web_thickness {
         Some(tw) if s.width > tw => {
@@ -888,6 +892,7 @@ mod tests {
                 depth: 0.3,
                 width: 0.15,
                 web_thickness: Some(0.006),
+                ..Default::default()
             },
             e_modulus: 200e9,
             unit_weight: 0.0,

@@ -1,0 +1,37 @@
+# Welded I shapes, VS series (NBR 5884), given by their dimensions (format 2)
+# Units: d, bf, tw, tf in mm. The properties are computed from the dimensions (no fillets).
+
+format = 2
+name = "Welded I shapes, VS series (NBR 5884)"
+source = "Dimensions transcribed for illustration from typical NBR 5884 VS tables; checked only against the nominal mass in the designation"
+status = "illustrative"  # replace with the official table before real use
+family = "VS"
+fabrication = "welded"
+
+[[shape]]
+designation = "VS400x49"
+d = 400.0
+bf = 200.0
+tw = 6.3
+tf = 9.5
+
+[[shape]]
+designation = "VS450x51"
+d = 450.0
+bf = 200.0
+tw = 6.3
+tf = 9.5
+
+[[shape]]
+designation = "VS500x86"
+d = 500.0
+bf = 250.0
+tw = 6.3
+tf = 16.0
+
+[[shape]]
+designation = "VS600x95"
+d = 600.0
+bf = 300.0
+tw = 8.0
+tf = 12.5

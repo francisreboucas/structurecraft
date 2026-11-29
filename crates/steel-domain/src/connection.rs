@@ -209,6 +209,21 @@ pub fn bolt_fub(standard: &str) -> Option<f64> {
 }
 
 impl ConnectionTemplate {
+    /// Thickness of the connection's plate (m).
+    pub fn plate_thickness(&self) -> f64 {
+        match self {
+            Self::ShearTab {
+                plate_thickness, ..
+            }
+            | Self::EndPlate {
+                plate_thickness, ..
+            }
+            | Self::BasePlate {
+                plate_thickness, ..
+            } => *plate_thickness,
+        }
+    }
+
     pub fn template_id(&self) -> &'static str {
         match self {
             Self::ShearTab { .. } => "steel.shear_tab",

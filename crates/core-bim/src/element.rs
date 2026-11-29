@@ -62,6 +62,8 @@ pub enum SectionRef {
     Catalog { designation: String },
     /// Rectangular section (concrete), dimensions in m.
     Rectangular { b: f64, h: f64 },
+    /// Steel section given by its dimensions (RFC 0003).
+    Parametric(crate::ParametricSection),
 }
 
 impl fmt::Display for SectionRef {
@@ -69,6 +71,7 @@ impl fmt::Display for SectionRef {
         match self {
             SectionRef::Catalog { designation } => write!(f, "{designation}"),
             SectionRef::Rectangular { b, h } => write!(f, "{:.0}x{:.0}", b * 100.0, h * 100.0),
+            SectionRef::Parametric(p) => write!(f, "{p}"),
         }
     }
 }

@@ -661,15 +661,33 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
             out.skipped.push(format!("{who}: zero length"));
             continue;
         }
+        let dim = |i: usize| m.len(profile.args.get(i));
+        let steel_material = material
+            .get(&id)
+            .is_some_and(|g| (defaults.is_steel_grade)(g));
+        let parametric = |p: core_bim::ParametricSection| {
+            let p = p.normalized();
+            p.validate().map(|_| SectionRef::Parametric(p))
+        };
         let section = match profile.kind.as_str() {
             "IFCRECTANGLEPROFILEDEF" => {
-                let (Some(xd), Some(yd)) = (m.len(profile.args.get(3)), m.len(profile.args.get(4)))
-                else {
+                let (Some(xd), Some(yd)) = (dim(3), dim(4)) else {
                     out.skipped
                         .push(format!("{who}: rectangle without dimensions"));
                     continue;
                 };
-                SectionRef::Rectangular { b: xd, h: yd }
+                if steel_material {
+                    // a steel rectangle is a flat bar: depth along the profile's Y
+                    match parametric(core_bim::ParametricSection::FlatBar { b: yd, t: xd }) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            out.skipped.push(format!("{who}: {e}"));
+                            continue;
+                        }
+                    }
+                } else {
+                    SectionRef::Rectangular { b: xd, h: yd }
+                }
             }
             "IFCISHAPEPROFILEDEF" => {
                 let name = profile
@@ -681,9 +699,73 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
                 if (defaults.is_profile)(&name) {
                     SectionRef::Catalog { designation: name }
                 } else {
+                    // not in the catalogs: a welded I with the profile's own dimensions
+                    let (Some(bf), Some(d), Some(tw), Some(tf)) = (dim(3), dim(4), dim(5), dim(6))
+                    else {
+                        out.skipped.push(format!(
+                            "{who}: I profile '{name}' is not in the catalogs and has no dimensions"
+                        ));
+                        continue;
+                    };
+                    match parametric(core_bim::ParametricSection::WeldedI { d, bf, tw, tf }) {
+                        Ok(s) => {
+                            let rolled = dim(7).is_some_and(|r| r > 0.0);
+                            out.notes.push(format!(
+                                "{who}: I profile '{name}' is not in the catalogs; imported as {s}{}",
+                                if rolled {
+                                    " (the file gives a root radius: it may be a rolled shape)"
+                                } else {
+                                    ""
+                                }
+                            ));
+                            s
+                        }
+                        Err(e) => {
+                            out.skipped.push(format!("{who}: {e}"));
+                            continue;
+                        }
+                    }
+                }
+            }
+            "IFCRECTANGLEHOLLOWPROFILEDEF" => {
+                let (Some(b), Some(h), Some(t)) = (dim(3), dim(4), dim(5)) else {
                     out.skipped
-                        .push(format!("{who}: I profile '{name}' is not in the catalogs"));
+                        .push(format!("{who}: hollow rectangle without dimensions"));
                     continue;
+                };
+                match parametric(core_bim::ParametricSection::Rhs { h, b, t }) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        out.skipped.push(format!("{who}: {e}"));
+                        continue;
+                    }
+                }
+            }
+            "IFCCIRCLEHOLLOWPROFILEDEF" => {
+                let (Some(r), Some(t)) = (dim(3), dim(4)) else {
+                    out.skipped
+                        .push(format!("{who}: hollow circle without dimensions"));
+                    continue;
+                };
+                match parametric(core_bim::ParametricSection::Chs { d: 2.0 * r, t }) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        out.skipped.push(format!("{who}: {e}"));
+                        continue;
+                    }
+                }
+            }
+            "IFCCIRCLEPROFILEDEF" => {
+                let Some(r) = dim(3) else {
+                    out.skipped.push(format!("{who}: circle without radius"));
+                    continue;
+                };
+                match parametric(core_bim::ParametricSection::RoundBar { d: 2.0 * r }) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        out.skipped.push(format!("{who}: {e}"));
+                        continue;
+                    }
                 }
             }
             other => {
@@ -692,7 +774,7 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
                 continue;
             }
         };
-        let steel = matches!(section, SectionRef::Catalog { .. });
+        let steel = !matches!(section, SectionRef::Rectangular { .. });
         let grade = match material.get(&id) {
             Some(g) if steel && (defaults.is_steel_grade)(g) => g.clone(),
             Some(g) if !steel && (defaults.is_concrete_class)(g) => g.clone(),
@@ -1060,5 +1142,68 @@ mod tests {
             assert_eq!(key(&a), key(&b));
             assert_eq!(a.model().levels.len(), b.model().levels.len());
         }
+    }
+
+    /// Parametric sections go out as their IFC profiles and come back as the same sections; an
+    /// I profile that is not in the catalogs comes back as a welded I with its dimensions.
+    #[test]
+    fn parametric_sections_round_trip() {
+        use crate::{ExecContext, Session};
+        use core_bim::{Author, MemberKind, Origin, ParametricSection};
+        let ctx = ExecContext {
+            author: Author::Human { user: "t".into() },
+            origin: Origin::Cli,
+            intent: "t".into(),
+        };
+        let sections = [
+            "PS 500x250x8x16",
+            "RHS 200x100x8",
+            "CHS 168.3x6.4",
+            "FB 100x12.5",
+            "RB 25",
+        ];
+        let cmds: Vec<Command> = sections
+            .iter()
+            .enumerate()
+            .map(|(i, d)| Command::CreateMember {
+                member_type: None,
+                kind: MemberKind::Beam,
+                start: [0.0, i as f64, 3.0],
+                end: [5.0, i as f64, 3.0],
+                material: "A36".into(),
+                section: SectionRef::Parametric(ParametricSection::parse(d).unwrap()),
+                name: Some(format!("B{i}")),
+                level: None,
+                rotation: 0.0,
+                releases: None,
+            })
+            .collect();
+        let mut a = Session::new("a", "en-US");
+        a.execute(&cmds, &ctx).unwrap();
+        let text = crate::export::ifc(a.model(), "test");
+        assert!(text.contains("IFCRECTANGLEHOLLOWPROFILEDEF"));
+        assert!(text.contains("IFCCIRCLEHOLLOWPROFILEDEF"));
+        let defaults = Defaults {
+            steel: "A572-50",
+            concrete: "C25",
+            is_steel_grade: &|g| steel_domain::material::grade(g).is_some(),
+            is_concrete_class: &|g| concrete_domain::material::grade(g).is_some(),
+            is_profile: &|p| steel_domain::catalog::lookup(p).is_some(),
+        };
+        let imp = import(&text, &defaults).unwrap();
+        assert!(imp.skipped.is_empty(), "{:?}", imp.skipped);
+        assert!(imp.notes.iter().any(|n| n.contains("PS 500x250x8x16")));
+        let mut b = Session::new("b", "en-US");
+        b.execute(&imp.commands, &ctx).unwrap();
+        let mut got: Vec<String> = b
+            .model()
+            .elements
+            .values()
+            .filter_map(|e| e.section().map(|s| format!("{} {s}", e.material.grade)))
+            .collect();
+        got.sort();
+        let mut want: Vec<String> = sections.iter().map(|d| format!("A36 {d}")).collect();
+        want.sort();
+        assert_eq!(got, want);
     }
 }

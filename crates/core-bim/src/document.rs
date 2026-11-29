@@ -21,7 +21,8 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///    would not read.
 /// 7: member types (`Model::member_types`, `Element::member_type`), which older builds would
 ///    drop.
-pub const FORMAT_VERSION: u32 = 7;
+/// 8: parametric steel sections (`SectionRef::Parametric`), which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 8;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -536,7 +537,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 7,
+  format_version: 8,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -553,12 +554,55 @@ mod tests {
         );
     }
 
+    /// Every parametric section family survives saving and opening (RFC 0003), as does a
+    /// plate element.
+    #[test]
+    fn parametric_sections_and_plates_round_trip() {
+        let mut doc = Document::new(Model::new("t", "en-US"));
+        let mut ops = vec![];
+        for d in [
+            "PS 500x250x8x16",
+            "RHS 200x100x8",
+            "CHS 168.3x6.4",
+            "FB 100x12.5",
+            "RB 25",
+        ] {
+            let mut b = beam();
+            b.id = Id::new();
+            if let ElementKind::Member { section, .. } = &mut b.kind {
+                *section = SectionRef::Parametric(crate::ParametricSection::parse(d).unwrap());
+            }
+            ops.push(Op::Insert {
+                after: Entity::Element(b),
+            });
+        }
+        let mut plate = beam();
+        plate.id = Id::new();
+        plate.kind = ElementKind::Plate {
+            outline: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(0.4, 0.0, 0.0),
+                Point3::new(0.4, 0.3, 0.0),
+            ],
+            thickness: 0.0125,
+        };
+        ops.push(Op::Insert {
+            after: Entity::Element(plate),
+        });
+        let m = meta(&doc);
+        doc.commit(m, ops).unwrap();
+        let text = doc.to_ron().unwrap();
+        let back = Document::from_ron(&text).unwrap();
+        assert_eq!(back.model.elements, doc.model.elements);
+        assert_eq!(back.to_ron().unwrap(), text);
+    }
+
     #[test]
     fn newer_format_versions_are_refused() {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 7,", "format_version: 99,");
+            .replace("format_version: 8,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))

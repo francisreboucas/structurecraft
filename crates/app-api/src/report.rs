@@ -28,6 +28,19 @@ pub fn checks_table(checks: &[CheckResult], f: &Formatter) -> String {
         f.tr("report.clause", &[]),
     );
     for c in checks {
+        // a check that does not apply (a section the code does not cover) has no numbers
+        if c.status == CheckStatus::NotApplicable && c.combination.is_empty() {
+            out += &format!(
+                "{:<8} {:<28} {:>14} {:>14} {:>7}  {:<10} —\n",
+                c.element_label,
+                f.tr(&c.check, &[]),
+                "—",
+                "—",
+                "—",
+                status_label(f, c.status),
+            );
+            continue;
+        }
         out += &format!(
             "{:<8} {:<28} {:>14} {:>14} {:>7}  {:<10} {} [{}]\n",
             c.element_label,
@@ -244,20 +257,38 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
     }
     if !m.plates.is_empty() {
         h += &format!(
-            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>t × b × h (mm)</th><th>kg</th></tr>",
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>{}</th><th>b × h (mm)</th><th>kg</th></tr>",
             t("bom.plates"),
             t("bom.connection"),
-            t("bom.grade")
+            t("bom.grade"),
+            t("bom.plate")
         );
         for l in &m.plates {
             h += &format!(
-                "<tr><td>{}</td><td>{}</td><td>{:.0} × {:.0} × {:.0}</td><td>{:.1}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.0} × {:.0}</td><td>{:.1}</td></tr>",
                 esc(&l.connection),
                 esc(&l.grade),
-                l.size[0] * 1000.0,
+                esc(&l.name),
                 l.size[1] * 1000.0,
                 l.size[2] * 1000.0,
                 l.mass
+            );
+        }
+        h += "</table>";
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>n</th><th>m²</th><th>kg</th></tr>",
+            t("bom.plates_by_thickness"),
+            t("bom.grade"),
+            t("bom.plate")
+        );
+        for g in &m.plate_groups {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.3}</td><td>{:.1}</td></tr>",
+                esc(&g.grade),
+                esc(&g.name),
+                g.count,
+                g.area,
+                g.mass
             );
         }
         h += "</table>";

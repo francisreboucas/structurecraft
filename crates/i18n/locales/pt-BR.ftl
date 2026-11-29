@@ -614,7 +614,7 @@ report.materials = Lista de materiais
 bom.steel = Perfis de aço
 bom.concrete = Concreto
 bom.rebar = Armaduras
-bom.plates = Chapas das ligações
+bom.plates = Chapas
 bom.bolts = Parafusos e chumbadores
 bom.grade = Aço
 bom.profile = Perfil
@@ -974,3 +974,18 @@ ui.types.assign = Atribuir tipos
 ui.types.none_yet = O projeto ainda não tem tipos de barra: lance uma barra e ela ganha um.
 ui.types.new_from_section = Novo tipo (pelo material e seção)
 ui.types.pick_hint = Escolher um tipo preenche material e seção; uma combinação nova cria um tipo novo.
+
+## RFC 0003: perfis paramétricos e chapas
+issue.bad_section = { $element }: { $section } não é uma seção válida.
+issue.nonstandard_plate = { $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
+check.not_covered = Não verificado (seção não coberta)
+note.section_not_covered = Esta norma verifica apenas perfis I; tubos e barras são analisados, mas não verificados.
+step.plate_thickness_suggested = Espessura comercial sugerida
+cmd.create_plate = Criar chapa
+cmd.set_plate_thickness = Trocar espessura da chapa
+bom.plates_by_thickness = Chapas por espessura
+bom.plate = Chapa
+ui.props.thickness = Espessura
+ui.props.plate_nonstandard = Espessura fora da série comercial do workspace.
+ui.intent.plate_thickness = Trocar { $element } para { $plate }
+ui.status.checks_ok_unchecked = { $n } verificações OK · { $u } não verificadas

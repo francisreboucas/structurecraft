@@ -156,6 +156,27 @@ impl CheckContext<'_> {
             .max_by(|a, b| f(a).abs().total_cmp(&f(b).abs()))
     }
 
+    /// A result saying that `code` does not check this member's section (a steel hollow
+    /// section or bar, RFC 0003): reported as not applicable under `check.not_covered`, so it
+    /// is listed and counted instead of reading as a pass.
+    pub fn not_covered(&self, code: &str, note: &str) -> CheckResult {
+        CheckResult {
+            element: self.element.id,
+            element_label: self.element.label(),
+            code: code.into(),
+            clause: String::new(),
+            check: "check.not_covered".into(),
+            combination: String::new(),
+            quantity: Quantity::Ratio,
+            demand: 0.0,
+            capacity: 0.0,
+            utilization: 0.0,
+            status: CheckStatus::NotApplicable,
+            notes: vec![note.into()],
+            steps: vec![],
+        }
+    }
+
     /// `CheckResult` builder that standardizes utilization and status.
     #[allow(clippy::too_many_arguments)]
     pub fn result(

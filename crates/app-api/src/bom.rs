@@ -1,5 +1,7 @@
 //! Material lists (quantity takeoff): steel members by grade and profile, concrete volume by class
-//! and element type, reinforcement by diameter, connection plates and bolts. Net quantities:
+//! and element type, reinforcement by diameter, plates (connection plates and plate elements,
+//! also grouped by grade and thickness under the workspace's names, RFC 0003) and bolts. Net
+//! quantities:
 //! member lengths between nodes; bars from the bar schedule ([`crate::drawings`]: no laps or
 //! anchorages, stirrups and ties with two hooks); no waste.
 
@@ -45,10 +47,28 @@ pub struct RebarLine {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PlateLine {
+    /// The connection or plate element.
     pub connection: String,
     pub grade: String,
-    /// Thickness × width × height (m).
+    /// Thickness × width × height (m); for a plate element, its extents in its plane.
     pub size: [f64; 3],
+    /// Plate name by thickness in the workspace ("CH 12.5", `PL 1/2"`).
+    pub name: String,
+    /// Area (m²).
+    pub area: f64,
+    pub mass: f64,
+}
+
+/// Plates of one grade and thickness.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PlateGroup {
+    pub grade: String,
+    /// m.
+    pub thickness: f64,
+    pub name: String,
+    pub count: usize,
+    /// m².
+    pub area: f64,
     pub mass: f64,
 }
 
@@ -75,8 +95,68 @@ pub struct MaterialList {
     pub concrete: Vec<ConcreteLine>,
     pub rebar: Vec<RebarLine>,
     pub plates: Vec<PlateLine>,
+    pub plate_groups: Vec<PlateGroup>,
     pub bolts: Vec<BoltLine>,
     pub totals: Totals,
+}
+
+/// The name of a plate by its thickness in the model's workspace: "CH 12.5" in Brazil,
+/// `PL 1/2"` in the US, "PL 12" elsewhere.
+pub fn plate_name(model: &Model, t: f64) -> String {
+    plate_name_in(crate::workspace::workspace(&model.info.workspace), t)
+}
+
+/// [`plate_name`] in a given workspace.
+pub fn plate_name_in(ws: &crate::workspace::Workspace, t: f64) -> String {
+    let prefix = if ws.id == "br-abnt" { "CH" } else { "PL" };
+    let size = ws
+        .plates()
+        .map(|s| s.label(t))
+        .unwrap_or_else(|| steel_domain::catalog::mm_text(t));
+    format!("{prefix} {size}")
+}
+
+/// Area of a plane polygon in space (half the length of Newell's normal) and its extents along
+/// its first edge and across it.
+fn plate_geometry(pts: &[core_bim::Point3]) -> (f64, f64, f64) {
+    let n = pts.len();
+    if n < 3 {
+        return (0.0, 0.0, 0.0);
+    }
+    let mut nv = [0.0; 3];
+    for i in 0..n {
+        let (a, b) = (&pts[i], &pts[(i + 1) % n]);
+        nv[0] += (a.y - b.y) * (a.z + b.z);
+        nv[1] += (a.z - b.z) * (a.x + b.x);
+        nv[2] += (a.x - b.x) * (a.y + b.y);
+    }
+    let len = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+    let e = [
+        pts[1].x - pts[0].x,
+        pts[1].y - pts[0].y,
+        pts[1].z - pts[0].z,
+    ];
+    let el = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+    if len < 1e-12 || el < 1e-12 {
+        return (0.0, 0.0, 0.0);
+    }
+    let u = [e[0] / el, e[1] / el, e[2] / el];
+    let nn = [nv[0] / len, nv[1] / len, nv[2] / len];
+    let v = [
+        nn[1] * u[2] - nn[2] * u[1],
+        nn[2] * u[0] - nn[0] * u[2],
+        nn[0] * u[1] - nn[1] * u[0],
+    ];
+    let span = |d: [f64; 3]| {
+        let proj: Vec<f64> = pts
+            .iter()
+            .map(|p| p.x * d[0] + p.y * d[1] + p.z * d[2])
+            .collect();
+        let max = proj.iter().cloned().fold(f64::MIN, f64::max);
+        let min = proj.iter().cloned().fold(f64::MAX, f64::min);
+        max - min
+    };
+    (len / 2.0, span(u), span(v))
 }
 
 fn bar_kg_per_m(d: f64) -> f64 {
@@ -99,7 +179,9 @@ pub fn material_list(model: &Model) -> MaterialList {
             } => {
                 let l = axis.length();
                 match (e.material.family, section) {
-                    (MaterialFamily::Steel, SectionRef::Catalog { designation }) => {
+                    (MaterialFamily::Steel, sec @ SectionRef::Parametric(_))
+                    | (MaterialFamily::Steel, sec @ SectionRef::Catalog { .. }) => {
+                        let designation = &sec.to_string();
                         let area = DomainResolver
                             .resolve(e)
                             .map(|p| p.section.area)
@@ -185,6 +267,8 @@ pub fn material_list(model: &Model) -> MaterialList {
                     connection: e.label(),
                     grade: e.material.grade.clone(),
                     size,
+                    name: plate_name(model, size[0]),
+                    area: size[1] * size[2],
                     mass: size[0] * size[1] * size[2] * STEEL_DENSITY,
                 });
                 *bolts
@@ -194,10 +278,38 @@ pub fn material_list(model: &Model) -> MaterialList {
                     ))
                     .or_default() += group.rows * group.cols;
             }
-            _ => {}
+            ElementKind::Plate { outline, thickness } => {
+                let (area, w, h) = plate_geometry(outline);
+                plates.push(PlateLine {
+                    connection: e.label(),
+                    grade: e.material.grade.clone(),
+                    size: [*thickness, w, h],
+                    name: plate_name(model, *thickness),
+                    area,
+                    mass: area * thickness * STEEL_DENSITY,
+                });
+            }
         }
     }
     let steel: Vec<SteelLine> = steel.into_values().collect();
+    // plates by grade and thickness (to 0.01 mm)
+    let mut groups: BTreeMap<(String, u64), PlateGroup> = BTreeMap::new();
+    for p in &plates {
+        let g = groups
+            .entry((p.grade.clone(), (p.size[0] * 1e5).round() as u64))
+            .or_insert(PlateGroup {
+                grade: p.grade.clone(),
+                thickness: p.size[0],
+                name: p.name.clone(),
+                count: 0,
+                area: 0.0,
+                mass: 0.0,
+            });
+        g.count += 1;
+        g.area += p.area;
+        g.mass += p.mass;
+    }
+    let plate_groups: Vec<PlateGroup> = groups.into_values().collect();
     let concrete: Vec<ConcreteLine> = concrete
         .into_iter()
         .map(|((class, kind), volume)| ConcreteLine {
@@ -248,6 +360,7 @@ pub fn material_list(model: &Model) -> MaterialList {
         concrete,
         rebar,
         plates,
+        plate_groups,
         bolts,
         totals,
     }
@@ -277,7 +390,7 @@ pub fn material_text(m: &MaterialList, f: &i18n::Formatter) -> String {
         s += &format!("{}\n", t("bom.steel"));
         for l in &m.steel {
             s += &format!(
-                "  {:<10} {:<14} {:>3} × {:>8.2} m  {:>7.2} kg/m  {:>10.1} kg\n",
+                "  {:<10} {:<18} {:>3} × {:>8.2} m  {:>7.2} kg/m  {:>10.1} kg\n",
                 l.grade, l.profile, l.count, l.length, l.kg_per_m, l.mass
             );
         }
@@ -308,13 +421,20 @@ pub fn material_text(m: &MaterialList, f: &i18n::Formatter) -> String {
         s += &format!("{}\n", t("bom.plates"));
         for l in &m.plates {
             s += &format!(
-                "  {:<8} {:<8} {:.0} × {:.0} × {:.0} mm  {:>8.1} kg\n",
+                "  {:<8} {:<8} {:<10} {:.0} × {:.0} mm  {:>8.1} kg\n",
                 l.connection,
                 l.grade,
-                l.size[0] * 1000.0,
+                l.name,
                 l.size[1] * 1000.0,
                 l.size[2] * 1000.0,
                 l.mass
+            );
+        }
+        s += &format!("{}\n", t("bom.plates_by_thickness"));
+        for g in &m.plate_groups {
+            s += &format!(
+                "  {:<8} {:<10} {:>3} × {:>8.3} m²  {:>10.1} kg\n",
+                g.grade, g.name, g.count, g.area, g.mass
             );
         }
     }

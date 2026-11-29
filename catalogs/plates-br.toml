@@ -1,0 +1,8 @@
+# Commercial plate thicknesses, Brazil (chapas grossas)
+format = 2
+kind = "plate_series"
+id = "br"
+name = "Chapas grossas, espessuras comerciais"
+source = "Typical thicknesses of Brazilian heavy-plate mills, transcribed for illustration; not verified against a mill's current list"
+status = "illustrative"
+thicknesses = [4.75, 6.3, 8.0, 9.5, 12.5, 16.0, 19.0, 22.4, 25.0, 31.5, 37.5, 44.5, 50.0, 63.0, 75.0]

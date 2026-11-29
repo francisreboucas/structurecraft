@@ -2,9 +2,11 @@
 //! ASCII).
 //!
 //! IFC: project → site → building → one storey per level; beams, columns and braces as
-//! `IfcBeam` / `IfcColumn` / `IfcMember` with an extruded `IfcIShapeProfileDef` (catalog steel)
-//! or `IfcRectangleProfileDef` (concrete), placed along their axis with the section rotation;
-//! slabs as `IfcSlab` with their outline extruded by the thickness;
+//! `IfcBeam` / `IfcColumn` / `IfcMember` with an extruded `IfcIShapeProfileDef` (rolled and
+//! welded I), `IfcRectangleHollowProfileDef`, `IfcCircleHollowProfileDef`, `IfcCircleProfileDef`
+//! (round bars) or `IfcRectangleProfileDef` (concrete, flat bars), placed along their axis with
+//! the section rotation; slabs as `IfcSlab` with their outline extruded by the thickness; steel
+//! plates as `IfcPlate` with their outline extruded along their normal;
 //! a material per grade and a `StructureCraft` property set (mark, section, rotation). Grid lines
 //! go in an `IfcGrid`. Units are SI (metre).
 //!
@@ -64,17 +66,13 @@ fn section_axes(a: V3, b: V3, rotation: f64) -> (V3, V3, V3) {
     (u, h, cross(u, h))
 }
 
-/// Section depth, width, web and flange thickness (m); flange thickness estimated from the area
-/// for I shapes, like the solver.
-/// Depth, width and, for I shapes, (web, flange) thickness.
+/// Depth, width and, for I shapes, (web, flange) thickness (m); the flange thickness is the
+/// catalog's or the parametric section's, else estimated from the area like the solver.
 type SectionDims = (f64, f64, Option<(f64, f64)>);
 
 fn section_dims(e: &Element) -> Option<SectionDims> {
     let s = DomainResolver.resolve(e).ok()?.section;
-    let web = s.web_thickness.filter(|tw| s.width > *tw).map(|tw| {
-        let tf = ((s.area - s.depth * tw) / (2.0 * (s.width - tw))).clamp(0.002, s.depth / 4.0);
-        (tw, tf)
-    });
+    let web = steel_domain::shape::IShape::from(&s).map(|i| (i.tw, i.tf));
     Some((s.depth, s.width, web))
 }
 
@@ -259,7 +257,42 @@ pub fn ifc(model: &Model, generator: &str) -> String {
         // profile X = section width, profile Y = depth: RefDirection = −w gives Y = u × (−w) = h
         let ref_dir = [-w[0], -w[1], -w[2]];
         let section = e.section().map(|s| s.to_string()).unwrap_or_default();
+        let props = DomainResolver.resolve(e).ok().map(|p| p.section);
+        let shape = props.map(|p| p.shape).unwrap_or_default();
+        let wall = props.and_then(|p| steel_domain::shape::wall_thickness(&p));
+        let round_bar = matches!(
+            e.section(),
+            Some(SectionRef::Parametric(
+                core_bim::ParametricSection::RoundBar { .. }
+            ))
+        );
         let profile = match (e.material.family, web, e.section()) {
+            (MaterialFamily::Steel, _, _)
+                if shape == core_bim::ShapeClass::Rhs && wall.is_some() =>
+            {
+                st.add(format!(
+                    "IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,{},$,{},{},{},$,$)",
+                    step_str(&section),
+                    real(b),
+                    real(d),
+                    real(wall.unwrap_or_default())
+                ))
+            }
+            (MaterialFamily::Steel, _, _)
+                if shape == core_bim::ShapeClass::Chs && wall.is_some() =>
+            {
+                st.add(format!(
+                    "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,{},$,{},{})",
+                    step_str(&section),
+                    real(d / 2.0),
+                    real(wall.unwrap_or_default())
+                ))
+            }
+            (MaterialFamily::Steel, _, _) if round_bar => st.add(format!(
+                "IFCCIRCLEPROFILEDEF(.AREA.,{},$,{})",
+                step_str(&section),
+                real(d / 2.0)
+            )),
             (MaterialFamily::Steel, Some((tw, tf)), _) => st.add(format!(
                 "IFCISHAPEPROFILEDEF(.AREA.,{},$,{},{},{},{},$,$,$)",
                 step_str(&section),
@@ -468,6 +501,91 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             format!("slab {:.0} mm", thickness * 1000.0),
             0.0,
         ));
+    }
+    // steel plates: the outline in the plate's plane (x along the first edge, z the normal),
+    // extruded along the normal by the thickness
+    for e in model.elements.values() {
+        let core_bim::ElementKind::Plate { outline, thickness } = &e.kind else {
+            continue;
+        };
+        if outline.len() < 3 {
+            continue;
+        }
+        let pts3: Vec<V3> = outline.iter().map(p3).collect();
+        let mut nv = [0.0; 3];
+        for i in 0..pts3.len() {
+            let (pa, pb) = (pts3[i], pts3[(i + 1) % pts3.len()]);
+            nv[0] += (pa[1] - pb[1]) * (pa[2] + pb[2]);
+            nv[1] += (pa[2] - pb[2]) * (pa[0] + pb[0]);
+            nv[2] += (pa[0] - pb[0]) * (pa[1] + pb[1]);
+        }
+        if len(nv) < 1e-9 || len(sub(pts3[1], pts3[0])) < 1e-9 {
+            continue;
+        }
+        let n = unit(nv);
+        let u = unit(sub(pts3[1], pts3[0]));
+        let v = cross(n, u);
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let mut pts: Vec<String> = pts3
+            .iter()
+            .map(|p| {
+                let r = sub(*p, pts3[0]);
+                format!(
+                    "#{}",
+                    st.add(format!(
+                        "IFCCARTESIANPOINT(({},{}))",
+                        real(dot(r, u)),
+                        real(dot(r, v))
+                    ))
+                )
+            })
+            .collect();
+        pts.push(pts[0].clone());
+        let poly = st.add(format!("IFCPOLYLINE(({}))", pts.join(",")));
+        let profile = st.add(format!(
+            "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,{},#{poly})",
+            step_str(&e.label())
+        ));
+        let solid_pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
+        let solid = st.add(format!(
+            "IFCEXTRUDEDAREASOLID(#{profile},#{solid_pos},#{z},{})",
+            real(*thickness)
+        ));
+        let rep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{body},'Body','SweptSolid',(#{solid}))"
+        ));
+        let shape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
+        let in_storey = e.level.is_some() && storeys.contains_key(&e.level);
+        let (storey, storey_plc) = if in_storey {
+            storeys[&e.level]
+        } else {
+            first_storey
+        };
+        let elev = levels
+            .iter()
+            .find(|lv| Some(lv.id) == e.level)
+            .map(|lv| lv.elevation)
+            .unwrap_or(0.0);
+        let p0 = pts3[0];
+        let loc = st.point([p0[0], p0[1], p0[2] - if in_storey { elev } else { 0.0 }]);
+        let ax = st.dir(n);
+        let rd = st.dir(u);
+        let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},#{ax},#{rd})"));
+        let placement = st.add(format!("IFCLOCALPLACEMENT(#{storey_plc},#{a3})"));
+        let guid_e = step_str(&ifc_guid(e.id.0));
+        let name = crate::bom::plate_name(model, *thickness);
+        let id = st.add(format!(
+            "IFCPLATE({guid_e},$,{},$,{},#{placement},#{shape},{},.SHEET.)",
+            step_str(&e.label()),
+            step_str(&name),
+            step_str(&e.label())
+        ));
+        contained.entry(storey).or_default().push(id);
+        by_material
+            .entry((e.material.grade.clone(), "steel"))
+            .or_default()
+            .push(id);
+        psets.push((id, e.label(), name, 0.0));
     }
     for (storey, items) in &contained {
         let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();

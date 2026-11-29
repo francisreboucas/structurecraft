@@ -503,6 +503,17 @@ impl Model {
                         &[("element", e.label())],
                     ));
                 }
+                ElementKind::Member {
+                    section: crate::SectionRef::Parametric(p),
+                    ..
+                } if p.validate().is_err() => {
+                    out.push(Issue::new(
+                        Error,
+                        "issue.bad_section",
+                        Some(e.id),
+                        &[("element", e.label()), ("section", p.to_string())],
+                    ));
+                }
                 ElementKind::Slab { outline, thickness }
                 | ElementKind::Plate { outline, thickness } => {
                     if outline.len() < 3 || *thickness <= 0.0 {

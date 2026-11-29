@@ -626,17 +626,22 @@ impl StructureApp {
                         if filter.row(&cat, &fields[0]) {
                             label(ui, &fields[0]);
                             match &section {
-                                Some(SectionRef::Catalog { designation }) => {
-                                    let mut chosen = designation.clone();
-                                    egui::ComboBox::from_id_salt("sec")
-                                        .selected_text(&chosen)
-                                        .height(320.0)
-                                        .show_ui(ui, |ui| {
-                                            for d in ws.profiles() {
-                                                ui.selectable_value(&mut chosen, d.to_string(), d);
-                                            }
-                                        });
-                                    if &chosen != designation {
+                                Some(
+                                    sec @ (SectionRef::Catalog { .. } | SectionRef::Parametric(_)),
+                                ) => {
+                                    let now = sec.to_string();
+                                    let mut chosen = now.clone();
+                                    let profiles: Vec<String> =
+                                        ws.profiles().iter().map(|p| p.to_string()).collect();
+                                    super::super::dialog::section_combo(
+                                        ui,
+                                        "sec",
+                                        180.0,
+                                        &mut chosen,
+                                        &profiles,
+                                        &tr(l, "ui.form.search_profile"),
+                                    );
+                                    if chosen != now {
                                         cmds.push((
                                             tra(
                                                 l,
@@ -645,9 +650,9 @@ impl StructureApp {
                                             ),
                                             Command::SetSection {
                                                 element: id.to_string(),
-                                                section: SectionRef::Catalog {
-                                                    designation: chosen,
-                                                },
+                                                section: super::super::dialog::steel_section(
+                                                    &chosen,
+                                                ),
                                             },
                                         ));
                                     }
@@ -996,7 +1001,7 @@ impl StructureApp {
                                     } => (*plate_thickness, anchors),
                                 };
                                 label(ui, &tr(l, "ui.props.plate"));
-                                value(ui, format!("{} mm", (th * 1000.0).round()));
+                                value(ui, app_api::bom::plate_name_in(ws, th));
                                 ui.end_row();
                                 label(ui, &tr(l, "ui.props.bolts"));
                                 value(
@@ -1010,6 +1015,69 @@ impl StructureApp {
                                 );
                                 ui.end_row();
                             }
+                        });
+                    }
+                }
+
+                // ---- steel plate: thickness from the workspace's series, or any value
+                if let ElementKind::Plate { thickness, .. } = &e.kind {
+                    let cat = tr(l, "ui.props.plate");
+                    if filter.shows(&cat, &[]) {
+                        category(ui, "plate", &cat, true, filter.active(), |ui| {
+                            label(ui, &tr(l, "ui.props.thickness"));
+                            let series = ws.plates();
+                            let mut chosen = *thickness;
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("plate-t")
+                                    .width(110.0)
+                                    .selected_text(app_api::bom::plate_name_in(ws, chosen))
+                                    .show_ui(ui, |ui| {
+                                        for t in series.map(|s| s.thicknesses()).unwrap_or_default()
+                                        {
+                                            ui.selectable_value(
+                                                &mut chosen,
+                                                t,
+                                                app_api::bom::plate_name_in(ws, t),
+                                            );
+                                        }
+                                    });
+                                let key = egui::Id::new(("plate-mm", id));
+                                let mut mm: f64 =
+                                    ui.data(|d| d.get_temp(key)).unwrap_or(*thickness * 1000.0);
+                                let r = ui.add(
+                                    egui::DragValue::new(&mut mm)
+                                        .range(0.5..=200.0)
+                                        .speed(0.1)
+                                        .max_decimals(2)
+                                        .suffix(" mm"),
+                                );
+                                ui.data_mut(|d| d.insert_temp(key, mm));
+                                if r.drag_stopped() || r.lost_focus() {
+                                    ui.data_mut(|d| d.remove::<f64>(key));
+                                    chosen = mm / 1000.0;
+                                }
+                                if series.is_some_and(|s| !s.contains(*thickness)) {
+                                    ui.label(RichText::new("⚠").color(crate::theme::of(ui).warn))
+                                        .on_hover_text(tr(l, "ui.props.plate_nonstandard"));
+                                }
+                            });
+                            if (chosen - thickness).abs() > 1e-9 {
+                                cmds.push((
+                                    tra(
+                                        l,
+                                        "ui.intent.plate_thickness",
+                                        &[
+                                            ("element", &e.label()),
+                                            ("plate", &app_api::bom::plate_name_in(ws, chosen)),
+                                        ],
+                                    ),
+                                    Command::SetPlateThickness {
+                                        element: id.to_string(),
+                                        thickness: chosen,
+                                    },
+                                ));
+                            }
+                            ui.end_row();
                         });
                     }
                 }

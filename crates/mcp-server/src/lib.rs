@@ -225,7 +225,7 @@ impl<S: BorrowMut<Session>> McpServer<S> {
                 ))
             }
             "list_catalog" => {
-                let v = catalog_json();
+                let v = catalog_json(self.session.borrow());
                 Ok(text_result(v.to_string(), v))
             }
             "validate_model" => {
@@ -361,7 +361,7 @@ not resolved:
             "structurecraft://model/summary" => json!(self.session.borrow().summary()),
             "structurecraft://model/elements" => json!(self.session.borrow().elements()),
             "structurecraft://proposals" => json!(self.session.borrow().proposals()),
-            "structurecraft://catalog" => catalog_json(),
+            "structurecraft://catalog" => catalog_json(self.session.borrow()),
             "structurecraft://audit/journal" => {
                 let j: Vec<Value> = self
                     .session
@@ -465,12 +465,15 @@ not resolved:
     }
 }
 
-fn catalog_json() -> Value {
+fn catalog_json(s: &Session) -> Value {
+    let ws = s.workspace();
     json!({
         "steel_profiles": app_api::steel_domain::catalog::designations(),
+        "parametric_families": app_api::workspace::parametric_families(),
+        "plate_series": app_api::workspace::plate_series_info(ws.plate_series),
         "steel_grades": ["A36", "A572-50", "AR350"],
         "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        "note": "Steel members use section {type:'catalog', designation}. Concrete members use {type:'rectangular', b, h} in meters."
+        "note": "Steel members use section {type:'catalog', designation} or {type:'parametric', family, …} (dimensions in m; only welded_i is design-checked, the other families report check.not_covered). Concrete members use {type:'rectangular', b, h} in meters. Plates: create_plate with a thickness from plate_series (others give a validate warning)."
     })
 }
 

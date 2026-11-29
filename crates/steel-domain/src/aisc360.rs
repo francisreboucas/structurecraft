@@ -1,4 +1,5 @@
-//! ANSI/AISC 360-22 (LRFD) — subset for rolled doubly symmetric I shapes, with calculation
+//! ANSI/AISC 360-22 (LRFD) — subset for doubly symmetric I shapes, rolled or built-up (welded
+//! flanges use λrf = 0.95√(kc·E/FL) of Table B4.1b case 11), with calculation
 //! records. Implemented: flexure about the major axis (F2 yielding and lateral-torsional
 //! buckling, F3 flange local buckling), shear (G2.1), compression (E3, flexural buckling about
 //! the minor axis, K = 1), combined forces (H1.1) and deflection (L/360). Lb and Cb come from
@@ -41,14 +42,19 @@ pub fn flexure(s: &IShape, fy: f64, e: f64, lb: f64, cb: f64) -> (f64, &'static 
     };
     let lf = s.bf / (2.0 * s.tf);
     let lpf = 0.38 * (e / fy).sqrt();
-    let lrf = 1.0 * (e / fy).sqrt();
+    // kc = 4/√(h/tw) within 0.35…0.76; FL = 0.7·Fy for doubly symmetric sections
+    let kc = (4.0 / (s.h / s.tw).sqrt()).clamp(0.35, 0.76);
+    let lrf = if s.welded {
+        0.95 * (kc * e / (0.7 * fy)).sqrt()
+    } else {
+        1.0 * (e / fy).sqrt()
+    };
     let mn_flb = if lf <= lpf {
         mp
     } else if lf <= lrf {
         mp - (mp - 0.7 * fy * sx) * (lf - lpf) / (lrf - lpf)
     } else {
-        // slender flange (F3-2), kc = 4/√(h/tw) within 0.35…0.76
-        let kc = (4.0 / (s.h / s.tw).sqrt()).clamp(0.35, 0.76);
+        // slender flange (F3-2)
         0.9 * e * kc * sx / (lf * lf)
     };
     let (mn, mode) = if mn_ltb <= mn_flb {
@@ -80,7 +86,11 @@ pub fn flexure(s: &IShape, fy: f64, e: f64, lb: f64, cb: f64) -> (f64, &'static 
         S::number(
             "bf/2tf",
             "step.lambda_flange",
-            "λpf = 0.38√(E/Fy), λrf = 1.0√(E/Fy)",
+            if s.welded {
+                "λpf = 0.38√(E/Fy), λrf = 0.95√(kc·E/FL), FL = 0.7Fy (built-up)"
+            } else {
+                "λpf = 0.38√(E/Fy), λrf = 1.0√(E/Fy)"
+            },
             lf,
             2,
         ),
@@ -155,7 +165,7 @@ impl DesignCode for Aisc360 {
             return vec![];
         };
         let Some(s) = IShape::from(&ctx.props.section) else {
-            return vec![];
+            return vec![ctx.not_covered(ID, "note.section_not_covered")];
         };
         let (fy, e) = (g.fy, g.e);
         let br = bracing(ctx.element);
@@ -393,5 +403,33 @@ mod tests {
         let (a, _) = compression(&s, g.fy, g.e, l * 0.999_999);
         let (b, _) = compression(&s, g.fy, g.e, l * 1.000_001);
         assert!((a - b).abs() / a < 1e-3);
+    }
+
+    /// PS 500x300x8x12.5 (bf/2tf = 12, h/tw = 59.4, kc = 0.519) in A572-50, used by the
+    /// welded-section benchmarks; `welded = false` gives the same geometry as a rolled row.
+    fn ps_500x300(welded: bool) -> core_bim::SectionProperties {
+        let mut s = crate::shape::parametric(&core_bim::ParametricSection::WeldedI {
+            d: 0.5,
+            bf: 0.3,
+            tw: 0.008,
+            tf: 0.0125,
+        });
+        if !welded {
+            s.fabrication = core_bim::Fabrication::Rolled;
+        }
+        s
+    }
+
+    /// F3-1 with the built-up flange limit of Table B4.1b case 11 by hand: λ = 12, λpf = 9.149,
+    /// λrf = 0.95√(kc·E/0.7Fy) = 19.70, Mn = 708.87 kN·m; rolled (λrf = 24.08) 731.61 kN·m.
+    #[test]
+    fn built_up_flange_local_buckling() {
+        let w = IShape::from(&ps_500x300(true)).unwrap();
+        let r = IShape::from(&ps_500x300(false)).unwrap();
+        let (mw, mode, _) = flexure(&w, 345e6, 200e9, 0.3, 1.0);
+        let (mr, _, _) = flexure(&r, 345e6, 200e9, 0.3, 1.0);
+        assert_eq!(mode, "FLB");
+        assert!((mw - 708_870.7).abs() / mw < 1e-4, "{mw}");
+        assert!((mr - 731_612.9).abs() / mr < 1e-4, "{mr}");
     }
 }

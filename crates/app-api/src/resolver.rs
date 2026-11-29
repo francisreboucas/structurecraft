@@ -32,6 +32,16 @@ impl PropertyResolver for DomainResolver {
                     unit_weight: steel_domain::UNIT_WEIGHT,
                 })
             }
+            (MaterialFamily::Steel, SectionRef::Parametric(p)) => {
+                let g = steel_domain::material::grade(&e.material.grade)
+                    .ok_or_else(|| format!("unknown steel grade '{}'", e.material.grade))?;
+                p.validate()?;
+                Ok(MemberProperties {
+                    section: steel_domain::shape::parametric(p),
+                    e_modulus: g.e,
+                    unit_weight: steel_domain::UNIT_WEIGHT,
+                })
+            }
             (MaterialFamily::Concrete, SectionRef::Rectangular { b, h }) => {
                 let g = concrete_domain::material::grade(&e.material.grade)
                     .ok_or_else(|| format!("unknown concrete class '{}'", e.material.grade))?;

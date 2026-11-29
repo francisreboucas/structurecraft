@@ -1355,6 +1355,7 @@ impl Session {
             timestamp_ms: now_ms(),
             base_revision,
             kind: TxKind::Normal,
+            merged_by: None,
         };
         let tx = self.doc.commit(meta, ops)?;
         let (tx_id, touched) = (tx.meta.id, tx.ops.len());
@@ -1594,6 +1595,25 @@ impl Session {
             out.extend(element_checks(code, model, results, &self.tol, e));
         }
         Ok(out)
+    }
+
+    /// Brings in the transactions of another copy of this project (see `Document::merge`) and
+    /// saves. Conflicting transactions are skipped unless `prefer_theirs`.
+    pub fn merge(
+        &mut self,
+        other: &Path,
+        prefer_theirs: bool,
+        ctx: &ExecContext,
+    ) -> Result<core_bim::MergeReport, ApiError> {
+        let theirs = Document::load(other)?;
+        let report = self.doc.merge(&theirs, prefer_theirs, ctx.author.clone())?;
+        if !report.applied.is_empty() {
+            self.analysis = None;
+            self.save()?;
+            let revision = self.doc.model.revision;
+            self.emit(Event::ReloadedFromDisk { revision });
+        }
+        Ok(report)
     }
 
     /// The code, model, results and tolerance for checking variants of elements (detailing).

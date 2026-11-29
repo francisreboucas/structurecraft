@@ -106,6 +106,16 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Merges another copy of the project into this one: brings in its transactions (author,
+    /// proposer and intent kept) and lists those that touch entities changed here too, which
+    /// are skipped unless --prefer theirs. Exits with 6 when there are conflicts.
+    Merge {
+        file: PathBuf,
+        theirs: PathBuf,
+        /// ours (default: skip conflicting transactions) | theirs (apply them over local changes)
+        #[arg(long, default_value = "ours")]
+        prefer: String,
+    },
     /// Material list: steel by profile, concrete by class, reinforcement by diameter,
     /// connection plates and bolts (net quantities).
     Bom {
@@ -787,6 +797,56 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let dxf = app_api::drawings::detail_dxf(e).map_err(ApiError::Other)?;
             std::fs::write(dest, dxf).map_err(|e| ApiError::Other(e.to_string()))?;
             println!("{}", dest.display());
+        }
+        Cmd::Merge {
+            file,
+            theirs,
+            prefer,
+        } => {
+            let prefer_theirs = match prefer.as_str() {
+                "ours" => false,
+                "theirs" => true,
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "--prefer ours|theirs, not '{other}'"
+                    )));
+                }
+            };
+            let (mut s, out) = open(cli, file)?;
+            let ctx = ExecContext::local_human(Origin::Cli, "merge");
+            let r = s.merge(theirs, prefer_theirs, &ctx)?;
+            out.print(&r, || {
+                let mut t = format!(
+                    "{} transaction(s) merged
+",
+                    r.applied.len()
+                );
+                for i in &r.applied {
+                    t += &format!(
+                        "  + {i}
+"
+                    );
+                }
+                for i in &r.overridden {
+                    t += &format!(
+                        "  ! applied over local changes: {i}
+"
+                    );
+                }
+                for c in &r.conflicts {
+                    t += &format!(
+                        "  x conflict: {} ({}) touches {}
+",
+                        c.intent,
+                        c.author,
+                        c.entities.join(", ")
+                    );
+                }
+                t
+            });
+            if !r.conflicts.is_empty() {
+                return Ok(ExitCode::from(6));
+            }
         }
         Cmd::Bom { file } => {
             let (s, out) = open(cli, file)?;

@@ -214,4 +214,4 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Isolated footings: soil bearing (characteristic combinations, effective area), flexure and punching in the four concrete codes; IFC export/import
 - [ ] Finite-element slabs/shells, pile caps and mats, composite structures
 - [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)
-- [ ] Multi-user collaboration over the journal
+- [x] Collaboration over the journal: `stcad merge` brings in another copy's transactions (by id, idempotent), with conflicts per entity

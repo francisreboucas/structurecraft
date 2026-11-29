@@ -2,7 +2,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Author, BimError, Id, Model, Op, Origin, Transaction, TxKind, TxMeta, now_ms};
+use crate::{
+    Author, BimError, EntityKey, Id, Model, Op, Origin, Transaction, TxKind, TxMeta, now_ms,
+};
 
 /// Project file extension.
 pub const FILE_EXTENSION: &str = "stcad";
@@ -119,6 +121,81 @@ impl Document {
         Ok(self.journal.last().expect("just pushed"))
     }
 
+    /// Brings in the transactions of `other` (another copy of this project) that this copy does
+    /// not have, matched by transaction id, keeping their author, proposer and intent and
+    /// recording `merger`. A transaction conflicts when it touches an entity this copy changed in
+    /// a transaction the other does not have; conflicts are skipped unless `prefer_theirs`, which
+    /// applies them over the local state. Each op is rebased on the current state, so a merge
+    /// can be repeated (already merged transactions are skipped).
+    pub fn merge(
+        &mut self,
+        other: &Document,
+        prefer_theirs: bool,
+        merger: Author,
+    ) -> Result<MergeReport, BimError> {
+        use std::collections::BTreeSet;
+        let ours: BTreeSet<Id> = self.journal.iter().map(|t| t.meta.id).collect();
+        let theirs: BTreeSet<Id> = other.journal.iter().map(|t| t.meta.id).collect();
+        let touched_here: BTreeSet<EntityKey> = self
+            .journal
+            .iter()
+            .filter(|t| !theirs.contains(&t.meta.id))
+            .flat_map(|t| t.touched())
+            .collect();
+        let mut report = MergeReport::default();
+        for t in other.journal.iter().filter(|t| !ours.contains(&t.meta.id)) {
+            let clash: Vec<EntityKey> = t
+                .touched()
+                .into_iter()
+                .filter(|k| touched_here.contains(k))
+                .collect();
+            if !clash.is_empty() && !prefer_theirs {
+                report.conflicts.push(MergeConflict {
+                    tx: t.meta.id,
+                    author: t.meta.author.to_string(),
+                    intent: t.meta.intent.clone(),
+                    entities: clash.iter().map(|k| format!("{k:?}")).collect(),
+                });
+                continue;
+            }
+            // rebase each op on the current state
+            let mut ops = vec![];
+            for op in &t.ops {
+                let key = op.key();
+                let now = self.model.get(&key);
+                let rebased = match (op, now) {
+                    (Op::Insert { after } | Op::Update { after, .. }, None) => Some(Op::Insert {
+                        after: after.clone(),
+                    }),
+                    (Op::Insert { after } | Op::Update { after, .. }, Some(cur)) => (&cur != after)
+                        .then(|| Op::Update {
+                            before: cur,
+                            after: after.clone(),
+                        }),
+                    (Op::Delete { .. }, Some(cur)) => Some(Op::Delete { before: cur }),
+                    (Op::Delete { .. }, None) => None,
+                };
+                if let Some(o) = rebased {
+                    ops.push(o);
+                }
+            }
+            if !clash.is_empty() {
+                report.overridden.push(t.meta.intent.clone());
+            }
+            let mut meta = t.meta.clone();
+            meta.base_revision = self.model.revision;
+            meta.merged_by = Some(merger.clone());
+            if ops.is_empty() {
+                // nothing to change: still record it so the copies stay in step
+                self.journal.push(Transaction { meta, ops });
+            } else {
+                self.record(meta, ops)?;
+            }
+            report.applied.push(t.meta.intent.clone());
+        }
+        Ok(report)
+    }
+
     /// Commits a normal transaction: clears the redo stack.
     pub fn commit(&mut self, mut meta: TxMeta, ops: Vec<Op>) -> Result<&Transaction, BimError> {
         meta.kind = TxKind::Normal;
@@ -146,6 +223,7 @@ impl Document {
             timestamp_ms: now_ms(),
             base_revision: self.model.revision,
             kind: TxKind::Undo { of: target },
+            merged_by: None,
         };
         self.record(meta, ops)?;
         self.undo_stack.pop();
@@ -166,6 +244,7 @@ impl Document {
             timestamp_ms: now_ms(),
             base_revision: self.model.revision,
             kind: TxKind::Redo { of: target },
+            merged_by: None,
         };
         self.record(meta, ops)?;
         self.redo_stack.pop();
@@ -180,6 +259,25 @@ fn read_text(path: &Path, max: u64) -> Result<String, BimError> {
         return Err(BimError::TooLarge(max));
     }
     Ok(std::fs::read_to_string(path)?)
+}
+
+/// What a merge did.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct MergeReport {
+    /// Intents of the transactions brought in.
+    pub applied: Vec<String>,
+    /// Transactions skipped because they touch entities changed here too.
+    pub conflicts: Vec<MergeConflict>,
+    /// Conflicting transactions applied anyway (`prefer_theirs`).
+    pub overridden: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MergeConflict {
+    pub tx: Id,
+    pub author: String,
+    pub intent: String,
+    pub entities: Vec<String>,
 }
 
 #[cfg(test)]
@@ -206,6 +304,7 @@ mod tests {
             timestamp_ms: 0,
             base_revision: doc.model.revision,
             kind: TxKind::Normal,
+            merged_by: None,
         }
     }
 
@@ -361,5 +460,78 @@ mod tests {
         ));
         assert_eq!(read_text(&path, 4096).unwrap().len(), 2048);
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use crate::{Entity, Level};
+
+    fn level(doc: &mut Document, id: Id, name: &str, z: f64, who: &str) {
+        let after = Entity::Level(Level {
+            id,
+            name: name.into(),
+            elevation: z,
+        });
+        let op = match doc.model.get(&EntityKey::Level(id)) {
+            Some(before) => Op::Update { before, after },
+            None => Op::Insert { after },
+        };
+        let meta = TxMeta {
+            id: Id::new(),
+            author: Author::Human { user: who.into() },
+            proposed_by: None,
+            origin: Origin::Cli,
+            intent: format!("{who}: {name}"),
+            timestamp_ms: 0,
+            base_revision: doc.model.revision,
+            kind: TxKind::Normal,
+            merged_by: None,
+        };
+        doc.commit(meta, vec![op]).unwrap();
+    }
+
+    #[test]
+    fn merges_independent_changes_and_reports_conflicts() {
+        let mut base = Document::new(Model::new("p", "en-US"));
+        let (shared, mine, yours) = (Id::new(), Id::new(), Id::new());
+        level(&mut base, shared, "L1", 3.0, "base");
+        let (mut a, mut b) = (base.clone(), base.clone());
+        level(&mut a, shared, "L1", 3.2, "ana"); // both edit the shared level
+        level(&mut a, mine, "A", 6.0, "ana");
+        level(&mut b, shared, "L1", 2.8, "bia");
+        level(&mut b, yours, "B", 9.0, "bia");
+        let r = a
+            .merge(&b, false, Author::Human { user: "ana".into() })
+            .unwrap();
+        assert_eq!(r.applied, vec!["bia: B".to_string()]);
+        assert_eq!(r.conflicts.len(), 1);
+        assert!(a.model.levels.contains_key(&yours) && a.model.levels.contains_key(&mine));
+        assert_eq!(
+            a.model.levels[&shared].elevation, 3.2,
+            "ours kept on conflict"
+        );
+        // repeating the merge brings nothing new
+        let again = a
+            .merge(&b, false, Author::Human { user: "ana".into() })
+            .unwrap();
+        assert!(again.applied.is_empty());
+        // preferring theirs applies the conflicting change
+        let r = a
+            .merge(&b, true, Author::Human { user: "ana".into() })
+            .unwrap();
+        assert_eq!(r.overridden.len(), 1);
+        assert_eq!(a.model.levels[&shared].elevation, 2.8);
+        let last = a.journal.last().unwrap();
+        assert_eq!(last.meta.author.to_string(), "human:bia");
+        assert_eq!(
+            last.meta
+                .merged_by
+                .as_ref()
+                .map(|m| m.to_string())
+                .as_deref(),
+            Some("human:ana")
+        );
     }
 }

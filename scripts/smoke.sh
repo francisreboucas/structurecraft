@@ -110,4 +110,13 @@ fi
 "$STCAD" log "$f" --limit 50 > "$OUT/log.txt"
 grep -q "Example frame" "$OUT/log.txt"
 
+# Two people work on copies; merging brings the other's transactions in, once.
+cp "$f" "$OUT/copy.stcad"
+"$STCAD" level add "$OUT/copy.stcad" --name "Roof" --elevation 6
+"$STCAD" level add "$f" --name "Mezzanine" --elevation 1.5
+"$STCAD" merge "$f" "$OUT/copy.stcad" | tee "$OUT/merge.txt"
+grep -q "1 transaction" "$OUT/merge.txt"
+"$STCAD" info "$f" | grep -q "Roof"
+"$STCAD" merge "$f" "$OUT/copy.stcad" | grep -q "0 transaction"
+
 echo "smoke test passed"

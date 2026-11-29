@@ -17,7 +17,9 @@ pub mod model;
 pub mod section;
 pub mod tx;
 
-pub use document::{Document, FILE_EXTENSION, FORMAT_VERSION, MAX_FILE_BYTES};
+pub use document::{
+    Document, FILE_EXTENSION, FORMAT_VERSION, MAX_FILE_BYTES, MergeConflict, MergeReport,
+};
 pub use element::{
     Element, ElementKind, EndRelease, Id, MaterialFamily, MaterialRef, MemberKind, Releases,
     SectionRef,

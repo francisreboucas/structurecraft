@@ -63,6 +63,9 @@ pub struct TxMeta {
     pub timestamp_ms: u64,
     pub base_revision: u64,
     pub kind: TxKind,
+    /// Who brought the transaction in from another copy of the project (merge), if anyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_by: Option<Author>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

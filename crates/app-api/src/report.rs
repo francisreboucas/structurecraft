@@ -507,6 +507,29 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
     }
     h += "</table>";
     h += &materials_html(&crate::bom::material_list(model), &t);
+    let schedule = crate::drawings::bar_schedule(model);
+    if !schedule.is_empty() {
+        h += &format!(
+            "<h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>ϕ (mm)</th><th>n</th><th>L (m)</th><th>kg</th></tr>",
+            t("report.schedule"),
+            t("bom.element"),
+            t("report.mark"),
+            t("report.role")
+        );
+        for r in &schedule {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"n\">{:.1}</td><td class=\"n\">{}</td><td class=\"n\">{:.2}</td><td class=\"n\">{:.1}</td></tr>",
+                esc(&r.element),
+                esc(&r.mark),
+                esc(&r.role),
+                r.diameter * 1000.0,
+                r.count,
+                r.length,
+                r.mass
+            );
+        }
+        h += "</table>";
+    }
     h += &format!("<h2>{}</h2>", t("report.records"));
     let mut last = String::new();
     for c in &rows {

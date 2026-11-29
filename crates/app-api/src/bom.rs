@@ -1,6 +1,7 @@
 //! Material lists (quantity takeoff): steel members by grade and profile, concrete volume by class
 //! and element type, reinforcement by diameter, connection plates and bolts. Net quantities:
-//! member lengths between nodes, bars without laps, anchorages or hooks, no waste.
+//! member lengths between nodes; bars from the bar schedule ([`crate::drawings`]: no laps or
+//! anchorages, stirrups and ties with two hooks); no waste.
 
 use std::collections::BTreeMap;
 
@@ -86,14 +87,8 @@ fn bar_kg_per_m(d: f64) -> f64 {
 pub fn material_list(model: &Model) -> MaterialList {
     let mut steel: BTreeMap<(String, String), SteelLine> = BTreeMap::new();
     let mut concrete: BTreeMap<(String, String), f64> = BTreeMap::new();
-    let mut rebar: BTreeMap<u64, f64> = BTreeMap::new(); // diameter in µm → length
     let mut plates = vec![];
     let mut bolts: BTreeMap<(String, u64), u32> = BTreeMap::new();
-    let mut add_bars = |d: f64, length: f64| {
-        if d > 0.0 && length > 0.0 {
-            *rebar.entry((d * 1e6).round() as u64).or_default() += length;
-        }
-    };
     for e in model.elements.values() {
         match &e.kind {
             ElementKind::Member {
@@ -132,66 +127,20 @@ pub fn material_list(model: &Model) -> MaterialList {
                         *concrete
                             .entry((e.material.grade.clone(), kind_name.into()))
                             .or_default() += b * h * l;
-                        if let Some(r) = concrete_domain::reinforcement::get(e) {
-                            add_bars(r.bottom.diameter, r.bottom.count as f64 * l);
-                            if let Some(t) = r.top {
-                                add_bars(t.diameter, t.count as f64 * l);
-                            }
-                            let n = (l / r.stirrup_spacing).floor() + 1.0;
-                            let per =
-                                2.0 * ((b - 2.0 * r.cover).max(0.0) + (h - 2.0 * r.cover).max(0.0));
-                            add_bars(r.stirrup_diameter, n * per);
-                        }
-                        if let Some(c) = concrete_domain::reinforcement::column(e) {
-                            add_bars(c.bars.diameter, c.bars.count as f64 * l);
-                            let n = (l / c.tie_spacing).floor() + 1.0;
-                            let per =
-                                2.0 * ((b - 2.0 * c.cover).max(0.0) + (h - 2.0 * c.cover).max(0.0));
-                            add_bars(c.tie_diameter, n * per);
-                        }
                     }
                     _ => {}
                 }
             }
             ElementKind::Slab { outline, thickness } => {
-                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-                for p in outline {
-                    x0 = x0.min(p.x);
-                    y0 = y0.min(p.y);
-                    x1 = x1.max(p.x);
-                    y1 = y1.max(p.y);
-                }
                 let area = polygon_area(outline);
                 *concrete
                     .entry((e.material.grade.clone(), "slabs".into()))
                     .or_default() += area * thickness;
-                if let Some(r) = concrete_domain::slab::get(e) {
-                    let (lx, ly) = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
-                    let layer = |l: concrete_domain::slab::BarLayer, along: f64, across: f64| {
-                        ((across / l.spacing).floor() + 1.0) * along
-                    };
-                    add_bars(r.bottom_x.diameter, layer(r.bottom_x, lx, ly));
-                    add_bars(r.bottom_y.diameter, layer(r.bottom_y, ly, lx));
-                    if let Some(t) = r.top_x {
-                        add_bars(t.diameter, layer(t, lx, ly));
-                    }
-                    if let Some(t) = r.top_y {
-                        add_bars(t.diameter, layer(t, ly, lx));
-                    }
-                }
             }
             ElementKind::Footing { b, l, h, .. } => {
                 *concrete
                     .entry((e.material.grade.clone(), "footings".into()))
                     .or_default() += b * l * h;
-                if let Some(d) = concrete_domain::footing::design(e) {
-                    if let Some(x) = d.bars_x {
-                        add_bars(x.diameter, ((l / x.spacing).floor() + 1.0) * b);
-                    }
-                    if let Some(y) = d.bars_y {
-                        add_bars(y.diameter, ((b / y.spacing).floor() + 1.0) * l);
-                    }
-                }
             }
             ElementKind::Connection { params, .. } => {
                 use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
@@ -257,6 +206,11 @@ pub fn material_list(model: &Model) -> MaterialList {
             volume,
         })
         .collect();
+    // reinforcement from the bar schedule, so quantities agree with the drawings
+    let mut rebar: BTreeMap<u64, f64> = BTreeMap::new(); // diameter in µm → length
+    for m in crate::drawings::bar_schedule(model) {
+        *rebar.entry((m.diameter * 1e6).round() as u64).or_default() += m.count as f64 * m.length;
+    }
     let rebar: Vec<RebarLine> = rebar
         .into_iter()
         .map(|(d, length)| {

@@ -645,7 +645,7 @@ bom.total_steel = Steel
 bom.total_plates = Plates
 bom.total_concrete = Concrete
 bom.total_rebar = Reinforcement
-bom.note = Net quantities: member lengths between nodes, bars without laps, anchorages or hooks, no waste.
+bom.note = Net quantities: member lengths between nodes, bars from the bar schedule (no laps or anchorages; stirrups and ties with two hooks), no waste.
 
 ## Report traceability
 report.trace = Traceability
@@ -683,3 +683,6 @@ note.punching_slab = Flat-slab punching: control perimeter cut to the slab at ed
 note.punching_rho_min = No top bars in both directions: ρ = 0.15 % assumed for the punching strength.
 step.perimeter_fraction = Perimeter inside the slab
 check.as_min_column = Minimum column reinforcement
+report.schedule = Bar schedule
+report.mark = Mark
+report.role = Bars

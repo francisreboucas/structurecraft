@@ -82,6 +82,12 @@ sf="$OUT/slab-cli.stcad"
 # automatic reinforcement design from scratch, then every check passes
 "$STCAD" design "$OUT/flat-us.stcad" --code aci318
 "$STCAD" check "$OUT/flat-us.stcad" --code aci318 --fail-on-error > "$OUT/flat-designed.txt"
+"$STCAD" schedule "$OUT/slab-br-abnt.stcad" | tee "$OUT/schedule.txt"
+grep -q "stirrups" "$OUT/schedule.txt"
+for el in B1 C1 S1 F1; do
+  "$STCAD" drawing "$OUT/slab-br-abnt.stcad" "$el" --out "$OUT/detail-$el.dxf"
+  grep -q "REBAR" "$OUT/detail-$el.dxf"
+done
 "$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
 grep -q "kg/m³" "$OUT/bom.txt"
 "$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"

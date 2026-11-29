@@ -94,6 +94,18 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Bar schedule: marks, diameters, counts, lengths and mass of every element's bars.
+    Schedule {
+        file: PathBuf,
+    },
+    /// Reinforcement detail drawing of one element (beam, column, slab, footing) as DXF.
+    Drawing {
+        file: PathBuf,
+        /// Element mark, UUID or prefix.
+        element: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Material list: steel by profile, concrete by class, reinforcement by diameter,
     /// connection plates and bolts (net quantities).
     Bom {
@@ -758,6 +770,23 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             if !d.unresolved.is_empty() {
                 return Ok(ExitCode::from(1));
             }
+        }
+        Cmd::Schedule { file } => {
+            let (s, out) = open(cli, file)?;
+            let rows = app_api::drawings::bar_schedule(s.model());
+            out.print(&rows, || app_api::drawings::schedule_text(&rows));
+        }
+        Cmd::Drawing {
+            file,
+            element,
+            out: dest,
+        } => {
+            let (s, _) = open(cli, file)?;
+            let id = s.model().resolve(element)?;
+            let e = &s.model().elements[&id];
+            let dxf = app_api::drawings::detail_dxf(e).map_err(ApiError::Other)?;
+            std::fs::write(dest, dxf).map_err(|e| ApiError::Other(e.to_string()))?;
+            println!("{}", dest.display());
         }
         Cmd::Bom { file } => {
             let (s, out) = open(cli, file)?;

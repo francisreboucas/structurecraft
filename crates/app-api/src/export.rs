@@ -619,15 +619,60 @@ pub enum DxfView {
     Elevation(GridDirection, f64),
 }
 
-struct Dxf {
+pub(crate) struct Dxf {
     out: String,
 }
 
 impl Dxf {
+    /// Header, a continuous line type, the given layers (name, colour) and the start of the
+    /// entities section.
+    pub(crate) fn begin(layers: &[(&str, i32)]) -> Dxf {
+        let mut d = Dxf { out: String::new() };
+        d.pair(0, "SECTION");
+        d.pair(2, "HEADER");
+        d.pair(9, "$ACADVER");
+        d.pair(1, "AC1009");
+        d.pair(9, "$INSUNITS");
+        d.pair(70, 6);
+        d.pair(0, "ENDSEC");
+        d.pair(0, "SECTION");
+        d.pair(2, "TABLES");
+        d.pair(0, "TABLE");
+        d.pair(2, "LTYPE");
+        d.pair(70, 1);
+        d.pair(0, "LTYPE");
+        d.pair(2, "CONTINUOUS");
+        d.pair(70, 0);
+        d.pair(3, "Solid line");
+        d.pair(72, 65);
+        d.pair(73, 0);
+        d.pair(40, 0.0);
+        d.pair(0, "ENDTAB");
+        d.pair(0, "TABLE");
+        d.pair(2, "LAYER");
+        d.pair(70, layers.len());
+        for (name, color) in layers {
+            d.pair(0, "LAYER");
+            d.pair(2, name);
+            d.pair(70, 0);
+            d.pair(62, color);
+            d.pair(6, "CONTINUOUS");
+        }
+        d.pair(0, "ENDTAB");
+        d.pair(0, "ENDSEC");
+        d.pair(0, "SECTION");
+        d.pair(2, "ENTITIES");
+        d
+    }
+    pub(crate) fn end(mut self) -> String {
+        self.pair(0, "ENDSEC");
+        self.pair(0, "EOF");
+        self.out
+    }
     fn pair(&mut self, code: i32, v: impl std::fmt::Display) {
         let _ = writeln!(self.out, "{code}\n{v}");
     }
-    fn line(&mut self, layer: &str, a: [f64; 2], b: [f64; 2]) {
+    pub(crate) fn line(&mut self, layer: &str, a: [f64; 2], b: [f64; 2]) {
         self.pair(0, "LINE");
         self.pair(8, layer);
         self.pair(10, a[0]);
@@ -637,12 +682,12 @@ impl Dxf {
         self.pair(21, b[1]);
         self.pair(31, 0.0);
     }
-    fn poly(&mut self, layer: &str, pts: &[[f64; 2]]) {
+    pub(crate) fn poly(&mut self, layer: &str, pts: &[[f64; 2]]) {
         for i in 0..pts.len() {
             self.line(layer, pts[i], pts[(i + 1) % pts.len()]);
         }
     }
-    fn circle(&mut self, layer: &str, c: [f64; 2], r: f64) {
+    pub(crate) fn circle(&mut self, layer: &str, c: [f64; 2], r: f64) {
         self.pair(0, "CIRCLE");
         self.pair(8, layer);
         self.pair(10, c[0]);
@@ -650,7 +695,7 @@ impl Dxf {
         self.pair(30, 0.0);
         self.pair(40, r);
     }
-    fn text(&mut self, layer: &str, at: [f64; 2], h: f64, s: &str, centered: bool) {
+    pub(crate) fn text(&mut self, layer: &str, at: [f64; 2], h: f64, s: &str, centered: bool) {
         self.pair(0, "TEXT");
         self.pair(8, layer);
         self.pair(10, at[0]);

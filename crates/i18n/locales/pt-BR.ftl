@@ -644,7 +644,7 @@ bom.total_steel = Aço
 bom.total_plates = Chapas
 bom.total_concrete = Concreto
 bom.total_rebar = Armadura
-bom.note = Quantidades líquidas: comprimentos entre nós, barras sem traspasse, ancoragem ou ganchos, sem perdas.
+bom.note = Quantidades líquidas: comprimentos entre nós, barras do quadro de ferros (sem traspasse ou ancoragem; estribos com dois ganchos), sem perdas.
 
 ## Rastreabilidade do relatório
 report.trace = Rastreabilidade
@@ -682,3 +682,6 @@ note.punching_slab = Punção de laje lisa: perímetro crítico cortado pela laj
 note.punching_rho_min = Sem armadura superior nas duas direções: ρ = 0,15 % adotado na resistência à punção.
 step.perimeter_fraction = Parcela do perímetro dentro da laje
 check.as_min_column = Armadura mínima do pilar
+report.schedule = Quadro de ferros
+report.mark = Posição
+report.role = Barras

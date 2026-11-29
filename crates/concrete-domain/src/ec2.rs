@@ -438,6 +438,19 @@ impl DesignCode for Ec2 {
                 let ac = b * h;
                 let (as_, dp, provided) =
                     reinforcement::column_steel(ctx.element, 0.002 * ac, 0.05);
+                let n_max = ctx
+                    .results
+                    .iter()
+                    .filter(|r| r.limit_state == LimitState::Uls)
+                    .map(|r| r.n)
+                    .fold(0.0, f64::max);
+                out.extend(reinforcement::min_steel_check(
+                    ctx,
+                    ID,
+                    "9.5.2(2)",
+                    (0.10 * n_max / FYD).max(0.002 * ac),
+                    "max(0.10·NEd/fyd; 0.002·Ac)",
+                ));
                 let block = section::Block {
                     stress: fcd,
                     depth_factor: 0.8,

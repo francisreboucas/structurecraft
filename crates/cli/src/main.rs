@@ -84,6 +84,16 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Designs the reinforcement of every concrete beam, column, slab and footing with a
+    /// concrete code (lightest bars that pass its checks) and applies it as one transaction.
+    Design {
+        file: PathBuf,
+        #[arg(long)]
+        code: String,
+        /// Plan and validate only; print the diff without changing the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Material list: steel by profile, concrete by class, reinforcement by diameter,
     /// connection plates and bolts (net quantities).
     Bom {
@@ -721,6 +731,33 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &format!("import {name}"),
                 *dry_run,
             )?;
+        }
+        Cmd::Design {
+            file,
+            code,
+            dry_run,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let d = app_api::detailing::design(&mut s, code)?;
+            for l in &d.designed {
+                eprintln!("designed: {l}");
+            }
+            for l in &d.unresolved {
+                eprintln!("NOT RESOLVED: {l}");
+            }
+            if d.commands.is_empty() {
+                return Err(ApiError::Other("no concrete element to design".into()));
+            }
+            run_commands(
+                &mut s,
+                &out,
+                d.commands,
+                &format!("design reinforcement ({code})"),
+                *dry_run,
+            )?;
+            if !d.unresolved.is_empty() {
+                return Ok(ExitCode::from(1));
+            }
         }
         Cmd::Bom { file } => {
             let (s, out) = open(cli, file)?;

@@ -79,6 +79,9 @@ sf="$OUT/slab-cli.stcad"
 "$STCAD" member add "$sf" --kind column --from 0,0,0 --to 0,0,3 --material C25 --section 20x30 --name P9
 "$STCAD" footing add "$sf" --column P9 --b 1.0 --l 1.0 --h 0.4 --material C25 --soil 200 --name F9
 "$STCAD" validate "$sf"
+# automatic reinforcement design from scratch, then every check passes
+"$STCAD" design "$OUT/flat-us.stcad" --code aci318
+"$STCAD" check "$OUT/flat-us.stcad" --code aci318 --fail-on-error > "$OUT/flat-designed.txt"
 "$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
 grep -q "kg/m³" "$OUT/bom.txt"
 "$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"

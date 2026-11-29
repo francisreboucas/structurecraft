@@ -78,3 +78,44 @@ pub fn column_steel(e: &Element, assumed: f64, d_prime: f64) -> (f64, f64, bool)
         None => (assumed, d_prime, false),
     }
 }
+
+/// Minimum longitudinal steel of a column with provided bars: demand the code minimum
+/// (`as_min`, with its formula), capacity the provided area. `None` without provided bars.
+pub fn min_steel_check(
+    ctx: &design_codes::CheckContext,
+    code: &str,
+    clause: &str,
+    as_min: f64,
+    formula: &str,
+) -> Option<design_codes::CheckResult> {
+    let c = column(ctx.element)?;
+    let provided = c.bars.area();
+    Some(
+        ctx.result(
+            code,
+            clause,
+            "check.as_min_column",
+            "—",
+            i18n::Quantity::Area,
+            as_min,
+            provided,
+            &[],
+        )
+        .with_steps(vec![
+            design_codes::CheckStep::q(
+                "As,min",
+                "step.as_min",
+                formula,
+                as_min,
+                i18n::Quantity::Area,
+            ),
+            design_codes::CheckStep::q(
+                "As",
+                "step.as_column",
+                "provided",
+                provided,
+                i18n::Quantity::Area,
+            ),
+        ]),
+    )
+}

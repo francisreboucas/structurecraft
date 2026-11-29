@@ -38,7 +38,7 @@
       "bottom": { "count": 3, "diameter": 0.016 }, "top": { "count": 2, "diameter": 0.0125 },
       "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
   { "op": "set_extension", "element": "C1", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.016 }, "tie_diameter": 0.005, "tie_spacing": 0.19, "cover": 0.03 } },
+      "bars": { "count": 6, "diameter": 0.016 }, "tie_diameter": 0.005, "tie_spacing": 0.19, "cover": 0.03 } },
   { "op": "set_extension", "element": "C2", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.016 }, "tie_diameter": 0.005, "tie_spacing": 0.19, "cover": 0.03 } }
+      "bars": { "count": 6, "diameter": 0.016 }, "tie_diameter": 0.005, "tie_spacing": 0.19, "cover": 0.03 } }
 ]

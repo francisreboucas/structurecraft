@@ -11,7 +11,7 @@ use core_bim::{
     Line3, LoadCase, MaterialFamily, MaterialRef, MemberKind, MemberLoad, Model, Op, Origin,
     Point3, Tolerance, TxKind, TxMeta, now_ms,
 };
-use design_codes::{CheckContext, CheckResult, CodeRegistry};
+use design_codes::{CheckContext, CheckResult, CodeRegistry, DesignCode};
 use serde::{Deserialize, Serialize};
 
 use crate::resolver::DomainResolver;
@@ -1588,59 +1588,112 @@ impl Session {
         self.analyze();
         let results = self.analysis.as_ref().expect("analyzed");
         let code = self.codes.get(code).expect("checked");
-        let mut out = Vec::new();
-        for e in self
-            .doc
-            .model
-            .elements
-            .values()
-            .filter(|e| e.material.family == code.family())
-        {
-            let Ok(props) = DomainResolver.resolve(e) else {
-                continue;
-            };
-            let ctx = CheckContext {
-                element: e,
-                props: &props,
-                results: results.for_element(e.id).collect(),
-            };
-            out.extend(code.check_member(&ctx));
-        }
-        // connections are checked with the forces of their supported member (the first one)
         let model = &self.doc.model;
-        for c in model
-            .elements
-            .values()
-            .filter(|e| e.material.family == code.family())
-        {
-            let ElementKind::Connection { members, .. } = &c.kind else {
-                continue;
-            };
-            let Some(member) = members.first().and_then(|m| model.elements.get(m)) else {
-                continue;
-            };
-            let Ok(props) = DomainResolver.resolve(member) else {
-                continue;
-            };
-            let ctx = CheckContext {
-                element: member,
-                props: &props,
-                results: results.for_element(member.id).collect(),
-            };
-            out.extend(code.check_connection(&ctx, c));
+        let mut out = Vec::new();
+        for e in model.elements.values() {
+            out.extend(element_checks(code, model, results, &self.tol, e));
         }
-        // footings: checked with the forces at the base of the column standing on them
-        for ft in model
+        Ok(out)
+    }
+
+    /// The code, model, results and tolerance for checking variants of elements (detailing).
+    pub(crate) fn check_parts(
+        &mut self,
+        code: &str,
+    ) -> Result<
+        (
+            &dyn DesignCode,
+            &core_bim::Model,
+            &AnalysisResults,
+            Tolerance,
+        ),
+        ApiError,
+    > {
+        self.check(code)?; // validates the code for the workspace and analyses
+        let code = self.codes.get(code).expect("checked");
+        Ok((
+            code,
+            &self.doc.model,
+            self.analysis.as_ref().expect("analyzed"),
+            self.tol,
+        ))
+    }
+}
+
+/// Every check of `code` that belongs to element `e` (which may be a modified copy of a model
+/// element): member and slab checks, connection checks with the supported member's forces,
+/// footing checks with the forces of the column on it, punching of a slab around the columns
+/// that carry it without beams.
+pub(crate) fn element_checks(
+    code: &dyn DesignCode,
+    model: &core_bim::Model,
+    results: &AnalysisResults,
+    tol: &Tolerance,
+    e: &Element,
+) -> Vec<CheckResult> {
+    if e.material.family != code.family() {
+        return vec![];
+    }
+    let ctx_of = |m: &Element| -> Option<(Element, core_bim::MemberProperties)> {
+        DomainResolver.resolve(m).ok().map(|p| (m.clone(), p))
+    };
+    let mut out = vec![];
+    match &e.kind {
+        ElementKind::Member { .. } | ElementKind::Slab { .. } => {
+            if let Ok(props) = DomainResolver.resolve(e) {
+                let ctx = CheckContext {
+                    element: e,
+                    props: &props,
+                    results: results.for_element(e.id).collect(),
+                };
+                out.extend(code.check_member(&ctx));
+            }
+        }
+        ElementKind::Connection { members, .. } => {
+            if let Some((m, props)) = members
+                .first()
+                .and_then(|m| model.elements.get(m))
+                .and_then(ctx_of)
+            {
+                let ctx = CheckContext {
+                    element: &m,
+                    props: &props,
+                    results: results.for_element(m.id).collect(),
+                };
+                out.extend(code.check_connection(&ctx, e));
+            }
+        }
+        ElementKind::Footing { position, .. } => {
+            if let Some((col, props)) = footing_column(model, position, tol).and_then(ctx_of) {
+                let ctx = CheckContext {
+                    element: &col,
+                    props: &props,
+                    results: results.for_element(col.id).collect(),
+                };
+                out.extend(code.check_footing(&ctx, e));
+            }
+        }
+        _ => {}
+    }
+    // flat slabs: punching around the columns that support them without beams
+    if let ElementKind::Slab { outline, .. } = &e.kind
+        && let Some(z) = outline.first().map(|p| p.z)
+    {
+        let poly: Vec<(f64, f64)> = outline.iter().map(|p| (p.x, p.y)).collect();
+        for col in model
             .elements
             .values()
-            .filter(|e| e.material.family == code.family())
+            .filter(|c| c.member_kind() == Some(MemberKind::Column))
         {
-            let ElementKind::Footing { position, .. } = &ft.kind else {
+            let Some(top) = col.axis().map(|a| a.upper()) else {
                 continue;
             };
-            let Some(col) = footing_column(model, position, &self.tol) else {
+            if (top.z - z).abs() > tol.length
+                || !analysis_engine::grillage::inside((top.x, top.y), &poly)
+                || beam_at(model, &top, tol)
+            {
                 continue;
-            };
+            }
             let Ok(props) = DomainResolver.resolve(col) else {
                 continue;
             };
@@ -1649,58 +1702,20 @@ impl Session {
                 props: &props,
                 results: results.for_element(col.id).collect(),
             };
-            out.extend(code.check_footing(&ctx, ft));
-        }
-        // flat slabs: punching around the columns that support them without beams
-        for sl in model
-            .elements
-            .values()
-            .filter(|e| e.material.family == code.family())
-        {
-            let ElementKind::Slab { outline, .. } = &sl.kind else {
-                continue;
+            let above = footing_column(model, &top, tol);
+            let above_props = above.and_then(|a| DomainResolver.resolve(a).ok());
+            let above_ctx = match (above, &above_props) {
+                (Some(a), Some(p)) => Some(CheckContext {
+                    element: a,
+                    props: p,
+                    results: results.for_element(a.id).collect(),
+                }),
+                _ => None,
             };
-            let Some(z) = outline.first().map(|p| p.z) else {
-                continue;
-            };
-            let poly: Vec<(f64, f64)> = outline.iter().map(|p| (p.x, p.y)).collect();
-            for col in model
-                .elements
-                .values()
-                .filter(|e| e.member_kind() == Some(MemberKind::Column))
-            {
-                let Some(top) = col.axis().map(|a| a.upper()) else {
-                    continue;
-                };
-                if (top.z - z).abs() > self.tol.length
-                    || !analysis_engine::grillage::inside((top.x, top.y), &poly)
-                    || beam_at(model, &top, &self.tol)
-                {
-                    continue;
-                }
-                let Ok(props) = DomainResolver.resolve(col) else {
-                    continue;
-                };
-                let ctx = CheckContext {
-                    element: col,
-                    props: &props,
-                    results: results.for_element(col.id).collect(),
-                };
-                let above = footing_column(model, &top, &self.tol);
-                let above_props = above.and_then(|a| DomainResolver.resolve(a).ok());
-                let above_ctx = match (above, &above_props) {
-                    (Some(a), Some(p)) => Some(CheckContext {
-                        element: a,
-                        props: p,
-                        results: results.for_element(a.id).collect(),
-                    }),
-                    _ => None,
-                };
-                out.extend(code.check_slab_punching(&ctx, sl, above_ctx.as_ref()));
-            }
+            out.extend(code.check_slab_punching(&ctx, e, above_ctx.as_ref()));
         }
-        Ok(out)
     }
+    out
 }
 
 #[cfg(test)]

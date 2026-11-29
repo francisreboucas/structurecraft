@@ -682,3 +682,4 @@ check.slab_punching = Slab punching around a column
 note.punching_slab = Flat-slab punching: control perimeter cut to the slab at edges and corners, slab load inside it not deducted, moment transfer not included.
 note.punching_rho_min = No top bars in both directions: ρ = 0.15 % assumed for the punching strength.
 step.perimeter_fraction = Perimeter inside the slab
+check.as_min_column = Minimum column reinforcement

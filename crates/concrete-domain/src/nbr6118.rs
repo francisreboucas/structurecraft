@@ -677,6 +677,19 @@ impl DesignCode for Nbr6118 {
                 }
             }
             Some(MemberKind::Column) => {
+                let n_max = ctx
+                    .results
+                    .iter()
+                    .filter(|r| r.limit_state == LimitState::Uls)
+                    .map(|r| r.n)
+                    .fold(0.0, f64::max);
+                out.extend(reinforcement::min_steel_check(
+                    ctx,
+                    ID,
+                    "17.3.5.3.1",
+                    (0.15 * n_max / material::fyd()).max(0.004 * b * h),
+                    "max(0.15·Nd/fyd; 0.004·Ac)",
+                ));
                 if let Some(c) = oblique_bending(ctx, b, h, fcd) {
                     out.push(c);
                 }

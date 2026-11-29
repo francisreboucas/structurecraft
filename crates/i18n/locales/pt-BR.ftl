@@ -681,3 +681,4 @@ check.slab_punching = Punção da laje junto ao pilar
 note.punching_slab = Punção de laje lisa: perímetro crítico cortado pela laje nas bordas e cantos, carga da laje dentro dele não descontada, transferência de momento não incluída.
 note.punching_rho_min = Sem armadura superior nas duas direções: ρ = 0,15 % adotado na resistência à punção.
 step.perimeter_fraction = Parcela do perímetro dentro da laje
+check.as_min_column = Armadura mínima do pilar

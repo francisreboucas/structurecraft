@@ -312,6 +312,31 @@ impl<S: BorrowMut<Session>> McpServer<S> {
                     json!({ "items": checks }),
                 ))
             }
+            "design_reinforcement" => {
+                let code = arg_str(args, "code")?;
+                let d = app_api::detailing::design(self.session.borrow_mut(), code)?;
+                let c = self.ctx(&format!("design reinforcement ({code})"));
+                let p = self.session.borrow_mut().preview(&d.commands, &c)?;
+                let mut text = d.designed.join(
+                    "
+",
+                );
+                if !d.unresolved.is_empty() {
+                    text += &format!(
+                        "
+not resolved:
+{}",
+                        d.unresolved.join(
+                            "
+"
+                        )
+                    );
+                }
+                Ok(text_result(
+                    text,
+                    json!({ "proposal": p, "designed": d.designed, "unresolved": d.unresolved }),
+                ))
+            }
             "material_list" => {
                 let m = app_api::bom::material_list(self.session.borrow().model());
                 Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
@@ -491,6 +516,10 @@ fn tool_defs(s: &Session) -> Value {
               "code": { "type": "string", "enum": codes },
               "only_failing": { "type": "boolean" } } },
           "annotations": ro },
+        { "name": "design_reinforcement", "title": "Design reinforcement (proposal)",
+          "description": "Designs the bars of every concrete beam, column, slab and footing with a concrete code: the lightest arrangement that passes the code's own checks. Returns a proposal (dry-run) to commit with commit_proposal, the designed arrangements and anything that could not be made to pass.",
+          "inputSchema": { "type": "object", "required": ["code"], "properties": {
+              "code": { "type": "string", "enum": codes } } } },
         { "name": "material_list", "title": "Material list",
           "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, reinforcement by diameter, connection plates and bolts. Net quantities (no laps, anchorages or waste).",
           "inputSchema": { "type": "object", "properties": {} },

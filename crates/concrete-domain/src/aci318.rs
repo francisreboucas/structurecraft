@@ -381,6 +381,13 @@ impl DesignCode for Aci318 {
             Some(MemberKind::Column) => {
                 let ag = b * h;
                 let (ast, dp, provided) = reinforcement::column_steel(ctx.element, 0.01 * ag, 0.06);
+                out.extend(reinforcement::min_steel_check(
+                    ctx,
+                    ID,
+                    "10.6.1.1",
+                    0.01 * ag,
+                    "0.01·Ag",
+                ));
                 let p0 = 0.85 * fc * (ag - ast) + FY * ast;
                 let phi_pn = 0.80 * PHI_TIED * p0;
                 let block = section::Block {

@@ -374,6 +374,13 @@ impl DesignCode for Is456 {
                 let ag = b * h;
                 let (asc, dp, provided) =
                     reinforcement::column_steel(ctx.element, 0.008 * ag, 0.05);
+                out.extend(reinforcement::min_steel_check(
+                    ctx,
+                    ID,
+                    "26.5.3.1",
+                    0.008 * ag,
+                    "0.8 %·Ag",
+                ));
                 let pu_r = 0.4 * fck * (ag - asc) + 0.67 * FY * asc;
                 let puz = 0.45 * fck * (ag - asc) + 0.75 * FY * asc;
                 let block = section::Block {

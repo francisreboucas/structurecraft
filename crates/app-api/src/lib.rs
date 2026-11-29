@@ -8,6 +8,7 @@
 pub mod bench;
 pub mod bom;
 pub mod command;
+pub mod detailing;
 pub mod error;
 pub mod export;
 pub mod ifc_import;

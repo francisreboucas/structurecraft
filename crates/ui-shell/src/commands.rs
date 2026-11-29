@@ -1,0 +1,567 @@
+//! Command registry: one place that knows every UI command's name, icon, shortcut and when it is
+//! available. The ribbon, the command palette, context menus and keyboard shortcuts all read
+//! from it, so a command looks and behaves the same wherever it is reached.
+//!
+//! A command only *names* an [`Action`]; the app runs it, and every model change still goes
+//! through the session's command pipeline.
+
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+use app_api::core_bim::Id;
+use app_api::i18n::{Locale, UnitSystem};
+use egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
+
+use crate::app::{Layout, Panel};
+use crate::icons::Icon;
+use crate::viewport::{ColorMode, Diagram, View};
+
+/// Something the user asked for, from any surface (ribbon, palette, shortcut, context menu).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    New,
+    Open,
+    OpenRecent(PathBuf),
+    Example,
+    SaveAs,
+    Close,
+    Quit,
+    Undo,
+    Redo,
+    Delete,
+    Palette,
+    Level,
+    Beam,
+    Column,
+    Brace,
+    Load,
+    ShowAnalysis,
+    /// Checks tab, filtered by design code (`None`: all codes).
+    ShowChecks(Option<&'static str>),
+    ShowIssues,
+    ShowHistory,
+    ShowProposals,
+    ConnectAgent,
+    View(View),
+    Fit,
+    Color(ColorMode),
+    ToggleGrid,
+    ToggleLoads,
+    ToggleLabels,
+    Language(Locale),
+    Units(UnitSystem),
+    Theme(ThemePreference),
+    Help,
+    SelectSimilar,
+    SelectSameKind,
+    ClearSelection,
+    ZoomSelection,
+    Diagram(Diagram),
+    Grids,
+    ExportReport,
+    ExportIfc,
+    ExportDxf,
+    Solver(app_api::SolverKind),
+    ThreeD,
+    Plan(Id),
+    Elevation(Id),
+    /// Hide the selected elements from the views (view state, not a model change).
+    Hide,
+    /// Hide everything except the selection.
+    Isolate,
+    /// Show every hidden element again.
+    ShowAll,
+    /// Add the command with this label key to the quick access toolbar, or remove it.
+    ToggleQuickAccess(&'static str),
+    /// Collapse the ribbon to its tab titles, or expand it again.
+    ToggleRibbon,
+    /// Edit the mark of the selected element (F2).
+    Rename,
+    /// Open the calculation record of the selection's governing check.
+    CheckReport,
+    /// Bring a panel to the front (opening it if closed).
+    ShowPanel(Panel),
+    /// Drop the first point of a two-click placement.
+    CancelPoint,
+    /// Show the panel if hidden, hide it if shown.
+    TogglePanel(Panel),
+    /// Rearrange the panels (`Layout::Modeling` is the default one).
+    Layout(Layout),
+    /// The level above / below the current plan (or the 3D view's active level).
+    LevelUp,
+    LevelDown,
+}
+
+/// What a command needs before it can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Needs {
+    Nothing,
+    Project,
+    Selection,
+    /// Something is hidden.
+    Hidden,
+}
+
+/// The app facts that decide availability.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Context {
+    pub has_project: bool,
+    pub selection: usize,
+    /// Elements hidden from the views.
+    pub hidden: usize,
+}
+
+/// One registered command.
+#[derive(Debug, Clone)]
+pub struct Spec {
+    pub action: Action,
+    /// i18n key of the full name ("Place beam…"), used by the palette, menus and tooltips.
+    pub label: &'static str,
+    pub icon: Option<Icon>,
+    /// Shortcuts; the first one is the one shown.
+    pub keys: Vec<KeyboardShortcut>,
+    pub needs: Needs,
+    /// The shortcut also works while a text field has focus (Ctrl+O, Ctrl+K…).
+    pub global: bool,
+    /// Id of the matching `app_api` command, whose regional aliases the palette also searches.
+    pub model_command: Option<&'static str>,
+}
+
+impl Spec {
+    /// `Ok` when the command can run now, else the i18n key of the reason.
+    pub fn available(&self, c: &Context) -> Result<(), &'static str> {
+        match self.needs {
+            Needs::Nothing => Ok(()),
+            Needs::Project if !c.has_project => Err("ui.cmd.need_project"),
+            Needs::Selection if !c.has_project => Err("ui.cmd.need_project"),
+            Needs::Selection if c.selection == 0 => Err("ui.cmd.need_selection"),
+            Needs::Hidden if !c.has_project => Err("ui.cmd.need_project"),
+            Needs::Hidden if c.hidden == 0 => Err("ui.cmd.need_hidden"),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn title(&self, l: Locale) -> String {
+        app_api::i18n::tr(l, self.label, &[])
+    }
+
+    /// Text of the first shortcut, in the platform's notation ("Ctrl+K").
+    pub fn shortcut_text(&self, ctx: &egui::Context) -> Option<String> {
+        self.keys.first().map(|k| ctx.format_shortcut(k))
+    }
+
+    /// Tooltip: name, shortcut and, when disabled, why.
+    pub fn tooltip(&self, ctx: &egui::Context, l: Locale, c: &Context) -> String {
+        let mut s = self.title(l);
+        if let Some(k) = self.shortcut_text(ctx) {
+            s.push_str(&format!("   ({k})"));
+        }
+        if let Err(why) = self.available(c) {
+            s.push('\n');
+            s.push_str(&app_api::i18n::tr(l, why, &[]));
+        }
+        s
+    }
+}
+
+const fn key(k: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(Modifiers::NONE, k)
+}
+const fn ctrl(k: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(Modifiers::COMMAND, k)
+}
+const fn ctrl_shift(k: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), k)
+}
+
+struct B(Spec);
+
+fn cmd(action: Action, label: &'static str) -> B {
+    B(Spec {
+        action,
+        label,
+        icon: None,
+        keys: Vec::new(),
+        needs: Needs::Project,
+        global: false,
+        model_command: None,
+    })
+}
+
+impl B {
+    fn icon(mut self, i: Icon) -> Self {
+        self.0.icon = Some(i);
+        self
+    }
+    fn keys(mut self, k: &[KeyboardShortcut]) -> Self {
+        self.0.keys = k.to_vec();
+        self
+    }
+    fn always(mut self) -> Self {
+        self.0.needs = Needs::Nothing;
+        self
+    }
+    fn on_selection(mut self) -> Self {
+        self.0.needs = Needs::Selection;
+        self
+    }
+    fn needs(mut self, n: Needs) -> Self {
+        self.0.needs = n;
+        self
+    }
+    fn global(mut self) -> Self {
+        self.0.global = true;
+        self
+    }
+    fn model(mut self, id: &'static str) -> Self {
+        self.0.model_command = Some(id);
+        self
+    }
+}
+
+static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+    use Action as A;
+    [
+        // project
+        cmd(A::New, "ui.action.new")
+            .icon(Icon::New)
+            .keys(&[ctrl(Key::N)])
+            .always()
+            .global(),
+        cmd(A::Open, "ui.action.open")
+            .icon(Icon::Open)
+            .keys(&[ctrl(Key::O)])
+            .always()
+            .global(),
+        cmd(A::Example, "ui.action.example")
+            .icon(Icon::Example)
+            .always(),
+        cmd(A::SaveAs, "ui.action.save_as")
+            .icon(Icon::SaveAs)
+            .keys(&[ctrl_shift(Key::S)])
+            .global(),
+        cmd(A::Close, "ui.action.close"),
+        cmd(A::Quit, "ui.action.quit").always(),
+        cmd(A::ExportReport, "ui.cmd.export_report").icon(Icon::Report),
+        cmd(A::ExportIfc, "ui.action.export_ifc").icon(Icon::Export),
+        cmd(A::ExportDxf, "ui.action.export_dxf").icon(Icon::Export),
+        // edit
+        cmd(A::Undo, "ui.action.undo")
+            .icon(Icon::Undo)
+            .keys(&[ctrl(Key::Z)]),
+        cmd(A::Redo, "ui.action.redo")
+            .icon(Icon::Redo)
+            .keys(&[ctrl(Key::Y), ctrl_shift(Key::Z)]),
+        cmd(A::Delete, "ui.action.delete")
+            .icon(Icon::Delete)
+            .keys(&[key(Key::Delete)])
+            .on_selection()
+            .model("delete_element"),
+        cmd(A::Palette, "ui.action.palette")
+            .icon(Icon::Search)
+            .keys(&[ctrl(Key::K)])
+            .always()
+            .global(),
+        // model
+        cmd(A::Level, "ui.action.level")
+            .icon(Icon::Level)
+            .model("create_level"),
+        cmd(A::Grids, "ui.cmd.grids").icon(Icon::Axes),
+        cmd(A::Beam, "ui.action.beam")
+            .icon(Icon::Beam)
+            .keys(&[key(Key::B)])
+            .model("create_member"),
+        cmd(A::Column, "ui.action.column")
+            .icon(Icon::Column)
+            .keys(&[key(Key::C)])
+            .model("create_member"),
+        cmd(A::Brace, "ui.action.brace")
+            .icon(Icon::Brace)
+            .keys(&[key(Key::D)])
+            .model("create_member"),
+        cmd(A::Load, "ui.action.load")
+            .icon(Icon::Load)
+            .keys(&[key(Key::L)])
+            .model("add_member_load"),
+        // selection
+        cmd(A::SelectSimilar, "ui.cmd.select_similar")
+            .icon(Icon::SelectSimilar)
+            .on_selection(),
+        cmd(A::SelectSameKind, "ui.cmd.select_kind")
+            .icon(Icon::SelectSimilar)
+            .on_selection(),
+        cmd(A::ClearSelection, "ui.cmd.select_clear")
+            .icon(Icon::SelectClear)
+            .on_selection(),
+        cmd(A::ZoomSelection, "ui.cmd.zoom_selection")
+            .icon(Icon::ZoomFit)
+            .keys(&[key(Key::Z)])
+            .on_selection(),
+        cmd(A::Isolate, "ui.cmd.isolate")
+            .icon(Icon::SelectSimilar)
+            .keys(&[key(Key::I)])
+            .on_selection(),
+        cmd(A::Hide, "ui.cmd.hide")
+            .icon(Icon::SelectClear)
+            .keys(&[key(Key::H)])
+            .on_selection(),
+        cmd(A::ShowAll, "ui.cmd.show_all")
+            .icon(Icon::ZoomFit)
+            .keys(&[KeyboardShortcut::new(Modifiers::ALT, Key::H)])
+            .needs(Needs::Hidden),
+        cmd(A::Rename, "ui.cmd.rename")
+            .keys(&[key(Key::F2)])
+            .on_selection(),
+        cmd(A::CheckReport, "ui.menu.check_report")
+            .icon(Icon::Report)
+            .on_selection(),
+        // analysis and results
+        cmd(A::Diagram(Diagram::Moment), "ui.cmd.diagram_moment").icon(Icon::DiagramMoment),
+        cmd(A::Diagram(Diagram::Shear), "ui.cmd.diagram_shear").icon(Icon::DiagramShear),
+        cmd(A::Diagram(Diagram::Axial), "ui.cmd.diagram_axial").icon(Icon::DiagramAxial),
+        cmd(A::Color(ColorMode::Utilization), "ui.cmd.color_utilization").icon(Icon::Utilization),
+        cmd(A::Color(ColorMode::Material), "ui.cmd.color_material").icon(Icon::Material),
+        // collaborate
+        cmd(A::ConnectAgent, "ui.cmd.connect")
+            .icon(Icon::Connect)
+            .always(),
+        // view
+        cmd(A::ThreeD, "ui.cmd.view_3d").icon(Icon::ViewIso),
+        cmd(A::View(View::Iso), "ui.cmd.view_iso").icon(Icon::ViewIso),
+        cmd(A::View(View::Top), "ui.cmd.view_top").icon(Icon::ViewTop),
+        cmd(A::View(View::Front), "ui.cmd.view_front").icon(Icon::ViewFront),
+        cmd(A::View(View::Side), "ui.cmd.view_side").icon(Icon::ViewSide),
+        cmd(A::Fit, "ui.cmd.fit")
+            .icon(Icon::ZoomFit)
+            .keys(&[key(Key::F)]),
+        cmd(A::LevelUp, "ui.cmd.level_up").keys(&[key(Key::PageUp)]),
+        cmd(A::LevelDown, "ui.cmd.level_down").keys(&[key(Key::PageDown)]),
+        cmd(A::ToggleGrid, "ui.cmd.toggle_grid").icon(Icon::Grid),
+        cmd(A::ToggleLoads, "ui.cmd.toggle_loads").icon(Icon::Load),
+        cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
+        // preferences
+        cmd(A::Theme(ThemePreference::Dark), "ui.cmd.theme_dark")
+            .icon(Icon::Settings)
+            .always(),
+        cmd(A::Theme(ThemePreference::Light), "ui.cmd.theme_light")
+            .icon(Icon::Settings)
+            .always(),
+        cmd(A::Theme(ThemePreference::System), "ui.cmd.theme_system")
+            .icon(Icon::Settings)
+            .always(),
+        cmd(A::Language(Locale::PtBr), "ui.cmd.lang_pt")
+            .icon(Icon::Language)
+            .always(),
+        cmd(A::Language(Locale::EnUs), "ui.cmd.lang_en")
+            .icon(Icon::Language)
+            .always(),
+        cmd(A::Units(UnitSystem::SiKn), "ui.cmd.units_si")
+            .icon(Icon::Units)
+            .always(),
+        cmd(A::Units(UnitSystem::MksTf), "ui.cmd.units_mks")
+            .icon(Icon::Units)
+            .always(),
+        cmd(A::Units(UnitSystem::Imperial), "ui.cmd.units_imperial")
+            .icon(Icon::Units)
+            .always(),
+        cmd(A::ToggleRibbon, "ui.cmd.toggle_ribbon")
+            .keys(&[ctrl(Key::F1)])
+            .always()
+            .global(),
+        cmd(A::Help, "ui.cmd.help")
+            .icon(Icon::Help)
+            .keys(&[key(Key::F1), ctrl(Key::Slash)])
+            .always()
+            .global(),
+    ]
+    .into_iter()
+    .chain(panel_commands())
+    .map(|b| b.0)
+    .collect()
+});
+
+const PANEL_KEYS: [Key; 8] = [
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+];
+
+/// Show/hide each panel (Ctrl+1…8), the named layouts and "Restore default layout".
+fn panel_commands() -> Vec<B> {
+    let mut v: Vec<B> = Panel::TOGGLABLE
+        .into_iter()
+        .zip(PANEL_KEYS)
+        .map(|(p, k)| {
+            cmd(Action::TogglePanel(p), toggle_label(p))
+                .icon(p.icon())
+                .keys(&[ctrl(k)])
+                .global()
+        })
+        .collect();
+    v.push(cmd(Action::Layout(Layout::Modeling), "ui.layout.reset").icon(Icon::Settings));
+    v.extend(
+        [Layout::Analysis, Layout::Review]
+            .into_iter()
+            .map(|l| cmd(Action::Layout(l), l.label()).icon(Icon::Settings)),
+    );
+    v
+}
+
+fn toggle_label(p: Panel) -> &'static str {
+    match p {
+        Panel::Navigator => "ui.cmd.panel.navigator",
+        Panel::Views => "ui.cmd.panel.views",
+        Panel::Properties => "ui.cmd.panel.properties",
+        Panel::Checks => "ui.cmd.panel.checks",
+        Panel::Analysis => "ui.cmd.panel.analysis",
+        Panel::Issues => "ui.cmd.panel.issues",
+        Panel::History => "ui.cmd.panel.history",
+        Panel::Proposals => "ui.cmd.panel.proposals",
+        Panel::Viewport => "ui.panel.viewport",
+    }
+}
+
+/// The registered command whose label key is `key` (quick access toolbar entries are saved
+/// by label key).
+pub fn by_label(key: &str) -> Option<&'static Spec> {
+    REGISTRY.iter().find(|s| s.label == key)
+}
+
+/// Every registered command, in a stable order (the palette's order for an empty query).
+pub fn all() -> &'static [Spec] {
+    &REGISTRY
+}
+
+/// The registered command for an action, if any.
+pub fn get(a: &Action) -> Option<&'static Spec> {
+    REGISTRY.iter().find(|s| &s.action == a)
+}
+
+/// Palette search: by localized name, by the English name (so either language works), and by
+/// the regional aliases of the matching model command ("viga", "lançar"…). Commands that can
+/// run now come first.
+pub fn search(query: &str, l: Locale, c: &Context) -> Vec<&'static Spec> {
+    let q = query.trim().to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let mut hits: Vec<(usize, &'static Spec)> = REGISTRY
+        .iter()
+        .filter_map(|s| {
+            if words.is_empty() {
+                return Some((0, s));
+            }
+            let title = s.title(l).to_lowercase();
+            let en = app_api::i18n::tr(Locale::EnUs, s.label, &[]).to_lowercase();
+            let aliases: Vec<&str> = s
+                .model_command
+                .and_then(|id| app_api::COMMANDS.iter().find(|c| c.id == id))
+                .map(|c| c.aliases.to_vec())
+                .unwrap_or_default();
+            let hay = format!("{title} {en} {}", aliases.join(" "));
+            if !words.iter().all(|w| hay.contains(w)) {
+                return None;
+            }
+            // rank: title starts with the query, then a word of the title does, then any match
+            let rank = if title.starts_with(&q) {
+                0
+            } else if title.split_whitespace().any(|t| t.starts_with(words[0])) {
+                1
+            } else {
+                2
+            };
+            Some((rank, s))
+        })
+        .collect();
+    hits.sort_by_key(|(rank, s)| (s.available(c).is_err(), *rank));
+    hits.into_iter().map(|(_, s)| s).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_label_is_translated() {
+        for s in all() {
+            for l in Locale::ALL {
+                assert_ne!(
+                    app_api::i18n::tr(l, s.label, &[]),
+                    s.label,
+                    "missing {} in {}",
+                    s.label,
+                    l.tag()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn labels_identify_commands() {
+        for s in all() {
+            assert_eq!(by_label(s.label).map(|x| &x.action), Some(&s.action));
+        }
+    }
+
+    #[test]
+    fn shortcuts_are_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for s in all() {
+            for k in &s.keys {
+                assert!(seen.insert((k.modifiers, k.logical_key)), "{:?}", s.action);
+            }
+        }
+    }
+
+    #[test]
+    fn actions_are_registered_once() {
+        for (i, a) in all().iter().enumerate() {
+            assert!(
+                all()[i + 1..].iter().all(|b| b.action != a.action),
+                "{:?}",
+                a.action
+            );
+        }
+    }
+
+    #[test]
+    fn search_finds_regional_aliases_in_both_languages() {
+        let c = Context {
+            has_project: true,
+            ..Context::default()
+        };
+        for (q, l) in [
+            ("viga", Locale::PtBr),
+            ("beam", Locale::PtBr),
+            ("beam", Locale::EnUs),
+        ] {
+            let r = search(q, l, &c);
+            assert!(
+                r.iter().any(|s| s.action == Action::Beam),
+                "query {q} in {}",
+                l.tag()
+            );
+        }
+    }
+
+    #[test]
+    fn availability_explains_why() {
+        let none = Context::default();
+        assert_eq!(
+            get(&Action::Delete).unwrap().available(&none),
+            Err("ui.cmd.need_project")
+        );
+        let open = Context {
+            has_project: true,
+            ..Context::default()
+        };
+        assert_eq!(
+            get(&Action::Delete).unwrap().available(&open),
+            Err("ui.cmd.need_selection")
+        );
+        assert!(get(&Action::Open).unwrap().available(&none).is_ok());
+    }
+}

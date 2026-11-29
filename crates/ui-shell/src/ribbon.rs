@@ -11,6 +11,8 @@ use app_api::core_bim::Id;
 use app_api::i18n::{Locale, UnitSystem};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 
+use crate::app::{Layout as DockLayout, Panel};
+use crate::commands;
 use crate::icons::{self, Badge, Icon, IconSize, Tones};
 use crate::view2d::ViewKind;
 use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
@@ -26,59 +28,25 @@ pub enum Tab {
     Selection,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Action {
-    New,
-    Open,
-    OpenRecent(PathBuf),
-    Example,
-    SaveAs,
-    Close,
-    Quit,
-    Undo,
-    Redo,
-    Delete,
-    Palette,
-    Level,
-    Beam,
-    Column,
-    Brace,
-    Load,
-    ShowAnalysis,
-    /// Checks tab, filtered by design code (`None`: all codes).
-    ShowChecks(Option<&'static str>),
-    ShowIssues,
-    ShowHistory,
-    ShowProposals,
-    ConnectAgent,
-    View(View),
-    Fit,
-    Color(ColorMode),
-    ToggleGrid,
-    ToggleLoads,
-    ToggleLabels,
-    Language(Locale),
-    Units(UnitSystem),
-    Help,
-    SelectSimilar,
-    SelectSameKind,
-    ClearSelection,
-    ZoomSelection,
-    Diagram(Diagram),
-    Grids,
-    ExportReport,
-    ExportIfc,
-    ExportDxf,
-    Solver(app_api::SolverKind),
-    ThreeD,
-    Plan(Id),
-    Elevation(Id),
-}
+pub use crate::commands::Action;
 
 /// What the ribbon needs to know about the app to draw itself.
 pub struct State<'a> {
     pub locale: Locale,
+    /// Facts for command availability (tooltips explain disabled buttons).
+    pub cmd: commands::Context,
     pub units: UnitSystem,
+    pub theme: egui::ThemePreference,
+    /// The project has analysis results / design checks (diagrams, calculation record).
+    pub has_results: bool,
+    pub has_checks: bool,
+    pub properties_open: bool,
+    /// Commands the user added to the quick access toolbar (registry label keys).
+    pub quick_access: &'a [&'static str],
+    /// Only the tab titles are shown.
+    pub collapsed: bool,
+    /// Panels currently open (their toggles show pressed).
+    pub open_panels: Vec<Panel>,
     pub has_session: bool,
     pub has_selection: bool,
     pub view: &'a ViewOptions,
@@ -109,7 +77,7 @@ fn tr(l: Locale, key: &str) -> String {
 }
 
 fn accent(ui: &Ui) -> Color32 {
-    ui.visuals().selection.bg_fill
+    crate::theme::of(ui).accent
 }
 
 /// Paints the button ground for its state and returns the icon tones.
@@ -143,12 +111,62 @@ fn text_color(ui: &Ui, enabled: bool) -> Color32 {
 }
 
 fn finish(r: Response, enabled: bool, label: &str, tip: Option<&str>) -> Response {
-    let r = r.on_hover_text(tip.unwrap_or(label));
+    let r = match tip {
+        Some(t) => r.on_hover_text(t),
+        None => r,
+    };
+    let _ = label;
     if enabled {
         r.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         r
     }
+}
+
+const TIP_KEY: &str = "ribbon-command-tips";
+const QAT_KEY: &str = "ribbon-quick-access";
+
+/// Shows the registry tooltip of `a` (name, shortcut, why it is disabled) and reports a click.
+/// A right click offers to add the command to (or remove it from) the quick access toolbar.
+fn fire(r: Response, a: Action, out: &mut Option<Action>) {
+    let r = with_tip(r, &a);
+    if let Some(spec) = commands::get(&a).filter(|s| s.icon.is_some()) {
+        let facts = r
+            .ctx
+            .data(|d| d.get_temp::<(Locale, commands::Context)>(egui::Id::new(TIP_KEY)));
+        let quick = r
+            .ctx
+            .data(|d| d.get_temp::<Vec<&'static str>>(egui::Id::new(QAT_KEY)))
+            .unwrap_or_default();
+        if let Some((l, _)) = facts {
+            let key = if quick.contains(&spec.label) {
+                "ui.qat.remove"
+            } else {
+                "ui.qat.add"
+            };
+            r.context_menu(|ui| {
+                if ui.button(tr(l, key)).clicked() {
+                    *out = Some(Action::ToggleQuickAccess(spec.label));
+                    ui.close();
+                }
+            });
+        }
+    }
+    if r.clicked() {
+        *out = Some(a);
+    }
+}
+
+fn with_tip(r: Response, a: &Action) -> Response {
+    let Some(spec) = commands::get(a) else {
+        return r;
+    };
+    let facts = r
+        .ctx
+        .data(|d| d.get_temp::<(Locale, commands::Context)>(egui::Id::new(TIP_KEY)));
+    let Some((l, c)) = facts else { return r };
+    let tip = spec.tooltip(&r.ctx, l, &c);
+    r.on_hover_text(tip)
 }
 
 /// Large button: 32 px icon over a label of one or two lines (`|` breaks the line).
@@ -254,9 +272,11 @@ fn stack(ui: &mut Ui, size: IconSize, entries: Vec<Entry>, out: &mut Option<Acti
         ui.spacing_mut().item_spacing.y = if size == IconSize::Medium { 2.0 } else { 1.0 };
         ui.set_min_height(BIG_H);
         for (icon, label, enabled, selected, action) in entries {
-            if row(ui, size, icon, &label, width, enabled, selected).clicked() {
-                *out = Some(action);
-            }
+            fire(
+                row(ui, size, icon, &label, width, enabled, selected),
+                action,
+                out,
+            );
         }
     });
 }
@@ -314,6 +334,22 @@ fn quick(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> bool {
         None,
     );
     finish(r, enabled, tip, None).clicked()
+}
+
+/// Chevron that collapses (pointing up) or expands (pointing down) the ribbon.
+fn fold_button(ui: &mut Ui, collapsed: bool) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    ground(ui, rect, &r, true, false);
+    let c = rect.center();
+    let (dy, col) = (if collapsed { 2.5 } else { -2.5 }, text_color(ui, true));
+    let pts = [
+        egui::pos2(c.x - 5.0, c.y - dy),
+        egui::pos2(c.x, c.y + dy),
+        egui::pos2(c.x + 5.0, c.y - dy),
+    ];
+    ui.painter()
+        .add(egui::Shape::line(pts.to_vec(), Stroke::new(1.5, col)));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn tab_title(ui: &mut Ui, label: &str, active: bool) -> bool {
@@ -437,6 +473,10 @@ fn file_menu(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
 
 /// Draws the ribbon and returns the action the user chose, if any.
 pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(TIP_KEY), (st.locale, st.cmd)));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(QAT_KEY), st.quick_access.to_vec()));
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
@@ -456,6 +496,42 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 out = Some(action);
             }
         }
+        // commands the user added (right click a ribbon button → Add to quick access)
+        for key in st.quick_access {
+            let Some(spec) = commands::by_label(key) else {
+                continue;
+            };
+            let Some(icon) = spec.icon else { continue };
+            let enabled = spec.available(&st.cmd).is_ok();
+            let tip = spec.tooltip(ui.ctx(), l, &st.cmd);
+            let (rect, r) = ui.allocate_exact_size(
+                vec2(24.0, 24.0),
+                if enabled {
+                    Sense::click()
+                } else {
+                    Sense::hover()
+                },
+            );
+            let tones = ground(ui, rect, &r, enabled, false);
+            icons::paint(
+                ui.painter(),
+                rect.center(),
+                icon,
+                IconSize::Small,
+                tones,
+                None,
+            );
+            let r = r.on_hover_text(tip);
+            r.context_menu(|ui| {
+                if ui.button(t("ui.qat.remove")).clicked() {
+                    out = Some(Action::ToggleQuickAccess(spec.label));
+                    ui.close();
+                }
+            });
+            if r.clicked() {
+                out = Some(spec.action.clone());
+            }
+        }
         ui.add_space(10.0);
         file_menu(ui, st, &mut out);
         ui.add_space(4.0);
@@ -469,17 +545,36 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
             if tb == Tab::Collaborate && st.proposals > 0 {
                 label = format!("{label} ({})", st.proposals);
             }
-            if tab_title(ui, &label, *tab == tb) {
+            if tab_title(ui, &label, *tab == tb && !st.collapsed) {
+                if st.collapsed
+                    || *tab == tb
+                        && !st.collapsed
+                        && ui.input(|i| {
+                            i.pointer
+                                .button_double_clicked(egui::PointerButton::Primary)
+                        })
+                {
+                    out = Some(Action::ToggleRibbon);
+                }
                 *tab = tb;
             }
         }
         if st.selection > 0 {
             let label = format!("{} ({})", t("ui.ribbon.tab.selection"), st.selection);
-            if contextual_title(ui, &label, *tab == Tab::Selection) {
+            if contextual_title(ui, &label, *tab == Tab::Selection && !st.collapsed) {
+                if st.collapsed {
+                    out = Some(Action::ToggleRibbon);
+                }
                 *tab = Tab::Selection;
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let tip = commands::get(&Action::ToggleRibbon)
+                .map(|c| c.tooltip(ui.ctx(), l, &st.cmd))
+                .unwrap_or_default();
+            if fold_button(ui, st.collapsed).on_hover_text(tip).clicked() {
+                out = Some(Action::ToggleRibbon);
+            }
             if quick(ui, Icon::Help, &t("ui.menu.help"), true) {
                 out = Some(Action::Help);
             }
@@ -495,6 +590,9 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
     });
 
     // ---- groups of the active tab
+    if st.collapsed {
+        return out;
+    }
     ui.add_space(2.0);
     egui::ScrollArea::horizontal()
         .id_salt("ribbon-body")
@@ -518,21 +616,23 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
     group(ui, &t("ui.ribbon.group.project"), |ui| {
-        if big(
-            ui,
-            Icon::New,
-            Some(Badge::New),
-            &t("ui.rb.new"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            *out = Some(Action::New);
-        }
-        if big(ui, Icon::Open, None, &t("ui.rb.open"), true, false).clicked() {
-            *out = Some(Action::Open);
-        }
+        fire(
+            big(
+                ui,
+                Icon::New,
+                Some(Badge::New),
+                &t("ui.rb.new"),
+                true,
+                false,
+            ),
+            Action::New,
+            out,
+        );
+        fire(
+            big(ui, Icon::Open, None, &t("ui.rb.open"), true, false),
+            Action::Open,
+            out,
+        );
         stack(
             ui,
             IconSize::Small,
@@ -550,21 +650,23 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
     });
     group(ui, &t("ui.ribbon.group.levels"), |ui| {
-        if big(
-            ui,
-            Icon::Level,
-            Some(Badge::New),
-            &t("ui.rb.level"),
-            s,
-            false,
-        )
-        .clicked()
-        {
-            *out = Some(Action::Level);
-        }
-        if big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false).clicked() {
-            *out = Some(Action::Grids);
-        }
+        fire(
+            big(
+                ui,
+                Icon::Level,
+                Some(Badge::New),
+                &t("ui.rb.level"),
+                s,
+                false,
+            ),
+            Action::Level,
+            out,
+        );
+        fire(
+            big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false),
+            Action::Grids,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.members"), |ui| {
         for (icon, key, action) in [
@@ -572,15 +674,15 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             (Icon::Column, "ui.rb.column", Action::Column),
             (Icon::Brace, "ui.rb.brace", Action::Brace),
         ] {
-            if big(ui, icon, None, &t(key), s, false).clicked() {
-                *out = Some(action);
-            }
+            fire(big(ui, icon, None, &t(key), s, false), action, out);
         }
     });
     group(ui, &t("ui.ribbon.group.loads"), |ui| {
-        if big(ui, Icon::Load, None, &t("ui.rb.load"), s, false).clicked() {
-            *out = Some(Action::Load);
-        }
+        fire(
+            big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
+            Action::Load,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.edit"), |ui| {
         stack(
@@ -599,9 +701,11 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             ],
             out,
         );
-        if big(ui, Icon::Search, None, &t("ui.rb.palette"), s, false).clicked() {
-            *out = Some(Action::Palette);
-        }
+        fire(
+            big(ui, Icon::Search, None, &t("ui.rb.palette"), s, false),
+            Action::Palette,
+            out,
+        );
     });
 }
 
@@ -610,9 +714,11 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
     group(ui, &t("ui.ribbon.group.analysis"), |ui| {
-        if big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false).clicked() {
-            *out = Some(Action::ShowAnalysis);
-        }
+        fire(
+            big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false),
+            Action::ShowAnalysis,
+            out,
+        );
         use app_api::SolverKind as K;
         stack(
             ui,
@@ -652,22 +758,24 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
                 other => (Icon::Utilization, other.to_uppercase()),
             };
-            if big(ui, icon, None, &label, s, st.checks_filter == Some(alias)).clicked() {
-                *out = Some(Action::ShowChecks(Some(alias)));
-            }
+            fire(
+                big(ui, icon, None, &label, s, st.checks_filter == Some(alias)),
+                Action::ShowChecks(Some(alias)),
+                out,
+            );
         }
-        if big(
-            ui,
-            Icon::Utilization,
-            None,
-            &t("ui.rb.all_checks"),
-            s,
-            false,
-        )
-        .clicked()
-        {
-            *out = Some(Action::ShowChecks(None));
-        }
+        fire(
+            big(
+                ui,
+                Icon::Utilization,
+                None,
+                &t("ui.rb.all_checks"),
+                s,
+                false,
+            ),
+            Action::ShowChecks(None),
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.diagrams"), |ui| {
         for (icon, key, d) in [
@@ -675,21 +783,27 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
             (Icon::DiagramAxial, "ui.rb.axial", Diagram::Axial),
         ] {
-            if big(ui, icon, None, &t(key), s, st.view.diagram == d).clicked() {
-                *out = Some(Action::Diagram(d));
-            }
+            fire(
+                big(ui, icon, None, &t(key), s, st.view.diagram == d),
+                Action::Diagram(d),
+                out,
+            );
         }
     });
     group(ui, &t("ui.ribbon.group.model_check"), |ui| {
         let label = format!("{}|({})", t("ui.rb.issues"), st.issues);
-        if big(ui, Icon::Validate, None, &label, s, false).clicked() {
-            *out = Some(Action::ShowIssues);
-        }
+        fire(
+            big(ui, Icon::Validate, None, &label, s, false),
+            Action::ShowIssues,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.report"), |ui| {
-        if big(ui, Icon::Report, None, &t("ui.rb.report"), s, false).clicked() {
-            *out = Some(Action::ExportReport);
-        }
+        fire(
+            big(ui, Icon::Report, None, &t("ui.rb.report"), s, false),
+            Action::ExportReport,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.colors"), |ui| {
         stack(
@@ -761,23 +875,25 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 }
             }
         });
-        if big(
-            ui,
-            Icon::ViewIso,
-            None,
-            "3D",
-            s,
-            st.view_kind == ViewKind::ThreeD,
-        )
-        .clicked()
-        {
-            *out = Some(Action::ThreeD);
-        }
+        fire(
+            big(
+                ui,
+                Icon::ViewIso,
+                None,
+                "3D",
+                s,
+                st.view_kind == ViewKind::ThreeD,
+            ),
+            Action::ThreeD,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.views"), |ui| {
-        if big(ui, Icon::ViewIso, None, &t("ui.view.iso"), s, false).clicked() {
-            *out = Some(Action::View(View::Iso));
-        }
+        fire(
+            big(ui, Icon::ViewIso, None, &t("ui.view.iso"), s, false),
+            Action::View(View::Iso),
+            out,
+        );
         stack(
             ui,
             IconSize::Small,
@@ -806,9 +922,11 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             ],
             out,
         );
-        if big(ui, Icon::ZoomFit, None, &t("ui.rb.fit"), s, false).clicked() {
-            *out = Some(Action::Fit);
-        }
+        fire(
+            big(ui, Icon::ZoomFit, None, &t("ui.rb.fit"), s, false),
+            Action::Fit,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.display"), |ui| {
         stack(
@@ -861,6 +979,39 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
+    group(ui, &t("ui.ribbon.group.panels"), |ui| {
+        let entry = |p: Panel| {
+            (
+                p.icon(),
+                t(p.label()),
+                s,
+                st.open_panels.contains(&p),
+                Action::TogglePanel(p),
+            )
+        };
+        for column in Panel::TOGGLABLE.chunks(3) {
+            stack(
+                ui,
+                IconSize::Small,
+                column.iter().map(|p| entry(*p)).collect(),
+                out,
+            );
+        }
+        let layout = big(ui, Icon::Settings, None, &t("ui.rb.layout"), s, false);
+        egui::Popup::menu(&layout).show(|ui| {
+            for l in DockLayout::ALL {
+                if ui.button(t(l.label())).clicked() {
+                    *out = Some(Action::Layout(l));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button(t("ui.layout.reset")).clicked() {
+                *out = Some(Action::Layout(DockLayout::Modeling));
+                ui.close();
+            }
+        });
+    });
     group(ui, &t("ui.ribbon.group.interface"), |ui| {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -906,6 +1057,27 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     }
                 }
             });
+            let theme = row(
+                ui,
+                IconSize::Medium,
+                Icon::Settings,
+                &t("ui.settings.theme"),
+                width,
+                true,
+                false,
+            );
+            egui::Popup::menu(&theme).show(|ui| {
+                for (p, key) in [
+                    (egui::ThemePreference::Dark, "ui.cmd.theme_dark"),
+                    (egui::ThemePreference::Light, "ui.cmd.theme_light"),
+                    (egui::ThemePreference::System, "ui.cmd.theme_system"),
+                ] {
+                    if ui.radio(st.theme == p, t(key)).clicked() {
+                        *out = Some(Action::Theme(p));
+                        ui.close();
+                    }
+                }
+            });
         });
     });
 }
@@ -913,18 +1085,15 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
 /// Contextual tab title, drawn on an accent ground like other CAD tools' selection tabs.
 fn contextual_title(ui: &mut Ui, label: &str, active: bool) -> bool {
     let font = egui::FontId::proportional(13.0);
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), font, Color32::WHITE);
-    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), Sense::click());
-    let fill = if active {
-        accent(ui)
+    let (fill, ink) = if active {
+        (accent(ui), Color32::WHITE)
     } else {
-        accent(ui).gamma_multiply(0.55)
+        (accent(ui).gamma_multiply(0.18), accent(ui))
     };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), Sense::click());
     ui.painter().rect_filled(rect, RADIUS, fill);
-    ui.painter()
-        .galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
@@ -932,18 +1101,18 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     group(ui, &t("ui.ribbon.group.select"), |ui| {
-        if big(
-            ui,
-            Icon::SelectSimilar,
-            None,
-            &t("ui.rb.select_similar"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            *out = Some(Action::SelectSimilar);
-        }
+        fire(
+            big(
+                ui,
+                Icon::SelectSimilar,
+                None,
+                &t("ui.rb.select_similar"),
+                true,
+                false,
+            ),
+            Action::SelectSimilar,
+            out,
+        );
         stack(
             ui,
             IconSize::Small,
@@ -967,26 +1136,107 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
     });
     group(ui, &t("ui.ribbon.group.navigate"), |ui| {
-        if big(
+        fire(
+            big(
+                ui,
+                Icon::ZoomFit,
+                None,
+                &t("ui.rb.zoom_selection"),
+                true,
+                false,
+            ),
+            Action::ZoomSelection,
+            out,
+        );
+    });
+    group(ui, &t("ui.ribbon.group.visibility"), |ui| {
+        stack(
             ui,
-            Icon::ZoomFit,
-            None,
-            &t("ui.rb.zoom_selection"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            *out = Some(Action::ZoomSelection);
-        }
+            IconSize::Small,
+            vec![
+                (
+                    Icon::SelectSimilar,
+                    t("ui.rb.isolate"),
+                    true,
+                    false,
+                    Action::Isolate,
+                ),
+                (
+                    Icon::SelectClear,
+                    t("ui.rb.hide"),
+                    true,
+                    false,
+                    Action::Hide,
+                ),
+                (
+                    Icon::ZoomFit,
+                    t("ui.rb.show_all"),
+                    st.cmd.hidden > 0,
+                    false,
+                    Action::ShowAll,
+                ),
+            ],
+            out,
+        );
+    });
+    group(ui, &t("ui.ribbon.group.inspect"), |ui| {
+        fire(
+            big(
+                ui,
+                Icon::Settings,
+                None,
+                &t("ui.rb.properties"),
+                true,
+                st.properties_open,
+            ),
+            Action::ShowPanel(Panel::Properties),
+            out,
+        );
+        fire(
+            big(
+                ui,
+                Icon::Report,
+                None,
+                &t("ui.rb.check_report"),
+                st.has_checks,
+                false,
+            ),
+            Action::CheckReport,
+            out,
+        );
+        stack(
+            ui,
+            IconSize::Small,
+            [
+                (Icon::DiagramMoment, "ui.rb.moment", Diagram::Moment),
+                (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
+                (Icon::DiagramAxial, "ui.rb.axial", Diagram::Axial),
+            ]
+            .into_iter()
+            .map(|(i, k, d)| {
+                (
+                    i,
+                    t(k).replace('|', " "),
+                    st.has_results,
+                    st.view.diagram == d,
+                    Action::Diagram(d),
+                )
+            })
+            .collect(),
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.edit"), |ui| {
-        if big(ui, Icon::Delete, None, &t("ui.rb.delete"), true, false).clicked() {
-            *out = Some(Action::Delete);
-        }
-        if big(ui, Icon::Load, None, &t("ui.rb.load"), true, false).clicked() {
-            *out = Some(Action::Load);
-        }
+        fire(
+            big(ui, Icon::Delete, None, &t("ui.rb.delete"), true, false),
+            Action::Delete,
+            out,
+        );
+        fire(
+            big(ui, Icon::Load, None, &t("ui.rb.load"), true, false),
+            Action::Load,
+            out,
+        );
     });
 }
 
@@ -996,16 +1246,22 @@ fn collaborate_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let s = st.has_session;
     group(ui, &t("ui.ribbon.group.agents"), |ui| {
         let label = format!("{}|({})", t("ui.rb.proposals"), st.proposals);
-        if big(ui, Icon::Agent, None, &label, s, st.proposals > 0).clicked() {
-            *out = Some(Action::ShowProposals);
-        }
-        if big(ui, Icon::Connect, None, &t("ui.rb.connect"), s, false).clicked() {
-            *out = Some(Action::ConnectAgent);
-        }
+        fire(
+            big(ui, Icon::Agent, None, &label, s, st.proposals > 0),
+            Action::ShowProposals,
+            out,
+        );
+        fire(
+            big(ui, Icon::Connect, None, &t("ui.rb.connect"), s, false),
+            Action::ConnectAgent,
+            out,
+        );
     });
     group(ui, &t("ui.ribbon.group.audit"), |ui| {
-        if big(ui, Icon::History, None, &t("ui.rb.history"), s, false).clicked() {
-            *out = Some(Action::ShowHistory);
-        }
+        fire(
+            big(ui, Icon::History, None, &t("ui.rb.history"), s, false),
+            Action::ShowHistory,
+            out,
+        );
     });
 }

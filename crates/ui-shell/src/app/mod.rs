@@ -1,0 +1,982 @@
+//! The `structurecraft` app (egui/eframe).
+//!
+//! Golden rule: the UI only produces `app_api::Command`s and consumes the `Session`. Every change
+//! goes through the same pipeline as the CLI and MCP (plan → validate → commit → journal), with
+//! authorship `human:<user>` and origin `Gui`. Agent proposals show up as a "ghost" in the viewport
+//! and only enter the model when the user clicks Apply.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use app_api::core_bim::{
+    Author, ElementKind, GridDirection, Id, MaterialFamily, MemberKind, Model, Origin, SectionRef,
+    Severity, TxKind, now_ms,
+};
+use app_api::i18n::{Formatter, Locale, Quantity, UnitSystem};
+use app_api::{ApiError, CheckResult, CheckStatus, Command, ExecContext, Session, concrete_domain};
+use egui::{Key, KeyboardShortcut, Modifiers, RichText, Ui};
+
+use crate::commands;
+use crate::icons::{self, Icon};
+use crate::ribbon::{self, Action};
+use crate::view2d::{self, Cam2D, Tool, ViewKind};
+use crate::viewport::{self, Camera, ColorMode, Diagram, View, ViewOptions};
+use app_api::session::ProposalInfo;
+use app_api::workspace::Workspace;
+
+mod actions;
+mod chrome;
+mod menus;
+mod panels;
+mod windows;
+pub mod workspace;
+
+pub use workspace::{Layout, Panel, PanelOp};
+
+const EXAMPLE: &str = include_str!("../../../../examples/mixed-frame.json");
+/// Application icon (window, taskbar and welcome screen). The Windows executable embeds
+/// `assets/icon/icon.ico` through `build.rs`.
+pub const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon/icon.png");
+
+/// Window and taskbar icon.
+pub fn app_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON_PNG).unwrap_or_default()
+}
+const RECENT_MAX: usize = 8;
+
+// ------------------------------------------------------------------ state
+
+#[derive(Clone)]
+struct Status {
+    text: String,
+    error: bool,
+    at: Instant,
+}
+
+/// How many status messages the log under the status bar keeps.
+const LOG_MAX: usize = 50;
+
+/// "Place member" form.
+struct MemberForm {
+    open: bool,
+    kind: MemberKind,
+    family: MaterialFamily,
+    steel_grade: String,
+    concrete_class: String,
+    profile: String,
+    b_cm: f64,
+    h_cm: f64,
+    start: [f64; 3],
+    end: [f64; 3],
+    base_level: Option<Id>,
+    top_level: Option<Id>,
+    level: Option<Id>,
+    name: String,
+    /// Section rotation (degrees) and pinned ends for new members.
+    rotation: f64,
+    pinned: bool,
+}
+
+impl Default for MemberForm {
+    fn default() -> Self {
+        Self {
+            open: false,
+            kind: MemberKind::Beam,
+            family: MaterialFamily::Steel,
+            steel_grade: "A572-50".into(),
+            concrete_class: "C30".into(),
+            profile: "W250x25.3".into(),
+            b_cm: 20.0,
+            h_cm: 50.0,
+            start: [0.0, 0.0, 3.0],
+            end: [6.0, 0.0, 3.0],
+            base_level: None,
+            top_level: None,
+            level: None,
+            name: String::new(),
+            rotation: 0.0,
+            pinned: false,
+        }
+    }
+}
+
+/// Grid window: spacing text per direction.
+struct GridForm {
+    open: bool,
+    x: String,
+    y: String,
+}
+
+impl Default for GridForm {
+    fn default() -> Self {
+        Self {
+            open: false,
+            x: "0 3*6".into(),
+            y: "0 2*5".into(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct LevelForm {
+    open: bool,
+    name: String,
+    elevation: f64,
+}
+
+#[derive(Default)]
+struct LoadForm {
+    open: bool,
+    element: Option<Id>,
+    case: String,
+    /// In user units.
+    q: f64,
+    direction: app_api::core_bim::LoadDirection,
+    /// Concentrated load at a joint instead of a member load.
+    nodal: bool,
+    /// Joint position (m) and force components (user force units).
+    position: [f64; 3],
+    force: [f64; 3],
+    /// New load case being created from the window.
+    new_case: String,
+    new_nature: Option<app_api::core_bim::LoadNature>,
+}
+
+#[derive(Default)]
+struct NewProjectForm {
+    open: bool,
+    name: String,
+}
+
+#[derive(Default)]
+struct Palette {
+    open: bool,
+    query: String,
+    focus: bool,
+    /// Highlighted row (arrow keys move it, Enter runs it).
+    cursor: usize,
+}
+
+pub struct StructureApp {
+    logo: Option<egui::TextureHandle>,
+    session: Option<Session>,
+    locale: Locale,
+    units: UnitSystem,
+    theme: egui::ThemePreference,
+    cam: Camera,
+    view: ViewOptions,
+    selected: Option<Id>,
+    /// Dockable panels around the viewport (taken out while drawn; see `workspace`).
+    dock: Option<egui_dock::DockState<Panel>>,
+    panel_ops: Vec<PanelOp>,
+    /// For each panel, the tabs it shared a group with (to reopen it there).
+    panel_homes: HashMap<Panel, Vec<Panel>>,
+    /// Commands added to the quick access toolbar (registry label keys).
+    quick_access: Vec<&'static str>,
+    /// The ribbon shows only its tab titles.
+    ribbon_collapsed: bool,
+    /// How the navigator groups elements.
+    nav_group: panels::NavGroup,
+    /// Element the navigator should scroll to next frame (selected elsewhere).
+    nav_scroll_to: Option<Id>,
+    /// Primary selection the navigator last saw.
+    nav_seen: Option<Id>,
+    /// Field filter of the properties panel.
+    props_filter: String,
+    /// Put the keyboard in the Mark field next frame (F2 / Rename).
+    focus_mark: bool,
+    /// Recent status messages, oldest first (click the message to see them).
+    log: Vec<Status>,
+    /// Elements hidden from the views (Hide / Isolate; view state only).
+    hidden: BTreeSet<Id>,
+    /// The model without the hidden elements: (revision, hidden set, model).
+    visible: Option<(u64, BTreeSet<Id>, Model)>,
+    /// Element the open context menu of the model view is about (`None`: empty space).
+    menu_target: Option<Id>,
+    /// Proposal count last frame: a new proposal brings the Proposals panel forward.
+    proposals_seen: usize,
+    /// Checks for all design codes, recomputed when the revision changes.
+    checks: Vec<CheckResult>,
+    utilization: HashMap<Id, f64>,
+    checks_rev: Option<u64>,
+    status: Option<Status>,
+    member_form: MemberForm,
+    level_form: LevelForm,
+    load_form: LoadForm,
+    new_form: NewProjectForm,
+    palette: Palette,
+    /// Proposal being previewed in the viewport.
+    ghost: Option<String>,
+    ghost_model: Option<(String, u64, Model)>,
+    last_refresh: Instant,
+    recent: Vec<PathBuf>,
+    tree_filter: String,
+    rename_buf: (Option<Id>, String),
+    section_buf: (Option<Id>, f64, f64),
+    load_buf: (String, f64),
+    title: String,
+    fit_pending: bool,
+    ribbon_tab: ribbon::Tab,
+    /// Rotation being edited in the properties panel.
+    rot_buf: (Option<Id>, f64),
+    /// Workspace for new projects (the welcome screen choice).
+    new_workspace: String,
+    /// Check whose calculation record is open: (element, code, check key).
+    report_check: Option<(Id, String, String)>,
+    /// Checks tab ratio filter: 0 = all, 1 = ratio > 0.9, 2 = failing.
+    ratio_filter: u8,
+    /// Coordinates being edited in the properties panel: element, start, end, and the axis
+    /// they were loaded from.
+    axis_buf: AxisBuf,
+    view_kind: ViewKind,
+    cam2d: Cam2D,
+    tool: Tool,
+    /// First point of a two-click placement.
+    pending: Option<[f64; 3]>,
+    hover: Option<[f64; 3]>,
+    grid_form: GridForm,
+    /// Every selected element; `selected` is the primary one (last clicked).
+    multi: BTreeSet<Id>,
+    /// Tab to return to when the selection is cleared (contextual Selection tab).
+    tab_before_selection: Option<ribbon::Tab>,
+    results: Option<app_api::AnalysisResults>,
+    errors: BTreeSet<Id>,
+    checks_filter: Option<&'static str>,
+    help_open: bool,
+    connect_open: bool,
+    /// A grip being dragged in the 3D view.
+    grip3d: Option<viewport::GripDrag>,
+    /// The app hosting MCP for the open project (agents relay through `stcad mcp`).
+    mcp_host: Option<mcp_server::host::Host>,
+}
+
+/// Command-line options: `structurecraft [project.stcad] [--lang pt-BR|en-US]`.
+#[derive(Debug, Default, Clone)]
+pub struct Args {
+    pub file: Option<PathBuf>,
+    pub lang: Option<Locale>,
+}
+
+impl Args {
+    pub fn parse(args: impl Iterator<Item = String>) -> Self {
+        let mut out = Args::default();
+        let mut it = args.peekable();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--lang" => out.lang = it.next().as_deref().and_then(Locale::parse),
+                s if s.starts_with("--lang=") => out.lang = Locale::parse(&s[7..]),
+                s if !s.starts_with("--") => out.file = Some(PathBuf::from(s)),
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+fn system_locale() -> Locale {
+    for var in ["STCAD_LANG", "LANG", "LC_ALL"] {
+        if let Some(l) = std::env::var(var)
+            .ok()
+            .as_deref()
+            .and_then(|v| Locale::parse(v.split('.').next().unwrap_or(v)))
+        {
+            return l;
+        }
+    }
+    Locale::EnUs
+}
+
+impl StructureApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, args: Args) -> Self {
+        let get = |k: &str| cc.storage.and_then(|s| s.get_string(k));
+        let locale = args
+            .lang
+            .or_else(|| get("locale").as_deref().and_then(Locale::parse))
+            .unwrap_or_else(system_locale);
+        let units = get("units")
+            .as_deref()
+            .and_then(UnitSystem::parse)
+            .unwrap_or(UnitSystem::SiKn);
+        let theme = get("theme")
+            .as_deref()
+            .and_then(crate::theme::parse_pref)
+            .unwrap_or(egui::ThemePreference::Dark);
+        crate::theme::install(&cc.egui_ctx);
+        cc.egui_ctx.set_theme(theme);
+        let recent = get("recent")
+            .and_then(|s| serde_json::from_str::<Vec<PathBuf>>(&s).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| match p.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
+                Some(t) => PathBuf::from(t),
+                None => p,
+            })
+            .collect::<Vec<_>>();
+        let mut app = Self {
+            logo: None,
+            session: None,
+            locale,
+            units,
+            theme,
+            cam: Camera::default(),
+            view: ViewOptions::default(),
+            selected: None,
+            dock: Some(
+                get(workspace::STORAGE_KEY)
+                    .as_deref()
+                    .and_then(workspace::load)
+                    .unwrap_or_else(|| Layout::Modeling.build()),
+            ),
+            panel_ops: Vec::new(),
+            panel_homes: HashMap::new(),
+            proposals_seen: 0,
+            hidden: BTreeSet::new(),
+            log: Vec::new(),
+            quick_access: get("quick_access")
+                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|k| commands::by_label(k).map(|c| c.label))
+                .collect(),
+            ribbon_collapsed: get("ribbon_collapsed").as_deref() == Some("1"),
+            nav_group: Default::default(),
+            nav_scroll_to: None,
+            nav_seen: None,
+            props_filter: String::new(),
+            focus_mark: false,
+            visible: None,
+            menu_target: None,
+            checks: vec![],
+            utilization: HashMap::new(),
+            checks_rev: None,
+            status: None,
+            member_form: MemberForm::default(),
+            level_form: LevelForm::default(),
+            load_form: LoadForm::default(),
+            new_form: NewProjectForm::default(),
+            palette: Palette::default(),
+            ghost: None,
+            ghost_model: None,
+            last_refresh: Instant::now(),
+            recent,
+            tree_filter: String::new(),
+            rename_buf: (None, String::new()),
+            section_buf: (None, 0.0, 0.0),
+            load_buf: ("G".into(), 0.0),
+            title: String::new(),
+            fit_pending: false,
+            ribbon_tab: ribbon::Tab::default(),
+            rot_buf: (None, 0.0),
+            new_workspace: get("workspace")
+                .filter(|w| app_api::workspace::find(w).is_some())
+                .unwrap_or_else(|| app_api::core_bim::DEFAULT_WORKSPACE.to_string()),
+            report_check: None,
+            ratio_filter: 0,
+            axis_buf: (None, [0.0; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),
+            view_kind: ViewKind::ThreeD,
+            cam2d: Cam2D::default(),
+            tool: Tool::Select,
+            pending: None,
+            hover: None,
+            grid_form: GridForm::default(),
+            multi: BTreeSet::new(),
+            tab_before_selection: None,
+            results: None,
+            errors: BTreeSet::new(),
+            checks_filter: None,
+            help_open: false,
+            connect_open: false,
+            mcp_host: None,
+            grip3d: None,
+        };
+        if let Some(f) = args.file {
+            app.open_path(&f);
+        }
+        app
+    }
+
+    // -------------------------------------------------------------- utilities
+
+    fn fmt(&self) -> Formatter {
+        Formatter::new(self.locale, self.units)
+    }
+
+    /// SI → user unit factor and label.
+    fn unit(&self, q: Quantity) -> (&'static str, f64) {
+        let (label, k, _) = self.units.unit(q);
+        (label, k)
+    }
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.post(text.into(), false);
+    }
+
+    fn error(&mut self, text: impl Into<String>) {
+        self.post(text.into(), true);
+    }
+
+    /// Shows a message in the status bar and keeps it in the log.
+    fn post(&mut self, text: String, error: bool) {
+        let st = Status {
+            text,
+            error,
+            at: Instant::now(),
+        };
+        self.log.push(st.clone());
+        if self.log.len() > LOG_MAX {
+            self.log.remove(0);
+        }
+        self.status = Some(st);
+    }
+
+    fn api_error(&mut self, e: &ApiError) {
+        let msg = match e {
+            ApiError::DiskConflict => tr(self.locale, "ui.err.disk_conflict"),
+            other => other.to_string(),
+        };
+        self.error(msg);
+    }
+
+    fn ctx(&self, intent: &str) -> ExecContext {
+        ExecContext::local_human(Origin::Gui, intent)
+    }
+
+    /// Executes commands as a human via the GUI. Reloads first to pick up changes from
+    /// CLI/MCP and reduce file conflicts.
+    fn run(&mut self, intent: &str, cmds: Vec<Command>) -> bool {
+        let Some(s) = self.session.as_mut() else {
+            return false;
+        };
+        let _ = s.refresh();
+        let ctx = ExecContext::local_human(Origin::Gui, intent);
+        match s.execute(&cmds, &ctx) {
+            Ok(out) => {
+                let mut msg = tra(
+                    self.locale,
+                    "ui.status.committed",
+                    &[("rev", &out.revision.to_string()), ("intent", intent)],
+                );
+                if !out.warnings.is_empty() {
+                    msg += &format!(
+                        " · {} {}",
+                        out.warnings.len(),
+                        tr(self.locale, "ui.status.warnings")
+                    );
+                }
+                self.info(msg);
+                true
+            }
+            Err(e) => {
+                self.api_error(&e);
+                false
+            }
+        }
+    }
+
+    fn remember(&mut self, p: &Path) {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        // Windows canonical paths carry the verbatim prefix; show the usual form
+        let p = match p.to_str().and_then(|t| t.strip_prefix(r"\\?\")) {
+            Some(t) => PathBuf::from(t),
+            None => p,
+        };
+        self.recent.retain(|r| r != &p);
+        self.recent.insert(0, p);
+        self.recent.truncate(RECENT_MAX);
+    }
+
+    /// Workspace of the open project, or the one chosen for new projects.
+    fn ws(&self) -> &'static Workspace {
+        match &self.session {
+            Some(s) => s.workspace(),
+            None => app_api::workspace::workspace(&self.new_workspace),
+        }
+    }
+
+    fn set_session(&mut self, s: Session) {
+        // load the project's workspace: units and the catalogs offered when placing members
+        let ws = s.workspace();
+        if app_api::workspace::find(&s.model().info.workspace).is_none() {
+            let msg = tra(
+                self.locale,
+                "ui.ws.unknown",
+                &[
+                    ("id", &s.model().info.workspace),
+                    ("fallback", &tr(self.locale, ws.name_key)),
+                ],
+            );
+            self.error(msg);
+        }
+        self.units = ws.units;
+        let f = &mut self.member_form;
+        if !ws.steel_grades.contains(&f.steel_grade.as_str()) {
+            f.steel_grade = ws.steel_grades[0].to_string();
+        }
+        if !ws.concrete_classes.contains(&f.concrete_class.as_str()) {
+            f.concrete_class = ws.concrete_classes[0].to_string();
+        }
+        let profiles = ws.profiles();
+        if !profiles.contains(&f.profile.as_str()) {
+            f.profile = profiles
+                .iter()
+                .rev()
+                .nth(1)
+                .or(profiles.first())
+                .map(|p| p.to_string())
+                .unwrap_or_default();
+        }
+        self.checks_filter = None;
+        self.session = Some(s);
+        self.select(None, false);
+        self.view_kind = ViewKind::ThreeD;
+        self.tool = Tool::Select;
+        self.pending = None;
+        self.checks_rev = None;
+        self.ghost = None;
+        self.ghost_model = None;
+        self.fit_pending = true;
+    }
+
+    /// Recomputes checks and the utilization map when the model changes.
+    fn sync_checks(&mut self) {
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        let rev = s.model().revision;
+        if self.checks_rev == Some(rev) {
+            return;
+        }
+        self.checks.clear();
+        for code in s.codes().ids() {
+            if let Ok(mut c) = s.check(code) {
+                self.checks.append(&mut c);
+            }
+        }
+        self.utilization.clear();
+        for c in &self.checks {
+            if c.status != CheckStatus::NotApplicable {
+                let u = self.utilization.entry(c.element).or_insert(0.0);
+                *u = u.max(c.utilization);
+            }
+        }
+        self.results = Some(s.analyze().clone());
+        self.errors = s
+            .validate()
+            .into_iter()
+            .filter(|i| i.severity == Severity::Error)
+            .filter_map(|i| i.entity)
+            .collect();
+        self.checks_rev = Some(rev);
+    }
+
+    /// Model with the previewed proposal applied (cached by token + revision).
+    fn sync_ghost(&mut self) {
+        let Some(s) = &self.session else {
+            self.ghost_model = None;
+            return;
+        };
+        let Some(token) = self.ghost.clone() else {
+            self.ghost_model = None;
+            return;
+        };
+        let rev = s.model().revision;
+        if self
+            .ghost_model
+            .as_ref()
+            .is_some_and(|(t, r, _)| *t == token && *r == rev)
+        {
+            return;
+        }
+        self.ghost_model = s.proposal(&token).and_then(|p| {
+            let mut m = s.model().clone();
+            m.apply_all(&p.ops).ok().map(|_| (token.clone(), rev, m))
+        });
+        if self.ghost_model.is_none() {
+            self.ghost = None;
+        }
+    }
+
+    fn refresh_from_disk(&mut self) {
+        if self.last_refresh.elapsed() < Duration::from_millis(1000) {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        let Some(s) = self.session.as_mut() else {
+            return;
+        };
+        match s.refresh() {
+            Ok(true) => {
+                let rev = s.model().revision;
+                self.info(tra(
+                    self.locale,
+                    "ui.status.reloaded",
+                    &[("rev", &rev.to_string())],
+                ));
+            }
+            Ok(false) => {}
+            Err(e) => self.api_error(&e),
+        }
+    }
+
+    // -------------------------------------------------------------- shortcuts
+
+    // -------------------------------------------------------------- ribbon
+
+    /// Serves the agents connected to the hosted project; stops hosting when the project
+    /// closes or changes.
+    fn poll_agents(&mut self, ctx: &egui::Context) {
+        let path = self
+            .session
+            .as_ref()
+            .and_then(|s| s.path())
+            .map(Path::to_path_buf);
+        if self
+            .mcp_host
+            .as_ref()
+            .is_some_and(|h| path.as_deref().is_none_or(|p| !h.serves(p)))
+        {
+            self.mcp_host = None;
+        }
+        let fmt = self.fmt();
+        if let (Some(h), Some(s)) = (self.mcp_host.as_mut(), self.session.as_mut()) {
+            if h.poll(s, &fmt) {
+                self.checks_rev = None;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    // -------------------------------------------------------------- panels
+
+    // -------------------------------------------------------------- windows
+
+    // -------------------------------------------------------------- screens
+
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let title = match &self.session {
+            Some(s) => {
+                let file = s
+                    .path()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| tr(self.locale, "ui.status.unsaved"));
+                format!("{} — {file} — StructureCraft", s.model().info.name)
+            }
+            None => "StructureCraft".into(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+}
+
+/// Release presets of one member end, for the combo boxes.
+const RELEASE_PRESETS: [(app_api::core_bim::EndRelease, &str); 4] = [
+    (
+        app_api::core_bim::EndRelease {
+            major: false,
+            minor: false,
+        },
+        "ui.rel.rigid",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: true,
+            minor: true,
+        },
+        "ui.rel.pinned",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: true,
+            minor: false,
+        },
+        "ui.rel.major",
+    ),
+    (
+        app_api::core_bim::EndRelease {
+            major: false,
+            minor: true,
+        },
+        "ui.rel.minor",
+    ),
+];
+
+fn release_combo(
+    ui: &mut Ui,
+    id: &str,
+    l: Locale,
+    value: &mut app_api::core_bim::EndRelease,
+) -> bool {
+    let current = RELEASE_PRESETS
+        .iter()
+        .find(|p| p.0 == *value)
+        .map(|p| p.1)
+        .unwrap_or("ui.rel.rigid");
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(tr(l, current))
+        .show_ui(ui, |ui| {
+            for (preset, key) in RELEASE_PRESETS {
+                if ui.selectable_label(*value == preset, tr(l, key)).clicked() && *value != preset {
+                    *value = preset;
+                    changed = true;
+                }
+            }
+        });
+    changed
+}
+
+/// Coordinates being edited: element, start, end, and the axis they were loaded from.
+type AxisBuf = (Option<Id>, [f64; 3], [f64; 3], ([f64; 3], [f64; 3]));
+
+fn tr(l: Locale, key: &str) -> String {
+    app_api::i18n::tr(l, key, &[])
+}
+
+fn tra(l: Locale, key: &str, args: &[(&str, &str)]) -> String {
+    app_api::i18n::tr(l, key, args)
+}
+
+/// Next free mark: B1, B2… (beams), C1… (columns), BR1… (braces).
+/// Next free mark with the workspace's prefixes (beam, column, brace): V1/P1 in Brazil,
+/// B1/C1/BR1 elsewhere.
+fn next_mark(m: &Model, kind: MemberKind, marks: [&str; 3]) -> String {
+    let prefix = match kind {
+        MemberKind::Beam => marks[0],
+        MemberKind::Column => marks[1],
+        MemberKind::Brace => marks[2],
+    };
+    let used: BTreeSet<String> = m.elements.values().filter_map(|e| e.name.clone()).collect();
+    (1..)
+        .map(|i| format!("{prefix}{i}"))
+        .find(|n| !used.contains(n))
+        .expect("infinite")
+}
+
+fn ratio_bar(ui: &mut Ui, u: f64, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
+    let t = crate::theme::of(ui);
+    let p = ui.painter();
+    p.rect_filled(rect, 3.0, t.bg_faint);
+    let mut fill = rect;
+    fill.set_width(width * (u.min(1.0) as f32).max(0.02));
+    p.rect_filled(fill, 3.0, viewport::utilization_color(u));
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{:.2}", u),
+        egui::FontId::proportional(11.0),
+        t.text,
+    );
+}
+
+impl eframe::App for StructureApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("locale", self.locale.tag().into());
+        let units = match self.units {
+            UnitSystem::SiKn => "si",
+            UnitSystem::MksTf => "mks",
+            UnitSystem::Imperial => "imperial",
+        };
+        storage.set_string("units", units.into());
+        storage.set_string("theme", crate::theme::pref_tag(self.theme).into());
+        storage.set_string(
+            "quick_access",
+            serde_json::to_string(&self.quick_access).unwrap_or_default(),
+        );
+        storage.set_string(
+            "ribbon_collapsed",
+            if self.ribbon_collapsed { "1" } else { "0" }.into(),
+        );
+        if let Some(d) = &self.dock
+            && let Some(json) = workspace::save(d)
+        {
+            storage.set_string(workspace::STORAGE_KEY, json);
+        }
+        storage.set_string("workspace", self.new_workspace.clone());
+        storage.set_string(
+            "recent",
+            serde_json::to_string(&self.recent).unwrap_or_default(),
+        );
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        // files dropped onto the window
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if let Some(p) = dropped
+            .into_iter()
+            .find(|p| p.extension().is_some_and(|e| e == "stcad"))
+        {
+            self.open_path(&p);
+        }
+        self.refresh_from_disk();
+        self.poll_agents(&ctx);
+        self.shortcuts(&ctx);
+        self.sync_checks();
+        self.sync_ghost();
+        self.follow_selection();
+        self.follow_selection_in_navigator();
+        self.sync_title(&ctx);
+        if self.fit_pending {
+            self.fit();
+            self.fit_pending = false;
+        }
+
+        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        if matches!(self.tool, Tool::Place(_)) && self.session.is_some() {
+            egui::Panel::top("tool-strip").show(ui, |ui| self.tool_strip(ui));
+        }
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        self.bring_new_proposals_forward();
+        self.apply_panel_ops();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(crate::theme::of(ui).bg_app))
+            .show(ui, |ui| {
+                if self.session.is_none() {
+                    egui::Frame::new()
+                        .fill(ui.visuals().panel_fill)
+                        .show(ui, |ui| self.welcome(ui));
+                } else {
+                    self.workspace(ui);
+                }
+            });
+        self.windows(&ctx);
+        // follow changes made by CLI/MCP to the same file
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_icon_decodes() {
+        let icon = app_icon();
+        assert_eq!((icon.width, icon.height), (512, 512));
+        assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+    }
+
+    #[test]
+    fn args_parse_file_and_lang() {
+        let a = Args::parse(
+            ["project.stcad", "--lang", "en-US"]
+                .into_iter()
+                .map(String::from),
+        );
+        assert_eq!(a.file, Some(PathBuf::from("project.stcad")));
+        assert_eq!(a.lang, Some(Locale::EnUs));
+    }
+
+    #[test]
+    fn marks_skip_used_names() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Gui, "ex"))
+            .unwrap();
+        let marks = ["B", "C", "BR"];
+        assert_eq!(next_mark(s.model(), MemberKind::Beam, marks), "B2");
+        assert_eq!(next_mark(s.model(), MemberKind::Column, marks), "C3");
+        assert_eq!(next_mark(s.model(), MemberKind::Brace, marks), "BR1");
+        assert_eq!(
+            next_mark(s.model(), MemberKind::Beam, ["V", "P", "CV"]),
+            "V1"
+        );
+    }
+
+    /// Every UI source file, scanned for `ui.*` i18n keys and hard-coded colors.
+    pub(crate) const UI_SOURCES: &[&str] = &[
+        include_str!("mod.rs"),
+        include_str!("actions.rs"),
+        include_str!("chrome.rs"),
+        include_str!("panels/mod.rs"),
+        include_str!("panels/properties.rs"),
+        include_str!("panels/results.rs"),
+        include_str!("panels/tree.rs"),
+        include_str!("windows/mod.rs"),
+        include_str!("windows/forms.rs"),
+        include_str!("workspace.rs"),
+        include_str!("menus.rs"),
+        include_str!("panels/model_view.rs"),
+        include_str!("../ribbon.rs"),
+        include_str!("../commands.rs"),
+        include_str!("../viewport.rs"),
+        include_str!("../view2d.rs"),
+        include_str!("../icons.rs"),
+        include_str!("../lib.rs"),
+    ];
+
+    /// Phase-1 rule of the UI study: colors are design tokens (`theme.rs`), never literals.
+    #[test]
+    fn no_color_literals_outside_the_theme() {
+        let calls = [
+            "from_rgb(",
+            "from_gray(",
+            "from_rgba_premultiplied(",
+            "from_rgba_unmultiplied(",
+            "from_black_alpha(",
+            "from_white_alpha(",
+        ];
+        for (k, src) in UI_SOURCES.iter().enumerate() {
+            for call in calls {
+                for (at, _) in src.match_indices(call) {
+                    let next = src[at + call.len()..].trim_start().chars().next();
+                    assert!(
+                        !next.is_some_and(|c| c.is_ascii_digit()),
+                        "color literal `{call}` in UI source #{k}: use crate::theme"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn example_builds_and_every_ui_key_is_translated() {
+        let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
+        assert!(!cmds.is_empty());
+        let src = UI_SOURCES.concat();
+        for key in src.split('"').filter(|s| {
+            s.starts_with("ui.") && s.len() > 3 && !s.contains([' ', '{']) && !s.ends_with('.')
+        }) {
+            for l in Locale::ALL {
+                assert_ne!(
+                    app_api::i18n::tr(l, key, &[]),
+                    key,
+                    "missing {key} in {}",
+                    l.tag()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn element_kind_keys_exist() {
+        for k in [
+            "beam",
+            "column",
+            "brace",
+            "slab",
+            "footing",
+            "plate",
+            "connection",
+            "member",
+            "other",
+        ] {
+            let key = format!("ui.kind.{k}");
+            for l in Locale::ALL {
+                assert_ne!(app_api::i18n::tr(l, &key, &[]), key);
+            }
+        }
+    }
+}

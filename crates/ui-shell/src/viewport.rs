@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::theme::scene::{self, *};
 use app_api::AnalysisResults;
 use app_api::PropertyResolver;
 use app_api::core_bim::{
@@ -282,6 +283,10 @@ pub struct ViewportOutput {
     pub fit_requested: bool,
     /// New axes from a finished grip drag (one transaction).
     pub edit: Option<Vec<crate::view2d::AxisEdit>>,
+    /// Right click without dragging: the element under the pointer (`Some(None)`: empty space).
+    pub context: Option<Option<Id>>,
+    /// The view's response, to attach the context menu to.
+    pub response: Option<egui::Response>,
 }
 
 /// A grip being dragged in the 3D view: the node, the member ends at it and the plane of the
@@ -292,24 +297,9 @@ pub struct GripDrag {
     ends: Vec<(Id, usize)>,
 }
 
-pub const STEEL: Color32 = Color32::from_rgb(112, 146, 182);
-pub const CONCRETE: Color32 = Color32::from_rgb(178, 172, 162);
-const SELECTED: Color32 = Color32::from_rgb(255, 196, 0);
-const GHOST_NEW: Color32 = Color32::from_rgba_premultiplied(200, 110, 20, 150);
-const GHOST_DEL: Color32 = Color32::from_rgba_premultiplied(160, 20, 20, 120);
-const BG_TOP: Color32 = Color32::from_rgb(38, 44, 54);
-
 /// Utilization ratio color: green → yellow → orange → red.
 pub fn utilization_color(u: f64) -> Color32 {
-    if u > 1.0 {
-        Color32::from_rgb(214, 50, 48)
-    } else if u > 0.9 {
-        Color32::from_rgb(235, 130, 40)
-    } else if u > 0.7 {
-        Color32::from_rgb(222, 200, 60)
-    } else {
-        Color32::from_rgb(80, 175, 95)
-    }
+    scene::utilization(u)
 }
 
 /// Bounding box of the member axes.
@@ -539,7 +529,7 @@ pub fn show(
     }
 
     // ---- background
-    painter.add(Shape::rect_filled(rect, 0.0, BG_TOP));
+    painter.add(Shape::rect_filled(rect, 0.0, BG_3D));
     let pr = Projector::new(cam, rect);
     let model = scene.model;
     let bb = bounds(scene.ghost.unwrap_or(model)).or_else(|| bounds(model));
@@ -553,7 +543,7 @@ pub fn show(
                 painter.line_segment([a, b], s);
             }
         };
-        let thin = Stroke::new(1.0, Color32::from_rgb(52, 60, 72));
+        let thin = Stroke::new(1.0, GROUND_GRID);
         let mut x = x0;
         while x <= x1 {
             line(V3::new(x, y0, 0.0), V3::new(x, y1, 0.0), thin);
@@ -573,7 +563,7 @@ pub fn show(
                 V3::new(x1, y1, z),
                 V3::new(x0, y1, z),
             ];
-            let s = Stroke::new(1.0, Color32::from_rgb(90, 120, 150));
+            let s = Stroke::new(1.0, LEVEL_OUTLINE);
             for i in 0..4 {
                 if let (Some((a, _)), Some((b, _))) = (pr.project(c[i]), pr.project(c[(i + 1) % 4]))
                 {
@@ -586,7 +576,7 @@ pub fn show(
                     Align2::LEFT_BOTTOM,
                     format!("{} ({})", lv.name, scene.fmt.quantity(Quantity::Length, z)),
                     FontId::proportional(12.0),
-                    Color32::from_rgb(140, 170, 200),
+                    LEVEL_LABEL,
                 );
             }
         }
@@ -611,7 +601,7 @@ pub fn show(
         let hi = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::max) + 2.0;
         let (x0, x1) = (lo(&gx, min.x), hi(&gx, max.x));
         let (y0, y1) = (lo(&gy, min.y), hi(&gy, max.y));
-        let col = Color32::from_rgb(120, 150, 185);
+        let col = GRID;
         for g in model.grids.values() {
             let (a, b) = match g.direction {
                 GridDirection::X => (V3::new(g.offset, y0, 0.0), V3::new(g.offset, y1, 0.0)),
@@ -625,13 +615,13 @@ pub fn show(
                     5.0,
                 ));
                 for c in [pa, pb] {
-                    painter.circle(c, 10.0, BG_TOP, Stroke::new(1.2, col));
+                    painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
                     painter.text(
                         c,
                         Align2::CENTER_CENTER,
                         &g.name,
                         FontId::proportional(11.0),
-                        Color32::WHITE,
+                        INK,
                     );
                 }
             }
@@ -640,7 +630,7 @@ pub fn show(
 
     // ---- solids
     let mut faces = Vec::new();
-    let edge = Stroke::new(0.6, Color32::from_black_alpha(90));
+    let edge = Stroke::new(0.6, EDGE_SHADE);
     let changed = |id: &Id| -> bool {
         scene
             .ghost
@@ -649,7 +639,7 @@ pub fn show(
     for e in model.elements.values() {
         let base = match (opts.color, scene.utilization.get(&e.id)) {
             (ColorMode::Utilization, Some(u)) => utilization_color(*u),
-            (ColorMode::Utilization, None) => Color32::from_gray(120),
+            (ColorMode::Utilization, None) => NOT_CHECKED,
             _ => match e.material.family {
                 MaterialFamily::Steel => STEEL,
                 MaterialFamily::Concrete => CONCRETE,
@@ -657,14 +647,14 @@ pub fn show(
         };
         let (fill, stroke) = if scene.ghost.is_some() && changed(&e.id) {
             if scene.ghost.is_some_and(|g| !g.elements.contains_key(&e.id)) {
-                (GHOST_DEL, Stroke::new(1.0, Color32::from_rgb(230, 60, 60)))
+                (GHOST_DEL, Stroke::new(1.0, GHOST_DEL_EDGE))
             } else {
                 (base.gamma_multiply(0.35), edge)
             }
         } else if scene.selection.contains(&e.id) {
-            (SELECTED, Stroke::new(1.0, Color32::from_rgb(255, 230, 120)))
+            (SELECTED, Stroke::new(1.0, SELECTED_EDGE))
         } else if scene.errors.contains(&e.id) {
-            (base, Stroke::new(2.0, Color32::from_rgb(235, 60, 50)))
+            (base, Stroke::new(2.0, ERROR_EDGE))
         } else {
             (base, edge)
         };
@@ -677,7 +667,7 @@ pub fn show(
                 &pr,
                 e,
                 GHOST_NEW,
-                Stroke::new(1.0, Color32::from_rgb(255, 170, 60)),
+                Stroke::new(1.0, GHOST_NEW_EDGE),
             );
         }
     }
@@ -703,12 +693,7 @@ pub fn show(
                 continue;
             }
             if let Some((p, _)) = pr.project(a.add(b.sub(a).mul(t))) {
-                painter.circle(
-                    p,
-                    4.5,
-                    Color32::from_gray(30),
-                    Stroke::new(1.6, Color32::WHITE),
-                );
+                painter.circle(p, 4.5, NODE_FILL, Stroke::new(1.6, INK));
             }
         }
     }
@@ -744,14 +729,14 @@ pub fn show(
             let fill = scene
                 .utilization
                 .get(&e.id)
-                .map_or(Color32::from_rgb(240, 150, 40), |u| utilization_color(*u));
+                .map_or(CONNECTION, |u| utilization_color(*u));
             let pts = vec![
                 p + Vec2::new(0.0, -r),
                 p + Vec2::new(r, 0.0),
                 p + Vec2::new(0.0, r),
                 p + Vec2::new(-r, 0.0),
             ];
-            let stroke = Stroke::new(if selected { 2.0 } else { 1.2 }, Color32::WHITE);
+            let stroke = Stroke::new(if selected { 2.0 } else { 1.2 }, INK);
             painter.add(Shape::convex_polygon(pts, fill, stroke));
         }
     }
@@ -826,14 +811,14 @@ pub fn show(
         if let Some(to) = target(drag, pp, vertical)
             && let (Some((a, _)), Some((b, _))) = (pr.project(drag.origin), pr.project(to))
         {
-            painter.line_segment([a, b], Stroke::new(1.5, Color32::from_rgb(255, 196, 0)));
-            painter.circle_filled(b, 5.0, Color32::from_rgb(255, 196, 0));
+            painter.line_segment([a, b], Stroke::new(1.5, SELECTED));
+            painter.circle_filled(b, 5.0, SELECTED);
             painter.text(
                 b + Vec2::new(8.0, -8.0),
                 Align2::LEFT_BOTTOM,
                 format!("{:.2}, {:.2}, {:.2}", to.x, to.y, to.z),
                 FontId::proportional(12.0),
-                Color32::WHITE,
+                INK,
             );
         }
         if resp.drag_stopped() {
@@ -866,15 +851,11 @@ pub fn show(
     }
     for g in &grips {
         if let Some((p, _)) = pr.project(*g) {
-            painter.rect_filled(
-                Rect::from_center_size(p, Vec2::splat(8.0)),
-                1.0,
-                Color32::from_rgb(255, 196, 0),
-            );
+            painter.rect_filled(Rect::from_center_size(p, Vec2::splat(8.0)), 1.0, SELECTED);
             painter.rect_stroke(
                 Rect::from_center_size(p, Vec2::splat(8.0)),
                 1.0,
-                Stroke::new(1.0, Color32::BLACK),
+                Stroke::new(1.0, OUTLINE),
                 egui::StrokeKind::Inside,
             );
         }
@@ -884,9 +865,9 @@ pub fn show(
     let shown = scene.ghost.unwrap_or(model);
     if opts.show_loads {
         let case_color = |case: &str| match case {
-            "G" => Color32::from_rgb(200, 160, 110),
-            "Q" => Color32::from_rgb(110, 170, 240),
-            _ => Color32::from_rgb(120, 220, 180),
+            "G" => LOAD_DEAD,
+            "Q" => LOAD_LIVE,
+            _ => LOAD_OTHER,
         };
         for l in shown.member_loads.values() {
             let Some(e) = shown.elements.get(&l.element) else {
@@ -961,14 +942,10 @@ pub fn show(
                 (axis.start.z + axis.end.z) / 2.0,
             );
             if let Some((p, _)) = pr.project(m) {
-                let galley = painter.layout_no_wrap(
-                    name.clone(),
-                    FontId::proportional(12.0),
-                    Color32::WHITE,
-                );
+                let galley = painter.layout_no_wrap(name.clone(), FontId::proportional(12.0), INK);
                 let r = Rect::from_center_size(p, galley.size() + Vec2::new(8.0, 2.0));
-                painter.rect_filled(r, 3.0, Color32::from_black_alpha(150));
-                painter.galley(r.min + Vec2::new(4.0, 1.0), galley, Color32::WHITE);
+                painter.rect_filled(r, 3.0, LABEL_BG);
+                painter.galley(r.min + Vec2::new(4.0, 1.0), galley, INK);
             }
         }
     }
@@ -989,7 +966,9 @@ pub fn show(
     nav_gizmo_draw(&painter, &pr, rect, &nav);
 
     // ---- click selection: the member whose projected axis is closest to the cursor
-    if resp.clicked_by(PointerButton::Primary)
+    // (a right click without dragging asks for the context menu of that member)
+    let secondary = resp.clicked_by(PointerButton::Secondary);
+    if (resp.clicked_by(PointerButton::Primary) || secondary)
         && let Some(pos) = resp.interact_pointer_pos()
     {
         let mut best: Option<(f32, f64, Id)> = None;
@@ -1009,8 +988,13 @@ pub fn show(
                 best = Some((d, depth, e.id));
             }
         }
-        out.clicked = Some(best.map(|b| b.2));
+        if secondary {
+            out.context = Some(best.map(|b| b.2));
+        } else {
+            out.clicked = Some(best.map(|b| b.2));
+        }
     }
+    out.response = Some(resp);
     out
 }
 
@@ -1125,9 +1109,9 @@ fn diagrams(
     let size = bb.map(|(a, b)| b.sub(a).len()).unwrap_or(10.0).max(3.0);
     let k = size * 0.12 / vmax;
     let (color, q) = match d {
-        Diagram::Moment => (Color32::from_rgb(240, 110, 90), Quantity::Moment),
-        Diagram::Shear => (Color32::from_rgb(110, 200, 140), Quantity::Force),
-        _ => (Color32::from_rgb(200, 140, 240), Quantity::Force),
+        Diagram::Moment => (DIAGRAM_MOMENT, Quantity::Moment),
+        Diagram::Shear => (DIAGRAM_SHEAR, Quantity::Force),
+        _ => (DIAGRAM_AXIAL, Quantity::Force),
     };
     let fill = color.gamma_multiply(0.25);
     let stroke = Stroke::new(1.5, color);
@@ -1216,13 +1200,13 @@ pub(crate) fn draw_legend(
             (utilization_color(0.8), format!("{} – {}", f(0.7), f(0.9))),
             (utilization_color(0.95), format!("{} – {}", f(0.9), f(1.0))),
             (utilization_color(1.5), format!("> {}", f(1.0))),
-            (Color32::from_gray(120), legend.not_checked.clone()),
+            (NOT_CHECKED, legend.not_checked.clone()),
         ];
     }
     let diagram = match diagram {
-        Diagram::Moment => Some((Color32::from_rgb(240, 110, 90), legend.moment.clone())),
-        Diagram::Shear => Some((Color32::from_rgb(110, 200, 140), legend.shear.clone())),
-        Diagram::Axial => Some((Color32::from_rgb(200, 140, 240), legend.axial.clone())),
+        Diagram::Moment => Some((DIAGRAM_MOMENT, legend.moment.clone())),
+        Diagram::Shear => Some((DIAGRAM_SHEAR, legend.shear.clone())),
+        Diagram::Axial => Some((DIAGRAM_AXIAL, legend.axial.clone())),
         Diagram::None => None,
     };
     if rows.is_empty() && diagram.is_none() {
@@ -1232,7 +1216,7 @@ pub(crate) fn draw_legend(
     let n = rows.len() + usize::from(!title.is_empty()) + usize::from(diagram.is_some());
     let size = Vec2::new(190.0, n as f32 * line_h + 12.0);
     let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(12.0, 12.0), size);
-    painter.rect_filled(r, 4.0, Color32::from_black_alpha(160));
+    painter.rect_filled(r, 4.0, LEGEND_BG);
     let mut y = r.top() + 6.0;
     let font = FontId::proportional(12.0);
     if !title.is_empty() {
@@ -1241,7 +1225,7 @@ pub(crate) fn draw_legend(
             Align2::LEFT_TOP,
             &title,
             font.clone(),
-            Color32::WHITE,
+            INK,
         );
         y += line_h;
     }
@@ -1253,7 +1237,7 @@ pub(crate) fn draw_legend(
             Align2::LEFT_TOP,
             text,
             font.clone(),
-            Color32::from_gray(220),
+            INK_SOFT,
         );
         y += line_h;
     }
@@ -1265,7 +1249,7 @@ pub(crate) fn draw_legend(
             Align2::LEFT_TOP,
             text,
             font,
-            Color32::from_gray(220),
+            INK_SOFT,
         );
     }
 }
@@ -1277,9 +1261,9 @@ const AXIS_R: f32 = 10.0;
 
 /// Gizmo axes: direction, color, label, camera (yaw, pitch) that looks from that side.
 fn gizmo_axes() -> [(V3, Color32, &'static str, (f64, f64)); 6] {
-    let red = Color32::from_rgb(232, 76, 76);
-    let green = Color32::from_rgb(110, 200, 80);
-    let blue = Color32::from_rgb(70, 140, 245);
+    let red = AXIS_X;
+    let green = AXIS_Y;
+    let blue = AXIS_Z;
     let deg = |y: f64, p: f64| (y.to_radians(), p.to_radians());
     [
         (X, red, "X", deg(0.0, 0.0)),
@@ -1383,11 +1367,7 @@ fn nav_gizmo_input(ui: &mut Ui, rect: Rect, cam: &mut Camera) -> NavState {
 
 fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavState) {
     let c = gizmo_center(rect);
-    let bg = if st.hovered {
-        Color32::from_white_alpha(28)
-    } else {
-        Color32::from_white_alpha(10)
-    };
+    let bg = if st.hovered { GIZMO_HOVER } else { GIZMO_IDLE };
     painter.circle_filled(c, GIZMO_R, bg);
     let (r, u, f) = (pr.r, pr.u, pr.f);
     let mut axes: Vec<(usize, Vec2, f64)> = gizmo_axes()
@@ -1417,7 +1397,7 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
                 Align2::CENTER_CENTER,
                 label,
                 FontId::proportional(11.0),
-                Color32::from_gray(20),
+                INK_DARK,
             );
         } else {
             painter.circle_filled(p, AXIS_R - 2.0, col.gamma_multiply(0.35));
@@ -1428,19 +1408,19 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
                     Align2::CENTER_CENTER,
                     label,
                     FontId::proportional(10.0),
-                    Color32::WHITE,
+                    INK,
                 );
             }
         }
         if hot {
-            painter.circle_stroke(p, AXIS_R + 2.0, Stroke::new(1.5, Color32::WHITE));
+            painter.circle_stroke(p, AXIS_R + 2.0, Stroke::new(1.5, INK));
         }
     }
     for (k, b) in gizmo_buttons(rect).into_iter().enumerate() {
         let fill = if st.hovered_button == Some(k) {
-            Color32::from_white_alpha(40)
+            GIZMO_BUTTON_HOVER
         } else {
-            Color32::from_white_alpha(14)
+            GIZMO_BUTTON
         };
         painter.rect_filled(b, 5.0, fill);
         let icon = if k == 0 {
@@ -1449,8 +1429,8 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
             crate::icons::Icon::ZoomFit
         };
         let tones = crate::icons::Tones {
-            ink: Color32::from_gray(225),
-            tint: Color32::from_rgb(90, 150, 230),
+            ink: GIZMO_INK,
+            tint: GIZMO_TINT,
         };
         crate::icons::paint(
             painter,
@@ -1498,7 +1478,7 @@ mod tests {
 
     #[test]
     fn utilization_ramp() {
-        assert_eq!(utilization_color(0.5), Color32::from_rgb(80, 175, 95));
-        assert_eq!(utilization_color(1.2), Color32::from_rgb(214, 50, 48));
+        assert_eq!(utilization_color(0.5), UTIL_OK);
+        assert_eq!(utilization_color(1.2), UTIL_FAIL);
     }
 }

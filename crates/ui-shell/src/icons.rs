@@ -274,7 +274,7 @@ pub fn paint(
         let r = (side * 0.2).max(3.5);
         let c = egui::pos2(target.right() - r * 0.8, target.bottom() - r * 0.8);
         painter.circle_filled(c, r + 1.2, painter.ctx().global_style().visuals.panel_fill);
-        painter.circle_filled(c, r, Color32::from_rgb(70, 170, 90));
+        painter.circle_filled(c, r, crate::theme::of_ctx(painter.ctx()).ok);
         let g = r * 0.5;
         let s = egui::Stroke::new((r * 0.32).max(1.2), Color32::WHITE);
         painter.line_segment([c - egui::vec2(g, 0.0), c + egui::vec2(g, 0.0)], s);

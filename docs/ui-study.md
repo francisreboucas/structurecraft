@@ -21,7 +21,7 @@ The point of this study is to adopt **principles**, not looks. StructureCraft mu
 icon, product-specific name for a tool (e.g. "Quick Launch", "Spotlight", "Marking menu"), layout trade dress or
 wording. Where a product inspires a feature, the feature below is described in generic terms.
 
-Constraints that shape every recommendation (from `docs/ARCHITECTURE.md` and `crates/ui-shell/src/app.rs`):
+Constraints that shape every recommendation (from `docs/ARCHITECTURE.md` and `crates/ui-shell/src/app/`):
 
 - egui/eframe immediate-mode UI; the viewport is drawn with the egui `Painter`.
 - Every model change is a serde `Command` that goes through plan → validate → policy → commit → journal.

@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::theme::scene::*;
 use app_api::PropertyResolver;
 use app_api::core_bim::{
     Element, GridDirection, GridLine, Id, Level, MaterialFamily, MemberKind, Model,
@@ -20,7 +21,7 @@ use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Str
 use app_api::AnalysisResults;
 
 use crate::viewport::{
-    CONCRETE, ColorMode, Diagram, Legend, STEEL, draw_legend, governing, profile, utilization_color,
+    ColorMode, Diagram, Legend, draw_legend, governing, profile, utilization_color,
 };
 
 /// Which view the central area shows.
@@ -115,6 +116,10 @@ pub struct Output2D {
     pub fit_requested: bool,
     /// New axes (element, start, end) from a finished direct edit.
     pub edit: Option<Vec<AxisEdit>>,
+    /// Right click without dragging: the element under the pointer (`Some(None)`: empty space).
+    pub context: Option<Option<Id>>,
+    /// The view's response, to attach the context menu to.
+    pub response: Option<egui::Response>,
 }
 
 /// New axis of a member: (element, start, end) in world coordinates.
@@ -124,11 +129,6 @@ pub type AxisEdit = (Id, [f64; 3], [f64; 3]);
 type Grip = ([f64; 2], Vec<(Id, usize)>);
 
 const TOL: f64 = 0.02;
-const BG: Color32 = Color32::from_rgb(34, 38, 46);
-const GRID: Color32 = Color32::from_rgb(120, 150, 185);
-const LEVEL: Color32 = Color32::from_rgb(110, 170, 150);
-const SELECTED: Color32 = Color32::from_rgb(255, 196, 0);
-const SNAP: Color32 = Color32::from_rgb(80, 220, 255);
 
 fn p3(p: &app_api::core_bim::Point3) -> [f64; 3] {
     [p.x, p.y, p.z]
@@ -572,9 +572,9 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
         return;
     }
     let (color, q) = match d {
-        Diagram::Moment => (Color32::from_rgb(240, 110, 90), Quantity::Moment),
-        Diagram::Shear => (Color32::from_rgb(110, 200, 140), Quantity::Force),
-        _ => (Color32::from_rgb(200, 140, 240), Quantity::Force),
+        Diagram::Moment => (DIAGRAM_MOMENT, Quantity::Moment),
+        Diagram::Shear => (DIAGRAM_SHEAR, Quantity::Force),
+        _ => (DIAGRAM_AXIAL, Quantity::Force),
     };
     let font = FontId::proportional(11.0);
     for (it, v) in vals {
@@ -647,13 +647,13 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
 }
 
 fn bubble(painter: &egui::Painter, c: Pos2, name: &str) {
-    painter.circle(c, 11.0, BG, Stroke::new(1.3, GRID));
+    painter.circle(c, 11.0, BG_2D, Stroke::new(1.3, GRID));
     painter.text(
         c,
         Align2::CENTER_CENTER,
         name,
         FontId::proportional(12.0),
-        Color32::WHITE,
+        INK,
     );
 }
 
@@ -663,7 +663,7 @@ fn member_color(e: &Element, scene: &Scene2D) -> Color32 {
     }
     match (scene.color, scene.utilization.get(&e.id)) {
         (ColorMode::Utilization, Some(u)) => utilization_color(*u),
-        (ColorMode::Utilization, None) => Color32::from_gray(120),
+        (ColorMode::Utilization, None) => NOT_CHECKED,
         _ => match e.material.family {
             MaterialFamily::Steel => STEEL,
             MaterialFamily::Concrete => CONCRETE,
@@ -724,7 +724,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         rect,
         cam: cam.clone(),
     };
-    painter.rect_filled(rect, 0.0, BG);
+    painter.rect_filled(rect, 0.0, BG_2D);
 
     let (min, max) = extent(model, frame).unwrap_or(([-5.0, -5.0], [5.0, 5.0]));
     let margin = 1.5;
@@ -782,7 +782,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 let b = sc.pos([max[0] + margin, l.elevation]);
                 painter.extend(Shape::dashed_line(
                     &[a, b],
-                    Stroke::new(1.0, LEVEL),
+                    Stroke::new(1.0, LEVEL_2D),
                     8.0,
                     4.0,
                 ));
@@ -796,7 +796,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                     Align2::LEFT_BOTTOM,
                     label,
                     font.clone(),
-                    LEVEL,
+                    LEVEL_2D,
                 );
             }
         }
@@ -885,7 +885,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 let n = Vec2::new(-dir.y, dir.x) * ((*width * cam.scale) as f32 / 2.0).max(1.5);
                 let color = member_color(e, scene);
                 let stroke = if scene.errors.contains(&e.id) {
-                    Stroke::new(2.0, Color32::from_rgb(235, 60, 50))
+                    Stroke::new(2.0, ERROR_EDGE)
                 } else {
                     Stroke::new(1.0, color)
                 };
@@ -901,7 +901,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 for (end, p, q) in [(rel.start, pa, pb), (rel.end, pb, pa)] {
                     if !end.is_rigid() {
                         let c = p + (q - p).normalized() * 9.0;
-                        painter.circle(c, 4.0, BG, Stroke::new(1.5, Color32::WHITE));
+                        painter.circle(c, 4.0, BG_2D, Stroke::new(1.5, INK));
                     }
                 }
                 if let Some(name) = &e.name {
@@ -910,7 +910,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                         Align2::CENTER_CENTER,
                         name,
                         font.clone(),
-                        Color32::WHITE,
+                        INK,
                     );
                 }
                 hits.push((e.id, pa, pb));
@@ -955,7 +955,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                     painter.add(Shape::convex_polygon(
                         poly,
                         color,
-                        Stroke::new(1.0, Color32::BLACK),
+                        Stroke::new(1.0, OUTLINE),
                     ));
                 } else {
                     let mut pts = poly.clone();
@@ -969,7 +969,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                         Align2::LEFT_BOTTOM,
                         name,
                         font.clone(),
-                        Color32::WHITE,
+                        INK,
                     );
                 }
                 hits.push((e.id, c, c));
@@ -1006,12 +1006,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         for (p, _) in &gs {
             let r = Rect::from_center_size(sc.pos(*p), Vec2::splat(8.0));
             painter.rect_filled(r, 1.0, SNAP);
-            painter.rect_stroke(
-                r,
-                1.0,
-                Stroke::new(1.0, Color32::BLACK),
-                egui::StrokeKind::Outside,
-            );
+            painter.rect_stroke(r, 1.0, Stroke::new(1.0, OUTLINE), egui::StrokeKind::Outside);
         }
         // the drag starts once the pointer has moved: test grips and members where the
         // button went down
@@ -1134,7 +1129,10 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         if resp.clicked_by(PointerButton::Primary) {
             out.point = snapped.map(|v| frame.to_world(v));
         }
-    } else if resp.clicked_by(PointerButton::Primary)
+    }
+    let secondary = resp.clicked_by(PointerButton::Secondary);
+    if ((resp.clicked_by(PointerButton::Primary) && !matches!(scene.tool, Tool::Place(_)))
+        || secondary)
         && out.clicked.is_none()
         && let Some(p) = resp.interact_pointer_pos()
     {
@@ -1150,7 +1148,11 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             })
             .filter(|(_, d)| *d < 9.0)
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        out.clicked = Some(best.map(|b| b.0));
+        if secondary {
+            out.context = Some(best.map(|b| b.0));
+        } else {
+            out.clicked = Some(best.map(|b| b.0));
+        }
     }
     draw_legend(
         &painter,
@@ -1160,6 +1162,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         scene.legend,
         scene.fmt,
     );
+    out.response = Some(resp);
     out
 }
 

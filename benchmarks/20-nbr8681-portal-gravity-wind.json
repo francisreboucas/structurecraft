@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "name": "Fixed-base concrete portal under gravity and wind (NBR 8681 combinations)",
+  "source": "Slope-deflection method for a fixed-base portal with inextensible members (e.g. Hibbeler, Structural Analysis, slope-deflection chapter): h = 3 m, L = 6 m, Ic = 0.20·0.40³/12 (columns turned 90° so their depth is in the frame's plane), Ib = 0.20·0.50³/12, E = Ecs of C30 by NBR 6118 8.2.8 = 0.875·5600·√30 = 26 838 MPa; Q = 20 kN/m on the beam, W1 = 10 kN at the top of P1; no self-weight. Gravity alone gives the corner moment w·L³·Ic / [6(Ib·h + 2·Ic·L)]; sway adds joint and storey-shear equilibrium (three equations). ELU1 = 1.4Q + 0.84W1 (wind ψ0 = 0.6): P1 top −51.06 kN·m, P2 top 61.82, beam midspan 69.56 and right end −61.82 kN·m, P2 shear 32.42 kN, axial forces 82.21 and 85.79 kN; ELU2 = 0.98Q + 1.4W1: P2 top 48.48 kN·m. The solver also includes axial deformation (the beam carries about 32 kN), which shifts the moments by up to 0.7 %, hence tol 1 % on moments and shears; axial forces follow from statics (tol 0.01 %). A separate 2D direct-stiffness solver with axial deformation reproduces the solver's values to 0.01 %.",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "W1",
+      "nature": "wind"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.4
+      },
+      "name": "P1",
+      "level": "L0",
+      "rotation": 90
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.4
+      },
+      "name": "P2",
+      "level": "L0",
+      "rotation": 90
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V1",
+      "level": "L1"
+    },
+    {
+      "op": "add_member_load",
+      "element": "V1",
+      "case": "Q",
+      "q": 20000
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3
+      ],
+      "case": "W1",
+      "force": [
+        10000,
+        0,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "P1",
+      "result": "m_max",
+      "combination": "ELU1",
+      "value": -51059,
+      "tol": 0.01
+    },
+    {
+      "element": "P2",
+      "result": "m_max",
+      "combination": "ELU1",
+      "value": 61822,
+      "tol": 0.01
+    },
+    {
+      "element": "V1",
+      "result": "m_pos",
+      "combination": "ELU1",
+      "value": 69559,
+      "tol": 0.01
+    },
+    {
+      "element": "V1",
+      "result": "m_neg",
+      "combination": "ELU1",
+      "value": -61822,
+      "tol": 0.01
+    },
+    {
+      "element": "P2",
+      "result": "m_max",
+      "combination": "ELU2",
+      "value": 48478,
+      "tol": 0.01
+    },
+    {
+      "element": "P1",
+      "result": "n",
+      "combination": "ELU1",
+      "value": 82206,
+      "tol": 0.0001
+    },
+    {
+      "element": "P2",
+      "result": "n",
+      "combination": "ELU1",
+      "value": 85794,
+      "tol": 0.0001
+    },
+    {
+      "element": "P2",
+      "result": "v_max",
+      "combination": "ELU1",
+      "value": 32420,
+      "tol": 0.01
+    }
+  ]
+}

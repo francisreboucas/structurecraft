@@ -44,6 +44,12 @@ pub struct CatalogFile {
     /// Geometric family of the shapes (format 2): i (default), rhs or chs.
     #[serde(default)]
     pub shape_class: ShapeClass,
+    /// Slope of tapered flanges in percent (format 2; 0 for parallel flanges): American
+    /// standard I shapes have 16.67 %. Their properties come from the table only (the
+    /// parallel-flange model of the dimensions does not apply) and Iw = Iy·(d − tf)²/4 with the
+    /// table's Iy.
+    #[serde(default)]
+    pub flange_slope: f64,
     #[serde(default, rename = "shape")]
     pub shapes: Vec<Shape>,
     /// Plate series: identifier the workspaces refer to ("br", "us").
@@ -169,7 +175,7 @@ impl Shape {
                     fabrication: file.fabrication,
                     shape: file.shape_class,
                 };
-                if let Some(c) = c {
+                if let Some(c) = c.filter(|_| file.flange_slope == 0.0) {
                     let pairs = [
                         ("area", p.area, c.area),
                         ("ix", p.i_major, c.i_major),
@@ -193,6 +199,15 @@ impl Shape {
                 ));
             }
         };
+        if file.flange_slope > 0.0 {
+            if !matches!(table, [Some(_), Some(_), Some(_), Some(_), Some(_)]) {
+                return Err(format!(
+                    "{name}: tapered flanges need the table's properties"
+                ));
+            }
+            let tf = p.flange_thickness.unwrap_or(0.0);
+            p.warping_constant = Some(p.i_minor * (p.depth - tf).powi(2) / 4.0);
+        }
         if let Some(j) = self.j {
             p.torsion_constant = Some(j * 1e-8);
         }
@@ -264,6 +279,8 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/eu-he.toml"),
     include_str!("../../../catalogs/cvs-shapes.toml"),
     include_str!("../../../catalogs/cs-shapes.toml"),
+    include_str!("../../../catalogs/ce-shapes.toml"),
+    include_str!("../../../catalogs/i-shapes.toml"),
     include_str!("../../../catalogs/in-shapes.toml"),
     include_str!("../../../catalogs/vs-shapes.toml"),
     include_str!("../../../catalogs/plates-br.toml"),
@@ -281,7 +298,9 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
     match c.kind {
         CatalogKind::Shapes => {
             if c.format < 2
-                && (c.fabrication != Fabrication::Rolled || c.shape_class != ShapeClass::I)
+                && (c.fabrication != Fabrication::Rolled
+                    || c.shape_class != ShapeClass::I
+                    || c.flange_slope != 0.0)
             {
                 return Err("fabrication and shape_class need format 2".into());
             }
@@ -379,11 +398,17 @@ pub fn designations() -> Vec<&'static str> {
     v
 }
 
-/// Designations whose name starts with one of `prefixes` ("W", "IPE", "HE"), for regional lists.
+/// Designations made of one of `prefixes` followed by the size ("W", "IPE", "HEA", "I"), for
+/// regional lists: "I" takes I127x14.8 but not IPE200 or ISMB300.
 pub fn designations_with(prefixes: &[&str]) -> Vec<&'static str> {
     designations()
         .into_iter()
-        .filter(|d| prefixes.iter().any(|p| d.starts_with(p)))
+        .filter(|d| {
+            prefixes.iter().any(|p| {
+                d.strip_prefix(p)
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        })
         .collect()
 }
 
@@ -452,6 +477,40 @@ mod tests {
         assert!((p.warping_constant.unwrap() - 22955e-12).abs() < 1e-18);
         assert!(super::lookup("HP 310 x 110").is_some());
         assert!(super::designations_with(&["W", "HP"]).len() >= 100);
+    }
+
+    /// Tapered flanges (American standard I): the table's properties are kept although the
+    /// parallel-flange model of the dimensions gives an Iy 13 % higher, and Iw comes from the
+    /// table's Iy: I127x14.8, Iy = 50.2 cm⁴, d − tf = 127 − 8.28 mm → Iw = 1767 cm⁶.
+    #[test]
+    fn tapered_flanges_keep_the_table() {
+        let p = super::lookup("I127x14.8").unwrap();
+        assert!((p.i_minor - 50.2e-8).abs() < 1e-14);
+        let iw = 50.2e-8 * (0.127 - 0.00828f64).powi(2) / 4.0;
+        assert!((p.warping_constant.unwrap() - iw).abs() < 1e-15);
+        let row = "format = 2
+name = \"x\"
+source = \"y\"
+status = \"official\"
+flange_slope = 16.67
+[[shape]]
+designation = \"I1\"
+d = 127
+bf = 76.3
+tw = 5.33
+tf = 8.28
+";
+        assert!(
+            super::parse(row).is_err(),
+            "tapered rows need their properties"
+        );
+        let names = super::designations_with(&["I"]);
+        assert!(names.contains(&"I127x14.8"));
+        assert!(
+            !names
+                .iter()
+                .any(|d| d.starts_with("IPE") || d.starts_with("ISMB"))
+        );
     }
 
     /// A format 2 row whose properties disagree with its dimensions is refused.

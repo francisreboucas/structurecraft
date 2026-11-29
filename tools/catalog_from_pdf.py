@@ -20,7 +20,8 @@ Text extraction modes ([extract] mode):
   the first column, …), as pypdf does for many manufacturer tables. Robust: rows cannot drift.
 - "rows": one line per row, the designation followed by its values.
 Options for irregular tables: names = "page" (a table whose names are split in several blocks:
-every match on the page is a row, the values start after the first block); trailing_values =
+every match on the page is a row, the values start after the first block); values = "top" (the
+values come before the names on the page); trailing_values =
 "ignore" (a name with a value of another column glued to it, "IPE 600 O 154,5"). Checks:
 nominal_mass (a regex on the designation) with nominal_mass_abs (kg/m; 0.5 when the designation
 rounds the mass), mass_area (relative), h_mm, w_abs (moduli printed as whole cm3), extra
@@ -102,6 +103,9 @@ def extract(text, spec):
         # further down the page (a table split in two blocks) are rows of the same columns
         if ex.get("names") == "page":
             names += [n for n in (name_of(l) for l in lines[i:]) if n]
+        # with values = "top", the values come before the names: read them from the page start
+        if ex.get("values") == "top":
+            i = 0
         cols = []
         while len(cols) < len(columns):
             while i < len(lines) and not num.match(lines[i]):
@@ -212,6 +216,8 @@ def write_catalog(rows, spec, out):
     for k in ["name", "source", "status", "family"]:
         if k in head:
             lines.append(f"{k} = {toml_str(head[k])}")
+    if "flange_slope" in head:
+        lines.append(f"flange_slope = {num(head['flange_slope'])}")
     for k in ["fabrication", "shape_class"]:
         if k in head:
             lines.append(f"{k} = {toml_str(head[k])}")

@@ -1,6 +1,7 @@
-//! Reinforcement detailing: the bar schedule (marks, diameters, counts, lengths, shapes, mass)
-//! and DXF detail drawings of beams (elevation and section), columns (section), slabs (plan with
-//! one representative bar per layer) and footings (plan and section). Lengths are net: straight
+//! Detailing: the bar schedule (marks, diameters, counts, lengths, shapes, mass), DXF
+//! reinforcement drawings of beams (elevation and section), columns (section), slabs (plan with
+//! one representative bar per layer) and footings (plan), and steel shop drawings of members
+//! (elevation with the holes of their connections, section) and connection plates. Lengths are net: straight
 //! bars over the element length without laps or anchorages; stirrups and ties are closed with two
 //! hooks of 10 ϕ (at least 75 mm).
 
@@ -192,9 +193,13 @@ fn label(m: &BarMark) -> String {
     format!("{} {} x d{} L={:.2}", m.mark, m.count, d, m.length)
 }
 
-/// Detail drawing of one element as an R12 ASCII DXF (metres); layers CONCRETE, REBAR,
-/// STIRRUPS and TEXT.
-pub fn detail_dxf(e: &Element) -> Result<String, String> {
+/// Detail drawing of one element as an R12 ASCII DXF (metres): reinforcement of concrete
+/// elements (layers CONCRETE, REBAR, STIRRUPS, TEXT) or the shop drawing of a steel member or
+/// connection plate (layers STEEL, HOLES, TEXT).
+pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
+    if e.material.family == core_bim::MaterialFamily::Steel {
+        return shop_dxf(model, e);
+    }
     let bars = element_bars(e);
     if bars.is_empty() {
         return Err(format!("{} has no reinforcement to draw", e.label()));
@@ -387,6 +392,215 @@ pub fn detail_dxf(e: &Element) -> Result<String, String> {
     Ok(d.end())
 }
 
+/// Holes the connections at the ends of a steel member punch in it: (distance from the start
+/// along the axis, height from the bottom, diameter) for shear tabs (bolts through the web).
+fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<(f64, f64, f64)> {
+    use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T, MemberEnd};
+    let Some(axis) = e.axis() else { return vec![] };
+    let l = axis.length();
+    let mut out = vec![];
+    for c in model.elements.values() {
+        let ElementKind::Connection {
+            members, params, ..
+        } = &c.kind
+        else {
+            continue;
+        };
+        if members.first() != Some(&e.id) {
+            continue;
+        }
+        let Ok(spec) = ConnectionSpec::from_params(params) else {
+            continue;
+        };
+        if let T::ShearTab { bolts, lever, .. } = &spec.template {
+            let end = spec.end(axis.start.z, axis.end.z);
+            // the bolt line sits `lever` from the support face, i.e. from the member end
+            let x0 = lever.unwrap_or(0.05);
+            let d0 = bolts.bolt.diameter + 0.002;
+            for i in 0..bolts.rows {
+                for j in 0..bolts.cols {
+                    let y = depth / 2.0 + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
+                    let x = x0 + j as f64 * bolts.gauge;
+                    let along = if end == MemberEnd::Start { x } else { l - x };
+                    out.push((along, y, d0));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Shop drawing of a steel member (elevation with holes, section) or of a connection's plate.
+fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
+    use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
+    let mut d = Dxf::begin(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2)]);
+    let th = 0.04;
+    match &e.kind {
+        ElementKind::Member { axis, section, .. } => {
+            let props =
+                <crate::resolver::DomainResolver as analysis_engine::PropertyResolver>::resolve(
+                    &crate::resolver::DomainResolver,
+                    e,
+                )?;
+            let s = steel_domain::shape::IShape::from(&props.section).ok_or("not an I shape")?;
+            let l = axis.length();
+            let mass = props.section.area * STEEL_DENSITY * l;
+            // elevation: outline and flange lines
+            d.poly("STEEL", &[[0.0, 0.0], [l, 0.0], [l, s.d], [0.0, s.d]]);
+            d.line("STEEL", [0.0, s.tf], [l, s.tf]);
+            d.line("STEEL", [0.0, s.d - s.tf], [l, s.d - s.tf]);
+            let holes = member_holes(model, e, s.d);
+            for (x, y, dia) in &holes {
+                d.circle("HOLES", [*x, *y], dia / 2.0);
+            }
+            d.text(
+                "TEXT",
+                [0.0, s.d + 0.12],
+                0.06,
+                &format!(
+                    "{}  {}  {}  L={:.3} m  {:.1} kg",
+                    e.label(),
+                    section,
+                    e.material.grade,
+                    l,
+                    mass
+                ),
+                false,
+            );
+            if !holes.is_empty() {
+                d.text(
+                    "TEXT",
+                    [0.0, -0.1],
+                    th,
+                    &format!("{} holes d{:.0}", holes.len(), holes[0].2 * 1000.0),
+                    false,
+                );
+            }
+            // section beside it
+            let ox = l + 0.4;
+            let (bf, tw, tf, dd) = (s.bf, s.tw, s.tf, s.d);
+            d.poly(
+                "STEEL",
+                &[
+                    [ox, 0.0],
+                    [ox + bf, 0.0],
+                    [ox + bf, tf],
+                    [ox + (bf + tw) / 2.0, tf],
+                    [ox + (bf + tw) / 2.0, dd - tf],
+                    [ox + bf, dd - tf],
+                    [ox + bf, dd],
+                    [ox, dd],
+                    [ox, dd - tf],
+                    [ox + (bf - tw) / 2.0, dd - tf],
+                    [ox + (bf - tw) / 2.0, tf],
+                    [ox, tf],
+                ],
+            );
+        }
+        ElementKind::Connection {
+            params, members, ..
+        } => {
+            let spec = ConnectionSpec::from_params(params).map_err(|e| e.to_string())?;
+            let of = members
+                .first()
+                .and_then(|m| model.elements.get(m))
+                .map(|m| m.label())
+                .unwrap_or_default();
+            let hole = |d: &mut Dxf, x: f64, y: f64, dia: f64| d.circle("HOLES", [x, y], dia / 2.0);
+            let (w, h, t) = match &spec.template {
+                T::ShearTab {
+                    plate_thickness,
+                    plate_height,
+                    bolts,
+                    lever,
+                    edge,
+                    ..
+                } => {
+                    let d0 = bolts.bolt.diameter + 0.002;
+                    let lever = lever.unwrap_or(0.05);
+                    let edge = edge.unwrap_or(1.5 * d0);
+                    let w = lever + (bolts.cols - 1) as f64 * bolts.gauge + edge;
+                    for i in 0..bolts.rows {
+                        for j in 0..bolts.cols {
+                            let y = plate_height / 2.0
+                                + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
+                            hole(&mut d, lever + j as f64 * bolts.gauge, y, d0);
+                        }
+                    }
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        "weld to the support along this edge",
+                        false,
+                    );
+                    (w, *plate_height, *plate_thickness)
+                }
+                T::EndPlate {
+                    plate_thickness,
+                    bolts,
+                    edge,
+                    ..
+                } => {
+                    let d0 = bolts.bolt.diameter + 0.002;
+                    let e1 = edge.unwrap_or(1.5 * d0);
+                    let w = (bolts.cols - 1) as f64 * bolts.gauge + 2.0 * e1;
+                    let h = (bolts.rows - 1) as f64 * bolts.pitch + 2.0 * e1;
+                    for i in 0..bolts.rows {
+                        for j in 0..bolts.cols {
+                            hole(
+                                &mut d,
+                                e1 + j as f64 * bolts.gauge,
+                                e1 + i as f64 * bolts.pitch,
+                                d0,
+                            );
+                        }
+                    }
+                    (w, h, *plate_thickness)
+                }
+                T::BasePlate {
+                    plate_thickness,
+                    b,
+                    l,
+                    anchors,
+                    ..
+                } => {
+                    let d0 = anchors.bolt.diameter + 0.006; // oversized holes for anchor rods
+                    for i in 0..anchors.rows {
+                        for j in 0..anchors.cols {
+                            let x = b / 2.0
+                                + (j as f64 - (anchors.cols - 1) as f64 / 2.0) * anchors.gauge;
+                            let y = l / 2.0
+                                + (i as f64 - (anchors.rows - 1) as f64 / 2.0) * anchors.pitch;
+                            hole(&mut d, x, y, d0);
+                        }
+                    }
+                    (*b, *l, *plate_thickness)
+                }
+            };
+            d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
+            d.text(
+                "TEXT",
+                [0.0, h + 0.06],
+                th,
+                &format!(
+                    "{} ({})  PL {:.0}x{:.0}x{:.0}  {}  {:.1} kg",
+                    e.label(),
+                    of,
+                    t * 1000.0,
+                    w * 1000.0,
+                    h * 1000.0,
+                    e.material.grade,
+                    w * h * t * STEEL_DENSITY
+                ),
+                false,
+            );
+        }
+        _ => return Err(format!("{} cannot be drawn", e.label())),
+    }
+    Ok(d.end())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,9 +628,33 @@ mod tests {
                 .values()
                 .find(|e| e.label() == name)
                 .unwrap();
-            let dxf = detail_dxf(e).unwrap();
+            let dxf = detail_dxf(s.model(), e).unwrap();
             assert!(
                 dxf.contains("REBAR") && dxf.trim_end().ends_with("EOF"),
+                "{name}"
+            );
+        }
+    }
+
+    /// Shop drawings of the example frame's steel beam (holes from its shear tab) and plates.
+    #[test]
+    fn steel_shop_drawings() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let m = s.model();
+        let sb1 = m.elements.values().find(|e| e.label() == "SB1").unwrap();
+        // CN1 is a 3-bolt shear tab at SB1's end: three holes 50 mm from that end
+        let holes = member_holes(m, sb1, 0.257);
+        assert_eq!(holes.len(), 3);
+        assert!(holes.iter().all(|h| (h.0 - (6.0 - 0.05)).abs() < 1e-9));
+        for name in ["SB1", "SC1", "CN1", "CN2", "BP1"] {
+            let e = m.elements.values().find(|e| e.label() == name).unwrap();
+            let dxf = detail_dxf(m, e).unwrap();
+            assert!(
+                dxf.contains("STEEL") && dxf.trim_end().ends_with("EOF"),
                 "{name}"
             );
         }

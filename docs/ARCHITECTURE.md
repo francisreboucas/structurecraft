@@ -211,7 +211,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 **Phase 3 — Production**
 - [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)
 - [x] Concrete detailing: bar schedule (marks, lengths, mass) and DXF detail drawings of beams, columns, slabs and footings
-- [ ] Steel shop drawings (parts and assemblies)
+- [x] Steel shop drawings: members with the holes of their connections, connection plates (DXF)
 - [x] Isolated footings: soil bearing (characteristic combinations, effective area), flexure and punching in the four concrete codes; IFC export/import
 - [ ] Finite-element slabs/shells, pile caps and mats, composite structures
 - [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)

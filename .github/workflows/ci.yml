@@ -143,6 +143,10 @@ jobs:
             target/debug/stcad drawing target/exports/slab-br-abnt.stcad $el --out target/exports/detail-$el.dxf
             python scripts/validate_dxf.py target/exports/detail-$el.dxf CONCRETE,REBAR,TEXT
           done
+          for el in SB1 CN1 BP1; do
+            target/debug/stcad drawing target/exports/br-abnt.stcad $el --out target/exports/shop-$el.dxf
+            python scripts/validate_dxf.py target/exports/shop-$el.dxf STEEL,HOLES,TEXT
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

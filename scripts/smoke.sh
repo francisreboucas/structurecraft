@@ -88,6 +88,10 @@ for el in B1 C1 S1 F1; do
   "$STCAD" drawing "$OUT/slab-br-abnt.stcad" "$el" --out "$OUT/detail-$el.dxf"
   grep -q "REBAR" "$OUT/detail-$el.dxf"
 done
+for el in SB1 CN1 BP1; do
+  "$STCAD" drawing "$OUT/br-abnt.stcad" "$el" --out "$OUT/shop-$el.dxf"
+  grep -q "HOLES" "$OUT/shop-$el.dxf"
+done
 "$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
 grep -q "kg/m³" "$OUT/bom.txt"
 "$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"

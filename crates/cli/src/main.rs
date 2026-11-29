@@ -98,7 +98,8 @@ enum Cmd {
     Schedule {
         file: PathBuf,
     },
-    /// Reinforcement detail drawing of one element (beam, column, slab, footing) as DXF.
+    /// Detail drawing of one element as DXF: reinforcement of a concrete beam, column, slab or
+    /// footing, or the shop drawing of a steel member (with its holes) or connection plate.
     Drawing {
         file: PathBuf,
         /// Element mark, UUID or prefix.
@@ -794,7 +795,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, _) = open(cli, file)?;
             let id = s.model().resolve(element)?;
             let e = &s.model().elements[&id];
-            let dxf = app_api::drawings::detail_dxf(e).map_err(ApiError::Other)?;
+            let dxf = app_api::drawings::detail_dxf(s.model(), e).map_err(ApiError::Other)?;
             std::fs::write(dest, dxf).map_err(|e| ApiError::Other(e.to_string()))?;
             println!("{}", dest.display());
         }

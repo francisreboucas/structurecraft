@@ -33,6 +33,13 @@ structurecraft demo.stcad
 cargo run -p ui-shell --release -- demo.stcad
 ```
 
+## Project files
+
+A project is `name.stcad`, a versioned RON document with the model and its journal (who changed
+what, and why). Next to it may live `name.stcad.proposals.json` (pending agent proposals) and, for
+projects with long histories, `name.stcad.journal` (the journal, append-only, one transaction per
+line). Copy them together; `stcad merge` combines two copies of a project.
+
 ## Regional workspaces
 
 Structural engineering is regulated locally, so every project lives in a **workspace** that

@@ -17,7 +17,12 @@ pub const FILE_EXTENSION: &str = "stcad";
 /// 3: the project workspace (`ProjectInfo::workspace`), which older builds would drop.
 /// 4: member section rotation and end releases, which older builds would drop.
 /// 5: nodal loads and horizontal member loads, which older builds would drop.
-pub const FORMAT_VERSION: u32 = 5;
+/// 6: long journals in an append-only sidecar (`project.stcad.journal`), which older builds
+///    would not read.
+pub const FORMAT_VERSION: u32 = 6;
+
+/// Journals longer than this go to the append-only sidecar file on save.
+pub const JOURNAL_INLINE_LIMIT: usize = 500;
 
 /// Largest accepted project file, in bytes. Files are hostile input: the size is
 /// checked before reading.
@@ -34,6 +39,28 @@ pub struct Document {
     undo_stack: Vec<Id>,
     #[serde(default)]
     redo_stack: Vec<Id>,
+    /// When the journal lives in the sidecar: how many of its entries belong to this snapshot
+    /// (lines past it come from an interrupted save and are ignored).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    journal_file: Option<usize>,
+}
+
+/// What goes into the `.stcad` when the journal is in the sidecar (no copy of the journal).
+#[derive(Serialize)]
+struct DocumentSnapshot<'a> {
+    model: &'a Model,
+    /// An empty sequence (a fixed-size array would serialize as a tuple).
+    journal: &'a [Transaction],
+    undo_stack: &'a [Id],
+    redo_stack: &'a [Id],
+    journal_file: Option<usize>,
+}
+
+/// `project.stcad` → `project.stcad.journal`.
+pub fn journal_path(path: &Path) -> std::path::PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".journal");
+    std::path::PathBuf::from(s)
 }
 
 /// `.stcad` file envelope: a versioned RON document, following the same pattern as
@@ -61,6 +88,7 @@ impl Document {
             journal: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            journal_file: None,
         }
     }
 
@@ -93,15 +121,99 @@ impl Document {
     }
 
     pub fn load(path: &Path) -> Result<Self, BimError> {
-        Self::from_ron(&read_text(path, MAX_FILE_BYTES)?)
+        let mut doc = Self::from_ron(&read_text(path, MAX_FILE_BYTES)?)?;
+        if let Some(n) = doc.journal_file {
+            let text = read_text(&journal_path(path), MAX_FILE_BYTES)?;
+            let mut journal = Vec::with_capacity(n);
+            for line in text.lines().filter(|l| !l.trim().is_empty()).take(n) {
+                journal.push(serde_json::from_str::<Transaction>(line)?);
+            }
+            if journal.len() < n {
+                return Err(BimError::UnsupportedFile(format!(
+                    "the journal file has {} of the {n} transactions this project needs",
+                    journal.len()
+                )));
+            }
+            doc.journal = journal;
+        }
+        Ok(doc)
     }
 
     /// Atomic write (temporary file + rename): a failed save never truncates the original.
+    /// Long journals (or projects that already have one) go to the append-only sidecar
+    /// `project.stcad.journal`, one JSON transaction per line: a save appends only the new
+    /// transactions and rewrites the snapshot, which records how many lines belong to it.
     pub fn save(&self, path: &Path) -> Result<(), BimError> {
-        let text = self.to_ron()?;
+        let sidecar = journal_path(path);
+        let text = if self.journal.len() > JOURNAL_INLINE_LIMIT || sidecar.exists() {
+            self.write_journal(&sidecar)?;
+            let snap = DocumentSnapshot {
+                model: &self.model,
+                journal: &[],
+                undo_stack: &self.undo_stack,
+                redo_stack: &self.redo_stack,
+                journal_file: Some(self.journal.len()),
+            };
+            #[derive(Serialize)]
+            struct Envelope<'a> {
+                format_version: u32,
+                generator: String,
+                project: DocumentSnapshot<'a>,
+            }
+            let file = Envelope {
+                format_version: FORMAT_VERSION,
+                generator: format!("StructureCraft {}", env!("CARGO_PKG_VERSION")),
+                project: snap,
+            };
+            let config = ron::ser::PrettyConfig::new()
+                .depth_limit(8)
+                .indentor("  ".to_string())
+                .new_line("\n".to_string());
+            ron::ser::to_string_pretty(&file, config)?
+        } else {
+            self.to_ron()?
+        };
         let tmp = path.with_extension(format!("{FILE_EXTENSION}.tmp"));
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Brings the sidecar up to the journal: appends the missing transactions when the file
+    /// holds a prefix of it, rewrites it otherwise (another history, e.g. after a merge).
+    fn write_journal(&self, sidecar: &Path) -> Result<(), BimError> {
+        use std::io::Write;
+        let existing: Vec<String> = std::fs::read_to_string(sidecar)
+            .map(|t| {
+                t.lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let ids_match = existing.len() <= self.journal.len()
+            && existing.iter().zip(&self.journal).all(|(line, tx)| {
+                serde_json::from_str::<Transaction>(line).is_ok_and(|t| t.meta.id == tx.meta.id)
+            });
+        if ids_match {
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(sidecar)?;
+            for tx in &self.journal[existing.len()..] {
+                writeln!(f, "{}", serde_json::to_string(tx)?)?;
+            }
+            f.sync_data()?;
+        } else {
+            let mut text = String::new();
+            for tx in &self.journal {
+                text += &serde_json::to_string(tx)?;
+                text.push('\n');
+            }
+            let tmp = sidecar.with_extension("journal.tmp");
+            std::fs::write(&tmp, text)?;
+            std::fs::rename(&tmp, sidecar)?;
+        }
         Ok(())
     }
 
@@ -421,7 +533,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 5,
+  format_version: 6,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -443,7 +555,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 5,", "format_version: 99,");
+            .replace("format_version: 6,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))
@@ -533,5 +645,70 @@ mod merge_tests {
                 .as_deref(),
             Some("human:ana")
         );
+    }
+}
+
+#[cfg(test)]
+mod sidecar_tests {
+    use super::*;
+    use crate::{Entity, Level};
+
+    fn add_level(doc: &mut Document, i: usize) {
+        let meta = TxMeta {
+            id: Id::new(),
+            author: Author::Human { user: "t".into() },
+            proposed_by: None,
+            origin: Origin::Cli,
+            intent: format!("level {i}"),
+            timestamp_ms: 0,
+            base_revision: doc.model.revision,
+            kind: TxKind::Normal,
+            merged_by: None,
+        };
+        let op = Op::Insert {
+            after: Entity::Level(Level {
+                id: Id::new(),
+                name: format!("L{i}"),
+                elevation: i as f64,
+            }),
+        };
+        doc.commit(meta, vec![op]).unwrap();
+    }
+
+    /// Long journals go to the sidecar, saves append, interrupted appends are ignored.
+    #[test]
+    fn long_journals_live_in_an_append_only_sidecar() {
+        let dir = std::env::temp_dir().join(format!("stcad-sidecar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.stcad");
+        let mut doc = Document::new(Model::new("p", "en-US"));
+        for i in 0..JOURNAL_INLINE_LIMIT + 5 {
+            add_level(&mut doc, i);
+        }
+        doc.save(&path).unwrap();
+        let side = journal_path(&path);
+        let lines = |p: &Path| std::fs::read_to_string(p).unwrap().lines().count();
+        assert_eq!(lines(&side), JOURNAL_INLINE_LIMIT + 5);
+        let snapshot = std::fs::read_to_string(&path).unwrap();
+        assert!(snapshot.len() < 200_000 && snapshot.contains("journal_file"));
+        let back = Document::load(&path).unwrap();
+        assert_eq!(back.journal.len(), doc.journal.len());
+        assert_eq!(back.model.levels.len(), doc.model.levels.len());
+        // a further save only appends
+        add_level(&mut doc, 9999);
+        doc.save(&path).unwrap();
+        assert_eq!(lines(&side), JOURNAL_INLINE_LIMIT + 6);
+        // an interrupted save (line appended, snapshot not rewritten) is ignored on load
+        let mut extra = doc.clone();
+        add_level(&mut extra, 10000);
+        let last = serde_json::to_string(extra.journal.last().unwrap()).unwrap();
+        std::fs::write(
+            &side,
+            std::fs::read_to_string(&side).unwrap() + &last + "\n",
+        )
+        .unwrap();
+        let back = Document::load(&path).unwrap();
+        assert_eq!(back.journal.len(), doc.journal.len());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

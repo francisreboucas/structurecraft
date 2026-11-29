@@ -206,7 +206,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] Steel connections (shear tab/fin plate, end plate, base plate) with checks in the four steel codes
 - [x] IFC import (storeys, beams, columns, members, slabs; units; round trip and a file from another tool in CI)
 - [x] External design codes as plugins (JSON lines over stdio, manifest in `STCAD_PLUGINS`; example in `examples/plugins`)
-- [ ] Container format (journal in an append-only file plus snapshots)
+- [x] Long journals in an append-only sidecar (`project.stcad.journal`) with the `.stcad` as snapshot (format 6)
 
 **Phase 3 — Production**
 - [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)

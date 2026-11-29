@@ -81,6 +81,13 @@ if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then
   exit 1
 fi
 
+# IFC round trip: export the example and import it into an empty project.
+"$STCAD" export "$OUT/br-abnt.stcad" "$OUT/roundtrip.ifc"
+"$STCAD" new "$OUT/roundtrip.stcad" --name "Round trip"
+"$STCAD" import "$OUT/roundtrip.stcad" "$OUT/roundtrip.ifc"
+"$STCAD" ls "$OUT/roundtrip.stcad" | grep -q "W250x25.3"
+"$STCAD" ls "$OUT/roundtrip.stcad" | grep -q "25x40"
+
 # The journal keeps every change with its author.
 "$STCAD" log "$f" --limit 50 > "$OUT/log.txt"
 grep -q "Example frame" "$OUT/log.txt"

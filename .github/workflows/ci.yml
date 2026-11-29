@@ -127,6 +127,16 @@ jobs:
         run: |
           python scripts/validate_ifc.py target/exports/model.ifc
           python scripts/validate_ifc.py target/exports/slab.ifc
+      - name: Import an IFC authored by another tool
+        shell: bash
+        run: |
+          python scripts/make_foreign_ifc.py target/exports/foreign.ifc
+          target/debug/stcad new target/exports/foreign.stcad --name Foreign --workspace us
+          target/debug/stcad import target/exports/foreign.stcad target/exports/foreign.ifc
+          target/debug/stcad ls target/exports/foreign.stcad | tee target/exports/foreign.txt
+          grep -q "W250x25.3" target/exports/foreign.txt
+          grep -q "6.000 m" target/exports/foreign.txt
+          target/debug/stcad check target/exports/foreign.stcad --code aisc360 --fail-on-error
           python scripts/validate_dxf.py target/exports/plan.dxf
           python scripts/validate_dxf.py target/exports/elevation.dxf
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -202,7 +202,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [ ] Concrete: non-rectangular slabs, punching shear, reinforcement detailing
 - [x] Steel: LTB/FLB/WLB (Annex G, Lb/Cb per member), combined compression and bending
 - [x] Steel connections (shear tab/fin plate, end plate, base plate) with checks in the four steel codes
-- [ ] IFC import; container format; Eurocode/AISC as external plugins
+- [x] IFC import (storeys, beams, columns, members, slabs; units; round trip and a file from another tool in CI)
+- [ ] Container format; Eurocode/AISC as external plugins
 
 **Phase 3 — Production**
 - [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)

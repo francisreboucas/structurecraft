@@ -75,6 +75,15 @@ enum Cmd {
     Info {
         file: PathBuf,
     },
+    /// Imports an IFC file (storeys, beams, columns, members with I or rectangle profiles,
+    /// slabs) into a project as one transaction; what cannot be mapped is listed.
+    Import {
+        file: PathBuf,
+        ifc: PathBuf,
+        /// Plan and validate only; print the diff without changing the file.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Material list: steel by profile, concrete by class, reinforcement by diameter,
     /// connection plates and bolts (net quantities).
     Bom {
@@ -641,6 +650,41 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             println!("created {path} (rev {})", s.model().revision);
+        }
+        Cmd::Import { file, ifc, dry_run } => {
+            let (mut s, out) = open(cli, file)?;
+            let text = std::fs::read_to_string(ifc)
+                .map_err(|e| ApiError::Other(format!("{}: {e}", ifc.display())))?;
+            let ws = s.workspace();
+            let (steel, concrete) = (
+                ws.steel_grades.first().copied().unwrap_or("A36"),
+                ws.concrete_classes.first().copied().unwrap_or("C25"),
+            );
+            let defaults = app_api::ifc_import::Defaults {
+                steel,
+                concrete,
+                is_steel_grade: &|g| app_api::steel_domain::material::grade(g).is_some(),
+                is_concrete_class: &|g| app_api::concrete_domain::material::grade(g).is_some(),
+                is_profile: &|p| app_api::steel_domain::catalog::lookup(p).is_some(),
+            };
+            let imp = app_api::ifc_import::import(&text, &defaults).map_err(ApiError::Other)?;
+            for msg in &imp.skipped {
+                eprintln!("skipped: {msg}");
+            }
+            if imp.commands.is_empty() {
+                return Err(ApiError::Other("nothing to import".into()));
+            }
+            let name = ifc
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            run_commands(
+                &mut s,
+                &out,
+                imp.commands,
+                &format!("import {name}"),
+                *dry_run,
+            )?;
         }
         Cmd::Bom { file } => {
             let (s, out) = open(cli, file)?;

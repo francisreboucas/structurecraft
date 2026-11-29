@@ -3,7 +3,8 @@
 //!
 //! IFC: project → site → building → one storey per level; beams, columns and braces as
 //! `IfcBeam` / `IfcColumn` / `IfcMember` with an extruded `IfcIShapeProfileDef` (catalog steel)
-//! or `IfcRectangleProfileDef` (concrete), placed along their axis with the section rotation,
+//! or `IfcRectangleProfileDef` (concrete), placed along their axis with the section rotation;
+//! slabs as `IfcSlab` with their outline extruded by the thickness;
 //! a material per grade and a `StructureCraft` property set (mark, section, rotation). Grid lines
 //! go in an `IfcGrid`. Units are SI (metre).
 //!
@@ -351,6 +352,71 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .or_default()
             .push(id);
         psets.push((id, e.label(), section, e.rotation()));
+    }
+    // slabs: the outline extruded upwards by the thickness from the slab's soffit
+    for e in model.elements.values() {
+        let core_bim::ElementKind::Slab { outline, thickness } = &e.kind else {
+            continue;
+        };
+        if outline.len() < 3 {
+            continue;
+        }
+        let mut pts: Vec<String> = outline
+            .iter()
+            .map(|p| {
+                format!(
+                    "#{}",
+                    st.add(format!("IFCCARTESIANPOINT(({},{}))", real(p.x), real(p.y)))
+                )
+            })
+            .collect();
+        pts.push(pts[0].clone());
+        let poly = st.add(format!("IFCPOLYLINE(({}))", pts.join(",")));
+        let profile = st.add(format!(
+            "IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,{},#{poly})",
+            step_str(&e.label())
+        ));
+        let solid_pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
+        let solid = st.add(format!(
+            "IFCEXTRUDEDAREASOLID(#{profile},#{solid_pos},#{z},{})",
+            real(*thickness)
+        ));
+        let rep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{body},'Body','SweptSolid',(#{solid}))"
+        ));
+        let shape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
+        let in_storey = e.level.is_some() && storeys.contains_key(&e.level);
+        let (storey, storey_plc) = if in_storey {
+            storeys[&e.level]
+        } else {
+            first_storey
+        };
+        let elev = levels
+            .iter()
+            .find(|lv| Some(lv.id) == e.level)
+            .map(|lv| lv.elevation)
+            .unwrap_or(0.0);
+        let top = outline[0].z - if in_storey { elev } else { 0.0 };
+        let loc = st.point([0.0, 0.0, top - thickness]);
+        let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)"));
+        let placement = st.add(format!("IFCLOCALPLACEMENT(#{storey_plc},#{a3})"));
+        let guid_e = step_str(&ifc_guid(e.id.0));
+        let id = st.add(format!(
+            "IFCSLAB({guid_e},$,{},$,$,#{placement},#{shape},{},.FLOOR.)",
+            step_str(&e.label()),
+            step_str(&e.label())
+        ));
+        contained.entry(storey).or_default().push(id);
+        by_material
+            .entry((e.material.grade.clone(), "concrete"))
+            .or_default()
+            .push(id);
+        psets.push((
+            id,
+            e.label(),
+            format!("slab {:.0} mm", thickness * 1000.0),
+            0.0,
+        ));
     }
     for (storey, items) in &contained {
         let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();

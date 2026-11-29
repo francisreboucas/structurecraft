@@ -9,12 +9,13 @@
 //! load take-down, kept as a didactic comparison).
 
 pub mod frame3d;
+pub mod grillage;
 
 use std::collections::BTreeMap;
 
 use core_bim::{
-    Combination, Element, Id, LimitState, MemberKind, MemberProperties, Model, Point3, Releases,
-    Tolerance,
+    Combination, Element, ElementKind, Id, LimitState, MemberKind, MemberProperties, Model, Point3,
+    Releases, Tolerance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +49,9 @@ pub struct Bar {
     pub rotation: f64,
     #[serde(default)]
     pub releases: Releases,
+    /// Set on the strips that model a slab (grillage analogy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<grillage::StripInfo>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -56,9 +60,12 @@ pub struct AnalyticalModel {
     pub nodes: Vec<Node>,
     pub bars: Vec<Bar>,
     pub warnings: Vec<String>,
+    /// Grids of the slabs (grillage analogy), for applying their area loads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slabs: Vec<grillage::SlabGrid>,
 }
 
-fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usize {
+pub(crate) fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usize {
     // O(n) per lookup; Phase 1: spatial hash (grid) for large models.
     if let Some(n) = nodes.iter().find(|n| n.position.approx_eq(&p, tol)) {
         return n.index;
@@ -112,7 +119,20 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
             props,
             rotation: e.rotation(),
             releases,
+            strip: None,
         });
+    }
+    for e in model
+        .elements
+        .values()
+        .filter(|e| matches!(e.kind, ElementKind::Slab { .. }))
+    {
+        let added = resolver
+            .resolve(e)
+            .and_then(|props| grillage::add_slab(&mut am, e, &props, tol));
+        if let Err(msg) = added {
+            am.warnings.push(format!("{}: {msg}", e.label()));
+        }
     }
     let base_z = am
         .bars
@@ -199,8 +219,35 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
         });
     }
     if include_self_weight {
-        for b in &am.bars {
+        // slab strips overlap in X and Y: their weight goes to the grid nodes instead
+        for b in am.bars.iter().filter(|b| b.strip.is_none()) {
             set.insert((b.element, "G".to_string()), b.props.self_weight());
+        }
+    }
+    for g in &am.slabs {
+        let mut per_case: Vec<(String, f64)> = model
+            .elements
+            .get(&g.element)
+            .and_then(|e| e.ext.get(grillage::LOADS_EXT))
+            .and_then(|v| v.as_object())
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| v.as_f64().map(|q| (k.clone(), q)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if include_self_weight {
+            per_case.push(("G".into(), g.thickness * g.unit_weight));
+        }
+        for (case, q) in per_case {
+            for (p, area) in &g.nodes {
+                set.nodal.push(NodalForce {
+                    position: *p,
+                    case: case.clone(),
+                    force: [0.0, 0.0, -q * area],
+                    moment: [0.0; 3],
+                });
+            }
         }
     }
     set
@@ -230,6 +277,9 @@ pub struct MemberResult {
     /// only give extremes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<Station>,
+    /// Slab rows (grillage): the direction, with moments and shears per metre of width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip: Option<grillage::StripInfo>,
 }
 
 /// Internal forces and displacement at a point of a member, in its local axes (x along the
@@ -313,6 +363,9 @@ impl Solver for SimpleSpanSolver {
         if am.bars.iter().any(|b| b.kind == MemberKind::Brace) {
             warnings.push("braces ignored by simple-span solver (frame solver: phase 1)".into());
         }
+        if !am.slabs.is_empty() {
+            warnings.push("slabs ignored by simple-span solver (use the frame solver)".into());
+        }
         let q_of = |id: Id, c: &Combination| -> f64 {
             c.factors
                 .iter()
@@ -322,7 +375,11 @@ impl Solver for SimpleSpanSolver {
 
         for c in combos {
             let mut node_load = vec![0.0_f64; am.nodes.len()];
-            for b in am.bars.iter().filter(|b| b.kind == MemberKind::Beam) {
+            for b in am
+                .bars
+                .iter()
+                .filter(|b| b.kind == MemberKind::Beam && b.strip.is_none())
+            {
                 let q = q_of(b.element, c);
                 let l = b.length;
                 let ei = b.props.e_modulus * b.props.section.i_major;
@@ -342,6 +399,7 @@ impl Solver for SimpleSpanSolver {
                     m_neg: (q * l * l / 8.0).min(0.0),
                     m_minor: 0.0,
                     stations: vec![],
+                    strip: None,
                 });
             }
             // Load takedown: columns from top to bottom.
@@ -373,6 +431,7 @@ impl Solver for SimpleSpanSolver {
                     m_neg: 0.0,
                     m_minor: 0.0,
                     stations: vec![],
+                    strip: None,
                 });
             }
         }
@@ -433,6 +492,7 @@ mod tests {
             props: props(),
             rotation: 0.0,
             releases: Releases::default(),
+            strip: None,
         };
         am.bars.push(bar(beam, MemberKind::Beam, a1, b1, 6.0));
         am.bars.push(bar(c1, MemberKind::Column, a0, a1, 3.0));

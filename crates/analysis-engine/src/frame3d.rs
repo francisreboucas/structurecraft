@@ -82,6 +82,11 @@ fn local_axes(a: V3, b: V3, rotation: f64) -> [V3; 3] {
 /// Torsion constant: thin-walled I shape (flange thickness from the area) or rectangle.
 fn torsion_constant(bar: &Bar) -> f64 {
     let s = &bar.props.section;
+    // grillage strips: half the strip's own constant, b·t³/6, so the two directions together
+    // give the plate's torsional rigidity (Hambly)
+    if bar.strip.is_some() {
+        return s.width * s.depth.powi(3) / 6.0;
+    }
     match s.web_thickness {
         Some(tw) if s.width > tw => {
             let tf = ((s.area - s.depth * tw) / (2.0 * (s.width - tw))).clamp(0.002, s.depth / 4.0);
@@ -772,17 +777,20 @@ impl Solver for FrameSolver {
                     },
                     length: bar.length,
                     stations: st,
+                    strip: bar.strip,
                 });
             }
         }
-        AnalysisResults {
+        let mut results = AnalysisResults {
             model_revision: am.model_revision,
             solver: self.name().into(),
             combinations: combos.to_vec(),
             members,
             warnings,
             nodes: node_results,
-        }
+        };
+        crate::grillage::aggregate(&mut results);
+        results
     }
 }
 
@@ -903,6 +911,7 @@ mod tests {
             props,
             rotation: 0.0,
             releases: core_bim::Releases::default(),
+            strip: None,
         }
     }
 

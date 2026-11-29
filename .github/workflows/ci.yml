@@ -120,11 +120,13 @@ jobs:
         run: |
           scripts/smoke.sh target/debug/stcad target/exports
           target/debug/stcad export target/exports/br-abnt.stcad target/exports/model.ifc
+          target/debug/stcad export target/exports/slab-br-abnt.stcad target/exports/slab.ifc
           target/debug/stcad export target/exports/br-abnt.stcad target/exports/plan.dxf --plan "Level 1"
           target/debug/stcad export target/exports/br-abnt.stcad target/exports/elevation.dxf --elevation A
       - name: Validate
         run: |
           python scripts/validate_ifc.py target/exports/model.ifc
+          python scripts/validate_ifc.py target/exports/slab.ifc
           python scripts/validate_dxf.py target/exports/plan.dxf
           python scripts/validate_dxf.py target/exports/elevation.dxf
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

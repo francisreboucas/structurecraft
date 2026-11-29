@@ -802,6 +802,40 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
+    // ---- slabs at this level (plans): light fill, outline and mark
+    if let Frame::Plan { z } = frame {
+        for e in model.elements.values() {
+            let app_api::core_bim::ElementKind::Slab { outline, thickness } = &e.kind else {
+                continue;
+            };
+            if outline.first().is_none_or(|p| (p.z - z).abs() > 1e-3) {
+                continue;
+            }
+            let pts: Vec<Pos2> = outline
+                .iter()
+                .map(|p| sc.pos(frame.to_view(p3(p))))
+                .collect();
+            let color = member_color(e, scene);
+            painter.add(Shape::convex_polygon(
+                pts.clone(),
+                color.gamma_multiply(0.12),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(
+                pts.clone(),
+                Stroke::new(1.0, color.gamma_multiply(0.8)),
+            ));
+            let c = pts.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / pts.len() as f32;
+            painter.text(
+                c.to_pos2(),
+                Align2::CENTER_CENTER,
+                format!("{} h={:.0}", e.label(), thickness * 100.0),
+                font.clone(),
+                color,
+            );
+        }
+    }
+
     // ---- members
     let its = items(model, frame);
     let mut hits: Vec<(Id, Pos2, Pos2)> = vec![];

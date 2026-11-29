@@ -7,6 +7,7 @@
 //! - `ec2`: EN 1992-1-1:2004 checks (Europe, subset).
 //! - `is456`: IS 456:2000 checks (India, subset).
 //! - `section`: strain-compatibility analysis of rectangular sections shared by the codes.
+//! - `slab`: design of slabs analysed by the grillage (per metre, X/Y, bottom/top).
 //!
 //! Phase 2: storeys as the unit of work (plan-based layout, grillage per storey),
 //! slabs (grillage/shell), foundations, automatic detailing and drawing sheets.
@@ -18,6 +19,7 @@ pub mod material;
 pub mod nbr6118;
 pub mod reinforcement;
 pub mod section;
+pub mod slab;
 pub mod slender;
 
 use core_bim::SectionProperties;

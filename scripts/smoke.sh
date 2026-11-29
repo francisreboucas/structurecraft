@@ -54,6 +54,23 @@ grep -q "5.5.1.2" "$OUT/explain-SC1.txt"
 "$STCAD" check "$OUT/in.stcad" --code is800 --fail-on-error | tee "$OUT/is800.txt"
 "$STCAD" check "$OUT/in.stcad" --code is456 --fail-on-error | tee "$OUT/is456.txt"
 
+# A floor with a slab (grillage) passes the concrete code of every workspace.
+SLAB="$(dirname "$0")/../examples/slab-floor.json"
+for pair in br-abnt:nbr6118 us:aci318 eu:ec2 in:is456; do
+  ws=${pair%%:*}
+  code=${pair##*:}
+  sf="$OUT/slab-$ws.stcad"
+  "$STCAD" new "$sf" --name "Slab $ws" --workspace "$ws"
+  "$STCAD" apply "$sf" "$SLAB" --intent "Slab floor"
+  "$STCAD" check "$sf" --code "$code" --fail-on-error | tee "$OUT/slab-$code.txt"
+  grep -q "S1" "$OUT/slab-$code.txt"
+done
+sf="$OUT/slab-cli.stcad"
+"$STCAD" new "$sf" --name "Slab CLI"
+"$STCAD" level add "$sf" --name "Level 1" --elevation 3
+"$STCAD" slab add "$sf" --level "Level 1" --outline "0,0 4,0 4,3 0,3" --thickness 0.10 --material C25 --name S9 --loads "G=1 Q=2"
+"$STCAD" validate "$sf"
+
 # Another region's code is refused, not silently used.
 if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then
   echo "error: nbr8800 accepted in the eu workspace" >&2

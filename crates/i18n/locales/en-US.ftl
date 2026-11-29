@@ -612,3 +612,14 @@ ui.props.template = Template
 ui.props.connects = Connects
 ui.props.plate = Plate
 ui.props.bolts = Bolts
+
+## Slabs (grillage)
+cmd.create_slab = Create slab
+check.slab_bottom_x = Slab bending, bottom bars along X
+check.slab_bottom_y = Slab bending, bottom bars along Y
+check.slab_top_x = Slab bending, top bars along X
+check.slab_top_y = Slab bending, top bars along Y
+note.slab_grillage = Slab analysed by the grillage analogy (moments per metre, no Poisson coupling).
+note.slab_as_min_assumed = No slab bars given: the code minimum reinforcement is assumed.
+step.as_slab = Reinforcement per metre
+step.m_slab = Design moment per metre

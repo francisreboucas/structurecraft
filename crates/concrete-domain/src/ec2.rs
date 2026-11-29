@@ -12,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section, slender};
+use crate::{material, reinforcement, section, slab, slender};
 
 const ID: &str = "en1992-1-1:2004";
 pub const GAMMA_C: f64 = 1.5;
@@ -185,6 +185,36 @@ impl DesignCode for Ec2 {
     }
 
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
+        if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
+            let Some(c) = material::grade(&ctx.element.material.grade) else {
+                return vec![];
+            };
+            let fck = c.fck;
+            let fctm = 0.30 * (fck / 1e6).powf(2.0 / 3.0) * 1e6;
+            let ratio = (0.26 * fctm / FYK).max(0.0013);
+            return slab::check(
+                ctx,
+                &slab::Rules {
+                    code: ID,
+                    flexure_clause: "6.1 / 9.3.1.1",
+                    as_min: &|_, d| (ratio * d, "max(0.26·fctm/fyk; 0.0013)·b·d (9.2.1.1)"),
+                    strength: &|d, as_| {
+                        let (m, xd, mut steps) = bending(1.0, d, as_, fck);
+                        let used = if xd <= 0.45 { m } else { 0.0 };
+                        steps.push(S::q(
+                            "MRd",
+                            "step.mrd",
+                            "0 when x/d > 0.45",
+                            used,
+                            Quantity::Moment,
+                        ));
+                        (used, steps)
+                    },
+                    deflection_ratio: 250.0,
+                    deflection_clause: "7.4.1 (L/250)",
+                },
+            );
+        }
         let Some(c) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };

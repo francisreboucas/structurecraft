@@ -18,7 +18,7 @@ import ifcopenshell.util.element
 import ifcopenshell.util.shape
 import ifcopenshell.validate
 
-ELEMENTS = ("IfcBeam", "IfcColumn", "IfcMember")
+ELEMENTS = ("IfcBeam", "IfcColumn", "IfcMember", "IfcSlab")
 
 
 def profile_area(profile):

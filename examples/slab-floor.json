@@ -1,0 +1,51 @@
+[
+  { "op": "create_level", "name": "Ground", "elevation": 0.0 },
+  { "op": "create_level", "name": "Level 1", "elevation": 3.0 },
+
+  { "op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.25, "h": 0.40 }, "name": "C1", "level": "Ground" },
+  { "op": "create_member", "kind": "column", "start": [5, 0, 0], "end": [5, 0, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.25, "h": 0.40 }, "name": "C2", "level": "Ground" },
+  { "op": "create_member", "kind": "column", "start": [5, 4, 0], "end": [5, 4, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.25, "h": 0.40 }, "name": "C3", "level": "Ground" },
+  { "op": "create_member", "kind": "column", "start": [0, 4, 0], "end": [0, 4, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.25, "h": 0.40 }, "name": "C4", "level": "Ground" },
+
+  { "op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [5, 0, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "B1", "level": "Level 1" },
+  { "op": "create_member", "kind": "beam", "start": [5, 0, 3], "end": [5, 4, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "B2", "level": "Level 1" },
+  { "op": "create_member", "kind": "beam", "start": [5, 4, 3], "end": [0, 4, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "B3", "level": "Level 1" },
+  { "op": "create_member", "kind": "beam", "start": [0, 4, 3], "end": [0, 0, 3], "material": "C30",
+    "section": { "type": "rectangular", "b": 0.20, "h": 0.50 }, "name": "B4", "level": "Level 1" },
+
+  { "op": "create_slab", "level": "Level 1", "outline": [[0, 0], [5, 0], [5, 4], [0, 4]], "thickness": 0.12,
+    "material": "C30", "name": "S1" },
+  { "op": "set_extension", "element": "S1", "key": "slab.loads", "value": { "G": 1500, "Q": 2000 } },
+  { "op": "set_extension", "element": "S1", "key": "concrete.slab_reinforcement", "value": {
+      "bottom_x": { "diameter": 0.008, "spacing": 0.15 }, "bottom_y": { "diameter": 0.008, "spacing": 0.15 },
+      "top_x": { "diameter": 0.008, "spacing": 0.20 }, "top_y": { "diameter": 0.008, "spacing": 0.20 },
+      "cover": 0.025 } },
+
+  { "op": "set_extension", "element": "B1", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.0125 }, "top": { "count": 3, "diameter": 0.0125 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
+  { "op": "set_extension", "element": "B2", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.0125 }, "top": { "count": 3, "diameter": 0.0125 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
+  { "op": "set_extension", "element": "B3", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.0125 }, "top": { "count": 3, "diameter": 0.0125 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
+  { "op": "set_extension", "element": "B4", "key": "concrete.reinforcement", "value": {
+      "bottom": { "count": 3, "diameter": 0.0125 }, "top": { "count": 3, "diameter": 0.0125 },
+      "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
+  { "op": "set_extension", "element": "C1", "key": "concrete.column_reinforcement", "value": {
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+  { "op": "set_extension", "element": "C2", "key": "concrete.column_reinforcement", "value": {
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+  { "op": "set_extension", "element": "C3", "key": "concrete.column_reinforcement", "value": {
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+  { "op": "set_extension", "element": "C4", "key": "concrete.column_reinforcement", "value": {
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } }
+]

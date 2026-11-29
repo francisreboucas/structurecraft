@@ -12,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section, slender};
+use crate::{material, reinforcement, section, slab, slender};
 
 const ID: &str = "nbr6118:2023";
 
@@ -278,6 +278,47 @@ impl DesignCode for Nbr6118 {
     }
 
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
+        if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
+            let Some(c) = material::grade(&ctx.element.material.grade) else {
+                return vec![];
+            };
+            let (fcd, fyd) = (c.fcd(), material::fyd());
+            return slab::check(
+                ctx,
+                &slab::Rules {
+                    code: ID,
+                    flexure_clause: "17.2.2 / 19.3.3.2",
+                    as_min: &|h, _| (0.67 * 0.0015 * h, "0.67·ρmin·b·h (19.3.3.2, ρmin = 0.15 %)"),
+                    strength: &|d, as_| {
+                        let x = as_ * fyd / (0.68 * fcd);
+                        let m = as_ * fyd * (d - 0.4 * x);
+                        let used = if x / d <= 0.45 { m } else { 0.0 };
+                        (
+                            used,
+                            vec![
+                                S::q(
+                                    "x",
+                                    "step.neutral_axis",
+                                    "As·fyd/(0.68·fcd·b)",
+                                    x,
+                                    Quantity::SectionLength,
+                                ),
+                                S::number("x/d", "step.x_over_d", "≤ 0.45 (14.6.4.3)", x / d, 3),
+                                S::q(
+                                    "MRd",
+                                    "step.mrd",
+                                    "As·fyd·(d − 0.4·x), 0 when x/d > 0.45",
+                                    used,
+                                    Quantity::Moment,
+                                ),
+                            ],
+                        )
+                    },
+                    deflection_ratio: 250.0,
+                    deflection_clause: "13.3, Table 13.3 (L/250)",
+                },
+            );
+        }
         let Some(c) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };

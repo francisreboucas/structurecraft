@@ -88,6 +88,9 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
+    /// Concrete slabs analysed by the grillage analogy.
+    #[command(subcommand)]
+    Slab(SlabCmd),
     /// Steel connections (shear tab, end plate, base plate) checked with the steel code.
     #[command(subcommand)]
     Connection(ConnectionCmd),
@@ -187,6 +190,30 @@ enum GridCmd {
     Ls { file: PathBuf },
     /// Deletes a grid line by name ("A", "3").
     Rm { file: PathBuf, grid: String },
+}
+
+#[derive(Subcommand)]
+enum SlabCmd {
+    /// Adds a slab at a level. `--outline "0,0 5,0 5,4 0,4"` (m, plan points).
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        level: String,
+        #[arg(long)]
+        outline: String,
+        /// Thickness (m).
+        #[arg(long)]
+        thickness: f64,
+        #[arg(long)]
+        material: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Area loads per case in kPa, e.g. "G=1.5 Q=2".
+        #[arg(long, default_value = "")]
+        loads: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -695,6 +722,53 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 return Err(ApiError::Other("give --x and/or --y spacing".into()));
             }
             run_commands(&mut s, &out, cmds, "create grid", *dry_run)?;
+        }
+        Cmd::Slab(SlabCmd::Add {
+            file,
+            level,
+            outline,
+            thickness,
+            material,
+            name,
+            loads,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let pts = outline
+                .split_whitespace()
+                .map(|p| {
+                    let v: Vec<f64> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                    (v.len() == 2).then(|| [v[0], v[1]]).ok_or_else(|| {
+                        ApiError::Other(format!("bad outline point '{p}' (use x,y)"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let label = name.clone().unwrap_or_else(|| "slab".into());
+            let mut cmds = vec![Command::CreateSlab {
+                level: level.clone(),
+                outline: pts,
+                thickness: *thickness,
+                material: material.clone(),
+                name: Some(label.clone()),
+            }];
+            let mut map = serde_json::Map::new();
+            for kv in loads.split_whitespace() {
+                let (k, v) = kv
+                    .split_once('=')
+                    .ok_or_else(|| ApiError::Other(format!("bad load '{kv}' (use CASE=kPa)")))?;
+                let q: f64 = v
+                    .parse()
+                    .map_err(|_| ApiError::Other(format!("bad load value '{v}'")))?;
+                map.insert(k.to_string(), serde_json::json!(q * 1000.0));
+            }
+            if !map.is_empty() {
+                cmds.push(Command::SetExtension {
+                    element: label,
+                    key: "slab.loads".into(),
+                    value: serde_json::Value::Object(map),
+                });
+            }
+            run_commands(&mut s, &out, cmds, "create slab", *dry_run)?;
         }
         Cmd::Connection(ConnectionCmd::Add {
             file,

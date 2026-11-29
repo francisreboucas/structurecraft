@@ -198,7 +198,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
 - [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
 - [x] Concrete columns: local second-order effects of braced columns (NBR 6118 15.8.3.3.2, ACI 318 6.6.4.5, EN 1992-1-1 5.8.8, IS 456 39.7), effective length factors per member
-- [ ] Concrete: levels, slab grillage, reinforcement detailing
+- [x] Concrete slabs by the grillage analogy (rectangular, at a level), designed per metre in X/Y with the four concrete codes
+- [ ] Concrete: non-rectangular slabs, punching shear, reinforcement detailing
 - [x] Steel: LTB/FLB/WLB (Annex G, Lb/Cb per member), combined compression and bending
 - [x] Steel connections (shear tab/fin plate, end plate, base plate) with checks in the four steel codes
 - [ ] IFC import; container format; Eurocode/AISC as external plugins

@@ -525,6 +525,46 @@ impl Session {
                     after: Entity::Element(e),
                 }]
             }
+            Command::CreateSlab {
+                level,
+                outline,
+                thickness,
+                material,
+                name,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Concrete)
+                    .ok_or_else(|| format!("'{material}' is not a concrete class"))?;
+                if !(thickness.is_finite() && *thickness > 0.0 && *thickness < 2.0) {
+                    return Err("slab thickness must be between 0 and 2 m".into());
+                }
+                if outline.len() < 3 || outline.iter().flatten().any(|v| !v.is_finite()) {
+                    return Err("a slab outline needs at least 3 finite points".into());
+                }
+                let lid = m.resolve_level(level).map_err(|e| e.to_string())?;
+                let z = m.levels.get(&lid).map(|l| l.elevation).unwrap_or(0.0);
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: Some(lid),
+                        material: mat,
+                        kind: ElementKind::Slab {
+                            outline: outline
+                                .iter()
+                                .map(|p| core_bim::Point3::new(p[0], p[1], z))
+                                .collect(),
+                            thickness: *thickness,
+                        },
+                        ext: Default::default(),
+                    }),
+                }]
+            }
             Command::CreateConnection {
                 members,
                 material,
@@ -865,6 +905,31 @@ impl Session {
                             "concrete.column_reinforcement needs an even bar count ≥ 4 and positive sizes (m)"
                                 .into(),
                         );
+                    }
+                }
+                if key == analysis_engine::grillage::LOADS_EXT {
+                    let ok = value.as_object().is_some_and(|o| {
+                        o.values()
+                            .all(|v| v.as_f64().is_some_and(|q| q.is_finite() && q.abs() < 1e6))
+                    });
+                    if !ok {
+                        return Err("slab.loads must map load cases to pressures in Pa, e.g. {\"G\": 1500, \"Q\": 2000}".into());
+                    }
+                }
+                if key == concrete_domain::slab::EXT_KEY {
+                    let r: concrete_domain::slab::SlabReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.slab_reinforcement: {\"bottom_x\": {\"diameter\", \"spacing\"}, \"bottom_y\", \"top_x\"?, \"top_y\"?, \"cover\"}".to_string()
+                        })?;
+                    let pos = |v: f64| v.is_finite() && v > 0.0;
+                    let layers = [Some(r.bottom_x), Some(r.bottom_y), r.top_x, r.top_y];
+                    if !pos(r.cover)
+                        || layers
+                            .iter()
+                            .flatten()
+                            .any(|l| !pos(l.diameter) || !pos(l.spacing))
+                    {
+                        return Err("concrete.slab_reinforcement needs positive diameters, spacings and cover (m)".into());
                     }
                 }
                 if key == concrete_domain::slender::DESIGN_EXT {

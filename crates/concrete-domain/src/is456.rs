@@ -9,7 +9,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section, slender};
+use crate::{material, reinforcement, section, slab, slender};
 
 const ID: &str = "is456:2000";
 pub const FY: f64 = 500e6;
@@ -154,6 +154,23 @@ impl DesignCode for Is456 {
     }
 
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
+        if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
+            let Some(c) = material::grade(&ctx.element.material.grade) else {
+                return vec![];
+            };
+            let fck = c.fck;
+            return slab::check(
+                ctx,
+                &slab::Rules {
+                    code: ID,
+                    flexure_clause: "G-1.1 / 26.5.2.1",
+                    as_min: &|h, _| (0.0012 * h, "0.12 %·b·D (26.5.2.1)"),
+                    strength: &|d, as_| flexure(1.0, d, as_, fck),
+                    deflection_ratio: 250.0,
+                    deflection_clause: "23.2 (L/250)",
+                },
+            );
+        }
         let Some(c) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };

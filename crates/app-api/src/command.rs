@@ -119,6 +119,17 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// A concrete slab at a level: `outline` is the plan polygon [[x, y], …] (m); analysed by
+    /// the grillage analogy when it is a rectangle aligned with the axes. Area loads go in the
+    /// extension `slab.loads` ({"G": Pa, "Q": Pa}) and bars in `concrete.slab_reinforcement`.
+    CreateSlab {
+        level: String,
+        outline: Vec<[f64; 2]>,
+        thickness: f64,
+        material: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 impl Command {
@@ -140,6 +151,7 @@ impl Command {
             Command::CreateGridLine { .. } => "create_grid_line",
             Command::DeleteGridLine { .. } => "delete_grid_line",
             Command::CreateConnection { .. } => "create_connection",
+            Command::CreateSlab { .. } => "create_slab",
         }
     }
 }
@@ -193,6 +205,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.add_member_load",
         mutating: true,
         aliases: &["carga", "carregamento", "load"],
+    },
+    CommandSpec {
+        id: "create_slab",
+        title_key: "cmd.create_slab",
+        mutating: true,
+        aliases: &["laje", "lajes", "piso", "slab", "floor slab", "deck"],
     },
     CommandSpec {
         id: "create_connection",

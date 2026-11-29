@@ -611,3 +611,14 @@ ui.props.template = Modelo
 ui.props.connects = Liga
 ui.props.plate = Chapa
 ui.props.bolts = Parafusos
+
+## Lajes (grelha)
+cmd.create_slab = Criar laje
+check.slab_bottom_x = Flexão da laje, armadura inferior em X
+check.slab_bottom_y = Flexão da laje, armadura inferior em Y
+check.slab_top_x = Flexão da laje, armadura superior em X
+check.slab_top_y = Flexão da laje, armadura superior em Y
+note.slab_grillage = Laje analisada por analogia de grelha (momentos por metro, sem acoplamento de Poisson).
+note.slab_as_min_assumed = Laje sem armadura informada: armadura mínima da norma adotada.
+step.as_slab = Armadura por metro
+step.m_slab = Momento de cálculo por metro

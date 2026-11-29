@@ -12,7 +12,7 @@ use core_bim::{LimitState, MaterialFamily, MemberKind, SectionRef};
 use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
 use i18n::Quantity;
 
-use crate::{material, reinforcement, section, slender};
+use crate::{material, reinforcement, section, slab, slender};
 
 const ID: &str = "aci318:2019";
 pub const FY: f64 = 420e6;
@@ -175,6 +175,23 @@ impl DesignCode for Aci318 {
     }
 
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
+        if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
+            let Some(c) = material::grade(&ctx.element.material.grade) else {
+                return vec![];
+            };
+            let fc = c.fck;
+            return slab::check(
+                ctx,
+                &slab::Rules {
+                    code: ID,
+                    flexure_clause: "22.2 / 7.6.1.1",
+                    as_min: &|h, _| (0.0018 * h, "0.0018·b·h (7.6.1.1)"),
+                    strength: &|d, as_| flexure(1.0, d, as_, fc),
+                    deflection_ratio: 360.0,
+                    deflection_clause: "Table 24.2.2 (L/360)",
+                },
+            );
+        }
         let Some(c) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };

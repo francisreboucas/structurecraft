@@ -6,6 +6,19 @@ pub struct DomainResolver;
 
 impl PropertyResolver for DomainResolver {
     fn resolve(&self, e: &Element) -> Result<MemberProperties, String> {
+        // slabs: a strip 1 m wide (the grillage scales it to each strip's width)
+        if let core_bim::ElementKind::Slab { thickness, .. } = &e.kind {
+            let g = concrete_domain::material::grade(&e.material.grade)
+                .filter(|_| e.material.family == MaterialFamily::Concrete)
+                .ok_or_else(|| {
+                    format!("slabs need a concrete class, not '{}'", e.material.grade)
+                })?;
+            return Ok(MemberProperties {
+                section: concrete_domain::rect_props(1.0, *thickness),
+                e_modulus: g.ecs(),
+                unit_weight: concrete_domain::UNIT_WEIGHT,
+            });
+        }
         let section = e.section().ok_or("element has no section")?;
         match (e.material.family, section) {
             (MaterialFamily::Steel, SectionRef::Catalog { designation }) => {

@@ -528,6 +528,7 @@ mod tests {
             m_neg: 0.0,
             m_minor: 0.0,
             stations: vec![],
+            strip: None,
         };
         let ctx = CheckContext {
             element: &e,

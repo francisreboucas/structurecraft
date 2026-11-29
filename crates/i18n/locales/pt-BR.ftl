@@ -674,3 +674,6 @@ step.v_stress_rd = Resistência à punção
 step.size_factor = Fator de efeito de escala λs
 step.ks = Fator de forma do pilar ks
 bom.kind.footings = sapatas
+ui.connect.host = Hospedar agentes neste app (escritor único)
+ui.connect.host_hint = Ligado, o `stcad mcp` deste projeto passa pelo app: os agentes trabalham no que você vê, as propostas aparecem na hora e só o app grava o arquivo.
+ui.connect.hosting = Hospedando · { $count } agente(s) conectado(s)

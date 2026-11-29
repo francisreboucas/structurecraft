@@ -209,6 +209,8 @@ pub struct StructureApp {
     checks_filter: Option<&'static str>,
     help_open: bool,
     connect_open: bool,
+    /// The app hosting MCP for the open project (agents relay through `stcad mcp`).
+    mcp_host: Option<mcp_server::host::Host>,
 }
 
 /// Command-line options: `structurecraft [project.stcad] [--lang pt-BR|en-US]`.
@@ -316,6 +318,7 @@ impl StructureApp {
             checks_filter: None,
             help_open: false,
             connect_open: false,
+            mcp_host: None,
         };
         if let Some(f) = args.file {
             app.open_path(&f);
@@ -1249,6 +1252,30 @@ impl StructureApp {
         self.help_open = open;
     }
 
+    /// Serves the agents connected to the hosted project; stops hosting when the project
+    /// closes or changes.
+    fn poll_agents(&mut self, ctx: &egui::Context) {
+        let path = self
+            .session
+            .as_ref()
+            .and_then(|s| s.path())
+            .map(Path::to_path_buf);
+        if self
+            .mcp_host
+            .as_ref()
+            .is_some_and(|h| path.as_deref().is_none_or(|p| !h.serves(p)))
+        {
+            self.mcp_host = None;
+        }
+        let fmt = self.fmt();
+        if let (Some(h), Some(s)) = (self.mcp_host.as_mut(), self.session.as_mut()) {
+            if h.poll(s, &fmt) {
+                self.checks_rev = None;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
     fn connect_window(&mut self, ctx: &egui::Context) {
         let path = self
             .session
@@ -1258,6 +1285,8 @@ impl StructureApp {
         let mut open = self.connect_open;
         let mut copied = false;
         let locale = self.locale;
+        let hosting = self.mcp_host.as_ref().map(|h| h.clients());
+        let mut toggle: Option<bool> = None;
         egui::Window::new(tr(locale, "ui.connect.title"))
             .open(&mut open)
             .collapsible(false)
@@ -1284,7 +1313,31 @@ impl StructureApp {
                     copied = true;
                 }
                 ui.weak(tr(locale, "ui.connect.modes"));
+                ui.separator();
+                let mut on = hosting.is_some();
+                if ui
+                    .checkbox(&mut on, tr(locale, "ui.connect.host"))
+                    .changed()
+                {
+                    toggle = Some(on);
+                }
+                ui.weak(tr(locale, "ui.connect.host_hint"));
+                if let Some(n) = hosting {
+                    ui.label(app_api::i18n::tr(
+                        locale,
+                        "ui.connect.hosting",
+                        &[("count", &n.to_string())],
+                    ));
+                }
             });
+        match (toggle, path.as_ref()) {
+            (Some(true), Some(p)) => match mcp_server::host::Host::start(Path::new(p)) {
+                Ok(h) => self.mcp_host = Some(h),
+                Err(e) => self.error(format!("{e}")),
+            },
+            (Some(false), _) => self.mcp_host = None,
+            _ => {}
+        }
         if copied {
             self.info(tr(locale, "ui.connect.copied"));
         }
@@ -4004,6 +4057,7 @@ impl eframe::App for StructureApp {
             self.open_path(&p);
         }
         self.refresh_from_disk();
+        self.poll_agents(&ctx);
         self.shortcuts(&ctx);
         self.sync_checks();
         self.sync_ghost();

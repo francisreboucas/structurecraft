@@ -16,6 +16,7 @@ winresource = "0.1.31"
 
 [dependencies]
 app-api.workspace = true
+mcp-server.workspace = true
 eframe.workspace = true
 egui.workspace = true
 rfd.workspace = true

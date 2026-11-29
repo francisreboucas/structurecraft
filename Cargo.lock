@@ -2000,6 +2000,7 @@ name = "mcp-server"
 version = "0.1.0"
 dependencies = [
  "app-api",
+ "serde",
  "serde_json",
 ]
 
@@ -3659,6 +3660,7 @@ dependencies = [
  "app-api",
  "eframe",
  "egui",
+ "mcp-server",
  "resvg",
  "rfd",
  "serde_json",

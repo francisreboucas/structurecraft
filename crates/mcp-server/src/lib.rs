@@ -13,18 +13,48 @@ use app_api::core_bim::{Author, Id, Origin};
 use app_api::i18n::Formatter;
 use app_api::{ApiError, Command, ExecContext, Session, report};
 use serde_json::{Value, json};
+use std::borrow::BorrowMut;
 use std::io::{BufRead, Write};
+
+pub mod host;
 
 pub const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-pub struct McpServer {
-    session: Session,
+/// MCP server over a session it owns (`stcad mcp`) or borrows (the app hosting agents, see
+/// [`host`]): `S` is `Session` or `&mut Session`.
+pub struct McpServer<S: BorrowMut<Session> = Session> {
+    session: S,
     fmt: Formatter,
+    client: ClientState,
+}
+
+/// What the server remembers about its client between requests.
+#[derive(Debug, Clone)]
+pub struct ClientState {
     author: Author,
     /// Resource URIs the client subscribed to (`resources/subscribe`).
     subscriptions: std::collections::BTreeSet<String>,
     /// Model revision and pending proposals last reported, to detect changes.
     seen: (u64, usize),
+}
+
+impl ClientState {
+    pub fn new(session: &Session) -> Self {
+        ClientState {
+            author: Author::Agent {
+                model: "unknown-agent".into(),
+                session: Id::new().short(),
+            },
+            subscriptions: Default::default(),
+            seen: (
+                session.model().revision,
+                session.summary().pending_proposals.len(),
+            ),
+        }
+    }
+    pub fn has_subscriptions(&self) -> bool {
+        !self.subscriptions.is_empty()
+    }
 }
 
 enum ToolError {
@@ -50,28 +80,32 @@ fn arg_str<'a>(args: &'a Value, k: &str) -> Result<&'a str, ToolError> {
         .ok_or_else(|| ToolError::Protocol(-32602, format!("missing string argument '{k}'")))
 }
 
-impl McpServer {
-    pub fn new(session: Session, fmt: Formatter) -> Self {
-        let author = Author::Agent {
-            model: "unknown-agent".into(),
-            session: Id::new().short(),
-        };
-        let seen = (
-            session.model().revision,
-            session.summary().pending_proposals.len(),
-        );
+impl<S: BorrowMut<Session>> McpServer<S> {
+    pub fn new(session: S, fmt: Formatter) -> Self {
+        let client = ClientState::new(session.borrow());
         Self {
             session,
             fmt,
-            author,
-            subscriptions: Default::default(),
-            seen,
+            client,
         }
+    }
+
+    /// A server for one request of a client whose state is kept elsewhere (the app's host).
+    pub fn with_client(session: S, fmt: Formatter, client: ClientState) -> Self {
+        Self {
+            session,
+            fmt,
+            client,
+        }
+    }
+
+    pub fn into_client(self) -> ClientState {
+        self.client
     }
 
     fn ctx(&self, intent: &str) -> ExecContext {
         ExecContext {
-            author: self.author.clone(),
+            author: self.client.author.clone(),
             origin: Origin::Mcp,
             intent: intent.to_string(),
         }
@@ -85,12 +119,12 @@ impl McpServer {
         let id = id?; // notifications (initialized, cancelled…) get no response
 
         // Sync with external edits (CLI/GUI) before each request.
-        let _ = self.session.refresh();
+        let _ = self.session.borrow_mut().refresh();
 
         let result: Result<Value, (i64, String)> = match method {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tool_defs(&self.session) })),
+            "tools/list" => Ok(json!({ "tools": tool_defs(self.session.borrow()) })),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -102,11 +136,11 @@ impl McpServer {
                     Err(ToolError::Protocol(code, e)) => Err((code, e)),
                 }
             }
-            "resources/list" => Ok(json!({ "resources": resource_defs(&self.session) })),
+            "resources/list" => Ok(json!({ "resources": resource_defs(self.session.borrow()) })),
             "resources/subscribe" => {
                 let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
                 if uri.starts_with("structurecraft://") {
-                    self.subscriptions.insert(uri.to_string());
+                    self.client.subscriptions.insert(uri.to_string());
                     Ok(json!({}))
                 } else {
                     Err((-32602, format!("unknown resource: {uri}")))
@@ -114,7 +148,7 @@ impl McpServer {
             }
             "resources/unsubscribe" => {
                 let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
-                self.subscriptions.remove(uri);
+                self.client.subscriptions.remove(uri);
                 Ok(json!({}))
             }
             "resources/read" => {
@@ -138,7 +172,7 @@ impl McpServer {
             .and_then(|c| c.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("unknown-agent");
-        self.author = Author::Agent {
+        self.client.author = Author::Agent {
             model: name.to_string(),
             session: Id::new().short(),
         };
@@ -161,7 +195,7 @@ impl McpServer {
                  Agent mode: {:?}. In 'Propose' mode you cannot commit: show the diff and token \
                  to the user, who applies it. Never claim a change was applied unless commit_proposal succeeded. \
                  Design checks use simplified assumptions listed in each result: always report them.",
-                self.session.model().info.name, self.session.policy.agent_mode
+                self.session.borrow().model().info.name, self.session.borrow().policy.agent_mode
             )
         })
     }
@@ -170,7 +204,7 @@ impl McpServer {
         let f = self.fmt;
         match name {
             "get_model_summary" => {
-                let s = self.session.summary();
+                let s = self.session.borrow().summary();
                 Ok(text_result(
                     serde_json::to_string_pretty(&s).unwrap_or_default(),
                     json!(s),
@@ -180,6 +214,7 @@ impl McpServer {
                 let cat = args.get("category").and_then(Value::as_str);
                 let items: Vec<_> = self
                     .session
+                    .borrow()
                     .elements()
                     .into_iter()
                     .filter(|e| cat.is_none_or(|c| e.category == c))
@@ -194,7 +229,7 @@ impl McpServer {
                 Ok(text_result(v.to_string(), v))
             }
             "validate_model" => {
-                let issues = self.session.validate();
+                let issues = self.session.borrow().validate();
                 Ok(text_result(
                     report::issues_text(&issues, &f),
                     json!({ "issues": issues }),
@@ -208,7 +243,8 @@ impl McpServer {
                 if cmds.is_empty() {
                     return Err(ToolError::Exec("commands must not be empty".into()));
                 }
-                let p = self.session.preview(&cmds, &self.ctx(intent))?;
+                let c = self.ctx(intent);
+                let p = self.session.borrow_mut().preview(&cmds, &c)?;
                 let mut text = format!(
                     "Proposal {} (base rev {}, stored: {}):\n{}\n",
                     p.token,
@@ -232,17 +268,19 @@ impl McpServer {
                 let token = arg_str(args, "token")?;
                 let intent = self
                     .session
+                    .borrow()
                     .proposal(token)
                     .map(|p| p.intent.clone())
                     .unwrap_or_default();
-                let out = self.session.commit_proposal(token, &self.ctx(&intent))?;
+                let c = self.ctx(&intent);
+                let out = self.session.borrow_mut().commit_proposal(token, &c)?;
                 Ok(text_result(
                     format!("Committed rev {} ({})", out.revision, out.tx),
                     json!(out),
                 ))
             }
             "list_proposals" => {
-                let p = self.session.proposals();
+                let p = self.session.borrow().proposals();
                 Ok(text_result(
                     serde_json::to_string_pretty(&p).unwrap_or_default(),
                     json!({ "items": p }),
@@ -253,10 +291,10 @@ impl McpServer {
                     let kind = sv
                         .parse::<app_api::SolverKind>()
                         .map_err(|e| ToolError::Protocol(-32602, e))?;
-                    self.session.set_solver(kind);
+                    self.session.borrow_mut().set_solver(kind);
                 }
-                let r = self.session.analyze().clone();
-                let text = report::analysis_table(&r, self.session.model(), &f);
+                let r = self.session.borrow_mut().analyze().clone();
+                let text = report::analysis_table(&r, self.session.borrow().model(), &f);
                 Ok(text_result(text, json!(r)))
             }
             "run_design_checks" => {
@@ -265,7 +303,7 @@ impl McpServer {
                     .get("only_failing")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                let mut checks = self.session.check(code)?;
+                let mut checks = self.session.borrow_mut().check(code)?;
                 if only_failing {
                     checks.retain(|c| c.status == app_api::CheckStatus::Fail);
                 }
@@ -275,13 +313,13 @@ impl McpServer {
                 ))
             }
             "material_list" => {
-                let m = app_api::bom::material_list(self.session.model());
+                let m = app_api::bom::material_list(self.session.borrow().model());
                 Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
             }
             "explain_check" => {
                 let element = arg_str(args, "element")?;
                 let code = args.get("code").and_then(Value::as_str);
-                let checks = self.session.explain(element, code)?;
+                let checks = self.session.borrow_mut().explain(element, code)?;
                 let text = checks
                     .iter()
                     .map(|c| report::explain_text(c, &f))
@@ -295,13 +333,14 @@ impl McpServer {
 
     fn read_resource(&mut self, uri: &str) -> Result<Value, (i64, String)> {
         let body: Value = match uri {
-            "structurecraft://model/summary" => json!(self.session.summary()),
-            "structurecraft://model/elements" => json!(self.session.elements()),
-            "structurecraft://proposals" => json!(self.session.proposals()),
+            "structurecraft://model/summary" => json!(self.session.borrow().summary()),
+            "structurecraft://model/elements" => json!(self.session.borrow().elements()),
+            "structurecraft://proposals" => json!(self.session.borrow().proposals()),
             "structurecraft://catalog" => catalog_json(),
             "structurecraft://audit/journal" => {
                 let j: Vec<Value> = self
                     .session
+                    .borrow()
                     .document()
                     .journal
                     .iter()
@@ -311,11 +350,12 @@ impl McpServer {
                     .collect();
                 json!(j)
             }
-            "structurecraft://results/analysis" => json!(self.session.analyze()),
+            "structurecraft://results/analysis" => json!(self.session.borrow_mut().analyze()),
             u if u.starts_with("structurecraft://results/checks/") => {
                 let code = &u["structurecraft://results/checks/".len()..];
                 json!(
                     self.session
+                        .borrow_mut()
                         .check(code)
                         .map_err(|e| (-32602, e.to_string()))?
                 )
@@ -332,17 +372,18 @@ impl McpServer {
     /// since the last call: a new revision (an edit from the app, the CLI, another agent or this
     /// server) or a different set of pending proposals.
     pub fn pending_notifications(&mut self) -> Vec<Value> {
-        let _ = self.session.refresh();
+        let _ = self.session.borrow_mut().refresh();
         let now = (
-            self.session.model().revision,
-            self.session.summary().pending_proposals.len(),
+            self.session.borrow().model().revision,
+            self.session.borrow().summary().pending_proposals.len(),
         );
-        if now == self.seen {
+        if now == self.client.seen {
             return vec![];
         }
-        let model_changed = now.0 != self.seen.0;
-        self.seen = now;
-        self.subscriptions
+        let model_changed = now.0 != self.client.seen.0;
+        self.client.seen = now;
+        self.client
+            .subscriptions
             .iter()
             .filter(|uri| model_changed || uri.as_str() == "structurecraft://proposals")
             .map(|uri| {
@@ -358,7 +399,7 @@ impl McpServer {
         let mut stdout = std::io::stdout();
         eprintln!(
             "structurecraft MCP server ready (mode: {:?})",
-            self.session.policy.agent_mode
+            self.session.borrow().policy.agent_mode
         );
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
@@ -388,7 +429,7 @@ impl McpServer {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if !self.subscriptions.is_empty() {
+            if !self.client.subscriptions.is_empty() {
                 for n in self.pending_notifications() {
                     writeln!(stdout, "{n}")?;
                     stdout.flush()?;

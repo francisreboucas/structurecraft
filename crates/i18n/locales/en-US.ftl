@@ -675,3 +675,6 @@ step.v_stress_rd = Punching shear strength
 step.size_factor = Size effect factor λs
 step.ks = Column shape factor ks
 bom.kind.footings = footings
+ui.connect.host = Host agents in this app (single writer)
+ui.connect.host_hint = While on, `stcad mcp` on this project relays to the app: agents work on what you see, their proposals appear at once, and only the app writes the file.
+ui.connect.hosting = Hosting · { $count } agent(s) connected

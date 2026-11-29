@@ -168,7 +168,8 @@ enum Cmd {
     Proposal(ProposalCmd),
     /// Available sections, steel grades and concrete classes.
     Catalog,
-    /// Starts the MCP server (stdio) on a model.
+    /// Starts the MCP server (stdio) on a model. When the structurecraft app hosts agents for
+    /// this project, relays to it instead, so the app stays the only writer.
     Mcp {
         file: PathBuf,
         /// read-only | propose | autonomous
@@ -1392,6 +1393,15 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         }
         Cmd::Mcp { file, mode } => {
+            if let Some((info, stream)) = mcp_server::host::find(file) {
+                eprintln!(
+                    "relaying to the structurecraft app hosting {} (its agent policy applies)",
+                    file.display()
+                );
+                mcp_server::host::bridge(&info, stream)
+                    .map_err(|e| ApiError::Other(e.to_string()))?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let mut s = Session::open(file)?;
             s.policy.agent_mode = mode.parse::<AgentMode>().map_err(ApiError::Other)?;
             let fmt = formatter(cli, Some(&s.model().info.locale.clone()));

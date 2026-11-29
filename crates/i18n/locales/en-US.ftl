@@ -656,3 +656,22 @@ report.solver = Solver
 report.codes = Design codes
 report.verify_hint = Check that this report matches a project with: stcad report project.stcad --verify report.html
 report.last_change = Last changed in rev { $rev } by { $author }: { $intent }
+
+## Footings
+cmd.create_footing = Create footing
+check.soil_bearing = Soil bearing pressure
+check.footing_flexure_x = Footing bending, bars along X
+check.footing_flexure_y = Footing bending, bars along Y
+check.punching = Punching shear
+note.soil_meyerhof = Soil pressure on the effective area (B − 2ex)·(L − 2ey), characteristic (rare) service combination, footing weight included.
+note.punching_centric = Centric punching (moment transfer not included); soil reaction inside the perimeter deducted.
+step.eccentricity = Load eccentricity
+step.footing_weight = Footing self-weight
+step.soil_allowable = Allowable soil pressure
+step.perimeter = Control perimeter
+step.v_punch = Punching force
+step.v_stress = Punching shear stress
+step.v_stress_rd = Punching shear strength
+step.size_factor = Size effect factor λs
+step.ks = Column shape factor ks
+bom.kind.footings = footings

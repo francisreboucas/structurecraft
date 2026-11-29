@@ -319,6 +319,27 @@ struct Face {
 
 /// Solid of a member: list of 3D boxes (each box = 6 faces).
 fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
+    // footings: B × L × H below the column base
+    if let app_api::core_bim::ElementKind::Footing {
+        position: p,
+        b,
+        l,
+        h,
+    } = &e.kind
+    {
+        let (x0, x1, y0, y1) = (p.x - b / 2.0, p.x + b / 2.0, p.y - l / 2.0, p.y + l / 2.0);
+        let (zt, zb) = (p.z, p.z - h);
+        let f = |x: f64| {
+            [
+                V3::new(x, y0, zb),
+                V3::new(x, y1, zb),
+                V3::new(x, y1, zt),
+                V3::new(x, y0, zt),
+            ]
+        };
+        let (a, c) = (f(x0), f(x1));
+        return vec![[a[0], a[1], a[2], a[3], c[0], c[1], c[2], c[3]]];
+    }
     // slabs: the box of the outline (top at the level, thickness downwards)
     if let app_api::core_bim::ElementKind::Slab { outline, thickness } = &e.kind {
         let Some(first) = outline.first() else {

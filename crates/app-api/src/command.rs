@@ -119,6 +119,19 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// An isolated footing (B along X, L along Y, height H; m) under a column, centred on its
+    /// base. `soil_pressure` is the allowable soil pressure under service loads (Pa); bars and
+    /// cover go in the extension `concrete.footing`.
+    CreateFooting {
+        column: String,
+        b: f64,
+        l: f64,
+        h: f64,
+        material: String,
+        soil_pressure: f64,
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// A concrete slab at a level: `outline` is the plan polygon [[x, y], …] (m); analysed by
     /// the grillage analogy when it is a rectangle aligned with the axes. Area loads go in the
     /// extension `slab.loads` ({"G": Pa, "Q": Pa}) and bars in `concrete.slab_reinforcement`.
@@ -152,6 +165,7 @@ impl Command {
             Command::DeleteGridLine { .. } => "delete_grid_line",
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
+            Command::CreateFooting { .. } => "create_footing",
         }
     }
 }
@@ -205,6 +219,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.add_member_load",
         mutating: true,
         aliases: &["carga", "carregamento", "load"],
+    },
+    CommandSpec {
+        id: "create_footing",
+        title_key: "cmd.create_footing",
+        mutating: true,
+        aliases: &["sapata", "fundação", "footing", "foundation", "pad"],
     },
     CommandSpec {
         id: "create_slab",

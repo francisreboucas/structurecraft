@@ -184,6 +184,10 @@ impl DesignCode for Ec2 {
         MaterialFamily::Concrete
     }
 
+    fn check_footing(&self, ctx: &CheckContext, footing: &core_bim::Element) -> Vec<CheckResult> {
+        crate::footing::check(crate::footing::Family::Ec2, ID, ctx, footing)
+    }
+
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
         if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
             let Some(c) = material::grade(&ctx.element.material.grade) else {

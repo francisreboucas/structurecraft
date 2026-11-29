@@ -27,7 +27,7 @@ pub struct SteelLine {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ConcreteLine {
     pub class: String,
-    /// "beams", "columns", "braces" or "slabs".
+    /// "beams", "columns", "braces", "slabs" or "footings".
     pub kind: String,
     /// m³.
     pub volume: f64,
@@ -177,6 +177,19 @@ pub fn material_list(model: &Model) -> MaterialList {
                     }
                     if let Some(t) = r.top_y {
                         add_bars(t.diameter, layer(t, ly, lx));
+                    }
+                }
+            }
+            ElementKind::Footing { b, l, h, .. } => {
+                *concrete
+                    .entry((e.material.grade.clone(), "footings".into()))
+                    .or_default() += b * l * h;
+                if let Some(d) = concrete_domain::footing::design(e) {
+                    if let Some(x) = d.bars_x {
+                        add_bars(x.diameter, ((l / x.spacing).floor() + 1.0) * b);
+                    }
+                    if let Some(y) = d.bars_y {
+                        add_bars(y.diameter, ((b / y.spacing).floor() + 1.0) * l);
                     }
                 }
             }

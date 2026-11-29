@@ -802,6 +802,44 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
+    // ---- footings whose top is at this level (plans): outline and mark
+    if let Frame::Plan { z } = frame {
+        for e in model.elements.values() {
+            let app_api::core_bim::ElementKind::Footing {
+                position: p, b, l, ..
+            } = &e.kind
+            else {
+                continue;
+            };
+            if (p.z - z).abs() > 1e-3 {
+                continue;
+            }
+            let corner = |dx: f64, dy: f64| sc.pos(frame.to_view([p.x + dx, p.y + dy, p.z]));
+            let pts = vec![
+                corner(-b / 2.0, -l / 2.0),
+                corner(b / 2.0, -l / 2.0),
+                corner(b / 2.0, l / 2.0),
+                corner(-b / 2.0, l / 2.0),
+            ];
+            let color = member_color(e, scene);
+            painter.add(Shape::convex_polygon(
+                pts.clone(),
+                color.gamma_multiply(0.10),
+                Stroke::NONE,
+            ));
+            painter.add(Shape::closed_line(
+                pts.clone(),
+                Stroke::new(1.0, color.gamma_multiply(0.7)),
+            ));
+            painter.text(
+                pts[0] + Vec2::new(4.0, -4.0),
+                Align2::LEFT_BOTTOM,
+                e.label(),
+                font.clone(),
+                color,
+            );
+        }
+    }
     // ---- slabs at this level (plans): light fill, outline and mark
     if let Frame::Plan { z } = frame {
         for e in model.elements.values() {

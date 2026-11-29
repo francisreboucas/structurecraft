@@ -70,6 +70,8 @@ sf="$OUT/slab-cli.stcad"
 "$STCAD" new "$sf" --name "Slab CLI"
 "$STCAD" level add "$sf" --name "Level 1" --elevation 3
 "$STCAD" slab add "$sf" --level "Level 1" --outline "0,0 4,0 4,3 0,3" --thickness 0.10 --material C25 --name S9 --loads "G=1 Q=2"
+"$STCAD" member add "$sf" --kind column --from 0,0,0 --to 0,0,3 --material C25 --section 20x30 --name P9
+"$STCAD" footing add "$sf" --column P9 --b 1.0 --l 1.0 --h 0.4 --material C25 --soil 200 --name F9
 "$STCAD" validate "$sf"
 "$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
 grep -q "kg/m³" "$OUT/bom.txt"

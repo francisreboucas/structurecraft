@@ -353,6 +353,57 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .push(id);
         psets.push((id, e.label(), section, e.rotation()));
     }
+    // footings: a B × L rectangle extruded upwards by H, top at the column base
+    for e in model.elements.values() {
+        let core_bim::ElementKind::Footing { position, b, l, h } = &e.kind else {
+            continue;
+        };
+        let profile = st.add(format!(
+            "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
+            step_str(&e.label()),
+            real(*b),
+            real(*l)
+        ));
+        let solid_pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
+        let solid = st.add(format!(
+            "IFCEXTRUDEDAREASOLID(#{profile},#{solid_pos},#{z},{})",
+            real(*h)
+        ));
+        let rep = st.add(format!(
+            "IFCSHAPEREPRESENTATION(#{body},'Body','SweptSolid',(#{solid}))"
+        ));
+        let shape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
+        let in_storey = e.level.is_some() && storeys.contains_key(&e.level);
+        let (storey, storey_plc) = if in_storey {
+            storeys[&e.level]
+        } else {
+            first_storey
+        };
+        let elev = levels
+            .iter()
+            .find(|lv| Some(lv.id) == e.level)
+            .map(|lv| lv.elevation)
+            .unwrap_or(0.0);
+        let loc = st.point([
+            position.x,
+            position.y,
+            position.z - h - if in_storey { elev } else { 0.0 },
+        ]);
+        let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)"));
+        let placement = st.add(format!("IFCLOCALPLACEMENT(#{storey_plc},#{a3})"));
+        let guid_e = step_str(&ifc_guid(e.id.0));
+        let id = st.add(format!(
+            "IFCFOOTING({guid_e},$,{},$,$,#{placement},#{shape},{},.PAD_FOOTING.)",
+            step_str(&e.label()),
+            step_str(&e.label())
+        ));
+        contained.entry(storey).or_default().push(id);
+        by_material
+            .entry((e.material.grade.clone(), "concrete"))
+            .or_default()
+            .push(id);
+        psets.push((id, e.label(), format!("footing {b}x{l}x{h}"), 0.0));
+    }
     // slabs: the outline extruded upwards by the thickness from the slab's soffit
     for e in model.elements.values() {
         let core_bim::ElementKind::Slab { outline, thickness } = &e.kind else {

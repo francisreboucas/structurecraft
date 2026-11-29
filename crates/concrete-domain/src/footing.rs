@@ -1,0 +1,555 @@
+//! Isolated footings under columns: soil bearing on the effective area (Meyerhof) under the
+//! service combinations, flexure per metre in X and Y at the column faces and punching shear at
+//! each code's control perimeter, with the soil reaction inside it deducted. Forces come from the
+//! base of the supported column (the column whose lower end is at the footing's position).
+//! Design data in `concrete.footing`: allowable soil pressure, bars per direction and cover.
+
+use analysis_engine::MemberResult;
+use core_bim::{Element, ElementKind, LimitState};
+use design_codes::{CheckContext, CheckResult, CheckStep as S};
+use i18n::Quantity;
+use serde::{Deserialize, Serialize};
+
+use crate::slab::BarLayer;
+use crate::{aci318, ec2, is456, material};
+
+pub const EXT_KEY: &str = "concrete.footing";
+const CONCRETE_WEIGHT: f64 = 25e3;
+
+fn default_cover() -> f64 {
+    0.05
+}
+
+/// Footing design data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FootingDesign {
+    /// Allowable soil pressure under service loads (Pa).
+    pub soil_pressure: f64,
+    #[serde(default)]
+    pub bars_x: Option<BarLayer>,
+    #[serde(default)]
+    pub bars_y: Option<BarLayer>,
+    #[serde(default = "default_cover")]
+    pub cover: f64,
+}
+
+pub fn design(e: &Element) -> Option<FootingDesign> {
+    e.ext
+        .get(EXT_KEY)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Nbr6118,
+    Aci318,
+    Ec2,
+    Is456,
+}
+
+/// Plan dimensions of the column along X and Y and the eccentricities of its base forces:
+/// the strong-axis moment acts along the section depth, which turns with the section rotation.
+fn column_plan(col: &Element, depth: f64, width: f64) -> (f64, f64, f64, f64) {
+    let (s, c) = col.rotation().to_radians().sin_cos();
+    let (s, c) = (s.abs(), c.abs());
+    (depth * s + width * c, depth * c + width * s, s, c)
+}
+
+/// Base forces of a column result: axial (compression +) and the two moments.
+fn base(r: &MemberResult) -> (f64, f64, f64) {
+    match r.stations.first() {
+        Some(st) => (st.n, st.mz, st.my),
+        None => (r.n, r.m_pos.abs().max(r.m_neg.abs()), r.m_minor),
+    }
+}
+
+struct Punch {
+    cx: f64,
+    cy: f64,
+    d: f64,
+    rho: f64,
+    /// Net ultimate soil pressure (Pa) and column load (N).
+    q: f64,
+    n: f64,
+    fck: f64,
+}
+
+/// Punching: (demand stress, capacity stress, clause, record).
+fn punching(f: Family, p: &Punch) -> (f64, f64, &'static str, Vec<S>) {
+    let fck_mpa = p.fck / 1e6;
+    let (cx, cy, d) = (p.cx, p.cy, p.d);
+    match f {
+        Family::Aci318 | Family::Is456 => {
+            // critical section at d/2 from the column faces
+            let b0 = 2.0 * (cx + cy) + 4.0 * d;
+            let v = (p.n - p.q * (cx + d) * (cy + d)).max(0.0);
+            let vu = v / (b0 * d);
+            let beta = cx.max(cy) / cx.min(cy).max(1e-9);
+            if f == Family::Aci318 {
+                let ls = (2.0 / (1.0 + 0.004 * d * 1e3)).sqrt().min(1.0);
+                let sq = fck_mpa.sqrt();
+                let vc = (0.33 * sq)
+                    .min(0.17 * (1.0 + 2.0 / beta) * sq)
+                    .min(0.083 * (2.0 + 40.0 * d / b0) * sq)
+                    * ls
+                    * 1e6;
+                let cap = 0.75 * vc;
+                (
+                    vu,
+                    cap,
+                    "22.6.5.2",
+                    vec![
+                        S::q(
+                            "b0",
+                            "step.perimeter",
+                            "2·(c1 + c2) + 4·d (d/2 from the faces)",
+                            b0,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "Vu",
+                            "step.v_punch",
+                            "Nu − qu·(c1 + d)·(c2 + d)",
+                            v,
+                            Quantity::Force,
+                        ),
+                        S::q("vu", "step.v_stress", "Vu/(b0·d)", vu, Quantity::Stress),
+                        S::number("λs", "step.size_factor", "√(2/(1 + 0.004·d)) ≤ 1", ls, 3),
+                        S::q(
+                            "φvc",
+                            "step.v_stress_rd",
+                            "0.75·min(0.33; 0.17(1 + 2/β); 0.083(2 + αs·d/b0))·λs·√f'c",
+                            cap,
+                            Quantity::Stress,
+                        ),
+                    ],
+                )
+            } else {
+                let ks = (0.5 + cx.min(cy) / cx.max(cy)).min(1.0);
+                let cap = ks * 0.25 * fck_mpa.sqrt() * 1e6;
+                (
+                    vu,
+                    cap,
+                    "31.6.3",
+                    vec![
+                        S::q(
+                            "b0",
+                            "step.perimeter",
+                            "2·(a + b) + 4·d (d/2 from the faces)",
+                            b0,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "Vu",
+                            "step.v_punch",
+                            "Pu − qu·(a + d)·(b + d)",
+                            v,
+                            Quantity::Force,
+                        ),
+                        S::q("τv", "step.v_stress", "Vu/(b0·d)", vu, Quantity::Stress),
+                        S::number("ks", "step.ks", "0.5 + βc ≤ 1", ks, 3),
+                        S::q(
+                            "ks·τc",
+                            "step.v_stress_rd",
+                            "ks·0.25·√fck",
+                            cap,
+                            Quantity::Stress,
+                        ),
+                    ],
+                )
+            }
+        }
+        Family::Ec2 | Family::Nbr6118 => {
+            // control perimeter at 2d (rounded corners)
+            let u1 = 2.0 * (cx + cy) + 4.0 * std::f64::consts::PI * d;
+            let inside = cx * cy + 4.0 * d * (cx + cy) + std::f64::consts::PI * (2.0 * d).powi(2);
+            let v = (p.n - p.q * inside).max(0.0);
+            let ved = v / (u1 * d);
+            let rho = p.rho.min(0.02);
+            if f == Family::Ec2 {
+                let k = (1.0 + (200.0 / (d * 1e3)).sqrt()).min(2.0);
+                let cap = (0.18 / 1.5 * k * (100.0 * rho * fck_mpa).powf(1.0 / 3.0))
+                    .max(0.035 * k.powf(1.5) * fck_mpa.sqrt())
+                    * 1e6;
+                (
+                    ved,
+                    cap,
+                    "6.4.4",
+                    vec![
+                        S::q(
+                            "u1",
+                            "step.perimeter",
+                            "2·(c1 + c2) + 4π·d (2d from the faces)",
+                            u1,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "VEd,red",
+                            "step.v_punch",
+                            "NEd − σ·A(u1)",
+                            v,
+                            Quantity::Force,
+                        ),
+                        S::q(
+                            "vEd",
+                            "step.v_stress",
+                            "VEd,red/(u1·d)",
+                            ved,
+                            Quantity::Stress,
+                        ),
+                        S::number("k", "step.k_size", "1 + √(200/d) ≤ 2", k, 3),
+                        S::number("ρl", "step.rho", "√(ρx·ρy) ≤ 0.02", rho, 4),
+                        S::q(
+                            "vRd,c",
+                            "step.v_stress_rd",
+                            "0.18/γc·k·(100ρl·fck)^⅓ ≥ vmin",
+                            cap,
+                            Quantity::Stress,
+                        ),
+                    ],
+                )
+            } else {
+                let d_cm = d * 100.0;
+                let cap = 0.13
+                    * (1.0 + (20.0 / d_cm).sqrt())
+                    * (100.0 * rho * fck_mpa).powf(1.0 / 3.0)
+                    * 1e6;
+                (
+                    ved,
+                    cap,
+                    "19.5.3.2",
+                    vec![
+                        S::q(
+                            "u",
+                            "step.perimeter",
+                            "2·(c1 + c2) + 4π·d (contour C′, 2d)",
+                            u1,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "FSd,red",
+                            "step.v_punch",
+                            "FSd − σ·A(C′)",
+                            v,
+                            Quantity::Force,
+                        ),
+                        S::q(
+                            "τSd",
+                            "step.v_stress",
+                            "FSd,red/(u·d)",
+                            ved,
+                            Quantity::Stress,
+                        ),
+                        S::number("ρ", "step.rho", "√(ρx·ρy) ≤ 0.02", rho, 4),
+                        S::q(
+                            "τRd1",
+                            "step.v_stress_rd",
+                            "0.13·(1 + √(20/d))·(100·ρ·fck)^⅓",
+                            cap,
+                            Quantity::Stress,
+                        ),
+                    ],
+                )
+            }
+        }
+    }
+}
+
+/// Moment strength per metre and the minimum steel of each code.
+fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
+    match f {
+        Family::Aci318 => aci318::flexure(1.0, d, as_, fck),
+        Family::Is456 => is456::flexure(1.0, d, as_, fck),
+        Family::Ec2 => {
+            let (m, xd, mut st) = ec2::bending(1.0, d, as_, fck);
+            let used = if xd <= 0.45 { m } else { 0.0 };
+            st.push(S::q(
+                "MRd",
+                "step.mrd",
+                "0 when x/d > 0.45",
+                used,
+                Quantity::Moment,
+            ));
+            (used, st)
+        }
+        Family::Nbr6118 => {
+            let (fcd, fyd) = (fck / material::GAMMA_C, material::fyd());
+            let x = as_ * fyd / (0.68 * fcd);
+            let m = as_ * fyd * (d - 0.4 * x);
+            let used = if x / d <= 0.45 { m } else { 0.0 };
+            (
+                used,
+                vec![
+                    S::q(
+                        "x",
+                        "step.neutral_axis",
+                        "As·fyd/(0.68·fcd·b)",
+                        x,
+                        Quantity::SectionLength,
+                    ),
+                    S::q(
+                        "MRd",
+                        "step.mrd",
+                        "As·fyd·(d − 0.4·x), 0 when x/d > 0.45",
+                        used,
+                        Quantity::Moment,
+                    ),
+                ],
+            )
+        }
+    }
+}
+
+fn as_min(f: Family, h: f64, d: f64, fck: f64) -> (f64, &'static str) {
+    match f {
+        Family::Nbr6118 => (0.0015 * h, "ρmin·b·h (Table 17.3)"),
+        Family::Aci318 => (0.0018 * h, "0.0018·b·h (13.3.3.3 / 7.6.1.1)"),
+        Family::Ec2 => {
+            let fctm = 0.30 * (fck / 1e6).powf(2.0 / 3.0) * 1e6;
+            (
+                (0.26 * fctm / ec2::FYK).max(0.0013) * d,
+                "max(0.26·fctm/fyk; 0.0013)·b·d",
+            )
+        }
+        Family::Is456 => (0.0012 * h, "0.12 %·b·D (34.5)"),
+    }
+}
+
+pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Vec<CheckResult> {
+    let ElementKind::Footing { b, l, h, .. } = footing.kind else {
+        return vec![];
+    };
+    let Some(c) = material::grade(&footing.material.grade) else {
+        return vec![];
+    };
+    let Some(des) = design(footing) else {
+        return vec![];
+    };
+    let fck = c.fck;
+    let (cx, cy, s, co) = column_plan(
+        ctx.element,
+        ctx.props.section.depth,
+        ctx.props.section.width,
+    );
+    let ecc = |r: &MemberResult| {
+        let (n, mz, my) = base(r);
+        let n = n.max(1e-9);
+        (
+            (mz / n * s).abs() + (my / n * co).abs(),
+            (mz / n * co).abs() + (my / n * s).abs(),
+        )
+    };
+    let weight = CONCRETE_WEIGHT * b * l * h;
+    let mut out = vec![];
+    // soil: service combinations, effective area
+    let soil = |r: &MemberResult| {
+        let (n, _, _) = base(r);
+        let (ex, ey) = ecc(r);
+        let (bx, ly) = ((b - 2.0 * ex).max(1e-6), (l - 2.0 * ey).max(1e-6));
+        ((n + weight) / (bx * ly), ex, ey, bx, ly, n)
+    };
+    // characteristic (rare) service combinations; the serviceability ones when there are none
+    let service = if ctx
+        .results
+        .iter()
+        .any(|r| r.limit_state == LimitState::Characteristic)
+    {
+        LimitState::Characteristic
+    } else {
+        LimitState::Sls
+    };
+    if let Some(r) = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == service)
+        .max_by(|a, b| soil(a).0.total_cmp(&soil(b).0))
+    {
+        let (sigma, ex, ey, bx, ly, n) = soil(r);
+        out.push(
+            ctx.result(
+                code,
+                "Meyerhof (effective area)",
+                "check.soil_bearing",
+                &r.combination,
+                Quantity::Stress,
+                sigma,
+                des.soil_pressure,
+                &["note.soil_meyerhof"],
+            )
+            .with_steps(vec![
+                S::q("N", "step.n_sd", "service", n, Quantity::Force),
+                S::q(
+                    "G",
+                    "step.footing_weight",
+                    "γc·B·L·H",
+                    weight,
+                    Quantity::Force,
+                ),
+                S::q(
+                    "ex",
+                    "step.eccentricity",
+                    "M/N along X",
+                    ex,
+                    Quantity::SectionLength,
+                ),
+                S::q(
+                    "ey",
+                    "step.eccentricity",
+                    "M/N along Y",
+                    ey,
+                    Quantity::SectionLength,
+                ),
+                S::q(
+                    "B′·L′",
+                    "step.area",
+                    "(B − 2ex)·(L − 2ey)",
+                    bx * ly,
+                    Quantity::Area,
+                ),
+                S::q(
+                    "σ",
+                    "step.pressure",
+                    "(N + G)/(B′·L′)",
+                    sigma,
+                    Quantity::Stress,
+                ),
+                S::q(
+                    "σadm",
+                    "step.soil_allowable",
+                    "concrete.footing.soil_pressure",
+                    des.soil_pressure,
+                    Quantity::Stress,
+                ),
+            ])
+            .on(footing),
+        );
+    }
+    // ULS: net pressure (the footing's own weight does not bend it)
+    let Some(r) = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .max_by(|a, b| base(a).0.total_cmp(&base(b).0))
+    else {
+        return out;
+    };
+    let (nu, _, _) = base(r);
+    if nu <= 0.0 {
+        return out;
+    }
+    let (ex, ey) = ecc(r);
+    let q = nu / ((b - 2.0 * ex).max(1e-6) * (l - 2.0 * ey).max(1e-6));
+    let dia_x = des.bars_x.map_or(0.0125, |l| l.diameter);
+    let dia_y = des.bars_y.map_or(0.0125, |l| l.diameter);
+    let dx = h - des.cover - dia_x / 2.0;
+    let dy = h - des.cover - dia_x - dia_y / 2.0;
+    let mut rho = vec![];
+    for (key, along, col, d, layer) in [
+        ("check.footing_flexure_x", b, cx, dx, des.bars_x),
+        ("check.footing_flexure_y", l, cy, dy, des.bars_y),
+    ] {
+        let a = ((along - col) / 2.0).max(0.0);
+        let m = q * a * a / 2.0;
+        let (amin, fmin) = as_min(f, h, d, fck);
+        let (as_, notes): (f64, Vec<&str>) = match layer {
+            Some(l) if l.area() < amin => (l.area(), vec!["note.below_minimum_steel"]),
+            Some(l) => (l.area(), vec![]),
+            None => (amin, vec!["note.slab_as_min_assumed"]),
+        };
+        rho.push(as_ / d);
+        let (m_rd, rec) = strength(f, d, as_, fck);
+        let mut steps = vec![
+            S::q("qu", "step.pressure", "Nu/(B′·L′)", q, Quantity::Stress),
+            S::q(
+                "a",
+                "step.projection",
+                "(B − c)/2 from the column face",
+                a,
+                Quantity::SectionLength,
+            ),
+            S::q("m", "step.m_slab", "qu·a²/2 per metre", m, Quantity::Moment),
+            S::q("d", "step.effective_depth", "", d, Quantity::SectionLength),
+            S::q("As,min", "step.as_min", fmin, amin, Quantity::Area),
+            S::q("As", "step.as_slab", "per metre", as_, Quantity::Area),
+        ];
+        steps.extend(rec);
+        out.push(
+            ctx.result(
+                code,
+                "flexure at the column face",
+                key,
+                &r.combination,
+                Quantity::Moment,
+                m,
+                m_rd,
+                &notes,
+            )
+            .with_steps(steps)
+            .on(footing),
+        );
+    }
+    let p = Punch {
+        cx,
+        cy,
+        d: (dx + dy) / 2.0,
+        rho: (rho[0] * rho[1]).sqrt(),
+        q,
+        n: nu,
+        fck,
+    };
+    let (demand, cap, clause, mut steps) = punching(f, &p);
+    steps.insert(0, S::q("N", "step.n_sd", "", nu, Quantity::Force));
+    steps.insert(
+        1,
+        S::q(
+            "d",
+            "step.effective_depth",
+            "(dx + dy)/2",
+            p.d,
+            Quantity::SectionLength,
+        ),
+    );
+    out.push(
+        ctx.result(
+            code,
+            clause,
+            "check.punching",
+            &r.combination,
+            Quantity::Stress,
+            demand,
+            cap,
+            &["note.punching_centric"],
+        )
+        .with_steps(steps)
+        .on(footing),
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ACI punching of a 400 × 400 column on a footing with d = 450 mm, f'c = 28 MPa:
+    /// b0 = 4·(0.4 + 0.45) = 3.4 m; vc = 0.33·√28 governs (β = 1); λs = √(2/2.8) = 0.845.
+    #[test]
+    fn aci_punching_by_hand() {
+        let p = Punch {
+            cx: 0.4,
+            cy: 0.4,
+            d: 0.45,
+            rho: 0.003,
+            q: 200e3,
+            n: 1500e3,
+            fck: 28e6,
+        };
+        let (vu, cap, _, _) = punching(Family::Aci318, &p);
+        let v = 1500e3 - 200e3 * 0.85 * 0.85;
+        assert!((vu - v / (3.4 * 0.45)).abs() < 1e-6);
+        let ls = (2.0f64 / 2.8).sqrt();
+        assert!(
+            (cap - 0.75 * 0.33 * 28f64.sqrt() * ls * 1e6).abs() < 1.0,
+            "{cap}"
+        );
+    }
+}

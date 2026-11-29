@@ -128,6 +128,35 @@ pub fn combinations(cases: &[LoadCase], r: &Rules) -> Vec<Combination> {
         limit_state: LimitState::Sls,
         factors: s,
     });
+    // characteristic service combinations: G + Q1 + Σ ψ0·Qj (EN 1990 6.14b)
+    let base: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
+    if var.is_empty() {
+        out.push(Combination {
+            name: format!("CHAR: {}", label(&base)),
+            limit_state: LimitState::Characteristic,
+            factors: base.clone(),
+        });
+    }
+    for i in 0..var.len() {
+        let mut f = base.clone();
+        for (j, v) in var.iter().enumerate() {
+            let k = if i == j {
+                1.0
+            } else if wind(v) {
+                r.psi0_wind
+            } else {
+                r.psi0
+            };
+            if k > 0.0 {
+                f.push((v.id.clone(), k));
+            }
+        }
+        out.push(Combination {
+            name: format!("CHAR{}: {}", i + 1, label(&f)),
+            limit_state: LimitState::Characteristic,
+            factors: f,
+        });
+    }
     out
 }
 
@@ -156,7 +185,12 @@ mod tests {
         let names: Vec<_> = c.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
-            ["LC1: 1.40G", "LC2: 1.20G+1.60Q", "SLS: 1.00G+1.00Q"]
+            [
+                "LC1: 1.40G",
+                "LC2: 1.20G+1.60Q",
+                "SLS: 1.00G+1.00Q",
+                "CHAR1: 1.00G+1.00Q"
+            ]
         );
     }
 
@@ -166,11 +200,21 @@ mod tests {
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(e, ["ULS1: 1.35G+1.50Q", "SLS-QP: 1.00G+0.30Q"]);
+        assert_eq!(
+            e,
+            [
+                "ULS1: 1.35G+1.50Q",
+                "SLS-QP: 1.00G+0.30Q",
+                "CHAR1: 1.00G+1.00Q"
+            ]
+        );
         let i: Vec<_> = combinations(&cases(), &IS875)
             .into_iter()
             .map(|c| c.name)
             .collect();
-        assert_eq!(i, ["LC1: 1.50G+1.50Q", "SLS: 1.00G+1.00Q"]);
+        assert_eq!(
+            i,
+            ["LC1: 1.50G+1.50Q", "SLS: 1.00G+1.00Q", "CHAR1: 1.00G+1.00Q"]
+        );
     }
 }

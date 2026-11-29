@@ -430,7 +430,12 @@ impl Model<'_> {
 pub struct Import {
     pub commands: Vec<Command>,
     pub skipped: Vec<String>,
+    /// Assumptions made for data IFC does not carry (e.g. allowable soil pressure).
+    pub notes: Vec<String>,
 }
+
+/// Allowable soil pressure given to imported footings (Pa); IFC does not carry it.
+pub const DEFAULT_SOIL_PRESSURE: f64 = 150e3;
 
 /// Grades used when an element's IFC material is not a known grade.
 pub struct Defaults<'a> {
@@ -732,6 +737,97 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
         });
     }
 
+    // footings: a rectangle extruded vertically, under the column standing on its top centre
+    for (id, e) in by_kind("IFCFOOTING") {
+        let label = e
+            .args
+            .get(2)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let who = if label.is_empty() {
+            format!("#{id}")
+        } else {
+            label.clone()
+        };
+        let Some(solid) = m.extrusion(e) else {
+            out.skipped.push(format!("{who}: no extruded body"));
+            continue;
+        };
+        let place = e
+            .args
+            .get(5)
+            .and_then(Value::as_ref)
+            .map_or(Frame::WORLD, |p| m.placement(p, 0));
+        let f = place.then(
+            &solid
+                .args
+                .get(1)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let depth = m.len(solid.args.get(3)).unwrap_or(0.0);
+        let profile = solid
+            .args
+            .first()
+            .and_then(Value::as_ref)
+            .and_then(|p| m.get(p));
+        let Some(profile) = profile.filter(|p| p.kind == "IFCRECTANGLEPROFILEDEF") else {
+            out.skipped
+                .push(format!("{who}: only rectangular footings are imported"));
+            continue;
+        };
+        let pf = f.then(
+            &profile
+                .args
+                .get(2)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let (b, l) = (
+            m.len(profile.args.get(3)).unwrap_or(0.0),
+            m.len(profile.args.get(4)).unwrap_or(0.0),
+        );
+        let top = add(pf.o, mul(f.dir([0.0, 0.0, 1.0]), depth));
+        // the column whose lower end is at the top centre (imported above, by mark)
+        let column = out.commands.iter().find_map(|c| match c {
+            Command::CreateMember {
+                kind: MemberKind::Column,
+                start,
+                end,
+                name: Some(n),
+                ..
+            } => {
+                let low = if start[2] <= end[2] { start } else { end };
+                (dot(sub(*low, top), sub(*low, top)).sqrt() < 1e-3).then(|| n.clone())
+            }
+            _ => None,
+        });
+        let Some(column) = column else {
+            out.skipped
+                .push(format!("{who}: no named column stands on it"));
+            continue;
+        };
+        let grade = material
+            .get(&id)
+            .filter(|g| (defaults.is_concrete_class)(g))
+            .cloned()
+            .unwrap_or_else(|| defaults.concrete.to_string());
+        out.notes.push(format!(
+            "{who}: allowable soil pressure not in IFC, {:.0} kPa assumed",
+            DEFAULT_SOIL_PRESSURE / 1e3
+        ));
+        out.commands.push(Command::CreateFooting {
+            column,
+            b,
+            l,
+            h: depth,
+            material: grade,
+            soil_pressure: DEFAULT_SOIL_PRESSURE,
+            name: mark(Some(&label)),
+        });
+    }
+
     // slabs
     for (id, e) in by_kind("IFCSLAB") {
         let label = e
@@ -942,6 +1038,10 @@ mod tests {
                                 axis.end.y,
                                 axis.end.z,
                                 rotation
+                            ),
+                            ElementKind::Footing { position, b, l, h } => format!(
+                                "footing {:.4},{:.4},{:.4} {b:.3}x{l:.3}x{h:.3}",
+                                position.x, position.y, position.z
                             ),
                             ElementKind::Slab { outline, thickness } => format!(
                                 "slab {} pts z{:.4} t{thickness:.3}",

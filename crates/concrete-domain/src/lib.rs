@@ -6,6 +6,7 @@
 //! - `aci318`: ACI 318-19 checks (United States, subset).
 //! - `ec2`: EN 1992-1-1:2004 checks (Europe, subset).
 //! - `is456`: IS 456:2000 checks (India, subset).
+//! - `footing`: isolated footings (soil, flexure, punching) for the four codes.
 //! - `section`: strain-compatibility analysis of rectangular sections shared by the codes.
 //! - `slab`: design of slabs analysed by the grillage (per metre, X/Y, bottom/top).
 //!
@@ -14,6 +15,7 @@
 
 pub mod aci318;
 pub mod ec2;
+pub mod footing;
 pub mod is456;
 pub mod material;
 pub mod nbr6118;

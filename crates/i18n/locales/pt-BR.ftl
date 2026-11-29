@@ -655,3 +655,22 @@ report.solver = Solver
 report.codes = Normas
 report.verify_hint = Confira se este relatório corresponde a um projeto com: stcad report projeto.stcad --verify relatorio.html
 report.last_change = Última alteração na rev { $rev } por { $author }: { $intent }
+
+## Sapatas
+cmd.create_footing = Criar sapata
+check.soil_bearing = Tensão no solo
+check.footing_flexure_x = Flexão da sapata, armadura em X
+check.footing_flexure_y = Flexão da sapata, armadura em Y
+check.punching = Punção
+note.soil_meyerhof = Tensão no solo na área efetiva (B − 2ex)·(L − 2ey), combinação rara de serviço, peso da sapata incluído.
+note.punching_centric = Punção centrada (transferência de momento não incluída); reação do solo dentro do contorno descontada.
+step.eccentricity = Excentricidade da carga
+step.footing_weight = Peso próprio da sapata
+step.soil_allowable = Tensão admissível do solo
+step.perimeter = Perímetro crítico
+step.v_punch = Força de punção
+step.v_stress = Tensão de cisalhamento na punção
+step.v_stress_rd = Resistência à punção
+step.size_factor = Fator de efeito de escala λs
+step.ks = Fator de forma do pilar ks
+bom.kind.footings = sapatas

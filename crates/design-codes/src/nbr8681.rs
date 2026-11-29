@@ -80,5 +80,36 @@ pub fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
         limit_state: LimitState::Sls,
         factors: qp,
     });
+    // rare combinations (NBR 8681 5.1.5.3): Fgk + Fq1k + Σ ψ1·Fqjk
+    let base: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
+    if var.is_empty() {
+        out.push(Combination {
+            name: format!("ELS-RARA: {}", label(&base)),
+            limit_state: LimitState::Characteristic,
+            factors: base.clone(),
+        });
+    }
+    for i in 0..var.len() {
+        let mut f = base.clone();
+        for (j, v) in var.iter().enumerate() {
+            let k = if i == j { 1.0 } else { psi1(v.nature) };
+            if k > 0.0 {
+                f.push((v.id.clone(), k));
+            }
+        }
+        out.push(Combination {
+            name: format!("ELS-RARA{}: {}", i + 1, label(&f)),
+            limit_state: LimitState::Characteristic,
+            factors: f,
+        });
+    }
     out
+}
+
+/// Frequent factor ψ1 (Table 6): wind 0.3, other variable actions 0.4.
+fn psi1(n: LoadNature) -> f64 {
+    match n {
+        LoadNature::Wind => 0.3,
+        _ => 0.4,
+    }
 }

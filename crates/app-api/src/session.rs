@@ -217,6 +217,18 @@ impl std::str::FromStr for SolverKind {
     }
 }
 
+/// The column whose lower end stands at `p` (a footing's position).
+pub fn footing_column<'a>(
+    model: &'a core_bim::Model,
+    p: &core_bim::Point3,
+    tol: &Tolerance,
+) -> Option<&'a Element> {
+    model.elements.values().find(|e| {
+        e.member_kind() == Some(MemberKind::Column)
+            && e.axis().is_some_and(|a| a.lower().approx_eq(p, tol))
+    })
+}
+
 fn default_codes() -> CodeRegistry {
     let mut r = CodeRegistry::default();
     r.register(Box::new(steel_domain::nbr8800::Nbr8800));
@@ -523,6 +535,58 @@ impl Session {
                 DomainResolver.resolve(&e)?; // section/material compatible?
                 vec![Op::Insert {
                     after: Entity::Element(e),
+                }]
+            }
+            Command::CreateFooting {
+                column,
+                b,
+                l,
+                h,
+                material,
+                soil_pressure,
+                name,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Concrete)
+                    .ok_or_else(|| format!("'{material}' is not a concrete class"))?;
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                if !(pos(*b) && pos(*l) && pos(*h) && pos(*soil_pressure)) {
+                    return Err("footing sizes and soil pressure must be positive".into());
+                }
+                let col = el(column)?;
+                if col.member_kind() != Some(MemberKind::Column) {
+                    return Err("footings go under columns".into());
+                }
+                let base = col.axis().map(|a| a.lower()).ok_or("column without axis")?;
+                if m.elements.values().any(
+                    |e| matches!(&e.kind, ElementKind::Footing { position, .. } if position.approx_eq(&base, &core_bim::Tolerance::default())),
+                ) {
+                    return Err(format!("{} already has a footing", col.label()));
+                }
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                let mut ext = std::collections::BTreeMap::new();
+                ext.insert(
+                    concrete_domain::footing::EXT_KEY.to_string(),
+                    serde_json::json!({ "soil_pressure": soil_pressure }),
+                );
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: col.level,
+                        material: mat,
+                        kind: ElementKind::Footing {
+                            position: base,
+                            b: *b,
+                            l: *l,
+                            h: *h,
+                        },
+                        ext,
+                    }),
                 }]
             }
             Command::CreateSlab {
@@ -914,6 +978,26 @@ impl Session {
                     });
                     if !ok {
                         return Err("slab.loads must map load cases to pressures in Pa, e.g. {\"G\": 1500, \"Q\": 2000}".into());
+                    }
+                }
+                if key == concrete_domain::footing::EXT_KEY {
+                    let d: concrete_domain::footing::FootingDesign =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.footing: {\"soil_pressure\": Pa, \"bars_x\"?, \"bars_y\"?, \"cover\"?}".to_string()
+                        })?;
+                    let pos = |v: f64| v.is_finite() && v > 0.0;
+                    let layers = [d.bars_x, d.bars_y];
+                    if !pos(d.soil_pressure)
+                        || !pos(d.cover)
+                        || layers
+                            .iter()
+                            .flatten()
+                            .any(|l| !pos(l.diameter) || !pos(l.spacing))
+                    {
+                        return Err(
+                            "concrete.footing needs a positive soil pressure, cover and bar sizes"
+                                .into(),
+                        );
                     }
                 }
                 if key == concrete_domain::slab::EXT_KEY {
@@ -1521,6 +1605,28 @@ impl Session {
                 results: results.for_element(member.id).collect(),
             };
             out.extend(code.check_connection(&ctx, c));
+        }
+        // footings: checked with the forces at the base of the column standing on them
+        for ft in model
+            .elements
+            .values()
+            .filter(|e| e.material.family == code.family())
+        {
+            let ElementKind::Footing { position, .. } = &ft.kind else {
+                continue;
+            };
+            let Some(col) = footing_column(model, position, &self.tol) else {
+                continue;
+            };
+            let Ok(props) = DomainResolver.resolve(col) else {
+                continue;
+            };
+            let ctx = CheckContext {
+                element: col,
+                props: &props,
+                results: results.for_element(col.id).collect(),
+            };
+            out.extend(code.check_footing(&ctx, ft));
         }
         Ok(out)
     }

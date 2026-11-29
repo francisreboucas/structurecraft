@@ -102,6 +102,9 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
+    /// Isolated footings under columns.
+    #[command(subcommand)]
+    Footing(FootingCmd),
     /// Concrete slabs analysed by the grillage analogy.
     #[command(subcommand)]
     Slab(SlabCmd),
@@ -208,6 +211,31 @@ enum GridCmd {
     Ls { file: PathBuf },
     /// Deletes a grid line by name ("A", "3").
     Rm { file: PathBuf, grid: String },
+}
+
+#[derive(Subcommand)]
+enum FootingCmd {
+    /// Adds a footing under a column: `--b 1.6 --l 1.6 --h 0.5` (m), `--soil 200` (kPa, allowable).
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        column: String,
+        #[arg(long)]
+        b: f64,
+        #[arg(long)]
+        l: f64,
+        #[arg(long)]
+        h: f64,
+        #[arg(long)]
+        material: String,
+        /// Allowable soil pressure (kPa).
+        #[arg(long)]
+        soil: f64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -675,6 +703,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             for msg in &imp.skipped {
                 eprintln!("skipped: {msg}");
             }
+            for msg in &imp.notes {
+                eprintln!("note: {msg}");
+            }
             if imp.commands.is_empty() {
                 return Err(ApiError::Other("nothing to import".into()));
             }
@@ -780,6 +811,29 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 return Err(ApiError::Other("give --x and/or --y spacing".into()));
             }
             run_commands(&mut s, &out, cmds, "create grid", *dry_run)?;
+        }
+        Cmd::Footing(FootingCmd::Add {
+            file,
+            column,
+            b,
+            l,
+            h,
+            material,
+            soil,
+            name,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreateFooting {
+                column: column.clone(),
+                b: *b,
+                l: *l,
+                h: *h,
+                material: material.clone(),
+                soil_pressure: soil * 1000.0,
+                name: name.clone(),
+            };
+            run_commands(&mut s, &out, vec![cmd], "create footing", *dry_run)?;
         }
         Cmd::Slab(SlabCmd::Add {
             file,

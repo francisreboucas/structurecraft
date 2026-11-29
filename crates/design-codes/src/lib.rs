@@ -216,6 +216,11 @@ pub trait DesignCode: Send + Sync {
     fn check_connection(&self, _ctx: &CheckContext, _connection: &Element) -> Vec<CheckResult> {
         vec![]
     }
+    /// Checks of a footing (`ElementKind::Footing`) under the column `ctx.element`; results
+    /// belong to the footing. None by default.
+    fn check_footing(&self, _ctx: &CheckContext, _footing: &Element) -> Vec<CheckResult> {
+        vec![]
+    }
 }
 
 #[derive(Default)]

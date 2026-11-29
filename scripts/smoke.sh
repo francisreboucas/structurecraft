@@ -31,6 +31,7 @@ for ws in br-abnt us eu in; do
   "$STCAD" load add "$f" --element SC1 --case W1 --q 1.5 --dir x
   "$STCAD" load node "$f" --at 0,0,3 --case W1 --fx 5
   "$STCAD" validate "$f"
+  "$STCAD" connection ls "$f" | grep -q "steel.base_plate"
   for solver in frame frame-pinned simple; do
     "$STCAD" --solver "$solver" analyze "$f" > "$OUT/$ws-analysis-$solver.txt"
   done

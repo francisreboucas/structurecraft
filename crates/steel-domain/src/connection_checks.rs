@@ -1,0 +1,729 @@
+//! Design checks of steel connections, shared by the steel codes: each code supplies its
+//! resistance expressions through [`Family`], and the geometry, forces and calculation records are
+//! common. Forces come from the supported member at the connection's end (governing ULS
+//! combination). Covered: shear tabs (fin plates) with the bolt group eccentricity, end plates
+//! (header plates) in shear, and base plates under compression and shear.
+
+use analysis_engine::MemberResult;
+use core_bim::{Element, ElementKind, LimitState};
+use design_codes::{CheckContext, CheckResult, CheckStep as S};
+use i18n::Quantity;
+
+use crate::connection::{BoltGroup, ConnectionSpec, ConnectionTemplate, MemberEnd, Weld, bolt_fub};
+use crate::material;
+use crate::shape::IShape;
+
+/// The design code whose resistance expressions are used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Nbr8800,
+    Aisc360,
+    Ec3,
+    Is800,
+}
+
+/// Default distance from the support face to the bolt line of a shear tab (m).
+const DEFAULT_LEVER: f64 = 0.05;
+/// Default concrete strength under base plates (Pa).
+const DEFAULT_FC: f64 = 25e6;
+
+impl Family {
+    /// Standard hole diameter for a bolt of diameter `d`.
+    fn hole(self, d: f64) -> f64 {
+        d + match self {
+            Family::Nbr8800 => 0.0015,
+            Family::Aisc360 => 0.0016,
+            Family::Ec3 | Family::Is800 => 0.002,
+        }
+    }
+
+    /// Design shear resistance of one bolt, one shear plane through the threads.
+    fn bolt_shear(self, d: f64, fub: f64) -> (f64, &'static str, &'static str) {
+        let ab = std::f64::consts::PI * d * d / 4.0;
+        match self {
+            Family::Nbr8800 => (0.4 * ab * fub / 1.35, "6.3.3.2", "0.4·Ab·fub/γa2"),
+            Family::Aisc360 => (
+                0.75 * 0.45 * fub * ab,
+                "J3.6",
+                "φ·Fnv·Ab, Fnv = 0.450·Fu, φ = 0.75",
+            ),
+            Family::Ec3 => {
+                let av = if fub >= 1000e6 { 0.5 } else { 0.6 };
+                (
+                    av * fub * 0.78 * ab / 1.25,
+                    "EN 1993-1-8 Table 3.4",
+                    "αv·fub·As/γM2, As ≈ 0.78·A",
+                )
+            }
+            Family::Is800 => (
+                fub / 3f64.sqrt() * 0.78 * ab / 1.25,
+                "10.3.3",
+                "fub/√3·Anb/γmb, Anb ≈ 0.78·Asb",
+            ),
+        }
+    }
+
+    /// Design bearing resistance of one bolt on a ply of thickness `t` and strength `fu`, with
+    /// end distance `e1` and pitch `p1` in the force direction (`None` when not applicable) and
+    /// edge distance `e2` across it (`None`: far from edges).
+    #[allow(clippy::too_many_arguments)]
+    fn bearing(
+        self,
+        d: f64,
+        t: f64,
+        fu: f64,
+        fub: f64,
+        e1: Option<f64>,
+        p1: Option<f64>,
+        e2: Option<f64>,
+    ) -> (f64, &'static str, &'static str) {
+        let d0 = self.hole(d);
+        // clear distance of the critical bolt
+        let lc = [e1.map(|e| e - d0 / 2.0), p1.map(|p| p - d0)]
+            .into_iter()
+            .flatten()
+            .fold(f64::INFINITY, f64::min);
+        match self {
+            Family::Nbr8800 => (
+                (1.2 * lc * t * fu).min(2.4 * d * t * fu) / 1.35,
+                "6.3.3.3",
+                "min(1.2·lf·t·fu; 2.4·db·t·fu)/γa2",
+            ),
+            Family::Aisc360 => (
+                0.75 * (1.2 * lc * t * fu).min(2.4 * d * t * fu),
+                "J3.10",
+                "φ·min(1.2·lc·t·Fu; 2.4·d·t·Fu), φ = 0.75",
+            ),
+            Family::Ec3 => {
+                let ad = [
+                    e1.map(|e| e / (3.0 * d0)),
+                    p1.map(|p| p / (3.0 * d0) - 0.25),
+                ]
+                .into_iter()
+                .flatten()
+                .fold(1.0, f64::min);
+                let ab = ad.min(fub / fu).min(1.0);
+                let k1 = e2.map_or(2.5, |e| (2.8 * e / d0 - 1.7).min(2.5));
+                (
+                    k1 * ab * fu * d * t / 1.25,
+                    "EN 1993-1-8 Table 3.4",
+                    "k1·αb·fu·d·t/γM2",
+                )
+            }
+            Family::Is800 => {
+                let kb = [
+                    e1.map(|e| e / (3.0 * d0)),
+                    p1.map(|p| p / (3.0 * d0) - 0.25),
+                ]
+                .into_iter()
+                .flatten()
+                .fold(1.0, f64::min)
+                .min(fub / fu);
+                (2.5 * kb * d * t * fu / 1.25, "10.3.4", "2.5·kb·d·t·fu/γmb")
+            }
+        }
+        .clamp_resistance()
+    }
+
+    /// Gross section shear yielding of a plate of area `ag`.
+    fn shear_yield(self, ag: f64, fy: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (0.6 * ag * fy / 1.10, "6.5.5", "0.6·Ag·fy/γa1"),
+            Family::Aisc360 => (0.6 * fy * ag, "J4.2(a)", "φ·0.6·Fy·Agv, φ = 1.00"),
+            Family::Ec3 => (ag * fy / 3f64.sqrt(), "6.2.6", "Av·fy/(√3·γM0)"),
+            Family::Is800 => (ag * fy / (3f64.sqrt() * 1.10), "8.4", "Av·fy/(√3·γm0)"),
+        }
+    }
+
+    /// Net section shear rupture of a plate of net area `anv`.
+    fn shear_rupture(self, anv: f64, fu: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (0.6 * anv * fu / 1.35, "6.5.5", "0.6·Anv·fu/γa2"),
+            Family::Aisc360 => (0.75 * 0.6 * fu * anv, "J4.2(b)", "φ·0.6·Fu·Anv, φ = 0.75"),
+            Family::Ec3 => (
+                anv * fu / (3f64.sqrt() * 1.25),
+                "EN 1993-1-8 3.10.2",
+                "Anv·fu/(√3·γM2)",
+            ),
+            Family::Is800 => (
+                0.9 * anv * fu / (3f64.sqrt() * 1.25),
+                "6.4 / 10.5",
+                "0.9·Anv·fu/(√3·γm1)",
+            ),
+        }
+    }
+
+    /// Design resistance of fillet welds with total effective area `aw` (throat × length).
+    fn fillet(self, aw: f64, fy: f64, fu: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (
+                0.6 * aw * 485e6 / 1.35,
+                "6.2.5",
+                "0.6·Aw·fw/γw2, fw = 485 MPa (E70XX)",
+            ),
+            Family::Aisc360 => (
+                0.75 * 0.6 * 482e6 * aw,
+                "J2.4",
+                "φ·0.60·FEXX·Awe, FEXX = 482 MPa, φ = 0.75",
+            ),
+            Family::Ec3 => {
+                let bw = if fy <= 235e6 {
+                    0.8
+                } else if fy <= 275e6 {
+                    0.85
+                } else {
+                    0.9
+                };
+                (
+                    fu / (3f64.sqrt() * bw * 1.25) * aw,
+                    "EN 1993-1-8 4.5.3.3",
+                    "fu/(√3·βw·γM2)·a·L",
+                )
+            }
+            Family::Is800 => (fu / (3f64.sqrt() * 1.25) * aw, "10.5.7", "fu/(√3·γmw)·a·L"),
+        }
+    }
+
+    /// Design bearing strength of the concrete under a base plate (A2 = A1, conservative).
+    fn concrete_bearing(self, fc: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (fc / (1.4 * 1.4), "6.6.1.4", "fck/(γc·γn), A2 = A1"),
+            Family::Aisc360 => (0.65 * 0.85 * fc, "J8", "φc·0.85·f'c, A2 = A1, φc = 0.65"),
+            Family::Ec3 => (
+                2.0 / 3.0 * fc / 1.5,
+                "EN 1993-1-8 6.2.5",
+                "βj·α·fck/γc, βj = 2/3, α = 1",
+            ),
+            Family::Is800 => (0.6 * fc, "7.4.1", "0.6·fck"),
+        }
+    }
+
+    /// Required base plate thickness for a uniform pressure `q` over cantilevers `a` ≥ `b`.
+    fn plate_thickness(self, q: f64, a: f64, b: f64, fy: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (
+                (2.0 * q * 1.10 / fy).sqrt() * a,
+                "6.6 (cantilever)",
+                "c·√(2·σ·γa1/fy)",
+            ),
+            Family::Aisc360 => (
+                (2.0 * q / (0.9 * fy)).sqrt() * a,
+                "DG1 3.1 / F11",
+                "l·√(2·Pu/(φ·Fy·B·N)), φ = 0.90",
+            ),
+            Family::Ec3 => (
+                (3.0 * q * 1.0 / fy).sqrt() * a,
+                "EN 1993-1-8 6.2.5",
+                "c·√(3·σ·γM0/fy)",
+            ),
+            Family::Is800 => (
+                (2.5 * q * (a * a - 0.3 * b * b).max(0.0) * 1.10 / fy).sqrt(),
+                "7.4.3.1",
+                "√(2.5·w·(a² − 0.3·b²)·γm0/fy)",
+            ),
+        }
+    }
+}
+
+trait ClampResistance {
+    fn clamp_resistance(self) -> Self;
+}
+
+impl ClampResistance for (f64, &'static str, &'static str) {
+    fn clamp_resistance(self) -> Self {
+        (self.0.max(0.0), self.1, self.2)
+    }
+}
+
+/// End forces of the supported member in one combination: (shear resultant, axial force with
+/// compression positive).
+fn end_forces(r: &MemberResult, end: MemberEnd) -> (f64, f64) {
+    let st = match end {
+        MemberEnd::Start => r.stations.first(),
+        MemberEnd::End => r.stations.last(),
+    };
+    match st {
+        Some(s) => (s.vy.hypot(s.vz), s.n),
+        None => (r.v_max.abs(), r.n),
+    }
+}
+
+/// Force on the most loaded bolt of a group under shear `v` with eccentricity `e` (elastic method).
+fn critical_bolt(g: &BoltGroup, v: f64, e: f64) -> f64 {
+    let n = (g.rows * g.cols) as f64;
+    let mut ip = 0.0;
+    let (mut xmax, mut ymax) = (0.0f64, 0.0f64);
+    for i in 0..g.rows {
+        for j in 0..g.cols {
+            let y = (i as f64 - (g.rows - 1) as f64 / 2.0) * g.pitch;
+            let x = (j as f64 - (g.cols - 1) as f64 / 2.0) * g.gauge;
+            ip += x * x + y * y;
+            xmax = xmax.max(x.abs());
+            ymax = ymax.max(y.abs());
+        }
+    }
+    if ip <= 0.0 {
+        return v / n;
+    }
+    let m = v * e;
+    let fx = m * ymax / ip;
+    let fy = v / n + m * xmax / ip;
+    fx.hypot(fy)
+}
+
+/// All checks of one connection element supported by `ctx.element`.
+pub fn check(
+    family: Family,
+    code_id: &str,
+    ctx: &CheckContext,
+    conn: &Element,
+) -> Vec<CheckResult> {
+    let ElementKind::Connection { params, .. } = &conn.kind else {
+        return vec![];
+    };
+    let Ok(spec) = ConnectionSpec::from_params(params) else {
+        return vec![];
+    };
+    let Some(plate) = material::grade(&conn.material.grade) else {
+        return vec![];
+    };
+    let Some(axis) = ctx.element.axis() else {
+        return vec![];
+    };
+    let end = spec.end(axis.start.z, axis.end.z);
+    // governing ULS combination for the connection: largest end shear, or axial force for bases
+    let base = matches!(spec.template, ConnectionTemplate::BasePlate { .. });
+    let pick = |r: &&&MemberResult| {
+        let (v, n) = end_forces(r, end);
+        if base { n.max(0.0) + v } else { v }
+    };
+    let Some(r) = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .max_by(|a, b| pick(a).total_cmp(&pick(b)))
+    else {
+        return vec![];
+    };
+    let (v, n) = end_forces(r, end);
+    let comb = r.combination.as_str();
+    let member_grade = material::grade(&ctx.element.material.grade);
+    let shape = IShape::from(&ctx.props.section);
+    let mut out = vec![];
+    let mut push = |key: &str,
+                    clause: &str,
+                    q: Quantity,
+                    demand: f64,
+                    cap: f64,
+                    notes: &[&str],
+                    steps: Vec<S>| {
+        out.push(
+            ctx.result(code_id, clause, key, comb, q, demand, cap, notes)
+                .with_steps(steps)
+                .on(conn),
+        );
+    };
+    match &spec.template {
+        ConnectionTemplate::ShearTab {
+            plate_thickness: t,
+            plate_height: hp,
+            bolts,
+            weld,
+            lever,
+            edge,
+        } => {
+            let d = bolts.bolt.diameter;
+            let d0 = family.hole(d);
+            let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
+            let e = lever.unwrap_or(DEFAULT_LEVER);
+            let nb = bolts.rows * bolts.cols;
+            let e1 = (hp - (bolts.rows - 1) as f64 * bolts.pitch) / 2.0;
+            let e2 = edge.unwrap_or(1.5 * d0);
+            let p1 = (bolts.rows > 1).then_some(bolts.pitch);
+            let fb = critical_bolt(bolts, v, e);
+            let mut lever_notes = vec!["note.bolt_group_elastic"];
+            if lever.is_none() {
+                lever_notes.push("note.lever_default");
+            }
+            let common = vec![
+                S::q("V", "step.v_sd", "", v, Quantity::Force),
+                S::number("n", "step.bolt_count", "rows × columns", nb as f64, 0),
+                S::q(
+                    "e",
+                    "step.lever",
+                    "support face → bolt line",
+                    e,
+                    Quantity::SectionLength,
+                ),
+                S::q(
+                    "Fb",
+                    "step.bolt_force",
+                    "√((M·ymax/Ip)² + (V/n + M·xmax/Ip)²), M = V·e",
+                    fb,
+                    Quantity::Force,
+                ),
+            ];
+            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let mut st = common.clone();
+            st.push(S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force));
+            push(
+                "check.bolt_shear",
+                cl,
+                Quantity::Force,
+                fb,
+                fv,
+                &lever_notes,
+                st,
+            );
+
+            let (fbp, cl, f) = family.bearing(d, *t, plate.fu, fub, Some(e1), p1, Some(e2));
+            let mut st = common.clone();
+            st.extend([
+                S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
+                S::q(
+                    "e1",
+                    "step.end_distance",
+                    "(hp − (rows − 1)·p)/2",
+                    e1,
+                    Quantity::SectionLength,
+                ),
+                S::q(
+                    "e2",
+                    "step.edge_distance",
+                    if edge.is_some() { "" } else { "1.5·d0" },
+                    e2,
+                    Quantity::SectionLength,
+                ),
+                S::q("Fb,Rd", "step.bearing_rd", f, fbp, Quantity::Force),
+            ]);
+            push(
+                "check.bolt_bearing_plate",
+                cl,
+                Quantity::Force,
+                fb,
+                fbp,
+                &lever_notes,
+                st,
+            );
+
+            if let (Some(s), Some(g)) = (&shape, &member_grade) {
+                let (fbw, cl, f) = family.bearing(d, s.tw, g.fu, fub, None, p1, None);
+                let mut st = common.clone();
+                st.extend([
+                    S::q(
+                        "tw",
+                        "step.web_thickness",
+                        "",
+                        s.tw,
+                        Quantity::SectionLength,
+                    ),
+                    S::q("Fb,Rd", "step.bearing_rd", f, fbw, Quantity::Force),
+                ]);
+                push(
+                    "check.bolt_bearing_web",
+                    cl,
+                    Quantity::Force,
+                    fb,
+                    fbw,
+                    &["note.web_far_from_edges"],
+                    st,
+                );
+            }
+
+            let ag = hp * t;
+            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            push(
+                "check.plate_shear_yield",
+                cl,
+                Quantity::Force,
+                v,
+                vy,
+                &[],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q("Ag", "step.area", "hp · t", ag, Quantity::Area),
+                    S::q("Vy,Rd", "step.vrd", f, vy, Quantity::Force),
+                ],
+            );
+            let anv = (hp - bolts.rows as f64 * d0) * t;
+            let (vu, cl, f) = family.shear_rupture(anv, plate.fu);
+            push(
+                "check.plate_shear_rupture",
+                cl,
+                Quantity::Force,
+                v,
+                vu,
+                &[],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q(
+                        "Anv",
+                        "step.net_area",
+                        "(hp − rows·d0)·t",
+                        anv,
+                        Quantity::Area,
+                    ),
+                    S::q("Vu,Rd", "step.vrd", f, vu, Quantity::Force),
+                ],
+            );
+            weld_check(family, weld, v, &plate, &mut push);
+        }
+        ConnectionTemplate::EndPlate {
+            plate_thickness: t,
+            bolts,
+            weld,
+            edge,
+        } => {
+            let d = bolts.bolt.diameter;
+            let d0 = family.hole(d);
+            let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
+            let nb = (bolts.rows * bolts.cols) as f64;
+            let e1 = edge.unwrap_or(1.5 * d0);
+            let p1 = (bolts.rows > 1).then_some(bolts.pitch);
+            let fb = v / nb;
+            let hp = (bolts.rows - 1) as f64 * bolts.pitch + 2.0 * e1;
+            let released = matches!(
+                &ctx.element.kind,
+                ElementKind::Member { releases, .. }
+                    if if end == MemberEnd::Start { releases.start.major } else { releases.end.major }
+            );
+            let notes: Vec<&str> = if released {
+                vec![]
+            } else {
+                vec!["note.end_plate_shear_only"]
+            };
+            let common = vec![
+                S::q("V", "step.v_sd", "", v, Quantity::Force),
+                S::number("n", "step.bolt_count", "rows × columns", nb, 0),
+                S::q("Fb", "step.bolt_force", "V / n", fb, Quantity::Force),
+            ];
+            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let mut st = common.clone();
+            st.push(S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force));
+            push("check.bolt_shear", cl, Quantity::Force, fb, fv, &notes, st);
+            let (fbp, cl, f) = family.bearing(d, *t, plate.fu, fub, Some(e1), p1, None);
+            let mut st = common;
+            st.extend([
+                S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
+                S::q(
+                    "e1",
+                    "step.end_distance",
+                    if edge.is_some() { "" } else { "1.5·d0" },
+                    e1,
+                    Quantity::SectionLength,
+                ),
+                S::q("Fb,Rd", "step.bearing_rd", f, fbp, Quantity::Force),
+            ]);
+            push(
+                "check.bolt_bearing_plate",
+                cl,
+                Quantity::Force,
+                fb,
+                fbp,
+                &notes,
+                st,
+            );
+            // two shear planes, one along each bolt line
+            let planes = bolts.cols.clamp(1, 2) as f64;
+            let ag = planes * hp * t;
+            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            push(
+                "check.plate_shear_yield",
+                cl,
+                Quantity::Force,
+                v,
+                vy,
+                &notes,
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q(
+                        "hp",
+                        "step.plate_height",
+                        "(rows − 1)·p + 2·e1",
+                        hp,
+                        Quantity::SectionLength,
+                    ),
+                    S::q("Ag", "step.area", "planes · hp · t", ag, Quantity::Area),
+                    S::q("Vy,Rd", "step.vrd", f, vy, Quantity::Force),
+                ],
+            );
+            let anv = planes * (hp - bolts.rows as f64 * d0) * t;
+            let (vu, cl, f) = family.shear_rupture(anv, plate.fu);
+            push(
+                "check.plate_shear_rupture",
+                cl,
+                Quantity::Force,
+                v,
+                vu,
+                &notes,
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q(
+                        "Anv",
+                        "step.net_area",
+                        "planes · (hp − rows·d0)·t",
+                        anv,
+                        Quantity::Area,
+                    ),
+                    S::q("Vu,Rd", "step.vrd", f, vu, Quantity::Force),
+                ],
+            );
+            weld_check(family, weld, v, &plate, &mut push);
+        }
+        ConnectionTemplate::BasePlate {
+            plate_thickness: t,
+            b,
+            l,
+            anchors,
+            fc,
+        } => {
+            let mut notes = vec!["note.base_plate_axial"];
+            if fc.is_none() {
+                notes.push("note.fc_default");
+            }
+            let fc = fc.unwrap_or(DEFAULT_FC);
+            let area = b * l;
+            let nc = n.max(0.0);
+            let q = nc / area;
+            let (fp, cl, f) = family.concrete_bearing(fc);
+            push(
+                "check.concrete_bearing",
+                cl,
+                Quantity::Stress,
+                q,
+                fp,
+                &notes,
+                vec![
+                    S::q("N", "step.n_sd", "", nc, Quantity::Force),
+                    S::q("A1", "step.area", "b · l", area, Quantity::Area),
+                    S::q("σ", "step.pressure", "N / A1", q, Quantity::Stress),
+                    S::q("fc", "step.fc", "", fc, Quantity::Stress),
+                    S::q("fp,Rd", "step.bearing_strength", f, fp, Quantity::Stress),
+                ],
+            );
+            if let Some(s) = &shape {
+                let m = (l - 0.95 * s.d) / 2.0;
+                let nn = (b - 0.8 * s.bf) / 2.0;
+                let (a, bb) = if m >= nn { (m, nn) } else { (nn, m) };
+                let (treq, cl, f) = family.plate_thickness(q, a.max(0.0), bb.max(0.0), plate.fy);
+                push(
+                    "check.base_plate_bending",
+                    cl,
+                    Quantity::SectionLength,
+                    treq,
+                    *t,
+                    &notes,
+                    vec![
+                        S::q("σ", "step.pressure", "N / (b·l)", q, Quantity::Stress),
+                        S::q(
+                            "m",
+                            "step.projection",
+                            "(l − 0.95·d)/2",
+                            m,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "n",
+                            "step.projection",
+                            "(b − 0.80·bf)/2",
+                            nn,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "treq",
+                            "step.plate_thickness_req",
+                            f,
+                            treq,
+                            Quantity::SectionLength,
+                        ),
+                        S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
+                    ],
+                );
+            }
+            let na = (anchors.rows * anchors.cols) as f64;
+            let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
+            let (fv, cl, f) = family.bolt_shear(anchors.bolt.diameter, fub);
+            push(
+                "check.anchor_shear",
+                cl,
+                Quantity::Force,
+                v / na,
+                fv,
+                &["note.no_friction"],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::number("n", "step.bolt_count", "anchor rods", na, 0),
+                    S::q("Fv", "step.bolt_force", "V / n", v / na, Quantity::Force),
+                    S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force),
+                ],
+            );
+        }
+    }
+    out
+}
+
+type Push<'a> = dyn FnMut(&str, &str, Quantity, f64, f64, &[&str], Vec<S>) + 'a;
+
+fn weld_check(family: Family, weld: &Weld, v: f64, plate: &material::SteelGrade, push: &mut Push) {
+    match weld {
+        Weld::Fillet { throat, length } => {
+            // a fillet on each side of the plate
+            let aw = 2.0 * throat * length;
+            let (fw, cl, f) = family.fillet(aw, plate.fy, plate.fu);
+            push(
+                "check.weld",
+                cl,
+                Quantity::Force,
+                v,
+                fw,
+                &["note.weld_two_sides"],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q("Aw", "step.weld_area", "2 · a · L", aw, Quantity::Area),
+                    S::q("Fw,Rd", "step.weld_rd", f, fw, Quantity::Force),
+                ],
+            );
+        }
+        Weld::FullPenetration { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connection::BoltSpec;
+
+    fn group(rows: u32, cols: u32) -> BoltGroup {
+        BoltGroup {
+            bolt: BoltSpec {
+                standard: "ASTM A325".into(),
+                diameter: 0.020,
+            },
+            rows,
+            cols,
+            pitch: 0.07,
+            gauge: 0.07,
+        }
+    }
+
+    #[test]
+    fn critical_bolt_force() {
+        // three bolts in a line, no eccentricity: V/3
+        assert!((critical_bolt(&group(3, 1), 90e3, 0.0) - 30e3).abs() < 1e-9);
+        // with eccentricity: Ip = 2·0.07², Fx = V·e·0.07/Ip
+        let v: f64 = 90e3;
+        let fx = v * 0.05 * 0.07 / (2.0 * 0.07 * 0.07);
+        let expect = fx.hypot(v / 3.0);
+        assert!((critical_bolt(&group(3, 1), v, 0.05) - expect).abs() < 1e-6);
+    }
+
+    #[test]
+    fn aisc_bolt_shear_and_bearing() {
+        // A325-N 20 mm: φRn = 0.75·0.45·825·π·20²/4 = 87.5 kN
+        let (fv, _, _) = Family::Aisc360.bolt_shear(0.020, 825e6);
+        assert!((fv - 0.75 * 0.45 * 825e6 * std::f64::consts::PI * 0.0004 / 4.0).abs() < 1e-6);
+        // bearing far from edges: φ·2.4·d·t·Fu
+        let (fb, _, _) = Family::Aisc360.bearing(0.020, 0.010, 400e6, 825e6, None, Some(0.1), None);
+        assert!((fb - 0.75 * 2.4 * 0.020 * 0.010 * 400e6).abs() < 1e-6);
+    }
+}

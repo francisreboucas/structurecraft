@@ -55,6 +55,13 @@ impl CheckResult {
         self.steps = steps;
         self
     }
+
+    /// Reassigns the result to another element (a connection checked with its member's forces).
+    pub fn on(mut self, e: &Element) -> Self {
+        self.element = e.id;
+        self.element_label = e.label();
+        self
+    }
 }
 
 /// One line of a calculation record: a symbol as written in the code, what it is, the formula
@@ -204,6 +211,11 @@ pub trait DesignCode: Send + Sync {
         nbr8681::normal_combinations(cases)
     }
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult>;
+    /// Checks of a connection element (`ElementKind::Connection`) whose supported member is
+    /// `ctx.element`; results belong to the connection. None by default.
+    fn check_connection(&self, _ctx: &CheckContext, _connection: &Element) -> Vec<CheckResult> {
+        vec![]
+    }
 }
 
 #[derive(Default)]

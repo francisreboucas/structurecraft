@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use app_api::core_bim::{
-    Author, GridDirection, Id, MaterialFamily, MemberKind, Model, Origin, SectionRef, Severity,
-    TxKind, now_ms,
+    Author, ElementKind, GridDirection, Id, MaterialFamily, MemberKind, Model, Origin, SectionRef,
+    Severity, TxKind, now_ms,
 };
 use app_api::i18n::{Formatter, Locale, Quantity, UnitSystem};
 use app_api::{ApiError, CheckResult, CheckStatus, Command, ExecContext, Session, concrete_domain};
@@ -1669,6 +1669,7 @@ impl StructureApp {
             Some(MemberKind::Beam) => "ui.kind.beam",
             Some(MemberKind::Column) => "ui.kind.column",
             Some(MemberKind::Brace) => "ui.kind.brace",
+            None if matches!(e.kind, ElementKind::Connection { .. }) => "ui.kind.connection",
             None => "ui.kind.other",
         };
         ui.weak(format!("{} · {}", tr(self.locale, kind_key), e.id));
@@ -1999,6 +2000,57 @@ impl StructureApp {
                 tr(self.locale, "ui.props.cover"),
                 r.cover * 100.0
             ));
+        }
+        if let ElementKind::Connection {
+            template,
+            members,
+            params,
+        } = &e.kind
+        {
+            ui.separator();
+            ui.label(RichText::new(tr(self.locale, "ui.props.connection")).strong());
+            ui.label(format!(
+                "{}: {template}",
+                tr(self.locale, "ui.props.template")
+            ));
+            let names: Vec<String> = members
+                .iter()
+                .map(|i| m.elements.get(i).map_or(i.short(), |x| x.label()))
+                .collect();
+            ui.label(format!(
+                "{}: {}",
+                tr(self.locale, "ui.props.connects"),
+                names.join(", ")
+            ));
+            use app_api::steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
+            if let Ok(spec) = ConnectionSpec::from_params(params) {
+                let (t, g) = match &spec.template {
+                    T::ShearTab {
+                        plate_thickness,
+                        bolts,
+                        ..
+                    }
+                    | T::EndPlate {
+                        plate_thickness,
+                        bolts,
+                        ..
+                    } => (*plate_thickness, bolts),
+                    T::BasePlate {
+                        plate_thickness,
+                        anchors,
+                        ..
+                    } => (*plate_thickness, anchors),
+                };
+                ui.label(format!(
+                    "{}: {} mm · {}: {} × ϕ{:.0} {}",
+                    tr(self.locale, "ui.props.plate"),
+                    (t * 1000.0).round(),
+                    tr(self.locale, "ui.props.bolts"),
+                    g.rows * g.cols,
+                    g.bolt.diameter * 1000.0,
+                    g.bolt.standard
+                ));
+            }
         }
         if let Some(c) = concrete_domain::reinforcement::column(&e) {
             ui.separator();

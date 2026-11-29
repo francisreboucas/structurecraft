@@ -525,6 +525,64 @@ impl Session {
                     after: Entity::Element(e),
                 }]
             }
+            Command::CreateConnection {
+                members,
+                material,
+                spec,
+                name,
+            } => {
+                use steel_domain::connection::{ConnectionSpec, ConnectionTemplate};
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Steel)
+                    .ok_or_else(|| format!("'{material}' is not a steel grade"))?;
+                let spec: ConnectionSpec = serde_json::from_value(spec.clone())
+                    .map_err(|e| format!("invalid connection spec: {e}"))?;
+                spec.validate()?;
+                if members.is_empty() {
+                    return Err("a connection needs its supported member".into());
+                }
+                let ids = members
+                    .iter()
+                    .map(|r| el(r).map(|e| e.id))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let supported = el(&members[0])?;
+                let Some(kind) = supported.member_kind() else {
+                    return Err("the first member of a connection must be a member".into());
+                };
+                if supported.material.family != MaterialFamily::Steel {
+                    return Err("connections are checked on steel members".into());
+                }
+                match (&spec.template, kind) {
+                    (ConnectionTemplate::BasePlate { .. }, MemberKind::Column) => {}
+                    (ConnectionTemplate::BasePlate { .. }, _) => {
+                        return Err("base plates go on columns".into());
+                    }
+                    (_, MemberKind::Column) => {
+                        return Err("shear tabs and end plates go on beams or braces".into());
+                    }
+                    _ => {}
+                }
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                let (template, params) = spec.to_params();
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: supported.level,
+                        material: mat,
+                        kind: ElementKind::Connection {
+                            template,
+                            members: ids,
+                            params,
+                        },
+                        ext: Default::default(),
+                    }),
+                }]
+            }
             Command::SetRotation { element, degrees } => {
                 let before = el(element)?;
                 if !degrees.is_finite() {
@@ -1375,6 +1433,29 @@ impl Session {
                 results: results.for_element(e.id).collect(),
             };
             out.extend(code.check_member(&ctx));
+        }
+        // connections are checked with the forces of their supported member (the first one)
+        let model = &self.doc.model;
+        for c in model
+            .elements
+            .values()
+            .filter(|e| e.material.family == code.family())
+        {
+            let ElementKind::Connection { members, .. } = &c.kind else {
+                continue;
+            };
+            let Some(member) = members.first().and_then(|m| model.elements.get(m)) else {
+                continue;
+            };
+            let Ok(props) = DomainResolver.resolve(member) else {
+                continue;
+            };
+            let ctx = CheckContext {
+                element: member,
+                props: &props,
+                results: results.for_element(member.id).collect(),
+            };
+            out.extend(code.check_connection(&ctx, c));
         }
         Ok(out)
     }

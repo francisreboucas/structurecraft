@@ -148,6 +148,14 @@ impl DesignCode for Ec3 {
         MaterialFamily::Steel
     }
 
+    fn check_connection(
+        &self,
+        ctx: &CheckContext,
+        connection: &core_bim::Element,
+    ) -> Vec<CheckResult> {
+        crate::connection_checks::check(crate::connection_checks::Family::Ec3, ID, ctx, connection)
+    }
+
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
         let Some(g) = material::grade(&ctx.element.material.grade) else {
             return vec![];

@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "name": "AISC 360-22 shear tab: 3 A325 M20, 10 mm A36 plate, 5 mm fillets",
+  "source": "ANSI/AISC 360-22 J3.6 (Fnv = 0.450·Fu), J3.10 (1.2·lc·t·Fu ≤ 2.4·d·t·Fu), J4.2 (shear yielding φ = 1.00, rupture φ = 0.75), J2.4 (FEXX = 482 MPa); closed-form references",
+  "workspace": "us",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0,
+        0
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "Q",
+      "q": 10000
+    },
+    {
+      "op": "create_connection",
+      "members": [
+        "B1",
+        "C2"
+      ],
+      "material": "A36",
+      "name": "CN1",
+      "spec": {
+        "template": "shear_tab",
+        "at": "end",
+        "plate_thickness": 0.01,
+        "plate_height": 0.23,
+        "lever": 0.05,
+        "edge": 0.04,
+        "bolts": {
+          "bolt": {
+            "standard": "ASTM A325",
+            "diameter": 0.02
+          },
+          "rows": 3,
+          "cols": 1,
+          "pitch": 0.07,
+          "gauge": 0.0
+        },
+        "weld": {
+          "type": "fillet",
+          "throat": 0.005,
+          "length": 0.23
+        }
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "CN1",
+      "check": "check.bolt_shear",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 87473.72,
+      "tol": 1e-06
+    },
+    {
+      "element": "CN1",
+      "check": "check.bolt_bearing_plate",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 123120.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "CN1",
+      "check": "check.plate_shear_yield",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 345000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "CN1",
+      "check": "check.plate_shear_rupture",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 297360.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "CN1",
+      "check": "check.weld",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 498870.0,
+      "tol": 1e-06
+    }
+  ]
+}

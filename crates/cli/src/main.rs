@@ -88,6 +88,9 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
+    /// Steel connections (shear tab, end plate, base plate) checked with the steel code.
+    #[command(subcommand)]
+    Connection(ConnectionCmd),
     /// Applies a JSON command file (same contract as MCP). SI units.
     Apply {
         file: PathBuf,
@@ -184,6 +187,31 @@ enum GridCmd {
     Ls { file: PathBuf },
     /// Deletes a grid line by name ("A", "3").
     Rm { file: PathBuf, grid: String },
+}
+
+#[derive(Subcommand)]
+enum ConnectionCmd {
+    /// Adds a connection on the end of a member. `--spec` is the template JSON, e.g.
+    /// '{"template":"base_plate","plate_thickness":0.025,"b":0.35,"l":0.40,
+    ///   "anchors":{"bolt":{"standard":"F1554 Gr36","diameter":0.019},"rows":2,"cols":2,
+    ///   "pitch":0.30,"gauge":0.25}}' (SI units). The first member is the supported one.
+    Add {
+        file: PathBuf,
+        /// Supported member first, then the members it connects to: "SB1,SC2".
+        #[arg(long)]
+        members: String,
+        /// Plate steel grade.
+        #[arg(long)]
+        material: String,
+        #[arg(long)]
+        spec: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Lists connections.
+    Ls { file: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -667,6 +695,68 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 return Err(ApiError::Other("give --x and/or --y spacing".into()));
             }
             run_commands(&mut s, &out, cmds, "create grid", *dry_run)?;
+        }
+        Cmd::Connection(ConnectionCmd::Add {
+            file,
+            members,
+            material,
+            spec,
+            name,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let spec: serde_json::Value = serde_json::from_str(spec)
+                .map_err(|e| ApiError::Other(format!("--spec is not JSON: {e}")))?;
+            let cmd = Command::CreateConnection {
+                members: members.split(',').map(|m| m.trim().to_string()).collect(),
+                material: material.clone(),
+                spec,
+                name: name.clone(),
+            };
+            run_commands(&mut s, &out, vec![cmd], "create connection", *dry_run)?;
+        }
+        Cmd::Connection(ConnectionCmd::Ls { file }) => {
+            let (s, out) = open(cli, file)?;
+            let m = s.model();
+            let rows: Vec<serde_json::Value> = m
+                .elements
+                .values()
+                .filter_map(|e| match &e.kind {
+                    app_api::core_bim::ElementKind::Connection {
+                        template, members, ..
+                    } => Some(serde_json::json!({
+                        "id": e.id.to_string(),
+                        "name": e.label(),
+                        "template": template,
+                        "material": e.material.grade,
+                        "members": members
+                            .iter()
+                            .map(|id| m.elements.get(id).map_or(id.short(), |x| x.label()))
+                            .collect::<Vec<_>>(),
+                    })),
+                    _ => None,
+                })
+                .collect();
+            out.print(&rows, || {
+                rows.iter()
+                    .map(|r| {
+                        format!(
+                            "{:<8} {:<18} {:<8} {}\n",
+                            r["name"].as_str().unwrap_or(""),
+                            r["template"].as_str().unwrap_or(""),
+                            r["material"].as_str().unwrap_or(""),
+                            r["members"]
+                                .as_array()
+                                .map(|a| a
+                                    .iter()
+                                    .filter_map(|x| x.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", "))
+                                .unwrap_or_default()
+                        )
+                    })
+                    .collect()
+            });
         }
         Cmd::Grid(GridCmd::Ls { file }) => {
             let (s, out) = open(cli, file)?;

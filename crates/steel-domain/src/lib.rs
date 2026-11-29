@@ -10,6 +10,7 @@
 pub mod aisc360;
 pub mod catalog;
 pub mod connection;
+pub mod connection_checks;
 pub mod ec3;
 pub mod is800;
 pub mod material;

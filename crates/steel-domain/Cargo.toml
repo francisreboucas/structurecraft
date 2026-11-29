@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+analysis-engine.workspace = true
 core-bim.workspace = true
 design-codes.workspace = true
 i18n.workspace = true

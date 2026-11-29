@@ -106,6 +106,19 @@ pub enum Command {
         key: String,
         value: serde_json::Value,
     },
+    /// A steel connection on the end of a member (the first of `members`; the others are what it
+    /// connects to). `spec` is the template with its parameters, e.g.
+    /// `{"template": "shear_tab", "at": "end", "plate_thickness": 0.008, "plate_height": 0.23,
+    /// "bolts": {"bolt": {"standard": "ASTM A325", "diameter": 0.02}, "rows": 3, "cols": 1,
+    /// "pitch": 0.07, "gauge": 0}, "weld": {"type": "fillet", "throat": 0.005, "length": 0.23}}`.
+    /// Templates: `shear_tab`, `end_plate`, `base_plate`. `material` is the plate steel.
+    CreateConnection {
+        members: Vec<String>,
+        material: String,
+        spec: serde_json::Value,
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 impl Command {
@@ -126,6 +139,7 @@ impl Command {
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
             Command::DeleteGridLine { .. } => "delete_grid_line",
+            Command::CreateConnection { .. } => "create_connection",
         }
     }
 }
@@ -179,6 +193,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.add_member_load",
         mutating: true,
         aliases: &["carga", "carregamento", "load"],
+    },
+    CommandSpec {
+        id: "create_connection",
+        title_key: "cmd.create_connection",
+        mutating: true,
+        aliases: &[
+            "ligação",
+            "conexão",
+            "chapa",
+            "placa de base",
+            "connection",
+            "fin plate",
+            "shear tab",
+            "end plate",
+            "base plate",
+        ],
     },
     CommandSpec {
         id: "set_extension",

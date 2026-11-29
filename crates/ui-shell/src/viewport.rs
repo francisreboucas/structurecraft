@@ -642,6 +642,49 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
         }
     }
 
+    // ---- connections: a diamond near the connected end, colored by utilization
+    for e in model.elements.values() {
+        let app_api::core_bim::ElementKind::Connection {
+            members, params, ..
+        } = &e.kind
+        else {
+            continue;
+        };
+        let (Some(axis), Ok(spec)) = (
+            members
+                .first()
+                .and_then(|m| model.elements.get(m))
+                .and_then(|m| m.axis()),
+            app_api::steel_domain::connection::ConnectionSpec::from_params(params),
+        ) else {
+            continue;
+        };
+        let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
+        let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
+        let l = b.sub(a).len().max(1e-9);
+        let inset = (0.12 / l).min(0.1);
+        let t = match spec.end(axis.start.z, axis.end.z) {
+            app_api::steel_domain::connection::MemberEnd::Start => inset,
+            app_api::steel_domain::connection::MemberEnd::End => 1.0 - inset,
+        };
+        if let Some((p, _)) = pr.project(a.add(b.sub(a).mul(t))) {
+            let selected = scene.selection.contains(&e.id);
+            let r = if selected { 7.0 } else { 5.0 };
+            let fill = scene
+                .utilization
+                .get(&e.id)
+                .map_or(Color32::from_rgb(240, 150, 40), |u| utilization_color(*u));
+            let pts = vec![
+                p + Vec2::new(0.0, -r),
+                p + Vec2::new(r, 0.0),
+                p + Vec2::new(0.0, r),
+                p + Vec2::new(-r, 0.0),
+            ];
+            let stroke = Stroke::new(if selected { 2.0 } else { 1.2 }, Color32::WHITE);
+            painter.add(Shape::convex_polygon(pts, fill, stroke));
+        }
+    }
+
     // ---- loads and marks
     let shown = scene.ghost.unwrap_or(model);
     if opts.show_loads {

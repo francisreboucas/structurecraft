@@ -19,6 +19,12 @@ Text extraction modes ([extract] mode):
 - "columns": the PDF yields the table column by column (all designations, then every value of
   the first column, …), as pypdf does for many manufacturer tables. Robust: rows cannot drift.
 - "rows": one line per row, the designation followed by its values.
+Options for irregular tables: names = "page" (a table whose names are split in several blocks:
+every match on the page is a row, the values start after the first block); trailing_values =
+"ignore" (a name with a value of another column glued to it, "IPE 600 O 154,5"). Checks:
+nominal_mass (a regex on the designation) with nominal_mass_abs (kg/m; 0.5 when the designation
+rounds the mass), mass_area (relative), h_mm, w_abs (moduli printed as whole cm3), extra
+(expressions) and skip (known errors of the table, per designation).
 Scanned PDFs (images) have no text: they need OCR first, and then the checks matter even more.
 
 Requires pypdf (tools/requirements-pdf.txt).
@@ -70,14 +76,32 @@ def extract(text, spec):
     num = number_re(ex)
     lines = [l.strip() for l in text.split("\n")]
     if ex["mode"] == "columns":
-        start = next((i for i, l in enumerate(lines) if des_re.match(l)), None)
+
+        def name_of(line):
+            """The designation on a line, or None. With trailing_values = "ignore", a line such
+            as "IPE 600 O 154,5" (a value of another column glued to the name) gives the name."""
+            if des_re.match(line):
+                return line
+            if ex.get("trailing_values") == "ignore":
+                words = line.split()
+                for k in range(len(words) - 1, 0, -1):
+                    head, tail = " ".join(words[:k]), words[k:]
+                    if des_re.match(head) and all(num.match(w) for w in tail):
+                        return head
+            return None
+
+        start = next((i for i, l in enumerate(lines) if name_of(l)), None)
         if start is None:
             sys.exit("no designation matches [extract].designation")
         names = []
         i = start
-        while i < len(lines) and des_re.match(lines[i]):
-            names.append(lines[i])
+        while i < len(lines) and name_of(lines[i]):
+            names.append(name_of(lines[i]))
             i += 1
+        # the values start after the first run of names; with names = "page", names found
+        # further down the page (a table split in two blocks) are rows of the same columns
+        if ex.get("names") == "page":
+            names += [n for n in (name_of(l) for l in lines[i:]) if n]
         cols = []
         while len(cols) < len(columns):
             while i < len(lines) and not num.match(lines[i]):
@@ -128,7 +152,8 @@ def designation(raw, spec):
 def derive(values, spec):
     """Adds the [derive] expressions (arithmetic over the columns, e.g. r = "(h - dp) / 2")."""
     for name, expr in spec.get("derive", {}).items():
-        values[name] = eval(expr, {"__builtins__": {}, "sqrt": math.sqrt, "pi": math.pi}, dict(values))
+        env = {"__builtins__": {}, "sqrt": math.sqrt, "pi": math.pi, "max": max, "min": min, "abs": abs, "round": round}
+        values[name] = eval(expr, env, dict(values))
     return values
 
 
@@ -141,7 +166,9 @@ def checks(d, values, spec):
     out = []
     if c.get("nominal_mass") and "mass" in v:
         m = re.search(c["nominal_mass"], d)
-        out.append(("nominal mass", m is not None and abs(float(m.group(1)) - v["mass"]) < 0.05))
+        # the designation's mass may be rounded (NBR 5884: to the kg/m): nominal_mass_abs
+        tol = c.get("nominal_mass_abs", 0.05)
+        out.append(("nominal mass", m is not None and abs(float(m.group(1)) - v["mass"]) <= tol))
     if has("mass", "area"):
         out.append(("mass ~ area x density", rel(v["area"] * 1e-4 * 7850, v["mass"], c.get("mass_area", 0.02))))
     if has("d", "tf", "h"):
@@ -150,10 +177,12 @@ def checks(d, values, spec):
         out.append(("bf/2tf", rel(v["bf"] / (2 * v["tf"]), v["bf2tf"], 0.02)))
     if has("dp", "tw", "dptw"):
         out.append(("d'/tw", rel(v["dp"] / v["tw"], v["dptw"], 0.02)))
+    # moduli printed as whole cm3 (w_abs = 0.5) are checked to half a unit as well
+    w_ok = lambda a, b: rel(a, b, 0.01) or abs(a - b) <= c.get("w_abs", 0.0)  # noqa: E731
     if has("ix", "d", "wx"):
-        out.append(("Wx = 2Ix/d", rel(2 * v["ix"] / (v["d"] / 10), v["wx"], 0.01)))
+        out.append(("Wx = 2Ix/d", w_ok(2 * v["ix"] / (v["d"] / 10), v["wx"])))
     if has("iy", "bf", "wy"):
-        out.append(("Wy = 2Iy/bf", rel(2 * v["iy"] / (v["bf"] / 10), v["wy"], 0.01)))
+        out.append(("Wy = 2Iy/bf", w_ok(2 * v["iy"] / (v["bf"] / 10), v["wy"])))
     if has("ix", "area", "rx"):
         out.append(("rx", rel(math.sqrt(v["ix"] / v["area"]), v["rx"], 0.01)))
     if has("iy", "area", "ry"):

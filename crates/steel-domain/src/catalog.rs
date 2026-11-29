@@ -260,7 +260,10 @@ pub fn mm_text(t: f64) -> String {
 
 const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/w-shapes.toml"),
-    include_str!("../../../catalogs/eu-shapes.toml"),
+    include_str!("../../../catalogs/eu-ipe.toml"),
+    include_str!("../../../catalogs/eu-he.toml"),
+    include_str!("../../../catalogs/cvs-shapes.toml"),
+    include_str!("../../../catalogs/cs-shapes.toml"),
     include_str!("../../../catalogs/in-shapes.toml"),
     include_str!("../../../catalogs/vs-shapes.toml"),
     include_str!("../../../catalogs/plates-br.toml"),
@@ -423,8 +426,9 @@ mod tests {
             assert!(c.status == "illustrative" || c.status == "official");
         }
         let (src, status) = super::provenance("IPE300").unwrap();
-        assert!(src.contains("European") || !src.is_empty());
-        assert_eq!(status, "illustrative");
+        assert!(src.contains("Euronorm 19-57"));
+        assert_eq!(status, "official");
+        assert_eq!(super::provenance("ISMB300").unwrap().1, "illustrative");
     }
 
     #[test]

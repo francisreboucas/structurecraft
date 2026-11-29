@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "EN 1993-1-1 lateral-torsional buckling of an unbraced IPE300 (L = 6 m, C1 = 1)",
-  "source": "EN 1993-1-1:2005 6.3.2.2 with Mcr from the classical formula (C1 = 1); reference computed independently",
+  "source": "EN 1993-1-1:2005 6.3.2.2 with Mcr from the classical formula (C1 = 1), E = 210 GPa, G = 81 GPa; IPE300 from the Euronorm 19-57 table (Iz = 604 cm⁴, Wpl = 628.4 cm³) with It = 19.92 cm⁴ and Iw = 126.3·10³ cm⁶ computed from its dimensions (r = 15 mm from the area); λ̄LT = 1.572, curve a (h/b = 2), χLT = 0.3434; reference computed independently",
   "workspace": "eu",
   "solver": "frame",
   "self_weight": false,
@@ -102,7 +102,7 @@
       "check": "check.bending",
       "code": "ec3",
       "field": "capacity",
-      "value": 74324.715,
+      "value": 76615.008,
       "tol": 1e-06
     }
   ]

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "EN 1993-1-1 bending of IPE300 (S355): braced (Mc,Rd) and unbraced 6 m (Mb,Rd)",
-  "source": "EN 1993-1-1:2005 6.2.5 and 6.3.2.2 (general case, curve b for h/b > 2), γM0 = γM1 = 1.0, G = 81 GPa; references computed independently",
+  "source": "EN 1993-1-1:2005 6.2.5 and 6.3.2.2 (general case, curve b for h/b > 2), γM0 = γM1 = 1.0, G = 81 GPa; Mc,Rd = Wpl·fy = 628.4 cm³ · 355 MPa (Euronorm 19-57 table value); references computed independently",
   "workspace": "eu",
   "solver": "frame",
   "self_weight": false,
@@ -110,7 +110,7 @@
       "check": "check.bending",
       "code": "ec3",
       "field": "capacity",
-      "value": 222940.0,
+      "value": 223082.0,
       "tol": 1e-06
     }
   ]

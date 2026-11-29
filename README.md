@@ -7,8 +7,8 @@
 **Open-source** BIM modeling, structural analysis and design (steel and concrete) in Rust.
 A desktop app (`structurecraft`), a CLI (`stcad`) and an **MCP** server for AI agents, all on the same core.
 
-> ⚠️ Early stage (v0.1). Design-code checks are subsets with declared assumptions, and apart from
-> the Gerdau W/HP table the catalogs are illustrative. **Do not use it for real projects.**
+> ⚠️ Early stage (v0.1). Design-code checks are subsets with declared assumptions, and the VS
+> series, the ISMB table and the plate thickness series are still illustrative. **Do not use it for real projects.**
 
 ## Quick start
 

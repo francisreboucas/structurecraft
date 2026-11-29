@@ -313,7 +313,7 @@ pub(crate) fn section_sketch(ui: &mut Ui, section: &SectionRef, f: &Formatter, s
         ui.weak("—");
         return;
     };
-    let side = side.clamp(110.0, 160.0);
+    let side = side.clamp(60.0, 160.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(side, side * 0.8), Sense::hover());
     draw(ui, rect, &g, f);
     resp.on_hover_ui(|ui| section_card(ui, section, f, 400.0));

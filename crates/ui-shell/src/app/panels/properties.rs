@@ -54,23 +54,48 @@ fn category(
             ui.label(RichText::new(title).strong().color(t.text));
         })
         .body(|ui| {
-            egui::Grid::new(("props-grid", key))
+            // the columns share the panel's width (labels about 40 %), so a narrow panel wraps
+            // and shrinks its fields instead of pushing them past its edge
+            let avail = ui.available_width();
+            let label_w = (avail * 0.4).clamp(64.0, 110.0);
+            let value_w = (avail - label_w - GRID_GAP).max(64.0);
+            ui.data_mut(|d| d.insert_temp(value_width_id(), value_w));
+            // egui grids never shrink a column (each cell is at least last frame's width) and
+            // their state outlives the session: a new panel width starts a new grid state
+            egui::Grid::new(("props-grid", key, avail.round() as i32))
                 .num_columns(2)
-                .spacing([12.0, 6.0])
-                .min_col_width(110.0)
+                .spacing([GRID_GAP, 6.0])
+                .min_col_width(label_w)
+                .max_col_width(value_w)
                 .show(ui, add);
         });
     ui.add_space(2.0);
 }
 
-/// Label cell of a property row.
+/// Gap between the label and value columns.
+const GRID_GAP: f32 = 12.0;
+
+/// Label cell of a property row (wraps in a narrow panel).
 fn label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(crate::theme::of(ui).text_weak));
+    ui.add(egui::Label::new(RichText::new(text).color(crate::theme::of(ui).text_weak)).wrap());
 }
 
-/// A read-only value.
+/// A read-only value (wraps in a narrow panel).
 fn value(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(text.into());
+    ui.add(egui::Label::new(text.into()).wrap());
+}
+
+/// Where `category` keeps the width of its value column for the fields inside it.
+fn value_width_id() -> egui::Id {
+    egui::Id::new("props-value-width")
+}
+
+/// A field width: `preferred`, or the value column's width when it is narrower.
+fn fit(ui: &Ui, preferred: f32) -> f32 {
+    let col: f32 = ui
+        .data(|d| d.get_temp(value_width_id()))
+        .unwrap_or(preferred);
+    preferred.min(col).max(40.0)
 }
 
 /// The kind of an element: i18n key and icon.
@@ -221,7 +246,7 @@ impl StructureApp {
                                         }
                                     });
                             } else if all_rect {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.add(
                                         egui::DragValue::new(&mut self.section_buf.1)
                                             .range(5.0..=300.0)
@@ -272,7 +297,7 @@ impl StructureApp {
                 if filter.shows(&cat, &[]) {
                     category(ui, "releases", &cat, false, filter.active(), |ui| {
                         label(ui, &tr(l, "ui.props.cat.releases"));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for (key, r) in [
                                 ("ui.sel.pin_all", app_api::core_bim::Releases::PINNED),
                                 ("ui.sel.rigid_all", app_api::core_bim::Releases::default()),
@@ -299,7 +324,7 @@ impl StructureApp {
                 {
                     category(ui, "checks", &cat, true, filter.active(), |ui| {
                         label(ui, &tr(l, "ui.props.worst"));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ratio_bar(ui, c.utilization, 70.0);
                             if ui
                                 .link(format!("{} · {}", c.element_label, tr(l, &c.check)))
@@ -557,11 +582,11 @@ impl StructureApp {
                             }
                             if e.member_kind().is_some() && filter.row(&cat, &type_label) {
                                 label(ui, &type_label);
-                                ui.horizontal(|ui| match &current_type {
+                                ui.horizontal_wrapped(|ui| match &current_type {
                                     Some((current_id, current_name)) => {
                                         let mut picked = *current_id;
                                         egui::ComboBox::from_id_salt("elem-type")
-                                            .width(150.0)
+                                            .width(fit(ui, 150.0))
                                             .truncate()
                                             .selected_text(current_name)
                                             .show_ui(ui, |ui| {
@@ -633,10 +658,11 @@ impl StructureApp {
                                     let mut chosen = now.clone();
                                     let profiles: Vec<String> =
                                         ws.profiles().iter().map(|p| p.to_string()).collect();
+                                    let w = fit(ui, 180.0);
                                     super::super::dialog::section_combo(
                                         ui,
                                         "sec",
-                                        180.0,
+                                        w,
                                         &mut chosen,
                                         &profiles,
                                         &tr(l, "ui.form.search_profile"),
@@ -659,7 +685,7 @@ impl StructureApp {
                                     }
                                 }
                                 Some(SectionRef::Rectangular { b, h }) => {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         let rb = ui.add(
                                             egui::DragValue::new(&mut self.section_buf.1)
                                                 .range(5.0..=300.0)
@@ -706,14 +732,14 @@ impl StructureApp {
                             // the section drawn to scale with its properties
                             if let Some(sec) = &section {
                                 label(ui, "");
-                                let w = ui.available_width();
+                                let w = fit(ui, 160.0);
                                 crate::app::section_preview::section_sketch(ui, sec, &f, w);
                                 ui.end_row();
                             }
                         }
                         if e.axis().is_some() && filter.row(&cat, &fields[1]) {
                             label(ui, &fields[1]);
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if self.rot_buf.0 != Some(id) {
                                     self.rot_buf = (Some(id), e.rotation());
                                 }
@@ -786,7 +812,7 @@ impl StructureApp {
                                     continue;
                                 }
                                 label(ui, &fields[k]);
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     let pt = if which == 0 {
                                         &mut self.axis_buf.1
                                     } else {
@@ -811,7 +837,7 @@ impl StructureApp {
                             }
                             if (self.axis_buf.1, self.axis_buf.2) != (s0, e0) {
                                 ui.label("");
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.button(tr(l, "ui.apply")).clicked() {
                                         cmds.push((
                                             tra(l, "ui.intent.move", &[("element", &e.label())]),
@@ -1035,9 +1061,9 @@ impl StructureApp {
                             label(ui, &tr(l, "ui.props.thickness"));
                             let series = ws.plates();
                             let mut chosen = *thickness;
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 egui::ComboBox::from_id_salt("plate-t")
-                                    .width(110.0)
+                                    .width(fit(ui, 110.0))
                                     .selected_text(app_api::bom::plate_name_in(ws, chosen))
                                     .show_ui(ui, |ui| {
                                         for t in series.map(|s| s.thicknesses()).unwrap_or_default()
@@ -1114,7 +1140,7 @@ impl StructureApp {
                                         ui.selectable_value(&mut self.load_buf.0, c.clone(), c);
                                     }
                                 });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut self.load_buf.1)
                                         .speed(0.1)

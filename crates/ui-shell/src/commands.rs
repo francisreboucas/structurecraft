@@ -75,6 +75,10 @@ pub enum Action {
     ToggleQuickAccess(&'static str),
     /// Collapse the ribbon to its tab titles, or expand it again.
     ToggleRibbon,
+    /// Show the File page (backstage), or leave it.
+    FileMenu,
+    /// Open the Preferences window.
+    Preferences,
     /// Edit the mark of the selected element (F2).
     Rename,
     /// Open the calculation record of the selection's governing check.
@@ -364,6 +368,11 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Units(UnitSystem::Imperial), "ui.cmd.units_imperial")
             .icon(Icon::Units)
             .always(),
+        cmd(A::Preferences, "ui.cmd.preferences")
+            .icon(Icon::Settings)
+            .keys(&[ctrl(Key::Comma)])
+            .always()
+            .global(),
         cmd(A::ToggleRibbon, "ui.cmd.toggle_ribbon")
             .keys(&[ctrl(Key::F1)])
             .always()

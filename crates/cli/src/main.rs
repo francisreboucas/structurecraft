@@ -224,6 +224,25 @@ enum LevelCmd {
         #[arg(long)]
         elevation: f64,
     },
+    /// Renames a level, moves it (`--elevation`, m) or sets the height up to the next level
+    /// (`--height`, m; the levels above move). What lies on a level that moves goes with it.
+    Set {
+        file: PathBuf,
+        /// Level name or id.
+        level: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        elevation: Option<f64>,
+        #[arg(long)]
+        height: Option<f64>,
+    },
+    /// Deletes a level (refused while elements use it).
+    Rm {
+        file: PathBuf,
+        /// Level name or id.
+        level: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -924,6 +943,41 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &out,
                 vec![cmd],
                 &format!("create level {name}"),
+                false,
+            )?;
+        }
+        Cmd::Level(LevelCmd::Set {
+            file,
+            level,
+            name,
+            elevation,
+            height,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::SetLevel {
+                level: level.clone(),
+                name: name.clone(),
+                elevation: *elevation,
+                height: *height,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("edit level {level}"),
+                false,
+            )?;
+        }
+        Cmd::Level(LevelCmd::Rm { file, level }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::DeleteLevel {
+                level: level.clone(),
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("delete level {level}"),
                 false,
             )?;
         }

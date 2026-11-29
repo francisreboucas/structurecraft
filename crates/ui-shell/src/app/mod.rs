@@ -26,9 +26,13 @@ use app_api::session::ProposalInfo;
 use app_api::workspace::Workspace;
 
 mod actions;
+mod backstage;
 mod chrome;
+mod dialog;
 mod menus;
 mod panels;
+mod preferences;
+mod settings;
 mod windows;
 pub mod workspace;
 
@@ -76,6 +80,8 @@ struct MemberForm {
     /// Section rotation (degrees) and pinned ends for new members.
     rotation: f64,
     pinned: bool,
+    /// Stay open after placing, for members in sequence.
+    keep_open: bool,
 }
 
 impl Default for MemberForm {
@@ -97,6 +103,7 @@ impl Default for MemberForm {
             name: String::new(),
             rotation: 0.0,
             pinned: false,
+            keep_open: true,
         }
     }
 }
@@ -121,8 +128,14 @@ impl Default for GridForm {
 #[derive(Default)]
 struct LevelForm {
     open: bool,
-    name: String,
-    elevation: f64,
+    /// The level picked in the section or the table.
+    selected: Option<Id>,
+    /// Transactions applied since the dialog opened (Cancel undoes them).
+    applied: usize,
+    /// Level waiting for the delete confirmation.
+    delete: Option<Id>,
+    /// Name of a level just added, to pick it once it exists.
+    pick_name: Option<String>,
 }
 
 #[derive(Default)]
@@ -141,11 +154,17 @@ struct LoadForm {
     /// New load case being created from the window.
     new_case: String,
     new_nature: Option<app_api::core_bim::LoadNature>,
+    /// The new-case row is shown.
+    adding_case: bool,
+    /// Stay open after applying, for loads in sequence.
+    keep_open: bool,
 }
 
 #[derive(Default)]
 struct NewProjectForm {
     open: bool,
+    /// Put the keyboard in the name field on the next frame.
+    focus: bool,
     name: String,
 }
 
@@ -172,6 +191,10 @@ pub struct StructureApp {
     panel_ops: Vec<PanelOp>,
     /// For each panel, the tabs it shared a group with (to reopen it there).
     panel_homes: HashMap<Panel, Vec<Panel>>,
+    /// The File page (backstage) shown over the window, and which page.
+    backstage: Option<backstage::Page>,
+    /// The open Preferences window.
+    prefs: Option<preferences::PrefsDialog>,
     /// Commands added to the quick access toolbar (registry label keys).
     quick_access: Vec<&'static str>,
     /// The ribbon shows only its tab titles.
@@ -333,6 +356,8 @@ impl StructureApp {
             proposals_seen: 0,
             hidden: BTreeSet::new(),
             log: Vec::new(),
+            backstage: None,
+            prefs: None,
             quick_access: get("quick_access")
                 .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
                 .unwrap_or_default()
@@ -833,7 +858,8 @@ impl eframe::App for StructureApp {
             self.fit_pending = false;
         }
 
-        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        let ribbon = egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        let tabs_bottom = ribbon.response.rect.bottom();
         if matches!(self.tool, Tool::Place(_)) && self.session.is_some() {
             egui::Panel::top("tool-strip").show(ui, |ui| self.tool_strip(ui));
         }
@@ -851,6 +877,7 @@ impl eframe::App for StructureApp {
                     self.workspace(ui);
                 }
             });
+        self.backstage(&ctx, tabs_bottom);
         self.windows(&ctx);
         // follow changes made by CLI/MCP to the same file
         ctx.request_repaint_after(Duration::from_secs(1));
@@ -908,6 +935,11 @@ mod tests {
         include_str!("windows/forms.rs"),
         include_str!("workspace.rs"),
         include_str!("menus.rs"),
+        include_str!("backstage.rs"),
+        include_str!("preferences.rs"),
+        include_str!("settings.rs"),
+        include_str!("windows/levels.rs"),
+        include_str!("dialog.rs"),
         include_str!("panels/model_view.rs"),
         include_str!("../ribbon.rs"),
         include_str!("../commands.rs"),

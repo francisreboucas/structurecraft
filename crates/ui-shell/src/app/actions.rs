@@ -485,20 +485,13 @@ impl StructureApp {
     }
 
     pub(crate) fn open_level_form(&mut self) {
-        let Some(s) = &self.session else { return };
-        let m = s.model();
-        let top = m
-            .levels
-            .values()
-            .map(|l| l.elevation)
-            .fold(f64::NEG_INFINITY, f64::max);
-        self.level_form.elevation = if top.is_finite() { top + 3.0 } else { 0.0 };
-        self.level_form.name = if m.levels.is_empty() {
-            tr(self.locale, "ui.level.ground")
-        } else {
-            format!("{} {}", tr(self.locale, "ui.level.floor"), m.levels.len())
+        if self.session.is_none() {
+            return;
+        }
+        self.level_form = LevelForm {
+            open: true,
+            ..Default::default()
         };
-        self.level_form.open = true;
     }
 
     /// Facts the command registry needs to decide what is available.
@@ -516,8 +509,15 @@ impl StructureApp {
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
         // the palette counts as typing from the frame it opens (its field gets focus a frame
         // later, and the first letters must not run single-key commands)
-        let typing = ctx.memory(|m| m.focused().is_some()) || self.palette.open;
+        let typing = ctx.memory(|m| m.focused().is_some())
+            || self.palette.open
+            || self.prefs.is_some()
+            || self.backstage.is_some()
+            || self.new_form.open
+            || self.level_form.open
+            || self.grid_form.open;
         if !typing
+            && !self.dialog_open()
             && self.session.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -571,6 +571,7 @@ impl StructureApp {
             properties_open: self.panel_open(Panel::Properties),
             quick_access: &self.quick_access,
             collapsed: self.ribbon_collapsed,
+            backstage: self.backstage.is_some(),
             open_panels: Panel::TOGGLABLE
                 .into_iter()
                 .filter(|p| self.panel_open(*p))
@@ -625,7 +626,10 @@ impl StructureApp {
 
     pub(crate) fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::New => self.new_form.open = true,
+            Action::New => {
+                self.new_form.open = true;
+                self.new_form.focus = true;
+            }
             Action::Open => self.action_open(),
             Action::OpenRecent(p) => self.open_path(&p),
             Action::Example => self.action_example(),
@@ -695,6 +699,16 @@ impl StructureApp {
                 }
             }
             Action::ToggleRibbon => self.ribbon_collapsed = !self.ribbon_collapsed,
+            Action::FileMenu => {
+                self.backstage = match self.backstage {
+                    Some(_) => None,
+                    None => Some(backstage::Page::Recent),
+                }
+            }
+            Action::Preferences => {
+                self.backstage = None;
+                self.open_preferences(preferences::Section::General);
+            }
             Action::Rename => {
                 if self.multi.len() == 1 {
                     self.focus_mark = true;

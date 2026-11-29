@@ -91,6 +91,7 @@ cargo run -p ui-shell --release            structurecraft demo.stcad
 stcad new <f> --name N [--locale en-US]      stcad info|ls|validate|analyze <f>
 stcad member move <f> B101 --from 0,0,3 --to 6,0,3   stcad grid add <f> --x "0 3*6" --y "0 2*5"   stcad grid ls|rm <f> [name]
 stcad level add <f> --name --elevation       stcad member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
+stcad level set <f> L1 [--name N] [--elevation 3.5] [--height 3.2]   stcad level rm <f> L1   (members on a level move with it)
 stcad member set-section <f> B101 W310x32.7  stcad load add <f> --element B101 --case Q --q 5   (kN/m)
 stcad apply <f> cmds.json [--dry-run]        stcad check <f> --code nbr8800 [--fail-on-error]   (exit 3 → CI)
 stcad log <f>   stcad undo|redo <f>         stcad proposal list|show|apply|reject <f> [token]

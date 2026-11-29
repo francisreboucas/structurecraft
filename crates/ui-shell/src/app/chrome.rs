@@ -77,6 +77,7 @@ impl StructureApp {
             };
             if big(ui, tr(self.locale, "ui.action.new")) {
                 self.new_form.open = true;
+                self.new_form.focus = true;
             }
             if big(ui, tr(self.locale, "ui.action.open")) {
                 self.action_open();

@@ -15,6 +15,24 @@ pub enum Command {
         name: String,
         elevation: f64,
     },
+    /// Edits a level (reference: name or UUID). `name` renames it; `elevation` moves it, and
+    /// must stay between the levels below and above; `height` sets the distance up to the next
+    /// level, moving every level above by the difference. What lies on a level that moves goes
+    /// with it: member ends, slab and plate outlines, footings and nodal loads at its elevation
+    /// (so beams on it move, and columns ending on it stretch).
+    SetLevel {
+        level: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        elevation: Option<f64>,
+        #[serde(default)]
+        height: Option<f64>,
+    },
+    /// Deletes a level; refused while elements reference it.
+    DeleteLevel {
+        level: String,
+    },
     CreateMember {
         kind: MemberKind,
         start: [f64; 3],
@@ -149,6 +167,8 @@ impl Command {
     pub fn op_name(&self) -> &'static str {
         match self {
             Command::CreateLevel { .. } => "create_level",
+            Command::SetLevel { .. } => "set_level",
+            Command::DeleteLevel { .. } => "delete_level",
             Command::CreateMember { .. } => "create_member",
             Command::SetSection { .. } => "set_section",
             Command::Rename { .. } => "rename",
@@ -187,6 +207,31 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.create_level",
         mutating: true,
         aliases: &["pavimento", "nível", "storey", "level", "floor"],
+    },
+    CommandSpec {
+        id: "set_level",
+        title_key: "cmd.set_level",
+        mutating: true,
+        aliases: &[
+            "renomear pavimento",
+            "cota",
+            "pé-direito",
+            "altura do pavimento",
+            "rename level",
+            "elevation",
+            "storey height",
+        ],
+    },
+    CommandSpec {
+        id: "delete_level",
+        title_key: "cmd.delete_level",
+        mutating: true,
+        aliases: &[
+            "excluir pavimento",
+            "apagar nível",
+            "delete level",
+            "remove storey",
+        ],
     },
     CommandSpec {
         id: "create_member",

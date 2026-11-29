@@ -1,15 +1,24 @@
-//! Ribbon: quick access toolbar, tabs and groups of commands, in ConstructCraft's style.
+//! Ribbon: quick access toolbar, File menu, tabs and groups of commands.
 //!
-//! Large buttons carry a 32 px icon over their label, medium buttons a 24 px icon beside it
-//! (stacks of two), small buttons a 16 px icon beside it (stacks of three) and the quick
-//! access toolbar 16 px icons alone. The ribbon only reports an [`Action`]; the app runs it,
-//! so every change still goes through the session's command pipeline.
+//! Conventions (so every tab reads the same way):
+//! - **Large buttons** (32 px icon over the label) are the main actions of a group; **stacks**
+//!   of small buttons (16 px icon beside the label, three per column) are secondary ones.
+//! - A button that opens a menu shows a chevron ▾ under (large) or beside (small) its label.
+//! - On/off options (show grid, panels…) are **check rows**: a check box, not a filled button,
+//!   so "on" never looks like "pressed by mistake". A filled tint marks the *current* choice
+//!   among exclusive options (the active view, the diagram shown).
+//! - A group whose commands have a full dialog shows a **launcher** ↘ beside its caption.
+//! - Tooltips give the name, the shortcut and, for a disabled button, why it is disabled.
+//! - Preferences (language, units, theme) live in File → Preferences, not on a tab.
+//!
+//! The ribbon only reports an [`Action`]; the app runs it, so every change still goes through
+//! the session's command pipeline.
 
 use std::path::PathBuf;
 
 use app_api::core_bim::Id;
 use app_api::i18n::{Locale, UnitSystem};
-use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
+use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::app::{Layout as DockLayout, Panel};
 use crate::commands;
@@ -45,7 +54,9 @@ pub struct State<'a> {
     pub quick_access: &'a [&'static str],
     /// Only the tab titles are shown.
     pub collapsed: bool,
-    /// Panels currently open (their toggles show pressed).
+    /// The File page (backstage) is open over the window.
+    pub backstage: bool,
+    /// Panels currently open (their check rows show checked).
     pub open_panels: Vec<Panel>,
     pub has_session: bool,
     pub has_selection: bool,
@@ -67,10 +78,10 @@ pub struct State<'a> {
     pub placing: bool,
 }
 
-const BIG_H: f32 = 66.0;
-const MEDIUM_H: f32 = 31.0;
-const SMALL_H: f32 = 21.0;
-const RADIUS: f32 = 3.0;
+const BIG_H: f32 = 68.0;
+const SMALL_H: f32 = 22.0;
+const RADIUS: f32 = 4.0;
+const LABEL_SIZE: f32 = 12.0;
 
 fn tr(l: Locale, key: &str) -> String {
     app_api::i18n::tr(l, key, &[])
@@ -80,18 +91,20 @@ fn accent(ui: &Ui) -> Color32 {
     crate::theme::of(ui).accent
 }
 
-/// Paints the button ground for its state and returns the icon tones.
-fn ground(ui: &Ui, rect: egui::Rect, r: &Response, enabled: bool, selected: bool) -> Tones {
+/// Paints the button ground for its state and returns the icon tones. `current` marks the
+/// chosen option among exclusive ones: a quiet tint, never a heavy fill.
+fn ground(ui: &Ui, rect: egui::Rect, r: &Response, enabled: bool, current: bool) -> Tones {
     let p = ui.painter();
-    if selected {
-        p.rect_filled(rect, RADIUS, accent(ui).gamma_multiply(0.35));
-        p.rect_stroke(
+    let t = crate::theme::of(ui);
+    let dark = ui.visuals().dark_mode;
+    if current {
+        p.rect_filled(
             rect,
             RADIUS,
-            Stroke::new(1.0, accent(ui)),
-            StrokeKind::Inside,
+            t.accent.gamma_multiply(if dark { 0.22 } else { 0.14 }),
         );
-    } else if enabled && r.hovered() {
+    }
+    if enabled && r.hovered() {
         let fill = if r.is_pointer_button_down_on() {
             ui.visuals().widgets.active.weak_bg_fill
         } else {
@@ -99,7 +112,7 @@ fn ground(ui: &Ui, rect: egui::Rect, r: &Response, enabled: bool, selected: bool
         };
         p.rect_filled(rect, RADIUS, fill);
     }
-    Tones::of(ui.visuals(), enabled, selected)
+    Tones::of(ui.visuals(), enabled, current)
 }
 
 fn text_color(ui: &Ui, enabled: bool) -> Color32 {
@@ -110,12 +123,7 @@ fn text_color(ui: &Ui, enabled: bool) -> Color32 {
     }
 }
 
-fn finish(r: Response, enabled: bool, label: &str, tip: Option<&str>) -> Response {
-    let r = match tip {
-        Some(t) => r.on_hover_text(t),
-        None => r,
-    };
-    let _ = label;
+fn finish(r: Response, enabled: bool) -> Response {
     if enabled {
         r.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -123,11 +131,22 @@ fn finish(r: Response, enabled: bool, label: &str, tip: Option<&str>) -> Respons
     }
 }
 
+/// A small chevron pointing down (a button that opens a menu).
+fn chevron(ui: &Ui, c: egui::Pos2, col: Color32) {
+    let pts = vec![
+        egui::pos2(c.x - 3.5, c.y - 1.5),
+        egui::pos2(c.x, c.y + 2.0),
+        egui::pos2(c.x + 3.5, c.y - 1.5),
+    ];
+    ui.painter()
+        .add(egui::Shape::line(pts, Stroke::new(1.3, col)));
+}
+
 const TIP_KEY: &str = "ribbon-command-tips";
 const QAT_KEY: &str = "ribbon-quick-access";
 
-/// Shows the registry tooltip of `a` (name, shortcut, why it is disabled) and reports a click.
-/// A right click offers to add the command to (or remove it from) the quick access toolbar.
+/// Shows the registry tooltip of `a` and reports a click. A right click offers to add the
+/// command to (or remove it from) the quick access toolbar.
 fn fire(r: Response, a: Action, out: &mut Option<Action>) {
     let r = with_tip(r, &a);
     if let Some(spec) = commands::get(&a).filter(|s| s.icon.is_some()) {
@@ -157,6 +176,7 @@ fn fire(r: Response, a: Action, out: &mut Option<Action>) {
     }
 }
 
+/// Rich tooltip of a registered command: name and shortcut, then why it is disabled.
 fn with_tip(r: Response, a: &Action) -> Response {
     let Some(spec) = commands::get(a) else {
         return r;
@@ -165,20 +185,49 @@ fn with_tip(r: Response, a: &Action) -> Response {
         .ctx
         .data(|d| d.get_temp::<(Locale, commands::Context)>(egui::Id::new(TIP_KEY)));
     let Some((l, c)) = facts else { return r };
-    let tip = spec.tooltip(&r.ctx, l, &c);
-    r.on_hover_text(tip)
+    let ctx = r.ctx.clone();
+    let show = |ui: &mut Ui| tip_ui(ui, &ctx, spec, l, &c);
+    r.on_hover_ui(show)
+        .on_disabled_hover_ui(|ui| tip_ui(ui, &ctx, spec, l, &c))
 }
 
-/// Large button: 32 px icon over a label of one or two lines (`|` breaks the line).
-fn big(
+fn tip_ui(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    spec: &commands::Spec,
+    l: Locale,
+    c: &commands::Context,
+) {
+    let t = crate::theme::of(ui);
+    ui.set_max_width(280.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(spec.title(l)).strong().color(t.text));
+        if let Some(k) = spec.shortcut_text(ctx) {
+            ui.label(RichText::new(k).monospace().size(11.0).color(t.text_weak));
+        }
+    });
+    if let Err(why) = spec.available(c) {
+        ui.label(RichText::new(tr(l, why)).color(t.warn));
+    }
+}
+
+/// Plain tooltip for buttons that are not registry commands (menus).
+fn plain_tip(r: Response, text: &str) -> Response {
+    r.on_hover_text(text)
+}
+
+/// Large button: 32 px icon over a label of one or two lines (`|` breaks the line); `menu`
+/// adds a chevron under the label.
+fn big_ex(
     ui: &mut Ui,
     icon: Icon,
     badge: Option<Badge>,
     label: &str,
     enabled: bool,
-    selected: bool,
+    current: bool,
+    menu: bool,
 ) -> Response {
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(LABEL_SIZE);
     let color = text_color(ui, enabled);
     let galleys: Vec<_> = label
         .split('|')
@@ -188,7 +237,14 @@ fn big(
         })
         .collect();
     let text_w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
-    let width = (text_w + 12.0).max(50.0);
+    // a menu button keeps room for the chevron beside its last line
+    let last_w = galleys.last().map_or(0.0, |g| g.size().x);
+    let extra = if menu {
+        ((last_w + 14.0) - text_w).max(0.0)
+    } else {
+        0.0
+    };
+    let width = (text_w + 14.0 + extra).max(52.0);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -196,60 +252,117 @@ fn big(
     };
     let (rect, r) = ui.allocate_exact_size(vec2(width, BIG_H), sense);
     if ui.is_rect_visible(rect) {
-        let tones = ground(ui, rect, &r, enabled, selected);
-        let c = egui::pos2(rect.center().x, rect.top() + 5.0 + 16.0);
+        let tones = ground(ui, rect, &r, enabled, current);
+        let c = egui::pos2(rect.center().x, rect.top() + 6.0 + 16.0);
         icons::paint(ui.painter(), c, icon, IconSize::Large, tones, badge);
-        let mut y = rect.top() + 5.0 + 32.0 + 3.0;
-        for g in galleys {
+        let mut y = rect.top() + 6.0 + 32.0 + 4.0;
+        let n = galleys.len();
+        for (i, g) in galleys.into_iter().enumerate() {
             let s = g.size();
-            ui.painter()
-                .galley(egui::pos2(rect.center().x - s.x / 2.0, y), g, color);
+            let shift = if menu && i + 1 == n { 6.0 } else { 0.0 };
+            let x = rect.center().x - s.x / 2.0 - shift;
+            if menu && i + 1 == n {
+                chevron(ui, egui::pos2(x + s.x + 8.0, y + s.y / 2.0), color);
+            }
+            ui.painter().galley(egui::pos2(x, y), g, color);
             y += s.y - 1.0;
         }
     }
-    finish(r, enabled, &label.replace('|', " "), None)
+    finish(r, enabled)
 }
 
-/// Medium (24 px) or small (16 px) button with the label beside the icon.
-fn row(
+fn big(
     ui: &mut Ui,
-    size: IconSize,
+    icon: Icon,
+    badge: Option<Badge>,
+    label: &str,
+    enabled: bool,
+    current: bool,
+) -> Response {
+    big_ex(ui, icon, badge, label, enabled, current, false)
+}
+
+/// Small button: 16 px icon beside the label; `menu` adds a chevron on the right.
+fn row_ex(
+    ui: &mut Ui,
     icon: Icon,
     label: &str,
     width: f32,
     enabled: bool,
-    selected: bool,
+    current: bool,
+    menu: bool,
 ) -> Response {
-    let h = if size == IconSize::Medium {
-        MEDIUM_H
-    } else {
-        SMALL_H
-    };
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(vec2(width, h), sense);
+    let (rect, r) = ui.allocate_exact_size(vec2(width, SMALL_H), sense);
     if ui.is_rect_visible(rect) {
-        let tones = ground(ui, rect, &r, enabled, selected);
-        let side = size.points();
-        let c = egui::pos2(rect.left() + 4.0 + side / 2.0, rect.center().y);
-        icons::paint(ui.painter(), c, icon, size, tones, None);
+        let tones = ground(ui, rect, &r, enabled, current);
+        let c = egui::pos2(rect.left() + 5.0 + 8.0, rect.center().y);
+        icons::paint(ui.painter(), c, icon, IconSize::Small, tones, None);
+        let col = text_color(ui, enabled);
         ui.painter().text(
-            egui::pos2(rect.left() + 4.0 + side + 6.0, rect.center().y),
+            egui::pos2(rect.left() + 5.0 + 16.0 + 6.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(LABEL_SIZE),
+            col,
+        );
+        if menu {
+            chevron(ui, egui::pos2(rect.right() - 8.0, rect.center().y), col);
+        }
+    }
+    finish(r, enabled)
+}
+
+/// An on/off option: a check box and the label (show grid, show a panel…).
+fn check_row(ui: &mut Ui, label: &str, width: f32, enabled: bool, on: bool) -> Response {
+    let t = crate::theme::of(ui);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(vec2(width, SMALL_H), sense);
+    if ui.is_rect_visible(rect) {
+        ground(ui, rect, &r, enabled, false);
+        let b = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 5.0 + 7.0, rect.center().y),
+            vec2(13.0, 13.0),
+        );
+        let p = ui.painter();
+        if on {
+            p.rect_filled(b, 3.0, if enabled { t.accent } else { t.text_weak });
+            let pts = vec![
+                egui::pos2(b.left() + 3.0, b.center().y),
+                egui::pos2(b.left() + 5.5, b.bottom() - 3.5),
+                egui::pos2(b.right() - 3.0, b.top() + 3.5),
+            ];
+            p.add(egui::Shape::line(pts, Stroke::new(1.6, Color32::WHITE)));
+        } else {
+            p.rect_stroke(
+                b,
+                3.0,
+                Stroke::new(1.2, t.text_weak),
+                egui::StrokeKind::Inside,
+            );
+        }
+        p.text(
+            egui::pos2(rect.left() + 5.0 + 16.0 + 6.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(LABEL_SIZE),
             text_color(ui, enabled),
         );
     }
-    finish(r, enabled, label, None)
+    finish(r, enabled)
 }
 
-/// Width of a stack: the widest label plus icon and padding.
-fn stack_width(ui: &Ui, size: IconSize, labels: &[&str]) -> f32 {
-    let font = egui::FontId::proportional(12.0);
+/// Width of a column of small rows: the widest label plus icon, padding and a chevron.
+fn stack_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let font = egui::FontId::proportional(LABEL_SIZE);
     let w = labels
         .iter()
         .map(|l| {
@@ -259,21 +372,20 @@ fn stack_width(ui: &Ui, size: IconSize, labels: &[&str]) -> f32 {
                 .x
         })
         .fold(0.0, f32::max);
-    w + size.points() + 18.0
+    w + 16.0 + 24.0
 }
 
-/// One entry of a stack: icon, label, enabled, selected, action.
+/// One entry of a stack: icon, label, enabled, current, action.
 type Entry = (Icon, String, bool, bool, Action);
 
-fn stack(ui: &mut Ui, size: IconSize, entries: Vec<Entry>, out: &mut Option<Action>) {
+/// A column of up to three small buttons.
+fn stack(ui: &mut Ui, entries: Vec<Entry>, out: &mut Option<Action>) {
     let labels: Vec<&str> = entries.iter().map(|e| e.1.as_str()).collect();
-    let width = stack_width(ui, size, &labels);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = if size == IconSize::Medium { 2.0 } else { 1.0 };
-        ui.set_min_height(BIG_H);
-        for (icon, label, enabled, selected, action) in entries {
+    let width = stack_width(ui, &labels);
+    column(ui, |ui| {
+        for (icon, label, enabled, current, action) in entries {
             fire(
-                row(ui, size, icon, &label, width, enabled, selected),
+                row_ex(ui, icon, &label, width, enabled, current, false),
                 action,
                 out,
             );
@@ -281,49 +393,98 @@ fn stack(ui: &mut Ui, size: IconSize, entries: Vec<Entry>, out: &mut Option<Acti
     });
 }
 
-/// A group: its buttons over a caption, followed by a separator.
-fn group(ui: &mut Ui, caption: &str, add: impl FnOnce(&mut Ui)) {
+/// A column of up to three check rows.
+fn checks(ui: &mut Ui, entries: Vec<(String, bool, bool, Action)>, out: &mut Option<Action>) {
+    let labels: Vec<&str> = entries.iter().map(|e| e.0.as_str()).collect();
+    let width = stack_width(ui, &labels) - 4.0;
+    column(ui, |ui| {
+        for (label, enabled, on, action) in entries {
+            fire(check_row(ui, &label, width, enabled, on), action, out);
+        }
+    });
+}
+
+fn column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.set_min_height(BIG_H);
+        add(ui);
+    });
+}
+
+/// A group: its buttons over a caption, followed by a separator. With `launcher`, a small ↘
+/// beside the caption opens the group's full dialog.
+fn group(
+    ui: &mut Ui,
+    caption: &str,
+    launcher: Option<Action>,
+    add: impl FnOnce(&mut Ui),
+) -> Option<Action> {
+    let mut launched = None;
+    let t = crate::theme::of(ui);
     let inner = ui.vertical(|ui| {
         let caption_w = ui
             .painter()
             .layout_no_wrap(
                 caption.to_string(),
                 egui::FontId::proportional(11.0),
-                Color32::WHITE,
+                t.text,
             )
             .size()
             .x;
-        ui.set_min_width(caption_w + 8.0);
+        ui.set_min_width(caption_w + if launcher.is_some() { 26.0 } else { 10.0 });
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             add(ui);
         });
         let w = ui.min_rect().width();
-        ui.allocate_ui_with_layout(vec2(w, 14.0), Layout::top_down(Align::Center), |ui| {
-            ui.label(
-                RichText::new(caption)
-                    .size(11.0)
-                    .color(ui.visuals().weak_text_color()),
+        let (cap, _) = ui.allocate_exact_size(vec2(w, 16.0), Sense::hover());
+        ui.painter().text(
+            cap.center(),
+            egui::Align2::CENTER_CENTER,
+            caption,
+            egui::FontId::proportional(11.0),
+            t.text_weak,
+        );
+        if let Some(action) = launcher {
+            let b = egui::Rect::from_center_size(
+                egui::pos2(cap.right() - 7.0, cap.center().y),
+                vec2(14.0, 14.0),
             );
-        });
+            let r = ui.interact(b, ui.id().with(("launcher", caption)), Sense::click());
+            let col = if r.hovered() { t.text } else { t.text_weak };
+            if r.hovered() {
+                ui.painter().rect_filled(b, 3.0, t.bg_faint);
+            }
+            let p = ui.painter();
+            let (a, z) = (b.shrink(3.5).left_top(), b.shrink(3.5).right_bottom());
+            p.line_segment([a, z], Stroke::new(1.2, col));
+            p.line_segment([z, egui::pos2(z.x - 4.0, z.y)], Stroke::new(1.2, col));
+            p.line_segment([z, egui::pos2(z.x, z.y - 4.0)], Stroke::new(1.2, col));
+            let r = with_tip(r.on_hover_cursor(egui::CursorIcon::PointingHand), &action);
+            if r.clicked() {
+                launched = Some(action);
+            }
+        }
     });
     let h = inner.response.rect.height();
-    let (r, _) = ui.allocate_exact_size(vec2(11.0, h), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(13.0, h), Sense::hover());
     ui.painter().vline(
         r.center().x,
-        r.y_range().shrink(4.0),
-        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        r.y_range().shrink(6.0),
+        Stroke::new(1.0, t.border),
     );
+    launched
 }
 
 /// Square 16 px icon button (quick access toolbar).
-fn quick(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> bool {
+fn quick(ui: &mut Ui, icon: Icon, enabled: bool) -> Response {
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, r) = ui.allocate_exact_size(vec2(24.0, 24.0), sense);
+    let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), sense);
     let tones = ground(ui, rect, &r, enabled, false);
     icons::paint(
         ui.painter(),
@@ -333,12 +494,12 @@ fn quick(ui: &mut Ui, icon: Icon, tip: &str, enabled: bool) -> bool {
         tones,
         None,
     );
-    finish(r, enabled, tip, None).clicked()
+    finish(r, enabled)
 }
 
 /// Chevron that collapses (pointing up) or expands (pointing down) the ribbon.
 fn fold_button(ui: &mut Ui, collapsed: bool) -> Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
     ground(ui, rect, &r, true, false);
     let c = rect.center();
     let (dy, col) = (if collapsed { 2.5 } else { -2.5 }, text_color(ui, true));
@@ -352,123 +513,84 @@ fn fold_button(ui: &mut Ui, collapsed: bool) -> Response {
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn tab_title(ui: &mut Ui, label: &str, active: bool) -> bool {
+/// A tab title; the active one is bold with an accent underline. A count shows as a pill.
+fn tab_title(ui: &mut Ui, label: &str, count: usize, active: bool) -> Response {
+    let t = crate::theme::of(ui);
     let font = egui::FontId::proportional(13.0);
-    let g = ui
-        .painter()
-        .layout_no_wrap(label.to_string(), font, ui.visuals().text_color());
-    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), Sense::click());
+    let ink = if active { t.text } else { t.text_weak };
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let pill = (count > 0).then(|| {
+        ui.painter().layout_no_wrap(
+            count.to_string(),
+            egui::FontId::proportional(10.5),
+            Color32::WHITE,
+        )
+    });
+    let pill_w = pill.as_ref().map_or(0.0, |p| p.size().x + 12.0);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 26.0 + pill_w, 28.0), Sense::click());
     let p = ui.painter();
-    if active {
-        p.rect_filled(rect, RADIUS, ui.visuals().widgets.inactive.weak_bg_fill);
-        p.hline(
-            rect.x_range().shrink(6.0),
-            rect.bottom() - 1.0,
-            Stroke::new(2.0, accent(ui)),
-        );
-    } else if r.hovered() {
-        p.rect_filled(rect, RADIUS, ui.visuals().widgets.hovered.weak_bg_fill);
+    if r.hovered() && !active {
+        p.rect_filled(rect, RADIUS, t.bg_faint);
     }
-    let color = if active {
-        ui.visuals().strong_text_color()
+    let x = rect.left() + 13.0;
+    p.galley(
+        egui::pos2(x, rect.center().y - g.size().y / 2.0),
+        g.clone(),
+        ink,
+    );
+    if active {
+        p.hline(
+            egui::Rangef::new(rect.left() + 8.0, rect.right() - 8.0),
+            rect.bottom() - 1.5,
+            Stroke::new(2.5, accent(ui)),
+        );
+    }
+    if let Some(pg) = pill {
+        let pr = egui::Rect::from_min_size(
+            egui::pos2(x + g.size().x + 6.0, rect.center().y - 8.0),
+            vec2(pg.size().x + 10.0, 16.0),
+        );
+        p.rect_filled(pr, 8.0, t.agent);
+        p.galley(pr.center() - pg.size() / 2.0, pg, Color32::WHITE);
+    }
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Contextual tab title (Selection): accent ground, like other CAD tools' selection tabs.
+fn contextual_title(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let font = egui::FontId::proportional(13.0);
+    let (fill, ink) = if active {
+        (accent(ui), Color32::WHITE)
     } else {
-        ui.visuals().text_color()
+        (accent(ui).gamma_multiply(0.18), accent(ui))
     };
-    p.galley(rect.center() - g.size() / 2.0, g, color);
+    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 26.0, 26.0), Sense::click());
+    ui.painter().rect_filled(rect, RADIUS + 2.0, fill);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
     r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// The File button and its menu.
-fn file_menu(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
-    let l = st.locale;
-    let label = RichText::new(tr(l, "ui.menu.file"))
+/// The File button: opens the File page (backstage) over the window.
+fn file_button(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let t = crate::theme::of(ui);
+    let label = RichText::new(tr(st.locale, "ui.menu.file"))
         .color(Color32::WHITE)
         .strong();
+    let fill = if st.backstage {
+        t.accent.gamma_multiply(0.8)
+    } else {
+        t.accent
+    };
     let r = ui.add(
         egui::Button::new(label)
-            .fill(accent(ui))
-            .min_size(vec2(64.0, 26.0)),
+            .fill(fill)
+            .corner_radius(RADIUS + 1.0)
+            .min_size(vec2(72.0, 28.0)),
     );
-    egui::Popup::menu(&r).show(|ui| {
-        ui.set_min_width(240.0);
-        let mut item = |ui: &mut Ui, icon: Icon, key: &str, enabled: bool, action: Action| {
-            if row(
-                ui,
-                IconSize::Medium,
-                icon,
-                &tr(l, key),
-                230.0,
-                enabled,
-                false,
-            )
-            .clicked()
-            {
-                *out = Some(action);
-                ui.close();
-            }
-        };
-        item(ui, Icon::New, "ui.action.new", true, Action::New);
-        item(ui, Icon::Open, "ui.action.open", true, Action::Open);
-        item(
-            ui,
-            Icon::Example,
-            "ui.action.example",
-            true,
-            Action::Example,
-        );
-        item(
-            ui,
-            Icon::SaveAs,
-            "ui.action.save_as",
-            st.has_session,
-            Action::SaveAs,
-        );
-        item(
-            ui,
-            Icon::Export,
-            "ui.action.export_ifc",
-            st.has_session,
-            Action::ExportIfc,
-        );
-        item(
-            ui,
-            Icon::Export,
-            "ui.action.export_dxf",
-            st.has_session && st.view_kind != ViewKind::ThreeD,
-            Action::ExportDxf,
-        );
-        ui.separator();
-        ui.label(RichText::new(tr(l, "ui.menu.recent")).strong());
-        if st.recent.is_empty() {
-            ui.weak(tr(l, "ui.recent.none"));
-        }
-        for p in st.recent {
-            let name = p
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if ui
-                .button(name)
-                .on_hover_text(p.display().to_string())
-                .clicked()
-            {
-                *out = Some(Action::OpenRecent(p.clone()));
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui
-            .add_enabled(st.has_session, egui::Button::new(tr(l, "ui.action.close")))
-            .clicked()
-        {
-            *out = Some(Action::Close);
-            ui.close();
-        }
-        if ui.button(tr(l, "ui.action.quit")).clicked() {
-            *out = Some(Action::Quit);
-            ui.close();
-        }
-    });
+    if r.clicked() {
+        *out = Some(Action::FileMenu);
+    }
 }
 
 /// Draws the ribbon and returns the action the user chose, if any.
@@ -479,22 +601,22 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
         .data_mut(|d| d.insert_temp(egui::Id::new(QAT_KEY), st.quick_access.to_vec()));
     let l = st.locale;
     let t = |k: &str| tr(l, k);
-    let s = st.has_session;
     let mut out = None;
 
-    // ---- quick access toolbar + tabs
+    // ---- quick access toolbar · File · tabs · search, help, collapse
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for (icon, key, enabled, action) in [
-            (Icon::New, "ui.action.new", true, Action::New),
-            (Icon::Open, "ui.action.open", true, Action::Open),
-            (Icon::SaveAs, "ui.action.save_as", s, Action::SaveAs),
-            (Icon::Undo, "ui.action.undo", s, Action::Undo),
-            (Icon::Redo, "ui.action.redo", s, Action::Redo),
-        ] {
-            if quick(ui, icon, &t(key), enabled) {
-                out = Some(action);
-            }
+        ui.spacing_mut().item_spacing.x = 1.0;
+        let defaults = [
+            (Icon::New, Action::New),
+            (Icon::Open, Action::Open),
+            (Icon::SaveAs, Action::SaveAs),
+            (Icon::Undo, Action::Undo),
+            (Icon::Redo, Action::Redo),
+        ];
+        for (icon, action) in defaults {
+            let enabled = commands::get(&action).is_none_or(|s| s.available(&st.cmd).is_ok());
+            fire(quick(ui, icon, enabled), action, &mut out);
         }
         // commands the user added (right click a ribbon button → Add to quick access)
         for key in st.quick_access {
@@ -503,63 +625,37 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
             };
             let Some(icon) = spec.icon else { continue };
             let enabled = spec.available(&st.cmd).is_ok();
-            let tip = spec.tooltip(ui.ctx(), l, &st.cmd);
-            let (rect, r) = ui.allocate_exact_size(
-                vec2(24.0, 24.0),
-                if enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            );
-            let tones = ground(ui, rect, &r, enabled, false);
-            icons::paint(
-                ui.painter(),
-                rect.center(),
-                icon,
-                IconSize::Small,
-                tones,
-                None,
-            );
-            let r = r.on_hover_text(tip);
-            r.context_menu(|ui| {
-                if ui.button(t("ui.qat.remove")).clicked() {
-                    out = Some(Action::ToggleQuickAccess(spec.label));
-                    ui.close();
-                }
-            });
-            if r.clicked() {
-                out = Some(spec.action.clone());
-            }
+            fire(quick(ui, icon, enabled), spec.action.clone(), &mut out);
         }
-        ui.add_space(10.0);
-        file_menu(ui, st, &mut out);
-        ui.add_space(4.0);
-        for (tb, key) in [
-            (Tab::Model, "ui.ribbon.tab.model"),
-            (Tab::Analyze, "ui.ribbon.tab.analyze"),
-            (Tab::View, "ui.ribbon.tab.view"),
-            (Tab::Collaborate, "ui.ribbon.tab.collaborate"),
+        ui.add_space(12.0);
+        file_button(ui, st, &mut out);
+        ui.add_space(6.0);
+        for (tb, key, count) in [
+            (Tab::Model, "ui.ribbon.tab.model", 0),
+            (Tab::Analyze, "ui.ribbon.tab.analyze", 0),
+            (Tab::View, "ui.ribbon.tab.view", 0),
+            (Tab::Collaborate, "ui.ribbon.tab.collaborate", st.proposals),
         ] {
-            let mut label = t(key);
-            if tb == Tab::Collaborate && st.proposals > 0 {
-                label = format!("{label} ({})", st.proposals);
-            }
-            if tab_title(ui, &label, *tab == tb && !st.collapsed) {
-                if st.collapsed
-                    || *tab == tb
-                        && !st.collapsed
-                        && ui.input(|i| {
-                            i.pointer
-                                .button_double_clicked(egui::PointerButton::Primary)
-                        })
-                {
+            let r = tab_title(
+                ui,
+                &t(key),
+                count,
+                *tab == tb && !st.collapsed && !st.backstage,
+            );
+            if r.double_clicked() {
+                out = Some(Action::ToggleRibbon);
+            } else if r.clicked() && st.backstage {
+                out = Some(Action::FileMenu);
+                *tab = tb;
+            } else if r.clicked() {
+                if st.collapsed {
                     out = Some(Action::ToggleRibbon);
                 }
                 *tab = tb;
             }
         }
         if st.selection > 0 {
+            ui.add_space(4.0);
             let label = format!("{} ({})", t("ui.ribbon.tab.selection"), st.selection);
             if contextual_title(ui, &label, *tab == Tab::Selection && !st.collapsed) {
                 if st.collapsed {
@@ -569,36 +665,29 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let tip = commands::get(&Action::ToggleRibbon)
-                .map(|c| c.tooltip(ui.ctx(), l, &st.cmd))
-                .unwrap_or_default();
-            if fold_button(ui, st.collapsed).on_hover_text(tip).clicked() {
-                out = Some(Action::ToggleRibbon);
-            }
-            if quick(ui, Icon::Help, &t("ui.menu.help"), true) {
-                out = Some(Action::Help);
-            }
-            if quick(
-                ui,
-                Icon::Search,
-                &format!("{} (Ctrl+K)", t("ui.action.palette")),
-                s,
-            ) {
-                out = Some(Action::Palette);
-            }
+            fire(
+                fold_button(ui, st.collapsed),
+                Action::ToggleRibbon,
+                &mut out,
+            );
+            fire(quick(ui, Icon::Help, true), Action::Help, &mut out);
+            // the search box doubles as the command palette (Ctrl+K)
+            let r = search_box(ui, &t("ui.ribbon.search"));
+            fire(r, Action::Palette, &mut out);
         });
     });
 
-    // ---- groups of the active tab
-    if st.collapsed {
+    // ---- groups of the active tab (none under the File page)
+    if st.collapsed || st.backstage {
         return out;
     }
-    ui.add_space(2.0);
+    ui.add_space(4.0);
     egui::ScrollArea::horizontal()
         .id_salt("ribbon-body")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.set_min_height(BIG_H + 16.0);
+                ui.set_min_height(BIG_H + 18.0);
+                ui.add_space(4.0);
                 match tab {
                     Tab::Model => model_tab(ui, st, &mut out),
                     Tab::Analyze => analyze_tab(ui, st, &mut out),
@@ -611,64 +700,76 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
     out
 }
 
+/// A search field look-alike that opens the command palette.
+fn search_box(ui: &mut Ui, hint: &str) -> Response {
+    let t = crate::theme::of(ui);
+    let (rect, r) = ui.allocate_exact_size(vec2(230.0, 26.0), Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 13.0, t.bg_input);
+    p.rect_stroke(
+        rect,
+        13.0,
+        Stroke::new(1.0, if r.hovered() { t.accent } else { t.border }),
+        egui::StrokeKind::Inside,
+    );
+    let tones = Tones::of(ui.visuals(), true, false);
+    icons::paint(
+        p,
+        egui::pos2(rect.left() + 15.0, rect.center().y),
+        Icon::Search,
+        IconSize::Small,
+        tones,
+        None,
+    );
+    p.text(
+        egui::pos2(rect.left() + 30.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        hint,
+        egui::FontId::proportional(12.0),
+        t.text_weak,
+    );
+    p.text(
+        egui::pos2(rect.right() - 12.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "Ctrl+K",
+        egui::FontId::monospace(10.5),
+        t.text_weak,
+    );
+    r.on_hover_cursor(egui::CursorIcon::Text)
+}
+
 fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
-    group(ui, &t("ui.ribbon.group.project"), |ui| {
-        fire(
-            big(
-                ui,
-                Icon::New,
-                Some(Badge::New),
-                &t("ui.rb.new"),
-                true,
-                false,
-            ),
-            Action::New,
-            out,
-        );
-        fire(
-            big(ui, Icon::Open, None, &t("ui.rb.open"), true, false),
-            Action::Open,
-            out,
-        );
-        stack(
-            ui,
-            IconSize::Small,
-            vec![
-                (Icon::SaveAs, t("ui.rb.save_as"), s, false, Action::SaveAs),
-                (
-                    Icon::Example,
-                    t("ui.rb.example"),
-                    true,
+    let launched = group(
+        ui,
+        &t("ui.ribbon.group.levels"),
+        Some(Action::Grids),
+        |ui| {
+            fire(
+                big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false),
+                Action::Grids,
+                out,
+            );
+            fire(
+                big(
+                    ui,
+                    Icon::Level,
+                    Some(Badge::New),
+                    &t("ui.rb.level"),
+                    s,
                     false,
-                    Action::Example,
                 ),
-            ],
-            out,
-        );
-    });
-    group(ui, &t("ui.ribbon.group.levels"), |ui| {
-        fire(
-            big(
-                ui,
-                Icon::Level,
-                Some(Badge::New),
-                &t("ui.rb.level"),
-                s,
-                false,
-            ),
-            Action::Level,
-            out,
-        );
-        fire(
-            big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false),
-            Action::Grids,
-            out,
-        );
-    });
-    group(ui, &t("ui.ribbon.group.members"), |ui| {
+                Action::Level,
+                out,
+            );
+        },
+    );
+    if launched.is_some() {
+        *out = launched;
+    }
+    group(ui, &t("ui.ribbon.group.members"), None, |ui| {
         for (icon, key, action) in [
             (Icon::Beam, "ui.rb.beam", Action::Beam),
             (Icon::Column, "ui.rb.column", Action::Column),
@@ -677,33 +778,51 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             fire(big(ui, icon, None, &t(key), s, false), action, out);
         }
     });
-    group(ui, &t("ui.ribbon.group.loads"), |ui| {
+    group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
         fire(
             big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
             Action::Load,
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.edit"), |ui| {
-        stack(
-            ui,
-            IconSize::Small,
-            vec![
-                (Icon::Undo, t("ui.action.undo"), s, false, Action::Undo),
-                (Icon::Redo, t("ui.action.redo"), s, false, Action::Redo),
-                (
-                    Icon::Delete,
-                    t("ui.rb.delete"),
-                    s && st.has_selection,
-                    false,
-                    Action::Delete,
-                ),
-            ],
+    group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
+        fire(
+            big(
+                ui,
+                Icon::Delete,
+                None,
+                &t("ui.rb.delete"),
+                st.selection > 0,
+                false,
+            ),
+            Action::Delete,
             out,
         );
-        fire(
-            big(ui, Icon::Search, None, &t("ui.rb.palette"), s, false),
-            Action::Palette,
+        stack(
+            ui,
+            vec![
+                (
+                    Icon::Labels,
+                    t("ui.rb.rename"),
+                    st.selection == 1,
+                    false,
+                    Action::Rename,
+                ),
+                (
+                    Icon::SelectSimilar,
+                    t("ui.rb.select_similar"),
+                    st.selection > 0,
+                    false,
+                    Action::SelectSimilar,
+                ),
+                (
+                    Icon::SelectClear,
+                    t("ui.rb.select_clear"),
+                    st.selection > 0,
+                    false,
+                    Action::ClearSelection,
+                ),
+            ],
             out,
         );
     });
@@ -713,120 +832,160 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
-    group(ui, &t("ui.ribbon.group.analysis"), |ui| {
+    group(ui, &t("ui.ribbon.group.analysis"), None, |ui| {
+        use app_api::SolverKind as K;
+        let solvers = [
+            (K::Frame, "ui.rb.solver_frame", "ui.rb.solver_frame_short"),
+            (
+                K::FramePinned,
+                "ui.rb.solver_pinned",
+                "ui.rb.solver_pinned_short",
+            ),
+            (
+                K::SimpleSpan,
+                "ui.rb.solver_simple",
+                "ui.rb.solver_simple_short",
+            ),
+        ];
+        let short = solvers
+            .iter()
+            .find(|(k, _, _)| *k == st.solver)
+            .map_or(String::new(), |(_, _, s)| t(s));
+        let r = big_ex(
+            ui,
+            Icon::Column,
+            None,
+            &format!("{}|{short}", t("ui.rb.solver")),
+            s,
+            false,
+            true,
+        );
+        let r = plain_tip(r, &t("ui.rb.solver_tip"));
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(260.0);
+            for (k, key, _) in solvers {
+                if ui.radio(st.solver == k, t(key)).clicked() {
+                    *out = Some(Action::Solver(k));
+                    ui.close();
+                }
+            }
+        });
         fire(
             big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false),
             Action::ShowAnalysis,
             out,
         );
-        use app_api::SolverKind as K;
-        stack(
-            ui,
-            IconSize::Small,
-            vec![
-                (
-                    Icon::Column,
-                    t("ui.rb.solver_frame"),
-                    s,
-                    st.solver == K::Frame,
-                    Action::Solver(K::Frame),
-                ),
-                (
-                    Icon::Brace,
-                    t("ui.rb.solver_pinned"),
-                    s,
-                    st.solver == K::FramePinned,
-                    Action::Solver(K::FramePinned),
-                ),
-                (
-                    Icon::Beam,
-                    t("ui.rb.solver_simple"),
-                    s,
-                    st.solver == K::SimpleSpan,
-                    Action::Solver(K::SimpleSpan),
-                ),
-            ],
-            out,
-        );
     });
-    group(ui, &t("ui.ribbon.group.design"), |ui| {
-        // one button per design code of the workspace
-        for id in &st.codes {
-            let alias = id.split(':').next().unwrap_or(id);
-            let (icon, label) = match alias {
-                "nbr8800" => (Icon::CheckSteel, t("ui.rb.check_steel")),
-                "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
-                other => (Icon::Utilization, other.to_uppercase()),
-            };
+    let launched = group(
+        ui,
+        &t("ui.ribbon.group.design"),
+        Some(Action::ShowChecks(None)),
+        |ui| {
+            for id in &st.codes {
+                let alias = id.split(':').next().unwrap_or(id);
+                let (icon, label) = match alias {
+                    "nbr8800" => (Icon::CheckSteel, t("ui.rb.check_steel")),
+                    "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
+                    other => (Icon::Utilization, other.to_uppercase()),
+                };
+                fire(
+                    big(ui, icon, None, &label, s, st.checks_filter == Some(alias)),
+                    Action::ShowChecks(Some(alias)),
+                    out,
+                );
+            }
             fire(
-                big(ui, icon, None, &label, s, st.checks_filter == Some(alias)),
-                Action::ShowChecks(Some(alias)),
+                big(
+                    ui,
+                    Icon::Utilization,
+                    None,
+                    &t("ui.rb.all_checks"),
+                    s,
+                    st.checks_filter.is_none() && st.open_panels.contains(&Panel::Checks),
+                ),
+                Action::ShowChecks(None),
                 out,
             );
-        }
+        },
+    );
+    if launched.is_some() {
+        *out = launched;
+    }
+    let launched = group(
+        ui,
+        &t("ui.ribbon.group.diagrams"),
+        Some(Action::ShowAnalysis),
+        |ui| {
+            for (icon, key, d) in [
+                (Icon::DiagramMoment, "ui.rb.moment", Diagram::Moment),
+                (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
+                (Icon::DiagramAxial, "ui.rb.axial", Diagram::Axial),
+            ] {
+                fire(
+                    big(
+                        ui,
+                        icon,
+                        None,
+                        &t(key),
+                        s && st.has_results,
+                        st.view.diagram == d,
+                    ),
+                    Action::Diagram(d),
+                    out,
+                );
+            }
+        },
+    );
+    if launched.is_some() {
+        *out = launched;
+    }
+    group(ui, &t("ui.ribbon.group.results"), None, |ui| {
+        color_menu(ui, st, out);
+        let issues = if st.issues > 0 {
+            format!("{}|({})", t("ui.rb.issues"), st.issues)
+        } else {
+            t("ui.rb.issues")
+        };
         fire(
-            big(
-                ui,
-                Icon::Utilization,
-                None,
-                &t("ui.rb.all_checks"),
-                s,
-                false,
-            ),
-            Action::ShowChecks(None),
-            out,
-        );
-    });
-    group(ui, &t("ui.ribbon.group.diagrams"), |ui| {
-        for (icon, key, d) in [
-            (Icon::DiagramMoment, "ui.rb.moment", Diagram::Moment),
-            (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
-            (Icon::DiagramAxial, "ui.rb.axial", Diagram::Axial),
-        ] {
-            fire(
-                big(ui, icon, None, &t(key), s, st.view.diagram == d),
-                Action::Diagram(d),
-                out,
-            );
-        }
-    });
-    group(ui, &t("ui.ribbon.group.model_check"), |ui| {
-        let label = format!("{}|({})", t("ui.rb.issues"), st.issues);
-        fire(
-            big(ui, Icon::Validate, None, &label, s, false),
+            big(ui, Icon::Validate, None, &issues, s, false),
             Action::ShowIssues,
             out,
         );
-    });
-    group(ui, &t("ui.ribbon.group.report"), |ui| {
         fire(
             big(ui, Icon::Report, None, &t("ui.rb.report"), s, false),
             Action::ExportReport,
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.colors"), |ui| {
-        stack(
-            ui,
-            IconSize::Medium,
-            vec![
-                (
-                    Icon::Utilization,
-                    t("ui.view.color_ratio"),
-                    s,
-                    st.view.color == ColorMode::Utilization,
-                    Action::Color(ColorMode::Utilization),
-                ),
-                (
-                    Icon::Material,
-                    t("ui.view.color_material"),
-                    s,
-                    st.view.color == ColorMode::Material,
-                    Action::Color(ColorMode::Material),
-                ),
-            ],
-            out,
-        );
+}
+
+/// "Color by" as one button with a menu (two exclusive options).
+fn color_menu(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let (icon, current) = match st.view.color {
+        ColorMode::Utilization => (Icon::Utilization, t("ui.view.color_ratio")),
+        ColorMode::Material => (Icon::Material, t("ui.view.color_material")),
+    };
+    let r = big_ex(
+        ui,
+        icon,
+        None,
+        &format!("{}|{}", t("ui.rb.color_by"), current),
+        st.has_session,
+        false,
+        true,
+    );
+    egui::Popup::menu(&r).show(|ui| {
+        for (m, key) in [
+            (ColorMode::Utilization, "ui.view.color_ratio"),
+            (ColorMode::Material, "ui.view.color_material"),
+        ] {
+            if ui.radio(st.view.color == m, t(key)).clicked() {
+                *out = Some(Action::Color(m));
+                ui.close();
+            }
+        }
     });
 }
 
@@ -834,15 +993,16 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
-    group(ui, &t("ui.ribbon.group.views2d"), |ui| {
+    group(ui, &t("ui.ribbon.group.views2d"), None, |ui| {
         let in_plan = matches!(st.view_kind, ViewKind::Plan(_));
-        let plan = big(
+        let plan = big_ex(
             ui,
             Icon::PlanView,
             None,
             &t("ui.rb.plan"),
             s && !st.levels.is_empty(),
             in_plan,
+            true,
         );
         egui::Popup::menu(&plan).show(|ui| {
             for (id, name) in st.levels.iter().rev() {
@@ -856,13 +1016,14 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             }
         });
         let in_elev = matches!(st.view_kind, ViewKind::Elevation(_));
-        let elev = big(
+        let elev = big_ex(
             ui,
             Icon::ElevationView,
             None,
             &t("ui.rb.elevation"),
             s && !st.grids.is_empty(),
             in_elev,
+            true,
         );
         egui::Popup::menu(&elev).show(|ui| {
             for (id, name) in &st.grids {
@@ -888,34 +1049,34 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.views"), |ui| {
+    group(ui, &t("ui.ribbon.group.camera"), None, |ui| {
+        let in3d = s && st.view_kind == ViewKind::ThreeD;
         fire(
-            big(ui, Icon::ViewIso, None, &t("ui.view.iso"), s, false),
+            big(ui, Icon::ViewIso, None, &t("ui.view.iso"), in3d, false),
             Action::View(View::Iso),
             out,
         );
         stack(
             ui,
-            IconSize::Small,
             vec![
                 (
                     Icon::ViewFront,
                     t("ui.view.front"),
-                    s,
+                    in3d,
                     false,
                     Action::View(View::Front),
                 ),
                 (
                     Icon::ViewSide,
                     t("ui.view.side"),
-                    s,
+                    in3d,
                     false,
                     Action::View(View::Side),
                 ),
                 (
                     Icon::ViewTop,
                     t("ui.view.top"),
-                    s,
+                    in3d,
                     false,
                     Action::View(View::Top),
                 ),
@@ -928,27 +1089,18 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.display"), |ui| {
-        stack(
+    group(ui, &t("ui.ribbon.group.display"), None, |ui| {
+        checks(
             ui,
-            IconSize::Small,
             vec![
+                (t("ui.view.grid"), s, st.view.show_grid, Action::ToggleGrid),
                 (
-                    Icon::Grid,
-                    t("ui.view.grid"),
-                    s,
-                    st.view.show_grid,
-                    Action::ToggleGrid,
-                ),
-                (
-                    Icon::Load,
                     t("ui.view.loads"),
                     s,
                     st.view.show_loads,
                     Action::ToggleLoads,
                 ),
                 (
-                    Icon::Labels,
                     t("ui.view.labels"),
                     s,
                     st.view.show_labels,
@@ -957,51 +1109,46 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             ],
             out,
         );
-        stack(
-            ui,
-            IconSize::Medium,
-            vec![
-                (
-                    Icon::Utilization,
-                    t("ui.view.color_ratio"),
-                    s,
-                    st.view.color == ColorMode::Utilization,
-                    Action::Color(ColorMode::Utilization),
-                ),
-                (
-                    Icon::Material,
-                    t("ui.view.color_material"),
-                    s,
-                    st.view.color == ColorMode::Material,
-                    Action::Color(ColorMode::Material),
-                ),
-            ],
+        color_menu(ui, st, out);
+        fire(
+            big(
+                ui,
+                Icon::ZoomFit,
+                None,
+                &t("ui.rb.show_all"),
+                st.cmd.hidden > 0,
+                false,
+            ),
+            Action::ShowAll,
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.panels"), |ui| {
-        let entry = |p: Panel| {
-            (
-                p.icon(),
-                t(p.label()),
-                s,
-                st.open_panels.contains(&p),
-                Action::TogglePanel(p),
-            )
-        };
-        for column in Panel::TOGGLABLE.chunks(3) {
-            stack(
-                ui,
-                IconSize::Small,
-                column.iter().map(|p| entry(*p)).collect(),
-                out,
-            );
-        }
-        let layout = big(ui, Icon::Settings, None, &t("ui.rb.layout"), s, false);
+    group(ui, &t("ui.ribbon.group.window"), None, |ui| {
+        let panels = big_ex(ui, Icon::Settings, None, &t("ui.rb.panels"), s, false, true);
+        egui::Popup::menu(&panels).show(|ui| {
+            ui.set_min_width(260.0);
+            for p in Panel::TOGGLABLE {
+                let a = Action::TogglePanel(p);
+                let mut on = st.open_panels.contains(&p);
+                let key = commands::get(&a)
+                    .and_then(|c| c.shortcut_text(ui.ctx()))
+                    .unwrap_or_default();
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut on, t(p.label())).clicked() {
+                        *out = Some(a.clone());
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.weak(key);
+                    });
+                });
+            }
+        });
+        let layout = big_ex(ui, Icon::PlanView, None, &t("ui.rb.layout"), s, false, true);
         egui::Popup::menu(&layout).show(|ui| {
-            for l in DockLayout::ALL {
-                if ui.button(t(l.label())).clicked() {
-                    *out = Some(Action::Layout(l));
+            ui.set_min_width(220.0);
+            for lay in DockLayout::ALL {
+                if ui.button(t(lay.label())).clicked() {
+                    *out = Some(Action::Layout(lay));
                     ui.close();
                 }
             }
@@ -1012,95 +1159,12 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             }
         });
     });
-    group(ui, &t("ui.ribbon.group.interface"), |ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let width = 170.0;
-            let lang = row(
-                ui,
-                IconSize::Medium,
-                Icon::Language,
-                &t("ui.settings.language"),
-                width,
-                true,
-                false,
-            );
-            egui::Popup::menu(&lang).show(|ui| {
-                for (loc, name) in [
-                    (Locale::EnUs, "English (US)"),
-                    (Locale::PtBr, "Português (Brasil)"),
-                ] {
-                    if ui.radio(st.locale == loc, name).clicked() {
-                        *out = Some(Action::Language(loc));
-                        ui.close();
-                    }
-                }
-            });
-            let units = row(
-                ui,
-                IconSize::Medium,
-                Icon::Units,
-                &t("ui.settings.units"),
-                width,
-                true,
-                false,
-            );
-            egui::Popup::menu(&units).show(|ui| {
-                for (u, name) in [
-                    (UnitSystem::SiKn, "SI (m, kN, MPa)"),
-                    (UnitSystem::MksTf, "MKS (m, tf, kgf/cm²)"),
-                    (UnitSystem::Imperial, "Imperial (ft, kip, ksi)"),
-                ] {
-                    if ui.radio(st.units == u, name).clicked() {
-                        *out = Some(Action::Units(u));
-                        ui.close();
-                    }
-                }
-            });
-            let theme = row(
-                ui,
-                IconSize::Medium,
-                Icon::Settings,
-                &t("ui.settings.theme"),
-                width,
-                true,
-                false,
-            );
-            egui::Popup::menu(&theme).show(|ui| {
-                for (p, key) in [
-                    (egui::ThemePreference::Dark, "ui.cmd.theme_dark"),
-                    (egui::ThemePreference::Light, "ui.cmd.theme_light"),
-                    (egui::ThemePreference::System, "ui.cmd.theme_system"),
-                ] {
-                    if ui.radio(st.theme == p, t(key)).clicked() {
-                        *out = Some(Action::Theme(p));
-                        ui.close();
-                    }
-                }
-            });
-        });
-    });
-}
-
-/// Contextual tab title, drawn on an accent ground like other CAD tools' selection tabs.
-fn contextual_title(ui: &mut Ui, label: &str, active: bool) -> bool {
-    let font = egui::FontId::proportional(13.0);
-    let (fill, ink) = if active {
-        (accent(ui), Color32::WHITE)
-    } else {
-        (accent(ui).gamma_multiply(0.18), accent(ui))
-    };
-    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 26.0), Sense::click());
-    ui.painter().rect_filled(rect, RADIUS, fill);
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
-    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
-    group(ui, &t("ui.ribbon.group.select"), |ui| {
+    group(ui, &t("ui.ribbon.group.select"), None, |ui| {
         fire(
             big(
                 ui,
@@ -1115,7 +1179,6 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
         stack(
             ui,
-            IconSize::Small,
             vec![
                 (
                     Icon::SelectSimilar,
@@ -1131,28 +1194,20 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     false,
                     Action::ClearSelection,
                 ),
+                (
+                    Icon::ZoomFit,
+                    t("ui.rb.zoom_selection").replace('|', " "),
+                    true,
+                    false,
+                    Action::ZoomSelection,
+                ),
             ],
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.navigate"), |ui| {
-        fire(
-            big(
-                ui,
-                Icon::ZoomFit,
-                None,
-                &t("ui.rb.zoom_selection"),
-                true,
-                false,
-            ),
-            Action::ZoomSelection,
-            out,
-        );
-    });
-    group(ui, &t("ui.ribbon.group.visibility"), |ui| {
+    group(ui, &t("ui.ribbon.group.visibility"), None, |ui| {
         stack(
             ui,
-            IconSize::Small,
             vec![
                 (
                     Icon::SelectSimilar,
@@ -1179,7 +1234,7 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.inspect"), |ui| {
+    group(ui, &t("ui.ribbon.group.inspect"), None, |ui| {
         fire(
             big(
                 ui,
@@ -1206,7 +1261,6 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
         stack(
             ui,
-            IconSize::Small,
             [
                 (Icon::DiagramMoment, "ui.rb.moment", Diagram::Moment),
                 (Icon::DiagramShear, "ui.rb.shear", Diagram::Shear),
@@ -1226,15 +1280,27 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.edit"), |ui| {
-        fire(
-            big(ui, Icon::Delete, None, &t("ui.rb.delete"), true, false),
-            Action::Delete,
-            out,
-        );
+    group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
         fire(
             big(ui, Icon::Load, None, &t("ui.rb.load"), true, false),
             Action::Load,
+            out,
+        );
+        fire(
+            big(
+                ui,
+                Icon::Labels,
+                None,
+                &t("ui.rb.rename"),
+                st.selection == 1,
+                false,
+            ),
+            Action::Rename,
+            out,
+        );
+        fire(
+            big(ui, Icon::Delete, None, &t("ui.rb.delete"), true, false),
+            Action::Delete,
             out,
         );
     });
@@ -1244,22 +1310,40 @@ fn collaborate_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
-    group(ui, &t("ui.ribbon.group.agents"), |ui| {
-        let label = format!("{}|({})", t("ui.rb.proposals"), st.proposals);
+    group(ui, &t("ui.ribbon.group.agents"), None, |ui| {
+        let label = if st.proposals > 0 {
+            format!("{}|({})", t("ui.rb.proposals"), st.proposals)
+        } else {
+            t("ui.rb.proposals")
+        };
         fire(
-            big(ui, Icon::Agent, None, &label, s, st.proposals > 0),
+            big(
+                ui,
+                Icon::Agent,
+                None,
+                &label,
+                s,
+                st.open_panels.contains(&Panel::Proposals),
+            ),
             Action::ShowProposals,
             out,
         );
         fire(
-            big(ui, Icon::Connect, None, &t("ui.rb.connect"), s, false),
+            big(ui, Icon::Connect, None, &t("ui.rb.connect"), true, false),
             Action::ConnectAgent,
             out,
         );
     });
-    group(ui, &t("ui.ribbon.group.audit"), |ui| {
+    group(ui, &t("ui.ribbon.group.audit"), None, |ui| {
         fire(
-            big(ui, Icon::History, None, &t("ui.rb.history"), s, false),
+            big(
+                ui,
+                Icon::History,
+                None,
+                &t("ui.rb.history"),
+                s,
+                st.open_panels.contains(&Panel::History),
+            ),
             Action::ShowHistory,
             out,
         );

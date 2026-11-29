@@ -198,6 +198,14 @@ fn style(s: &mut Style, t: &Tokens) {
     v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
 }
 
+/// Overlay colors: dialog shadows and the backdrop behind modal dialogs.
+pub mod overlay {
+    use egui::Color32;
+
+    pub const SHADOW: Color32 = Color32::from_black_alpha(90);
+    pub const BACKDROP: Color32 = Color32::from_black_alpha(110);
+}
+
 /// Theme preference saved in the app storage.
 pub fn parse_pref(s: &str) -> Option<ThemePreference> {
     match s {

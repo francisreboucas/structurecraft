@@ -1,6 +1,8 @@
 use super::*;
+use crate::app::dialog::{self, Choice, Footer, Spec};
 
 mod forms;
+mod levels;
 
 impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
@@ -12,55 +14,100 @@ impl StructureApp {
         self.report_window(ctx);
         self.grid_window(ctx);
         self.help_window(ctx);
+        self.preferences_window(ctx);
         if self.connect_open {
             self.connect_window(ctx);
         }
     }
 
+    /// A dialog is open: Esc and single-key shortcuts belong to it.
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.member_form.open
+            || self.level_form.open
+            || self.load_form.open
+            || self.new_form.open
+            || self.grid_form.open
+            || self.help_open
+            || self.connect_open
+            || self.report_check.is_some()
+            || self.prefs.is_some()
+    }
+
     pub(crate) fn help_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.help_open;
-        egui::Window::new(tr(self.locale, "ui.menu.help"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_max_width(520.0);
-                ui.label(tr(self.locale, "ui.help.navigation"));
-                ui.separator();
-                ui.label(RichText::new(tr(self.locale, "ui.help.shortcuts")).strong());
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("shortcuts")
-                            .num_columns(2)
-                            .striped(true)
-                            .spacing([24.0, 4.0])
-                            .show(ui, |ui| {
-                                for s in commands::all().iter().filter(|s| !s.keys.is_empty()) {
-                                    ui.label(s.title(self.locale));
-                                    let keys: Vec<String> =
-                                        s.keys.iter().map(|k| ctx.format_shortcut(k)).collect();
-                                    ui.monospace(keys.join("  ·  "));
-                                    ui.end_row();
-                                }
-                                ui.label(tr(self.locale, "ui.cmd.cancel"));
-                                ui.monospace("Esc");
+        if !self.help_open {
+            return;
+        }
+        let l = self.locale;
+        let t = |k: &str| tr(l, k);
+        let title = t("ui.menu.help");
+        let subtitle = format!("StructureCraft {}", env!("CARGO_PKG_VERSION"));
+        let spec = Spec {
+            id: "help-dialog",
+            icon: Icon::Help,
+            title: &title,
+            subtitle: &subtitle,
+            width: 600.0,
+            modal: false,
+        };
+        let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            dialog::section(ui, &t("ui.help.mouse"));
+            for (k, v) in [
+                ("ui.help.orbit", "ui.help.orbit_how"),
+                ("ui.help.pan", "ui.help.pan_how"),
+                ("ui.help.zoom", "ui.help.zoom_how"),
+                ("ui.help.select", "ui.help.select_how"),
+                ("ui.help.menu", "ui.help.menu_how"),
+            ] {
+                dialog::field(ui, &t(k), None, |ui| {
+                    ui.label(RichText::new(t(v)).color(tk.text));
+                });
+            }
+            dialog::section(ui, &t("ui.help.shortcuts"));
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("shortcuts")
+                        .num_columns(2)
+                        .striped(true)
+                        .spacing([24.0, 4.0])
+                        .min_col_width(dialog::LABEL_W)
+                        .show(ui, |ui| {
+                            for s in commands::all().iter().filter(|s| !s.keys.is_empty()) {
+                                ui.horizontal(|ui| {
+                                    for k in &s.keys {
+                                        key_cap(ui, &ctx.format_shortcut(k));
+                                    }
+                                });
+                                ui.label(s.title(l));
                                 ui.end_row();
-                            });
-                    });
-                ui.separator();
-                ui.label(tr(self.locale, "ui.help.agents"));
-                ui.separator();
+                            }
+                            key_cap(ui, "Esc");
+                            ui.label(t("ui.cmd.cancel"));
+                            ui.end_row();
+                        });
+                });
+            dialog::section(ui, &t("ui.help.agents_title"));
+            ui.add(egui::Label::new(RichText::new(t("ui.help.agents")).color(tk.text)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
                 ui.hyperlink_to(
-                    tr(self.locale, "ui.help.repo"),
+                    t("ui.help.repo"),
                     "https://github.com/francisreboucas/structurecraft",
                 );
-                ui.weak(format!(
-                    "StructureCraft {} · GPL-3.0-or-later",
-                    env!("CARGO_PKG_VERSION")
-                ));
+                ui.label(RichText::new("· GPL-3.0-or-later").color(tk.text_weak));
             });
-        self.help_open = open;
+            Footer {
+                primary: t("ui.close"),
+                ready: Ok(()),
+                note: None,
+                cancel: None,
+                danger: false,
+            }
+        });
+        if choice != Choice::Stay {
+            self.help_open = false;
+        }
     }
 
     pub(crate) fn connect_window(&mut self, ctx: &egui::Context) {
@@ -69,54 +116,82 @@ impl StructureApp {
             .as_ref()
             .and_then(|s| s.path())
             .map(|p| p.display().to_string());
-        let mut open = self.connect_open;
         let mut copied = false;
-        let locale = self.locale;
+        let l = self.locale;
+        let t = |k: &str| tr(l, k);
         let hosting = self.mcp_host.as_ref().map(|h| h.clients());
         let mut toggle: Option<bool> = None;
-        egui::Window::new(tr(locale, "ui.connect.title"))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.set_max_width(520.0);
-                ui.label(tr(locale, "ui.help.agents"));
-                let Some(path) = &path else {
-                    ui.colored_label(
-                        crate::theme::of(ui).warn,
-                        tr(locale, "ui.connect.save_first"),
-                    );
-                    return;
+        let title = t("ui.connect.title");
+        let subtitle = t("ui.connect.subtitle");
+        let spec = Spec {
+            id: "connect-dialog",
+            icon: Icon::Connect,
+            title: &title,
+            subtitle: &subtitle,
+            width: 600.0,
+            modal: false,
+        };
+        let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            ui.add(egui::Label::new(RichText::new(t("ui.help.agents")).color(tk.text)).wrap());
+            let Some(path) = &path else {
+                return Footer {
+                    primary: t("ui.close"),
+                    ready: Err(t("ui.connect.save_first")),
+                    note: None,
+                    cancel: None,
+                    danger: false,
                 };
-                let cmd =
-                    format!("claude mcp add structurecraft -- stcad mcp \"{path}\" --mode propose");
-                ui.add(
-                    egui::TextEdit::multiline(&mut cmd.as_str())
-                        .code_editor()
-                        .desired_rows(2),
-                );
-                if ui.button(tr(locale, "ui.connect.copy")).clicked() {
+            };
+            dialog::section(ui, &t("ui.connect.client"));
+            let cmd =
+                format!("claude mcp add structurecraft -- stcad mcp \"{path}\" --mode propose");
+            egui::Frame::new()
+                .fill(tk.bg_input)
+                .stroke(egui::Stroke::new(1.0, tk.border))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(&cmd).monospace().color(tk.text)).wrap());
+                });
+            ui.horizontal(|ui| {
+                if ui.button(t("ui.connect.copy")).clicked() {
                     ui.ctx().copy_text(cmd.clone());
                     copied = true;
                 }
-                ui.weak(tr(locale, "ui.connect.modes"));
-                ui.separator();
-                let mut on = hosting.is_some();
-                if ui
-                    .checkbox(&mut on, tr(locale, "ui.connect.host"))
-                    .changed()
-                {
-                    toggle = Some(on);
-                }
-                ui.weak(tr(locale, "ui.connect.host_hint"));
-                if let Some(n) = hosting {
-                    ui.label(app_api::i18n::tr(
-                        locale,
-                        "ui.connect.hosting",
-                        &[("count", &n.to_string())],
-                    ));
-                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(t("ui.connect.modes"))
+                            .small()
+                            .color(tk.text_weak),
+                    )
+                    .wrap(),
+                );
             });
+            dialog::section(ui, &t("ui.connect.host_title"));
+            let mut on = hosting.is_some();
+            if ui.checkbox(&mut on, t("ui.connect.host")).changed() {
+                toggle = Some(on);
+            }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(t("ui.connect.host_hint"))
+                        .small()
+                        .color(tk.text_weak),
+                )
+                .wrap(),
+            );
+            Footer {
+                primary: t("ui.close"),
+                ready: Ok(()),
+                note: hosting.map(|n| {
+                    app_api::i18n::tr(l, "ui.connect.hosting", &[("count", &n.to_string())])
+                }),
+                cancel: None,
+                danger: false,
+            }
+        });
         match (toggle, path.as_ref()) {
             (Some(true), Some(p)) => match mcp_server::host::Host::start(Path::new(p)) {
                 Ok(h) => self.mcp_host = Some(h),
@@ -126,9 +201,11 @@ impl StructureApp {
             _ => {}
         }
         if copied {
-            self.info(tr(locale, "ui.connect.copied"));
+            self.info(t("ui.connect.copied"));
         }
-        self.connect_open = open;
+        if choice != Choice::Stay {
+            self.connect_open = false;
+        }
     }
 
     /// Command palette (Ctrl+K): every registered command, searchable in either language and by
@@ -258,6 +335,7 @@ impl StructureApp {
             return;
         };
         let l = self.locale;
+        let t = |k: &str| tr(l, k);
         let f = self.fmt();
         let mine: Vec<CheckResult> = self
             .checks
@@ -273,102 +351,160 @@ impl StructureApp {
             self.report_check = None;
             return;
         };
-        let mut open = true;
         let mut switch = None;
-        egui::Window::new(format!("{} — {}", tr(l, "report.records"), c.element_label))
-            .id(egui::Id::new("check-report"))
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(620.0)
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for o in &mine {
-                        let sel = o.code == code && o.check == check;
-                        let text = RichText::new(tr(l, &o.check))
-                            .color(viewport::utilization_color(o.utilization));
-                        if ui.selectable_label(sel, text).clicked() {
-                            switch = Some((o.element, o.code.clone(), o.check.clone()));
-                        }
+        let mut copied = false;
+        let title = format!("{} · {}", t("report.records"), c.element_label);
+        let subtitle = format!(
+            "{} {} · {}: {}",
+            c.code.to_uppercase(),
+            c.clause,
+            t("report.combination"),
+            c.combination
+        );
+        let spec = Spec {
+            id: "check-report",
+            icon: Icon::Report,
+            title: &title,
+            subtitle: &subtitle,
+            width: 680.0,
+            modal: false,
+        };
+        let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            // the element's other checks, as chips colored by their ratio
+            ui.horizontal_wrapped(|ui| {
+                for o in &mine {
+                    let sel = o.code == code && o.check == check;
+                    let text = RichText::new(format!("{:.2}  {}", o.utilization, tr(l, &o.check)))
+                        .color(if sel { tk.text } else { tk.text_weak });
+                    let r = ui.add(
+                        egui::Button::new(text)
+                            .corner_radius(12)
+                            .selected(sel)
+                            .stroke(egui::Stroke::new(
+                                1.0,
+                                viewport::utilization_color(o.utilization),
+                            )),
+                    );
+                    if r.clicked() && !sel {
+                        switch = Some((o.element, o.code.clone(), o.check.clone()));
                     }
-                });
-                ui.separator();
-                ui.heading(tr(l, &c.check));
-                ui.weak(format!(
-                    "{} {} · {}: {}",
-                    c.code.to_uppercase(),
-                    c.clause,
-                    tr(l, "report.combination"),
-                    c.combination
-                ));
-                ui.add_space(6.0);
-                if c.steps.is_empty() {
-                    ui.weak(tr(l, "ui.report.no_steps"));
                 }
-                egui::Grid::new("steps")
-                    .striped(true)
-                    .num_columns(4)
-                    .spacing([14.0, 5.0])
-                    .show(ui, |ui| {
-                        for st in &c.steps {
-                            ui.label(RichText::new(&st.symbol).monospace().strong());
-                            ui.label(tr(l, &st.label));
-                            ui.label(RichText::new(&st.formula).monospace().weak());
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(app_api::report::step_value(st, &f))
-                                            .monospace(),
-                                    );
-                                },
+            });
+            ui.add_space(6.0);
+            // verdict card
+            egui::Frame::new()
+                .fill(tk.bg_input)
+                .stroke(egui::Stroke::new(1.0, tk.border))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(tr(l, &c.check))
+                                    .strong()
+                                    .size(15.0)
+                                    .color(tk.text),
                             );
-                            ui.end_row();
-                        }
-                    });
-                ui.separator();
-                egui::Grid::new("result")
-                    .num_columns(2)
-                    .spacing([14.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label(tr(l, "report.demand"));
-                        ui.label(RichText::new(f.quantity(c.quantity, c.demand)).monospace());
-                        ui.end_row();
-                        ui.label(tr(l, "report.capacity"));
-                        ui.label(RichText::new(f.quantity(c.quantity, c.capacity)).monospace());
-                        ui.end_row();
-                        ui.label(RichText::new(tr(l, "report.utilization")).strong());
-                        ui.horizontal(|ui| {
-                            ratio_bar(ui, c.utilization, 110.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {}  ·  {} {}",
+                                    t("report.demand"),
+                                    f.quantity(c.quantity, c.demand),
+                                    t("report.capacity"),
+                                    f.quantity(c.quantity, c.capacity)
+                                ))
+                                .color(tk.text_weak),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (k, col) = match c.status {
-                                CheckStatus::Pass => ("status.pass", crate::theme::of(ui).ok),
-                                CheckStatus::Fail => ("status.fail", crate::theme::of(ui).error),
-                                CheckStatus::NotApplicable => {
-                                    ("status.na", crate::theme::of(ui).text_weak)
-                                }
+                                CheckStatus::Pass => ("status.pass", tk.ok),
+                                CheckStatus::Fail => ("status.fail", tk.error),
+                                CheckStatus::NotApplicable => ("status.na", tk.text_weak),
                             };
                             ui.label(RichText::new(tr(l, k)).color(col).strong());
+                            ratio_bar(ui, c.utilization, 120.0);
                         });
-                        ui.end_row();
                     });
-                if !c.notes.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(tr(l, "report.assumptions")).strong());
-                    for n in &c.notes {
-                        ui.label(format!("• {}", tr(l, n)));
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button(tr(l, "ui.report.copy")).clicked() {
-                        ui.ctx().copy_text(app_api::report::explain_text(&c, &f));
-                    }
-                    ui.weak(tr(l, "ui.report.hint"));
                 });
-            });
+            dialog::section(ui, &t("report.steps"));
+            if c.steps.is_empty() {
+                ui.label(RichText::new(t("ui.report.no_steps")).color(tk.text_weak));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("steps")
+                        .striped(true)
+                        .num_columns(4)
+                        .spacing([14.0, 6.0])
+                        .show(ui, |ui| {
+                            for st in &c.steps {
+                                ui.label(RichText::new(&st.symbol).monospace().strong());
+                                ui.label(tr(l, &st.label));
+                                ui.label(
+                                    RichText::new(&st.formula).monospace().color(tk.text_weak),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(app_api::report::step_value(st, &f))
+                                                .monospace(),
+                                        );
+                                    },
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    if !c.notes.is_empty() {
+                        dialog::section(ui, &t("report.assumptions"));
+                        for n in &c.notes {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("• {}", tr(l, n))).color(tk.text),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    }
+                });
+            ui.add_space(4.0);
+            if ui.button(t("ui.report.copy")).clicked() {
+                ui.ctx().copy_text(app_api::report::explain_text(&c, &f));
+                copied = true;
+            }
+            Footer {
+                primary: t("ui.close"),
+                ready: Ok(()),
+                note: Some(t("ui.report.hint")),
+                cancel: None,
+                danger: false,
+            }
+        });
+        if copied {
+            self.info(t("ui.report.copied"));
+        }
         if let Some(sw) = switch {
             self.report_check = Some(sw);
-        } else if !open {
+        } else if choice != Choice::Stay {
             self.report_check = None;
         }
     }
+}
+
+/// A keyboard key drawn as a key cap.
+fn key_cap(ui: &mut Ui, text: &str) {
+    let tk = crate::theme::of(ui);
+    egui::Frame::new()
+        .fill(tk.bg_input)
+        .stroke(egui::Stroke::new(1.0, tk.border))
+        .corner_radius(4)
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).monospace().size(11.5).color(tk.text));
+        });
 }

@@ -512,6 +512,139 @@ impl Session {
         }
     }
 
+    /// `set_level`: rename, move or change the storey height of a level, moving what lies on
+    /// the levels that move (see [`Command::SetLevel`]).
+    fn plan_set_level(
+        m: &Model,
+        level: &str,
+        name: Option<&str>,
+        elevation: Option<f64>,
+        height: Option<f64>,
+    ) -> Result<Vec<Op>, String> {
+        /// Least distance kept between two levels (m).
+        const GAP: f64 = 0.01;
+        /// A point is on a level when its z is this close to the level's elevation (m).
+        const ON: f64 = 1e-6;
+        let id = m.resolve_level(level).map_err(|e| e.to_string())?;
+        let mut levels: Vec<&Level> = m.levels.values().collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let i = levels.iter().position(|l| l.id == id).expect("resolved");
+        let below = i.checked_sub(1).map(|j| levels[j].elevation);
+        let above = levels.get(i + 1).map(|l| l.elevation);
+        let old = levels[i].elevation;
+
+        // the new elevation of every z: first this level alone, then everything from the
+        // level above upwards
+        let mut moves: Vec<(f64, f64)> = Vec::new(); // (from, delta) — z == from, or z >= from
+        let mut new_elev = old;
+        if let Some(e) = elevation {
+            if !e.is_finite() {
+                return Err("elevation must be finite".into());
+            }
+            if below.is_some_and(|b| e < b + GAP) || above.is_some_and(|a| e > a - GAP) {
+                return Err(format!(
+                    "elevation {e} m would change the order of the levels: keep it between {} and {}",
+                    below.map_or("-∞".to_string(), |b| format!("{:.3} m", b + GAP)),
+                    above.map_or("+∞".to_string(), |a| format!("{:.3} m", a - GAP)),
+                ));
+            }
+            new_elev = e;
+        }
+        let mut shift_above = 0.0;
+        if let Some(h) = height {
+            let Some(a) = above else {
+                return Err(format!(
+                    "level '{}' is the top level: there is no height up to a next level",
+                    levels[i].name
+                ));
+            };
+            if !h.is_finite() || h < GAP {
+                return Err(format!("height must be at least {GAP} m"));
+            }
+            shift_above = new_elev + h - a;
+        }
+        if new_elev != old {
+            moves.push((old, new_elev - old));
+        }
+        let above_from = above.unwrap_or(f64::INFINITY);
+        let map_z = |z: f64| -> f64 {
+            if shift_above != 0.0 && z >= above_from - ON {
+                z + shift_above
+            } else if new_elev != old && (z - old).abs() <= ON {
+                new_elev
+            } else {
+                z
+            }
+        };
+        let map_p = |p: &Point3| Point3 {
+            z: map_z(p.z),
+            ..*p
+        };
+
+        let mut ops = Vec::new();
+        // levels
+        for l in &levels {
+            let mut after = (*l).clone();
+            if l.id == id {
+                after.elevation = new_elev;
+                if let Some(n) = name {
+                    let n = n.trim();
+                    if n.is_empty() {
+                        return Err("level name cannot be empty".into());
+                    }
+                    if m.levels.values().any(|x| x.name == n && x.id != id) {
+                        return Err(format!("level '{n}' already exists"));
+                    }
+                    after.name = n.to_string();
+                }
+            } else if shift_above != 0.0 && l.elevation >= above_from - ON {
+                after.elevation = l.elevation + shift_above;
+            }
+            if &after != *l {
+                ops.push(Op::Update {
+                    before: Entity::Level((*l).clone()),
+                    after: Entity::Level(after),
+                });
+            }
+        }
+        if moves.is_empty() && shift_above == 0.0 {
+            return Ok(ops);
+        }
+        // what lies on the levels that move
+        for e in m.elements.values() {
+            let mut after = e.clone();
+            match &mut after.kind {
+                ElementKind::Member { axis, .. } => {
+                    *axis = Line3::new(map_p(&axis.start), map_p(&axis.end));
+                }
+                ElementKind::Slab { outline, .. } | ElementKind::Plate { outline, .. } => {
+                    for p in outline.iter_mut() {
+                        *p = map_p(p);
+                    }
+                }
+                ElementKind::Footing { position, .. } => *position = map_p(position),
+                ElementKind::Connection { .. } => {}
+            }
+            if &after != e {
+                ops.push(Op::Update {
+                    before: Entity::Element(e.clone()),
+                    after: Entity::Element(after),
+                });
+            }
+        }
+        for n in m.nodal_loads.values() {
+            let mut after = n.clone();
+            after.position = map_p(&n.position);
+            if &after != n {
+                ops.push(Op::Update {
+                    before: Entity::NodalLoad(n.clone()),
+                    after: Entity::NodalLoad(after),
+                });
+            }
+        }
+        Ok(ops)
+    }
+
     fn plan_one(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
         let el = |r: &str| -> Result<Element, String> {
             let id = m.resolve(r).map_err(|e| e.to_string())?;
@@ -528,6 +661,33 @@ impl Session {
                         name: name.clone(),
                         elevation: *elevation,
                     }),
+                }]
+            }
+            Command::SetLevel {
+                level,
+                name,
+                elevation,
+                height,
+            } => Self::plan_set_level(m, level, name.as_deref(), *elevation, *height)?,
+            Command::DeleteLevel { level } => {
+                let id = m.resolve_level(level).map_err(|e| e.to_string())?;
+                let users: Vec<String> = m
+                    .elements
+                    .values()
+                    .filter(|e| e.level == Some(id))
+                    .map(|e| e.label())
+                    .collect();
+                if !users.is_empty() {
+                    let more = if users.len() > 5 { ", …" } else { "" };
+                    return Err(format!(
+                        "level '{}' is used by {} element(s): {}{more}",
+                        m.levels[&id].name,
+                        users.len(),
+                        users.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                    ));
+                }
+                vec![Op::Delete {
+                    before: Entity::Level(m.levels[&id].clone()),
                 }]
             }
             Command::CreateMember {
@@ -1788,6 +1948,146 @@ mod tests {
             rotation: 0.0,
             releases: None,
         }
+    }
+
+    /// Two levels (0 and 3 m), a third at 6 m, a column 0→3, a beam at 3 and a column 3→6.
+    fn storeys() -> Session {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "storeys");
+        let col = |name: &str, z0: f64, z1: f64, level: &str| Command::CreateMember {
+            kind: MemberKind::Column,
+            start: [0.0, 0.0, z0],
+            end: [0.0, 0.0, z1],
+            material: "A572-50".into(),
+            section: SectionRef::Catalog {
+                designation: "W200x46.1".into(),
+            },
+            name: Some(name.into()),
+            level: Some(level.into()),
+            rotation: 0.0,
+            releases: None,
+        };
+        let mut beam = beam_cmd("B1");
+        if let Command::CreateMember { level, .. } = &mut beam {
+            *level = Some("L1".into());
+        }
+        s.execute(
+            &[
+                Command::CreateLevel {
+                    name: "L0".into(),
+                    elevation: 0.0,
+                },
+                Command::CreateLevel {
+                    name: "L1".into(),
+                    elevation: 3.0,
+                },
+                Command::CreateLevel {
+                    name: "L2".into(),
+                    elevation: 6.0,
+                },
+                col("C1", 0.0, 3.0, "L0"),
+                beam,
+                col("C2", 3.0, 6.0, "L1"),
+            ],
+            &h,
+        )
+        .unwrap();
+        s
+    }
+
+    fn ends(s: &Session, mark: &str) -> (f64, f64) {
+        let id = s.model().resolve(mark).unwrap();
+        let a = s.model().elements[&id].axis().unwrap();
+        (a.start.z, a.end.z)
+    }
+
+    fn elevation(s: &Session, name: &str) -> f64 {
+        let id = s.model().resolve_level(name).unwrap();
+        s.model().levels[&id].elevation
+    }
+
+    #[test]
+    fn moving_a_level_moves_what_lies_on_it() {
+        let mut s = storeys();
+        let h = ExecContext::local_human(Origin::Gui, "raise L1");
+        let set = Command::SetLevel {
+            level: "L1".into(),
+            name: None,
+            elevation: Some(3.5),
+            height: None,
+        };
+        s.execute(&[set], &h).unwrap();
+        assert_eq!(elevation(&s, "L1"), 3.5);
+        assert_eq!(ends(&s, "B1"), (3.5, 3.5), "the beam on L1 moves");
+        assert_eq!(ends(&s, "C1"), (0.0, 3.5), "the column below stretches");
+        assert_eq!(ends(&s, "C2"), (3.5, 6.0), "the column above shortens");
+        assert_eq!(elevation(&s, "L2"), 6.0, "other levels stay");
+        // one undo puts everything back
+        s.undo(&h).unwrap();
+        assert_eq!(ends(&s, "C1"), (0.0, 3.0));
+        assert_eq!(elevation(&s, "L1"), 3.0);
+    }
+
+    #[test]
+    fn a_storey_height_moves_the_levels_above() {
+        let mut s = storeys();
+        let h = ExecContext::local_human(Origin::Gui, "taller ground storey");
+        let set = Command::SetLevel {
+            level: "L0".into(),
+            name: Some("Ground".into()),
+            elevation: None,
+            height: Some(4.0),
+        };
+        s.execute(&[set], &h).unwrap();
+        assert!(s.model().resolve_level("Ground").is_ok());
+        assert_eq!(elevation(&s, "L1"), 4.0);
+        assert_eq!(elevation(&s, "L2"), 7.0);
+        assert_eq!(ends(&s, "C1"), (0.0, 4.0));
+        assert_eq!(ends(&s, "B1"), (4.0, 4.0));
+        assert_eq!(ends(&s, "C2"), (4.0, 7.0));
+    }
+
+    #[test]
+    fn level_edits_keep_the_order_and_names_unique() {
+        let mut s = storeys();
+        let h = ExecContext::local_human(Origin::Gui, "bad edits");
+        for bad in [
+            Command::SetLevel {
+                level: "L1".into(),
+                name: None,
+                elevation: Some(6.5),
+                height: None,
+            },
+            Command::SetLevel {
+                level: "L2".into(),
+                name: None,
+                elevation: None,
+                height: Some(3.0),
+            },
+            Command::SetLevel {
+                level: "L1".into(),
+                name: Some("L2".into()),
+                elevation: None,
+                height: None,
+            },
+        ] {
+            assert!(
+                s.execute(std::slice::from_ref(&bad), &h).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(elevation(&s, "L1"), 3.0);
+    }
+
+    #[test]
+    fn levels_in_use_cannot_be_deleted() {
+        let mut s = storeys();
+        let h = ExecContext::local_human(Origin::Gui, "delete levels");
+        let del = |l: &str| Command::DeleteLevel { level: l.into() };
+        assert!(s.execute(&[del("L1")], &h).is_err(), "B1 and C2 are on L1");
+        // L2 has no elements: it goes
+        s.execute(&[del("L2")], &h).unwrap();
+        assert!(s.model().resolve_level("L2").is_err());
     }
 
     #[test]

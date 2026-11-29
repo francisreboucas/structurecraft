@@ -501,6 +501,7 @@ pub fn aggregate(results: &mut AnalysisResults) {
             m_pos: mp,
             m_neg: mn,
             m_minor: 0.0,
+            v_minor: 0.0,
             stations: vec![],
             strip: Some(StripInfo {
                 dir,

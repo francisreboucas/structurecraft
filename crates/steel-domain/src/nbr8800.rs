@@ -538,6 +538,7 @@ mod tests {
             m_pos: 50_000.0,
             m_neg: 0.0,
             m_minor: 0.0,
+            v_minor: 0.0,
             stations: vec![],
             strip: None,
         };

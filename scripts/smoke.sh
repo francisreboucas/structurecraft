@@ -110,6 +110,12 @@ fi
 "$STCAD" log "$f" --limit 50 > "$OUT/log.txt"
 grep -q "Example frame" "$OUT/log.txt"
 
+# An external design code (plugin) checks the US frame when Python is available.
+if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+  STCAD_PLUGINS="$(cd "$(dirname "$0")/../examples/plugins/demo-asd" && pwd)"     "$STCAD" check "$OUT/us.stcad" --code demo-asd | tee "$OUT/plugin.txt"
+  grep -q "SB1" "$OUT/plugin.txt"
+fi
+
 # Two people work on copies; merging brings the other's transactions in, once.
 cp "$f" "$OUT/copy.stcad"
 "$STCAD" level add "$OUT/copy.stcad" --name "Roof" --elevation 6

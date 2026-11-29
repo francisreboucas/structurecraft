@@ -685,3 +685,7 @@ check.as_min_column = Armadura mínima do pilar
 report.schedule = Quadro de ferros
 report.mark = Posição
 report.role = Barras
+note.demo_plugin = Plugin de exemplo (demonstração do protocolo, não é uma norma).
+step.stress = Tensão
+step.allowable_stress = Tensão admissível
+step.w_el = Módulo resistente elástico

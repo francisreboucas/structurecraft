@@ -13,6 +13,7 @@ pub mod drawings;
 pub mod error;
 pub mod export;
 pub mod ifc_import;
+pub mod plugins;
 pub mod report;
 pub mod resolver;
 pub mod session;

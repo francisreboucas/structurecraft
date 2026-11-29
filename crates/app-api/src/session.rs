@@ -183,6 +183,8 @@ pub struct Session {
     proposals: BTreeMap<String, Proposal>,
     pub policy: Policy,
     codes: CodeRegistry,
+    /// Plugin codes and the workspaces they serve.
+    plugin_ws: Vec<(&'static str, Vec<String>)>,
     tol: Tolerance,
     analysis: Option<AnalysisResults>,
     subscribers: Vec<Sender<Event>>,
@@ -252,7 +254,8 @@ pub fn footing_column<'a>(
     })
 }
 
-fn default_codes() -> CodeRegistry {
+/// Built-in codes plus the plugins of `STCAD_PLUGINS`, with the workspaces each plugin serves.
+fn default_codes() -> (CodeRegistry, Vec<(&'static str, Vec<String>)>) {
     let mut r = CodeRegistry::default();
     r.register(Box::new(steel_domain::nbr8800::Nbr8800));
     r.register(Box::new(concrete_domain::nbr6118::Nbr6118));
@@ -262,7 +265,12 @@ fn default_codes() -> CodeRegistry {
     r.register(Box::new(concrete_domain::ec2::Ec2));
     r.register(Box::new(steel_domain::is800::Is800));
     r.register(Box::new(concrete_domain::is456::Is456));
-    r
+    let mut plugin_ws = vec![];
+    for p in crate::plugins::load() {
+        plugin_ws.push((p.id(), p.workspaces.clone()));
+        r.register(Box::new(p));
+    }
+    (r, plugin_ws)
 }
 
 /// Pending proposals live next to the project: `project.stcad` → `project.stcad.proposals.json`.
@@ -304,22 +312,34 @@ impl Session {
 
     /// Design codes available in the project's workspace.
     pub fn active_codes(&self) -> Vec<&'static str> {
-        let ws = self.workspace();
         self.codes
             .ids()
             .into_iter()
-            .filter(|c| ws.codes.contains(c))
+            .filter(|c| self.code_allowed(c))
             .collect()
     }
 
+    /// Whether a code may be used in the project's workspace: its own codes, and plugins that
+    /// list the workspace (or "*").
+    fn code_allowed(&self, id: &str) -> bool {
+        let ws = self.workspace();
+        ws.codes.contains(&id)
+            || self
+                .plugin_ws
+                .iter()
+                .any(|(p, list)| *p == id && list.iter().any(|w| w == ws.id || w == "*"))
+    }
+
     pub fn from_document(doc: Document) -> Self {
+        let (codes, plugin_ws) = default_codes();
         Self {
             doc,
             path: None,
             disk_mtime: None,
             proposals: BTreeMap::new(),
             policy: Policy::default(),
-            codes: default_codes(),
+            codes,
+            plugin_ws,
             tol: Tolerance::default(),
             analysis: None,
             subscribers: Vec::new(),
@@ -1574,7 +1594,7 @@ impl Session {
             return Err(ApiError::UnknownCode(code.into()));
         };
         // checking against another region's standard is refused, not silently done
-        if !self.workspace().codes.contains(&found.id()) {
+        if !self.code_allowed(found.id()) {
             return Err(ApiError::Other(format!(
                 "{} is not available in the '{}' workspace (codes: {})",
                 found.id(),

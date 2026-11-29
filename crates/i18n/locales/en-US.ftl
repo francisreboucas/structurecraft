@@ -686,3 +686,7 @@ check.as_min_column = Minimum column reinforcement
 report.schedule = Bar schedule
 report.mark = Mark
 report.role = Bars
+note.demo_plugin = Example plugin (protocol demonstration, not a design code).
+step.stress = Stress
+step.allowable_stress = Allowable stress
+step.w_el = Elastic section modulus

@@ -1,0 +1,8 @@
+# Example external design code (see crates/app-api/src/plugins.rs for the protocol).
+# Use it with: STCAD_PLUGINS=examples/plugins/demo-asd stcad check project.stcad --code demo-asd
+format = 1
+id = "demo-asd:2024"
+aliases = ["demo-asd"]
+family = "steel"
+workspaces = ["*"]
+command = ["python", "asd.py"]

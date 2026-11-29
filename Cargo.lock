@@ -250,6 +250,7 @@ dependencies = [
  "sha2",
  "steel-domain",
  "thiserror 2.0.21",
+ "toml",
  "uuid",
 ]
 

@@ -97,7 +97,7 @@ Nothing has been released yet; everything below will make up 0.1.0.
 
 - The checks table's code filter compared against the versioned code id and matched nothing.
 - Recent files on Windows no longer show the `\\?\` path prefix.
-- A column bending about its weak axis showed zero shear in the analysis summary (`stcad analyze`, the report and the results panel), which only read the strong-axis shear. Results now carry the weak-axis shear (`v_minor`, also readable by benchmarks) and the summaries show the larger of the two.
+- A column bending about its weak axis showed zero shear in the analysis summary (`stcad analyze`, the report and the results panel), which only read the strong-axis shear. Results now carry the weak-axis shear (`v_minor`, also readable by benchmarks) and the summaries show the larger of the two. The shear diagram (3D and 2D views) draws such a column too, from its weak-axis shear.
 - The properties panel no longer spills past its right edge in a narrow window: its two columns share the panel's width, long values and labels wrap, rows of several controls (the type picker and its *Edit* button, coordinates, rotation) wrap inside their cell, and the property grids start afresh when the panel's width changes (egui grids never shrink a column).
 
 [Unreleased]: https://github.com/francisreboucas/structurecraft/commits/main

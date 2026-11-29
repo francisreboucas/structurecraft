@@ -179,7 +179,7 @@ impl StructureApp {
                     }
                     ui.label(&r.combination);
                     ui.label(f.quantity(Quantity::Force, r.n));
-                    ui.label(f.quantity(Quantity::Force, r.v_max));
+                    ui.label(f.quantity(Quantity::Force, r.shear()));
                     ui.label(f.quantity(Quantity::Moment, r.m_pos));
                     ui.label(f.quantity(Quantity::Moment, r.m_neg));
                     ui.label(f.quantity(Quantity::Deflection, r.deflection));

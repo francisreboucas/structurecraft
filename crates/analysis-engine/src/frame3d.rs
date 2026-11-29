@@ -773,6 +773,7 @@ impl Solver for FrameSolver {
                     m_pos,
                     m_neg,
                     m_minor: pick(&|s| s.my),
+                    v_minor: pick(&|s| s.vz).abs(),
                     deflection: if c.limit_state == LimitState::Sls || bar.kind == MemberKind::Beam
                     {
                         defl
@@ -969,6 +970,19 @@ mod tests {
         // each column carries half the load
         let c = r.for_element(c1).next().unwrap();
         assert!((c.n - 30_000.0).abs() < 1.0, "{}", c.n);
+    }
+
+    #[test]
+    fn weak_axis_column_shear_is_reported() {
+        // the portal's columns bend about their weak axis (rotation 0, frame in XZ): their
+        // shear is the horizontal base reaction, which equals the beam's axial force
+        let (r, beam, c1) = portal(1e-4, false);
+        let b = r.for_element(beam).next().unwrap();
+        let c = r.for_element(c1).next().unwrap();
+        assert!(b.n.abs() > 1_000.0, "{}", b.n);
+        assert!((c.v_minor - b.n.abs()).abs() < 1.0, "{} {}", c.v_minor, b.n);
+        assert!(c.v_max.abs() < 1.0, "{}", c.v_max);
+        assert!((c.shear() - c.v_minor).abs() < 1e-9);
     }
 
     #[test]

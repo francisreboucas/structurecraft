@@ -101,7 +101,7 @@ pub fn analysis_table(r: &AnalysisResults, model: &Model, f: &Formatter) -> Stri
             label,
             m.combination.split(':').next().unwrap_or(""),
             f.quantity(Quantity::Force, m.n),
-            f.quantity(Quantity::Force, m.v_max),
+            f.quantity(Quantity::Force, m.shear()),
             f.quantity(Quantity::Moment, m.m_max),
         );
     }

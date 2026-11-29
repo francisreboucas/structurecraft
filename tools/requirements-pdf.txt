@@ -1,0 +1,2 @@
+# tools/catalog_from_pdf.py: text extraction from manufacturers' section tables
+pypdf==7.2.0

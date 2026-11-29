@@ -56,3 +56,22 @@ that it is distributed under that license (*inbound = outbound*). Sign off your 
 3. A new region adds a `Workspace` entry (combinations, units, grades, classes, profile prefixes,
    marks) and its `ui.ws.<id>.*` strings in every locale; the workspace test checks the data.
 
+## Adding a manufacturer's section table
+Catalogs live in `catalogs/*.toml` (format 2: see `crates/steel-domain/src/catalog.rs`). Most
+tables are published only as PDF; convert them with `tools/catalog_from_pdf.py` rather than by
+hand:
+
+1. `pip install -r tools/requirements-pdf.txt`, then `python tools/catalog_from_pdf.py SPEC PDF --dump`
+   to see how the text comes out (column by column, or one line per row).
+2. Write a spec in `tools/catalog_specs/` (the Gerdau one is the example): page, mode, the
+   designation pattern, the table's columns in order, derived values (e.g. `r = (h - dp) / 2`),
+   which columns go to the catalog, and the check tolerances.
+3. `python tools/catalog_from_pdf.py SPEC PDF catalogs/<name>.toml --stcad <stcad>`. Nothing is
+   written until every row passes the cross-checks (nominal mass, area, h = d − 2tf,
+   slenderness, W, r); the result is then loaded with `stcad catalog --check`, which checks the
+   properties against the dimensions.
+4. A row that fails is either a misread value (fix the spec) or an error in the manufacturer's
+   table: check it against the PDF and, only then, list it under `[checks.skip]` with a comment.
+   Scanned PDFs need OCR first; review every failing row by hand.
+5. Mark the file `status = "official"` only for the manufacturer's own table, cite it in
+   `source` with its revision, and do not commit the PDF: only the numbers go in.

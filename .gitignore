@@ -2,3 +2,4 @@
 *.stcad.tmp
 *.proposals.json
 /dist
+__pycache__/

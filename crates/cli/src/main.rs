@@ -200,7 +200,13 @@ enum Cmd {
     #[command(subcommand)]
     Proposal(ProposalCmd),
     /// Available sections, steel grades and concrete classes.
-    Catalog,
+    Catalog {
+        /// Loads a catalog file (shapes or plate series) with the same parser and checks the
+        /// application uses (format, positive values, properties against dimensions) and
+        /// prints a summary; fails on the first bad row.
+        #[arg(long, value_name = "FILE")]
+        check: Option<PathBuf>,
+    },
     /// Starts the MCP server (stdio) on a model. When the structurecraft app hosts agents for
     /// this project, relays to it instead, so the app stays the only writer.
     Mcp {
@@ -1574,7 +1580,29 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 println!("rejected {token}");
             }
         },
-        Cmd::Catalog => {
+        Cmd::Catalog { check: Some(path) } => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
+            let c = app_api::steel_domain::catalog::parse(&text)
+                .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
+            let what = if c.thicknesses.is_empty() {
+                format!("{} shapes", c.shapes.len())
+            } else {
+                format!(
+                    "plate series '{}', {} thicknesses",
+                    c.id,
+                    c.thicknesses.len()
+                )
+            };
+            println!(
+                "{}: ok, format {}, {what}, status {} ({})",
+                path.display(),
+                c.format,
+                c.status,
+                c.source
+            );
+        }
+        Cmd::Catalog { check: None } => {
             let series: Vec<_> = app_api::steel_domain::catalog::plate_series_ids()
                 .into_iter()
                 .filter_map(app_api::workspace::plate_series_info)

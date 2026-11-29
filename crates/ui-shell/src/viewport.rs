@@ -188,6 +188,16 @@ impl Projector {
         }
     }
 
+    /// Ray (origin, unit direction) through a screen point.
+    fn ray(&self, p: Pos2) -> (V3, V3) {
+        let x = (p.x - self.center.x) as f64 / self.scale;
+        let y = (self.center.y - p.y) as f64 / self.scale;
+        (
+            self.eye,
+            self.f.add(self.r.mul(x)).add(self.u.mul(y)).norm(),
+        )
+    }
+
     /// Screen point and depth; `None` behind the camera.
     fn project(&self, p: V3) -> Option<(Pos2, f64)> {
         let d = p.sub(self.eye);
@@ -270,6 +280,16 @@ pub struct ViewportOutput {
     /// `Some(None)`: click on empty space (clears the selection).
     pub clicked: Option<Option<Id>>,
     pub fit_requested: bool,
+    /// New axes from a finished grip drag (one transaction).
+    pub edit: Option<Vec<crate::view2d::AxisEdit>>,
+}
+
+/// A grip being dragged in the 3D view: the node, the member ends at it and the plane of the
+/// motion (horizontal through the node; vertical while Shift is held).
+#[derive(Debug, Clone)]
+pub struct GripDrag {
+    origin: V3,
+    ends: Vec<(Id, usize)>,
 }
 
 pub const STEEL: Color32 = Color32::from_rgb(112, 146, 182);
@@ -470,7 +490,13 @@ fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 /// Draws the viewport and handles navigation and selection.
-pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) -> ViewportOutput {
+pub fn show(
+    ui: &mut Ui,
+    cam: &mut Camera,
+    opts: &ViewOptions,
+    scene: &Scene,
+    grip: &mut Option<GripDrag>,
+) -> ViewportOutput {
     let mut out = ViewportOutput::default();
     let rect = ui.available_rect_before_wrap();
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -727,6 +753,130 @@ pub fn show(ui: &mut Ui, cam: &mut Camera, opts: &ViewOptions, scene: &Scene) ->
             ];
             let stroke = Stroke::new(if selected { 2.0 } else { 1.2 }, Color32::WHITE);
             painter.add(Shape::convex_polygon(pts, fill, stroke));
+        }
+    }
+
+    // ---- grips on the ends of the selected members: drag to move the node (Shift: vertical)
+    let snap = |v: f64| (v / 0.05).round() * 0.05;
+    let node_ends = |p: V3| -> Vec<(Id, usize)> {
+        let mut v = vec![];
+        for e in model.elements.values() {
+            if let Some(a) = e.axis() {
+                for (k, q) in [(0usize, a.start), (1, a.end)] {
+                    if V3::new(q.x, q.y, q.z).sub(p).len() < 1e-6 {
+                        v.push((e.id, k));
+                    }
+                }
+            }
+        }
+        v
+    };
+    let mut grips: Vec<V3> = vec![];
+    for id in scene.selection {
+        if let Some(a) = model.elements.get(id).and_then(|e| e.axis()) {
+            for q in [a.start, a.end] {
+                let p = V3::new(q.x, q.y, q.z);
+                if !grips.iter().any(|g| g.sub(p).len() < 1e-6) {
+                    grips.push(p);
+                }
+            }
+        }
+    }
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    if resp.drag_started_by(PointerButton::Primary)
+        && let Some(pp) = pointer
+        && let Some(g) = grips
+            .iter()
+            .filter_map(|g| pr.project(*g).map(|(s, _)| (*g, s.distance(pp))))
+            .filter(|(_, d)| *d < 9.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(g, _)| g)
+    {
+        *grip = Some(GripDrag {
+            origin: g,
+            ends: node_ends(g),
+        });
+    }
+    let target = |drag: &GripDrag, pp: Pos2, vertical: bool| -> Option<V3> {
+        let (o, d) = pr.ray(pp);
+        let p = drag.origin;
+        if vertical {
+            // vertical plane through the node facing the camera: only z changes
+            let n = V3::new(pr.f.x, pr.f.y, 0.0);
+            let n = if n.len() < 1e-6 { X } else { n.norm() };
+            let den = d.dot(n);
+            if den.abs() < 1e-9 {
+                return None;
+            }
+            let t = p.sub(o).dot(n) / den;
+            (t > 0.0).then(|| V3::new(p.x, p.y, snap(o.add(d.mul(t)).z)))
+        } else {
+            if d.z.abs() < 1e-9 {
+                return None;
+            }
+            let t = (p.z - o.z) / d.z;
+            (t > 0.0).then(|| {
+                let q = o.add(d.mul(t));
+                V3::new(snap(q.x), snap(q.y), p.z)
+            })
+        }
+    };
+    let vertical = ui.input(|i| i.modifiers.shift);
+    if let (Some(drag), Some(pp)) = (grip.as_ref(), pointer) {
+        if let Some(to) = target(drag, pp, vertical)
+            && let (Some((a, _)), Some((b, _))) = (pr.project(drag.origin), pr.project(to))
+        {
+            painter.line_segment([a, b], Stroke::new(1.5, Color32::from_rgb(255, 196, 0)));
+            painter.circle_filled(b, 5.0, Color32::from_rgb(255, 196, 0));
+            painter.text(
+                b + Vec2::new(8.0, -8.0),
+                Align2::LEFT_BOTTOM,
+                format!("{:.2}, {:.2}, {:.2}", to.x, to.y, to.z),
+                FontId::proportional(12.0),
+                Color32::WHITE,
+            );
+        }
+        if resp.drag_stopped() {
+            if let Some(to) = target(drag, pp, vertical)
+                && to.sub(drag.origin).len() > 1e-6
+            {
+                let edits: Vec<crate::view2d::AxisEdit> = drag
+                    .ends
+                    .iter()
+                    .filter_map(|(id, k)| {
+                        let a = model.elements.get(id)?.axis()?;
+                        let (mut s, mut e) = (
+                            [a.start.x, a.start.y, a.start.z],
+                            [a.end.x, a.end.y, a.end.z],
+                        );
+                        if *k == 0 {
+                            s = [to.x, to.y, to.z];
+                        } else {
+                            e = [to.x, to.y, to.z];
+                        }
+                        Some((*id, s, e))
+                    })
+                    .collect();
+                out.edit = Some(edits);
+            }
+            *grip = None;
+        }
+    } else if grip.is_some() && !resp.dragged() {
+        *grip = None;
+    }
+    for g in &grips {
+        if let Some((p, _)) = pr.project(*g) {
+            painter.rect_filled(
+                Rect::from_center_size(p, Vec2::splat(8.0)),
+                1.0,
+                Color32::from_rgb(255, 196, 0),
+            );
+            painter.rect_stroke(
+                Rect::from_center_size(p, Vec2::splat(8.0)),
+                1.0,
+                Stroke::new(1.0, Color32::BLACK),
+                egui::StrokeKind::Inside,
+            );
         }
     }
 

@@ -195,7 +195,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] AISC 360-22 (United States) and EN 1993-1-1 (Europe) for steel
 - [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member
 - [x] IS 800:2007 and IS 456:2000 for the Indian workspace (ISMB catalog)
-- [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
+- [x] Direct editing in the 3D viewport (grips on member ends, horizontal or vertical drag, one transaction)
+- [ ] Dedicated wgpu renderer (depth buffer, picking of slabs and footings)
 - [x] MCP `resources/subscribe` with `notifications/resources/updated` when the project changes (app, CLI, other agents)
 - [x] Single-writer topology: the app hosts MCP on a loopback socket (token in `project.stcad.mcp.json`) and `stcad mcp` relays to it
 - [x] Concrete columns: local second-order effects of braced columns (NBR 6118 15.8.3.3.2, ACI 318 6.6.4.5, EN 1992-1-1 5.8.8, IS 456 39.7), effective length factors per member

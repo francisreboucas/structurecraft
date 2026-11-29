@@ -209,6 +209,8 @@ pub struct StructureApp {
     checks_filter: Option<&'static str>,
     help_open: bool,
     connect_open: bool,
+    /// A grip being dragged in the 3D view.
+    grip3d: Option<viewport::GripDrag>,
     /// The app hosting MCP for the open project (agents relay through `stcad mcp`).
     mcp_host: Option<mcp_server::host::Host>,
 }
@@ -319,6 +321,7 @@ impl StructureApp {
             help_open: false,
             connect_open: false,
             mcp_host: None,
+            grip3d: None,
         };
         if let Some(f) = args.file {
             app.open_path(&f);
@@ -4154,13 +4157,16 @@ impl eframe::App for StructureApp {
                     axial: tr(self.locale, "ui.legend.axial"),
                 },
             };
-            let out = viewport::show(ui, &mut self.cam, &self.view, &scene);
+            let out = viewport::show(ui, &mut self.cam, &self.view, &scene, &mut self.grip3d);
             if let Some(c) = out.clicked {
                 let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 self.select(c, additive);
             }
             if out.fit_requested {
                 self.fit();
+            }
+            if let Some(edits) = out.edit {
+                self.apply_axes(edits);
             }
         });
         self.windows(&ctx);

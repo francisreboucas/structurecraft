@@ -437,6 +437,19 @@ mod tests {
         assert!(super::parse(&dims_only.replace("format = 1", "format = 2")).is_ok());
     }
 
+    /// The W shapes are Gerdau's official table: exact flange thickness, J and Cw.
+    #[test]
+    fn w_shapes_are_the_official_gerdau_table() {
+        let (src, status) = super::provenance("W250x25.3").unwrap();
+        assert!(src.contains("Gerdau") && status == "official");
+        let p = super::lookup("W250x25.3").unwrap();
+        assert!((p.flange_thickness.unwrap() - 0.0084).abs() < 1e-12);
+        assert!((p.torsion_constant.unwrap() - 7.06e-8).abs() < 1e-14);
+        assert!((p.warping_constant.unwrap() - 22955e-12).abs() < 1e-18);
+        assert!(super::lookup("HP 310 x 110").is_some());
+        assert!(super::designations_with(&["W", "HP"]).len() >= 100);
+    }
+
     /// A format 2 row whose properties disagree with its dimensions is refused.
     #[test]
     fn format_2_checks_properties_against_dimensions() {

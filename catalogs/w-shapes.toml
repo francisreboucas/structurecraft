@@ -1,63 +1,1620 @@
-# Hot-rolled W shapes (metric designations)
-# Units: d, bf, tw in mm; area in cm²; ix, iy in cm⁴; wx, zx in cm³ (the usual table units).
+# Gerdau rolled W and HP shapes (metric designations), format 2
+# Source: Gerdau, "Perfis Estruturais Gerdau - Tabela de Bitolas", revision 11/2018
+# (dimensions and properties per ABNT NBR 15980:2011 and ASTM A6/A6M; produced in ASTM A572 Gr 50).
+# Extracted from the manufacturer's PDF by script and cross-checked row by row (nominal mass,
+# area x 7850 kg/m3 within the rolling tolerance, h = d - 2tf, bf/2tf, d'/tw, Wx, Wy, rx, ry);
+# r = (h - d')/2. The table's bf/2tf and d'/tw columns of W310x60 and W310x74 are swapped with
+# each other; they are not used here (the checks use the dimensions).
+# Units: d, bf, tw, tf, r in mm; area in cm2; ix, iy, j in cm4; wx, zx in cm3; iw in cm6.
+# Rows marked "on order" are produced only on request (* in the table); "(H)" marks H shapes.
 
-format = 1
-name = "Hot-rolled W shapes (metric designations)"
-source = "Values transcribed for the MVP from typical manufacturer tables (Gerdau / AISC metric W series); not verified line by line"
-status = "illustrative"  # replace with the manufacturer's official table before real use
-family = "W"
+format = 2
+name = "Gerdau W and HP shapes (Tabela de Bitolas, rev. 11/2018)"
+source = "Gerdau, Perfis Estruturais Gerdau - Tabela de Bitolas, revision 11/2018 (ABNT NBR 15980:2011, ASTM A6/A6M)"
+status = "official"
+family = "W/HP"
 
 [[shape]]
 designation = "W150x13"
 d = 148.0
 bf = 100.0
 tw = 4.3
+tf = 4.9
+r = 10.0
 area = 16.6
 ix = 635.0
 iy = 82.0
 wx = 85.8
 zx = 96.4
+j = 1.72
+iw = 4181.0
+
+[[shape]]
+designation = "W150x18"
+d = 153.0
+bf = 102.0
+tw = 5.8
+tf = 7.1
+r = 10.0
+area = 23.4
+ix = 939.0
+iy = 126.0
+wx = 122.8
+zx = 139.4
+j = 4.34
+iw = 6683.0
+
+[[shape]]  # H shape
+designation = "W150x22.5"
+d = 152.0
+bf = 152.0
+tw = 5.8
+tf = 6.6
+r = 10.0
+area = 29.0
+ix = 1229.0
+iy = 387.0
+wx = 161.7
+zx = 179.6
+j = 4.75
+iw = 20417.0
+
+[[shape]]
+designation = "W150x24"
+d = 160.0
+bf = 102.0
+tw = 6.6
+tf = 10.3
+r = 12.0
+area = 31.5
+ix = 1384.0
+iy = 183.0
+wx = 173.0
+zx = 197.6
+j = 11.08
+iw = 10206.0
+
+[[shape]]  # H shape
+designation = "W150x29.8"
+d = 157.0
+bf = 153.0
+tw = 6.6
+tf = 9.3
+r = 10.0
+area = 38.5
+ix = 1739.0
+iy = 556.0
+wx = 221.5
+zx = 247.5
+j = 10.95
+iw = 30277.0
+
+[[shape]]  # H shape
+designation = "W150x37.1"
+d = 162.0
+bf = 154.0
+tw = 8.1
+tf = 11.6
+r = 10.0
+area = 47.8
+ix = 2244.0
+iy = 707.0
+wx = 277.0
+zx = 313.5
+j = 20.58
+iw = 39930.0
 
 [[shape]]
 designation = "W200x15"
 d = 200.0
 bf = 100.0
 tw = 4.3
+tf = 5.2
+r = 10.0
 area = 19.4
 ix = 1305.0
 iy = 87.0
 wx = 130.5
 zx = 147.9
+j = 2.05
+iw = 8222.0
+
+[[shape]]
+designation = "W200x19.3"
+d = 203.0
+bf = 102.0
+tw = 5.8
+tf = 6.5
+r = 10.0
+area = 25.1
+ix = 1686.0
+iy = 116.0
+wx = 166.1
+zx = 190.6
+j = 4.02
+iw = 11098.0
+
+[[shape]]
+designation = "W200x22.5"
+d = 206.0
+bf = 102.0
+tw = 6.2
+tf = 8.0
+r = 10.0
+area = 29.0
+ix = 2029.0
+iy = 142.0
+wx = 197.0
+zx = 225.5
+j = 6.18
+iw = 13868.0
+
+[[shape]]
+designation = "W200x26.6"
+d = 207.0
+bf = 133.0
+tw = 5.8
+tf = 8.4
+r = 10.0
+area = 34.2
+ix = 2611.0
+iy = 330.0
+wx = 252.3
+zx = 282.3
+j = 7.65
+iw = 32477.0
+
+[[shape]]
+designation = "W200x31.3"
+d = 210.0
+bf = 134.0
+tw = 6.4
+tf = 10.2
+r = 10.0
+area = 40.3
+ix = 3168.0
+iy = 410.0
+wx = 301.7
+zx = 338.6
+j = 12.59
+iw = 40822.0
+
+[[shape]]  # H shape
+designation = "W200x35.9"
+d = 201.0
+bf = 165.0
+tw = 6.2
+tf = 10.2
+r = 10.0
+area = 45.7
+ix = 3437.0
+iy = 764.0
+wx = 342.0
+zx = 379.2
+j = 14.51
+iw = 69502.0
+
+[[shape]]  # H shape
+designation = "W200x41.7"
+d = 205.0
+bf = 166.0
+tw = 7.2
+tf = 11.8
+r = 12.0
+area = 53.5
+ix = 4114.0
+iy = 901.0
+wx = 401.4
+zx = 448.6
+j = 23.19
+iw = 83948.0
+
+[[shape]]  # H shape
+designation = "W200x46.1"
+d = 203.0
+bf = 203.0
+tw = 7.2
+tf = 11.0
+r = 10.0
+area = 58.6
+ix = 4543.0
+iy = 1535.0
+wx = 447.6
+zx = 495.3
+j = 22.01
+iw = 141342.0
+
+[[shape]]  # H shape
+designation = "W200x52"
+d = 206.0
+bf = 204.0
+tw = 7.9
+tf = 12.6
+r = 12.0
+area = 66.9
+ix = 5298.0
+iy = 1784.0
+wx = 514.4
+zx = 572.5
+j = 33.34
+iw = 166710.0
+
+[[shape]]  # H shape
+designation = "HP200x53"
+d = 204.0
+bf = 207.0
+tw = 11.3
+tf = 11.3
+r = 10.0
+area = 68.1
+ix = 4977.0
+iy = 1673.0
+wx = 488.0
+zx = 551.3
+j = 31.93
+iw = 155075.0
+
+[[shape]]  # H shape
+designation = "W200x59"
+d = 210.0
+bf = 205.0
+tw = 9.1
+tf = 14.2
+r = 12.0
+area = 76.0
+ix = 6140.0
+iy = 2041.0
+wx = 584.8
+zx = 655.9
+j = 47.69
+iw = 195418.0
+
+[[shape]]  # H shape
+designation = "W200x71"
+d = 216.0
+bf = 206.0
+tw = 10.2
+tf = 17.4
+r = 10.0
+area = 91.0
+ix = 7660.0
+iy = 2537.0
+wx = 709.2
+zx = 803.2
+j = 81.66
+iw = 249976.0
+
+[[shape]]  # H shape
+designation = "W200x86"
+d = 222.0
+bf = 209.0
+tw = 13.0
+tf = 20.6
+r = 12.0
+area = 110.9
+ix = 9498.0
+iy = 3139.0
+wx = 855.7
+zx = 984.2
+j = 142.19
+iw = 317844.0
+
+[[shape]]  # H shape, on order
+designation = "W200x100"
+d = 229.0
+bf = 210.0
+tw = 14.5
+tf = 23.7
+r = 12.0
+area = 127.1
+ix = 11355.0
+iy = 3664.0
+wx = 991.7
+zx = 1152.2
+j = 212.61
+iw = 385454.0
+
+[[shape]]
+designation = "W250x17.9"
+d = 251.0
+bf = 101.0
+tw = 4.8
+tf = 5.3
+r = 10.0
+area = 23.1
+ix = 2291.0
+iy = 91.0
+wx = 182.6
+zx = 211.0
+j = 2.54
+iw = 13735.0
+
+[[shape]]
+designation = "W250x22.3"
+d = 254.0
+bf = 102.0
+tw = 5.8
+tf = 6.9
+r = 10.0
+area = 28.9
+ix = 2939.0
+iy = 123.0
+wx = 231.4
+zx = 267.7
+j = 4.77
+iw = 18629.0
 
 [[shape]]
 designation = "W250x25.3"
 d = 257.0
 bf = 102.0
 tw = 6.1
+tf = 8.4
+r = 10.0
 area = 32.6
 ix = 3473.0
 iy = 149.0
 wx = 270.2
 zx = 311.1
+j = 7.06
+iw = 22955.0
+
+[[shape]]
+designation = "W250x28.4"
+d = 260.0
+bf = 102.0
+tw = 6.4
+tf = 10.0
+r = 10.0
+area = 36.6
+ix = 4046.0
+iy = 178.0
+wx = 311.2
+zx = 357.3
+j = 10.34
+iw = 27636.0
+
+[[shape]]
+designation = "W250x32.7"
+d = 258.0
+bf = 146.0
+tw = 6.1
+tf = 9.1
+r = 10.0
+area = 42.1
+ix = 4937.0
+iy = 473.0
+wx = 382.7
+zx = 428.5
+j = 10.44
+iw = 73104.0
+
+[[shape]]
+designation = "W250x38.5"
+d = 262.0
+bf = 147.0
+tw = 6.6
+tf = 11.2
+r = 10.0
+area = 49.6
+ix = 6057.0
+iy = 594.0
+wx = 462.4
+zx = 517.8
+j = 17.63
+iw = 93242.0
+
+[[shape]]
+designation = "W250x44.8"
+d = 266.0
+bf = 148.0
+tw = 7.6
+tf = 13.0
+r = 10.0
+area = 57.6
+ix = 7158.0
+iy = 704.0
+wx = 538.2
+zx = 606.3
+j = 27.14
+iw = 112398.0
+
+[[shape]]  # H shape
+designation = "HP250x62"
+d = 246.0
+bf = 256.0
+tw = 10.5
+tf = 10.7
+r = 12.0
+area = 79.6
+ix = 8728.0
+iy = 2995.0
+wx = 709.6
+zx = 790.5
+j = 33.46
+iw = 414130.0
+
+[[shape]]  # H shape
+designation = "W250x73"
+d = 253.0
+bf = 254.0
+tw = 8.6
+tf = 14.2
+r = 12.0
+area = 92.7
+ix = 11257.0
+iy = 3880.0
+wx = 889.9
+zx = 983.3
+j = 56.94
+iw = 552900.0
+
+[[shape]]  # H shape
+designation = "W250x80"
+d = 256.0
+bf = 255.0
+tw = 9.4
+tf = 15.6
+r = 12.0
+area = 101.9
+ix = 12550.0
+iy = 4313.0
+wx = 980.5
+zx = 1088.7
+j = 75.02
+iw = 622878.0
+
+[[shape]]  # H shape
+designation = "HP250x85"
+d = 254.0
+bf = 260.0
+tw = 14.4
+tf = 14.4
+r = 12.0
+area = 108.5
+ix = 12280.0
+iy = 4225.0
+wx = 966.9
+zx = 1093.2
+j = 82.07
+iw = 605403.0
+
+[[shape]]  # H shape
+designation = "W250x89"
+d = 260.0
+bf = 256.0
+tw = 10.7
+tf = 17.3
+r = 12.0
+area = 113.9
+ix = 14237.0
+iy = 4841.0
+wx = 1095.1
+zx = 1224.4
+j = 102.81
+iw = 712351.0
+
+[[shape]]  # H shape
+designation = "W250x101"
+d = 264.0
+bf = 257.0
+tw = 11.9
+tf = 19.6
+r = 12.0
+area = 128.7
+ix = 16352.0
+iy = 5549.0
+wx = 1238.8
+zx = 1395.0
+j = 147.7
+iw = 828031.0
+
+[[shape]]  # H shape, on order
+designation = "W250x115"
+d = 269.0
+bf = 259.0
+tw = 13.5
+tf = 22.1
+r = 12.0
+area = 146.1
+ix = 18920.0
+iy = 6405.0
+wx = 1406.7
+zx = 1597.4
+j = 212.0
+iw = 975265.0
+
+[[shape]]  # H shape, on order
+designation = "W250x131"
+d = 275.0
+bf = 261.0
+tw = 15.4
+tf = 25.1
+r = 16.0
+area = 167.8
+ix = 22243.0
+iy = 7448.0
+wx = 1617.7
+zx = 1855.6
+j = 321.06
+iw = 1161225.0
+
+[[shape]]  # H shape, on order
+designation = "W250x149"
+d = 282.0
+bf = 263.0
+tw = 17.3
+tf = 28.4
+r = 16.0
+area = 190.5
+ix = 26027.0
+iy = 8624.0
+wx = 1845.9
+zx = 2137.5
+j = 462.06
+iw = 1384436.0
+
+[[shape]]  # H shape, on order
+designation = "W250x167"
+d = 289.0
+bf = 265.0
+tw = 19.2
+tf = 31.8
+r = 16.0
+area = 214.0
+ix = 30110.0
+iy = 9880.0
+wx = 2083.7
+zx = 2435.3
+j = 644.95
+iw = 1631156.0
+
+[[shape]]
+designation = "W310x21"
+d = 303.0
+bf = 101.0
+tw = 5.1
+tf = 5.7
+r = 10.0
+area = 27.2
+ix = 3776.0
+iy = 98.0
+wx = 249.2
+zx = 291.9
+j = 3.27
+iw = 21628.0
+
+[[shape]]
+designation = "W310x23.8"
+d = 305.0
+bf = 101.0
+tw = 5.6
+tf = 6.7
+r = 10.0
+area = 30.7
+ix = 4346.0
+iy = 116.0
+wx = 285.0
+zx = 333.2
+j = 4.65
+iw = 25594.0
+
+[[shape]]
+designation = "W310x28.3"
+d = 309.0
+bf = 102.0
+tw = 6.0
+tf = 8.9
+r = 10.0
+area = 36.5
+ix = 5500.0
+iy = 158.0
+wx = 356.0
+zx = 412.0
+j = 8.14
+iw = 35441.0
 
 [[shape]]
 designation = "W310x32.7"
 d = 313.0
 bf = 102.0
 tw = 6.6
+tf = 10.8
+r = 10.0
 area = 42.1
 ix = 6570.0
 iy = 192.0
 wx = 419.8
 zx = 485.3
+j = 12.91
+iw = 43612.0
 
 [[shape]]
-designation = "W200x46.1"
-d = 203.0
+designation = "W310x38.7"
+d = 310.0
+bf = 165.0
+tw = 5.8
+tf = 9.7
+r = 10.0
+area = 49.7
+ix = 8581.0
+iy = 727.0
+wx = 553.6
+zx = 615.4
+j = 13.2
+iw = 163728.0
+
+[[shape]]
+designation = "W310x44.5"
+d = 313.0
+bf = 166.0
+tw = 6.6
+tf = 11.2
+r = 10.0
+area = 57.2
+ix = 9997.0
+iy = 855.0
+wx = 638.8
+zx = 712.8
+j = 19.9
+iw = 194433.0
+
+[[shape]]
+designation = "W310x52"
+d = 317.0
+bf = 167.0
+tw = 7.6
+tf = 13.2
+r = 10.0
+area = 67.0
+ix = 11909.0
+iy = 1026.0
+wx = 751.4
+zx = 842.5
+j = 31.81
+iw = 236422.0
+
+[[shape]]  # on order
+designation = "W310x60"
+d = 303.0
 bf = 203.0
+tw = 7.5
+tf = 13.1
+r = 16.0
+area = 76.1
+ix = 12908.0
+iy = 1829.0
+wx = 852.0
+zx = 944.3
+j = 40.46
+iw = 383747.0
+
+[[shape]]  # on order
+designation = "W310x67"
+d = 306.0
+bf = 204.0
+tw = 8.5
+tf = 14.6
+r = 16.0
+area = 85.3
+ix = 14559.0
+iy = 2069.0
+wx = 951.5
+zx = 1060.4
+j = 55.35
+iw = 438542.0
+
+[[shape]]  # on order
+designation = "W310x74"
+d = 310.0
+bf = 205.0
+tw = 9.4
+tf = 16.3
+r = 16.0
+area = 95.1
+ix = 16501.0
+iy = 2344.0
+wx = 1064.6
+zx = 1192.0
+j = 75.51
+iw = 504715.0
+
+[[shape]]  # H shape
+designation = "HP310x79"
+d = 299.0
+bf = 306.0
+tw = 11.0
+tf = 11.0
+r = 16.0
+area = 100.0
+ix = 16316.0
+iy = 5258.0
+wx = 1091.3
+zx = 1210.1
+j = 46.72
+iw = 1089258.0
+
+[[shape]]  # H shape
+designation = "HP310x93"
+d = 303.0
+bf = 308.0
+tw = 13.1
+tf = 13.1
+r = 16.0
+area = 119.2
+ix = 19682.0
+iy = 6387.0
+wx = 1299.1
+zx = 1450.3
+j = 77.33
+iw = 1340320.0
+
+[[shape]]  # H shape
+designation = "W310x97"
+d = 308.0
+bf = 305.0
+tw = 9.9
+tf = 15.4
+r = 16.0
+area = 123.6
+ix = 22284.0
+iy = 7286.0
+wx = 1447.0
+zx = 1594.2
+j = 92.12
+iw = 1558682.0
+
+[[shape]]  # H shape
+designation = "W310x107"
+d = 311.0
+bf = 306.0
+tw = 10.9
+tf = 17.0
+r = 16.0
+area = 136.4
+ix = 24839.0
+iy = 8123.0
+wx = 1597.3
+zx = 1768.2
+j = 122.68
+iw = 1754271.0
+
+[[shape]]  # H shape
+designation = "HP310x110"
+d = 308.0
+bf = 310.0
+tw = 15.4
+tf = 15.5
+r = 16.0
+area = 141.0
+ix = 23703.0
+iy = 7707.0
+wx = 1539.1
+zx = 1730.6
+j = 125.66
+iw = 1646104.0
+
+[[shape]]  # H shape
+designation = "W310x117"
+d = 314.0
+bf = 307.0
+tw = 11.9
+tf = 18.7
+r = 16.0
+area = 149.9
+ix = 27563.0
+iy = 9024.0
+wx = 1755.6
+zx = 1952.6
+j = 161.61
+iw = 1965950.0
+
+[[shape]]  # H shape
+designation = "HP310x125"
+d = 312.0
+bf = 312.0
+tw = 17.4
+tf = 17.4
+r = 16.0
+area = 159.0
+ix = 27076.0
+iy = 8823.0
+wx = 1735.6
+zx = 1963.3
+j = 177.98
+iw = 1911029.0
+
+[[shape]]  # H shape, on order
+designation = "W310x129"
+d = 318.0
+bf = 308.0
+tw = 13.1
+tf = 20.6
+r = 16.0
+area = 165.4
+ix = 30819.0
+iy = 10039.0
+wx = 1938.3
+zx = 2167.6
+j = 214.66
+iw = 2218146.0
+
+[[shape]]  # H shape, on order
+designation = "HP310x132"
+d = 314.0
+bf = 313.0
+tw = 18.3
+tf = 18.3
+r = 16.0
+area = 167.5
+ix = 28731.0
+iy = 9371.0
+wx = 1830.0
+zx = 2075.5
+j = 206.79
+iw = 2044445.0
+
+[[shape]]  # H shape, on order
+designation = "W310x143"
+d = 323.0
+bf = 309.0
+tw = 14.0
+tf = 22.9
+r = 16.0
+area = 182.5
+ix = 34812.0
+iy = 11270.0
+wx = 2155.6
+zx = 2422.2
+j = 288.76
+iw = 2535314.0
+
+[[shape]]  # H shape, on order
+designation = "W310x158"
+d = 327.0
+bf = 310.0
+tw = 15.5
+tf = 25.1
+r = 16.0
+area = 200.7
+ix = 38681.0
+iy = 12474.0
+wx = 2365.8
+zx = 2675.7
+j = 379.96
+iw = 2839709.0
+
+[[shape]]  # H shape, on order
+designation = "W310x179"
+d = 333.0
+bf = 313.0
+tw = 18.0
+tf = 28.1
+r = 16.0
+area = 227.9
+ix = 44580.0
+iy = 14378.0
+wx = 2677.5
+zx = 3056.2
+j = 541.03
+iw = 3337666.0
+
+[[shape]]  # H shape, on order
+designation = "W310x202"
+d = 341.0
+bf = 315.0
+tw = 20.1
+tf = 31.8
+r = 16.0
+area = 258.3
+ix = 52030.0
+iy = 16589.0
+wx = 3051.6
+zx = 3513.7
+j = 777.99
+iw = 3959374.0
+
+[[shape]]
+designation = "W360x32.9"
+d = 349.0
+bf = 127.0
+tw = 5.8
+tf = 8.5
+r = 12.0
+area = 42.1
+ix = 8358.0
+iy = 291.0
+wx = 479.0
+zx = 547.6
+j = 9.15
+iw = 84111.0
+
+[[shape]]
+designation = "W360x39"
+d = 353.0
+bf = 128.0
+tw = 6.5
+tf = 10.7
+r = 12.0
+area = 50.2
+ix = 10331.0
+iy = 375.0
+wx = 585.3
+zx = 667.7
+j = 15.83
+iw = 109551.0
+
+[[shape]]
+designation = "W360x44.6"
+d = 352.0
+bf = 171.0
+tw = 6.9
+tf = 9.8
+r = 12.0
+area = 57.7
+ix = 12258.0
+iy = 818.0
+wx = 696.5
+zx = 784.3
+j = 16.7
+iw = 239091.0
+
+[[shape]]
+designation = "W360x51"
+d = 355.0
+bf = 171.0
 tw = 7.2
-area = 58.6
-ix = 4543.0
-iy = 1535.0
-wx = 448.6
-zx = 495.3
+tf = 11.6
+r = 12.0
+area = 64.8
+ix = 14222.0
+iy = 968.0
+wx = 801.2
+zx = 899.5
+j = 24.65
+iw = 284994.0
+
+[[shape]]  # on order
+designation = "W360x58"
+d = 358.0
+bf = 172.0
+tw = 7.9
+tf = 13.1
+r = 12.0
+area = 72.5
+ix = 16143.0
+iy = 1113.0
+wx = 901.8
+zx = 1014.8
+j = 34.45
+iw = 330394.0
+
+[[shape]]
+designation = "W360x64"
+d = 347.0
+bf = 203.0
+tw = 7.7
+tf = 13.5
+r = 16.0
+area = 81.7
+ix = 17890.0
+iy = 1885.0
+wx = 1031.1
+zx = 1145.5
+j = 44.57
+iw = 523362.0
+
+[[shape]]
+designation = "W360x72"
+d = 350.0
+bf = 204.0
+tw = 8.6
+tf = 15.1
+r = 16.0
+area = 91.3
+ix = 20169.0
+iy = 2140.0
+wx = 1152.5
+zx = 1285.9
+j = 61.18
+iw = 599082.0
+
+[[shape]]
+designation = "W360x79"
+d = 354.0
+bf = 205.0
+tw = 9.4
+tf = 16.8
+r = 16.0
+area = 101.2
+ix = 22713.0
+iy = 2416.0
+wx = 1283.2
+zx = 1437.0
+j = 82.41
+iw = 685701.0
+
+[[shape]]  # H shape, on order
+designation = "W360x91"
+d = 353.0
+bf = 254.0
+tw = 9.5
+tf = 16.4
+r = 16.0
+area = 115.9
+ix = 26755.0
+iy = 4483.0
+wx = 1515.9
+zx = 1680.1
+j = 92.61
+iw = 1268709.0
+
+[[shape]]  # H shape, on order
+designation = "W360x101"
+d = 357.0
+bf = 255.0
+tw = 10.5
+tf = 18.3
+r = 17.0
+area = 129.5
+ix = 30279.0
+iy = 5063.0
+wx = 1696.3
+zx = 1888.9
+j = 128.47
+iw = 1450410.0
+
+[[shape]]  # H shape, on order
+designation = "W360x110"
+d = 360.0
+bf = 256.0
+tw = 11.4
+tf = 19.9
+r = 16.0
+area = 140.6
+ix = 33155.0
+iy = 5570.0
+wx = 1841.9
+zx = 2059.3
+j = 161.93
+iw = 1609070.0
+
+[[shape]]  # H shape, on order
+designation = "W360x122"
+d = 363.0
+bf = 257.0
+tw = 13.0
+tf = 21.7
+r = 16.0
+area = 155.3
+ix = 36599.0
+iy = 6147.0
+wx = 2016.5
+zx = 2269.8
+j = 212.7
+iw = 1787806.0
+
+[[shape]]
+designation = "W410x38.8"
+d = 399.0
+bf = 140.0
+tw = 6.4
+tf = 8.8
+r = 12.0
+area = 50.3
+ix = 12777.0
+iy = 404.0
+wx = 640.5
+zx = 736.8
+j = 11.69
+iw = 153190.0
+
+[[shape]]
+designation = "W410x46.1"
+d = 403.0
+bf = 140.0
+tw = 7.0
+tf = 11.2
+r = 12.0
+area = 59.2
+ix = 15690.0
+iy = 514.0
+wx = 778.7
+zx = 891.1
+j = 20.06
+iw = 196571.0
+
+[[shape]]
+designation = "W410x53"
+d = 403.0
+bf = 177.0
+tw = 7.5
+tf = 10.9
+r = 12.0
+area = 68.4
+ix = 18734.0
+iy = 1009.0
+wx = 929.7
+zx = 1052.2
+j = 23.38
+iw = 387194.0
+
+[[shape]]
+designation = "W410x60"
+d = 407.0
+bf = 178.0
+tw = 7.7
+tf = 12.8
+r = 12.0
+area = 76.2
+ix = 21707.0
+iy = 1205.0
+wx = 1066.7
+zx = 1201.5
+j = 33.78
+iw = 467404.0
+
+[[shape]]  # on order
+designation = "W410x67"
+d = 410.0
+bf = 179.0
+tw = 8.8
+tf = 14.4
+r = 12.0
+area = 86.3
+ix = 24678.0
+iy = 1379.0
+wx = 1203.8
+zx = 1362.7
+j = 48.11
+iw = 538546.0
+
+[[shape]]  # on order
+designation = "W410x75"
+d = 413.0
+bf = 180.0
+tw = 9.7
+tf = 16.0
+r = 12.0
+area = 95.8
+ix = 27616.0
+iy = 1559.0
+wx = 1337.3
+zx = 1518.6
+j = 65.21
+iw = 612784.0
+
+[[shape]]  # on order
+designation = "W410x85"
+d = 417.0
+bf = 181.0
+tw = 10.9
+tf = 18.2
+r = 12.0
+area = 108.6
+ix = 31658.0
+iy = 1804.0
+wx = 1518.4
+zx = 1731.7
+j = 94.48
+iw = 715165.0
+
+[[shape]]
+designation = "W460x52"
+d = 450.0
+bf = 152.0
+tw = 7.6
+tf = 10.8
+r = 12.0
+area = 66.6
+ix = 21370.0
+iy = 634.0
+wx = 949.8
+zx = 1095.9
+j = 21.79
+iw = 304837.0
+
+[[shape]]
+designation = "W460x60"
+d = 455.0
+bf = 153.0
+tw = 8.0
+tf = 13.3
+r = 12.0
+area = 76.2
+ix = 25652.0
+iy = 796.0
+wx = 1127.6
+zx = 1292.1
+j = 34.6
+iw = 387230.0
+
+[[shape]]  # on order
+designation = "W460x68"
+d = 459.0
+bf = 154.0
+tw = 9.1
+tf = 15.4
+r = 12.0
+area = 87.6
+ix = 29851.0
+iy = 941.0
+wx = 1300.7
+zx = 1495.4
+j = 52.29
+iw = 461163.0
+
+[[shape]]
+designation = "W460x74"
+d = 457.0
+bf = 190.0
+tw = 9.0
+tf = 14.5
+r = 12.0
+area = 94.9
+ix = 33415.0
+iy = 1661.0
+wx = 1462.4
+zx = 1657.4
+j = 52.97
+iw = 811417.0
+
+[[shape]]
+designation = "W460x82"
+d = 460.0
+bf = 191.0
+tw = 9.9
+tf = 16.0
+r = 12.0
+area = 104.7
+ix = 37157.0
+iy = 1862.0
+wx = 1615.5
+zx = 1836.4
+j = 70.62
+iw = 915745.0
+
+[[shape]]
+designation = "W460x89"
+d = 463.0
+bf = 192.0
+tw = 10.5
+tf = 17.7
+r = 12.0
+area = 114.1
+ix = 41105.0
+iy = 2093.0
+wx = 1775.6
+zx = 2019.4
+j = 92.49
+iw = 1035073.0
+
+[[shape]]  # on order
+designation = "W460x97"
+d = 466.0
+bf = 193.0
+tw = 11.4
+tf = 19.0
+r = 12.0
+area = 123.4
+ix = 44658.0
+iy = 2283.0
+wx = 1916.7
+zx = 2187.4
+j = 115.05
+iw = 1137180.0
+
+[[shape]]  # on order
+designation = "W460x106"
+d = 469.0
+bf = 194.0
+tw = 12.6
+tf = 20.6
+r = 12.0
+area = 135.1
+ix = 48978.0
+iy = 2515.0
+wx = 2088.6
+zx = 2394.6
+j = 148.19
+iw = 1260063.0
+
+[[shape]]
+designation = "W530x66"
+d = 525.0
+bf = 165.0
+tw = 8.9
+tf = 11.4
+r = 12.0
+area = 83.6
+ix = 34971.0
+iy = 857.0
+wx = 1332.2
+zx = 1558.0
+j = 31.52
+iw = 562854.0
+
+[[shape]]
+designation = "W530x72"
+d = 524.0
+bf = 207.0
+tw = 9.0
+tf = 10.9
+r = 12.0
+area = 91.6
+ix = 39969.0
+iy = 1615.0
+wx = 1525.5
+zx = 1755.9
+j = 33.41
+iw = 1060548.0
+
+[[shape]]  # on order
+designation = "W530x74"
+d = 529.0
+bf = 166.0
+tw = 9.7
+tf = 13.6
+r = 12.0
+area = 95.1
+ix = 40969.0
+iy = 1041.0
+wx = 1548.9
+zx = 1804.9
+j = 47.39
+iw = 688558.0
+
+[[shape]]
+designation = "W530x82"
+d = 528.0
+bf = 209.0
+tw = 9.5
+tf = 13.3
+r = 12.0
+area = 104.5
+ix = 47569.0
+iy = 2028.0
+wx = 1801.8
+zx = 2058.5
+j = 51.23
+iw = 1340255.0
+
+[[shape]]
+designation = "W530x85"
+d = 535.0
+bf = 166.0
+tw = 10.3
+tf = 16.5
+r = 12.0
+area = 107.7
+ix = 48453.0
+iy = 1263.0
+wx = 1811.3
+zx = 2099.8
+j = 72.93
+iw = 845463.0
+
+[[shape]]
+designation = "W530x92"
+d = 533.0
+bf = 209.0
+tw = 10.2
+tf = 15.6
+r = 12.0
+area = 117.6
+ix = 55157.0
+iy = 2379.0
+wx = 2069.7
+zx = 2359.8
+j = 75.5
+iw = 1588565.0
+
+[[shape]]  # on order
+designation = "W530x101"
+d = 537.0
+bf = 210.0
+tw = 10.9
+tf = 17.4
+r = 16.0
+area = 130.0
+ix = 62198.0
+iy = 2693.0
+wx = 2316.5
+zx = 2640.4
+j = 106.04
+iw = 1812734.0
+
+[[shape]]  # on order
+designation = "W530x109"
+d = 539.0
+bf = 211.0
+tw = 11.6
+tf = 18.8
+r = 16.0
+area = 139.7
+ix = 67226.0
+iy = 2952.0
+wx = 2494.5
+zx = 2847.0
+j = 131.38
+iw = 1991291.0
+
+[[shape]]  # on order
+designation = "W530x123"
+d = 544.0
+bf = 212.0
+tw = 13.1
+tf = 21.2
+r = 16.0
+area = 157.8
+ix = 76577.0
+iy = 3378.0
+wx = 2815.3
+zx = 3228.1
+j = 186.69
+iw = 2300400.0
+
+[[shape]]  # on order
+designation = "W530x138"
+d = 549.0
+bf = 214.0
+tw = 14.7
+tf = 23.8
+r = 16.0
+area = 177.8
+ix = 87079.0
+iy = 3904.0
+wx = 3172.3
+zx = 3653.3
+j = 262.76
+iw = 2680751.0
+
+[[shape]]
+designation = "W610x82"
+d = 599.0
+bf = 178.0
+tw = 10.0
+tf = 12.8
+r = 16.0
+area = 105.1
+ix = 56628.0
+iy = 1210.0
+wx = 1890.8
+zx = 2219.9
+j = 51.82
+iw = 1033595.0
+
+[[shape]]
+designation = "W610x92"
+d = 603.0
+bf = 179.0
+tw = 10.9
+tf = 15.0
+r = 16.0
+area = 118.4
+ix = 65277.0
+iy = 1442.0
+wx = 2165.1
+zx = 2535.8
+j = 74.73
+iw = 1239349.0
+
+[[shape]]
+designation = "W610x101"
+d = 603.0
+bf = 228.0
+tw = 10.5
+tf = 14.9
+r = 16.0
+area = 130.3
+ix = 77003.0
+iy = 2951.0
+wx = 2554.0
+zx = 2922.7
+j = 81.68
+iw = 2544966.0
+
+[[shape]]
+designation = "W610x113"
+d = 608.0
+bf = 228.0
+tw = 11.2
+tf = 17.3
+r = 16.0
+area = 145.3
+ix = 88196.0
+iy = 3426.0
+wx = 2901.2
+zx = 3312.9
+j = 116.5
+iw = 2981078.0
+
+[[shape]]
+designation = "W610x125"
+d = 612.0
+bf = 229.0
+tw = 11.9
+tf = 19.6
+r = 16.0
+area = 160.1
+ix = 99184.0
+iy = 3933.0
+wx = 3241.3
+zx = 3697.3
+j = 159.5
+iw = 3441766.0
+
+[[shape]]
+designation = "W610x140"
+d = 617.0
+bf = 230.0
+tw = 13.1
+tf = 22.2
+r = 16.0
+area = 179.3
+ix = 112619.0
+iy = 4515.0
+wx = 3650.5
+zx = 4173.1
+j = 225.01
+iw = 3981687.0
+
+[[shape]]
+designation = "W610x155"
+d = 611.0
+bf = 324.0
+tw = 12.7
+tf = 19.0
+r = 16.0
+area = 198.1
+ix = 129583.0
+iy = 10783.0
+wx = 4241.7
+zx = 4749.1
+j = 200.77
+iw = 9436714.0
+
+[[shape]]
+designation = "W610x174"
+d = 616.0
+bf = 325.0
+tw = 14.0
+tf = 21.6
+r = 16.0
+area = 222.8
+ix = 147754.0
+iy = 12374.0
+wx = 4797.2
+zx = 5383.3
+j = 286.88
+iw = 10915665.0
+
+[[shape]]  # on order
+designation = "W610x195"
+d = 622.0
+bf = 327.0
+tw = 15.4
+tf = 24.4
+r = 16.0
+area = 250.1
+ix = 168484.0
+iy = 14240.0
+wx = 5417.5
+zx = 6095.4
+j = 405.29
+iw = 12695302.0
+
+[[shape]]  # on order
+designation = "W610x217"
+d = 628.0
+bf = 328.0
+tw = 16.5
+tf = 27.7
+r = 16.0
+area = 278.4
+ix = 191395.0
+iy = 16316.0
+wx = 6095.4
+zx = 6868.8
+j = 570.21
+iw = 14676643.0

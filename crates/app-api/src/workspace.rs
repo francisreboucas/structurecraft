@@ -64,7 +64,7 @@ pub const WORKSPACES: &[Workspace] = &[
         combine: nbr8681::normal_combinations,
         steel_grades: &["A572-50", "A36", "AR350"],
         concrete_classes: &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        profile_prefixes: &["W", "VS"],
+        profile_prefixes: &["W", "HP", "VS"],
         marks: ["V", "P", "CV"],
         plate_series: "br",
     },

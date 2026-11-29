@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "AISC 360-22 lateral-torsional buckling of an unbraced W250x25.3 (Lb = 6 m, Cb = 1)",
-  "source": "ANSI/AISC 360-22 F2-3 / F2-4 (elastic LTB), φb = 0.90; reference computed independently",
+  "source": "ANSI/AISC 360-22 F2-3 / F2-4 (elastic LTB), φb = 0.90; properties from the Gerdau table (rev. 11/2018: J = 7.06 cm⁴, Cw = 22 955 cm⁶, ho = d − tf = 248.6 mm); reference computed independently",
   "workspace": "us",
   "solver": "frame",
   "self_weight": false,
@@ -102,7 +102,7 @@
       "check": "check.bending",
       "code": "aisc360",
       "field": "capacity",
-      "value": 20333.634,
+      "value": 21034.227,
       "tol": 1e-06
     }
   ]

@@ -5,8 +5,8 @@
 Modelagem BIM, análise e dimensionamento estrutural **open-source** (aço e concreto) em Rust.
 Aplicativo desktop (`structurecraft`), CLI (`stcad`) e servidor **MCP** para agentes de IA, todos sobre o mesmo núcleo.
 
-> ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e os catálogos são
-> ilustrativos. **Não use em projeto real.**
+> ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e, exceto a
+> tabela W/HP da Gerdau, os catálogos são ilustrativos. **Não use em projeto real.**
 
 ## Início rápido
 

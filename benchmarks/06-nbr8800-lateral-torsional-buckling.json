@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "NBR 8800 lateral-torsional buckling of an unbraced W250x25.3 (Lb = 6 m, Cb = 1)",
-  "source": "ABNT NBR 8800:2008 Annex G.2.1 (λ = Lb/ry, λr with β1, Mcr = Cb·π²·E·Iy/Lb²·√(Cw/Iy·(1 + 0.039·J·Lb²/Cw))), section properties from the catalog with tf from the area; reference computed independently from the same formulas",
+  "source": "ABNT NBR 8800:2008 Annex G.2.1 (λ = Lb/ry, λr with β1, Mcr = Cb·π²·E·Iy/Lb²·√(Cw/Iy·(1 + 0.039·J·Lb²/Cw))), section properties from the Gerdau table (rev. 11/2018: Iy = 149 cm⁴, J = 7.06 cm⁴, Cw = 22 955 cm⁶); reference computed independently from the same formulas",
   "solver": "frame",
   "self_weight": false,
   "commands": [
@@ -101,7 +101,7 @@
       "check": "check.bending",
       "code": "nbr8800",
       "field": "capacity",
-      "value": 20539.025,
+      "value": 21259.122,
       "tol": 1e-06
     }
   ]

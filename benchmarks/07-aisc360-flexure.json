@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "AISC 360-22 flexure of W250x25.3 (A992): braced and unbraced 6 m",
-  "source": "ANSI/AISC 360-22 F2 (Lp, Lr, F2-2, F2-3/F2-4 with rts, J, Cw) and F3; φb = 0.90; properties from the catalog with tf from the area; references computed independently from the same equations",
+  "source": "ANSI/AISC 360-22 F2 (Lp, Lr, F2-2, F2-3/F2-4 with rts, J, Cw) and F3; φb = 0.90; properties from the Gerdau table (rev. 11/2018); references computed independently from the same equations",
   "workspace": "us",
   "solver": "frame",
   "self_weight": false,

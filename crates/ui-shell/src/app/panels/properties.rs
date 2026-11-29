@@ -640,6 +640,7 @@ impl StructureApp {
                                         &mut chosen,
                                         &profiles,
                                         &tr(l, "ui.form.search_profile"),
+                                        &f,
                                     );
                                     if chosen != now {
                                         cmds.push((
@@ -702,6 +703,13 @@ impl StructureApp {
                                 None => value(ui, "—"),
                             }
                             ui.end_row();
+                            // the section drawn to scale with its properties
+                            if let Some(sec) = &section {
+                                label(ui, "");
+                                let w = ui.available_width();
+                                crate::app::section_preview::section_sketch(ui, sec, &f, w);
+                                ui.end_row();
+                            }
                         }
                         if e.axis().is_some() && filter.row(&cat, &fields[1]) {
                             label(ui, &fields[1]);

@@ -990,3 +990,12 @@ ui.props.thickness = Thickness
 ui.props.plate_nonstandard = Not a commercial thickness of the workspace's series.
 ui.intent.plate_thickness = Change { $element } to { $plate }
 ui.status.checks_ok_unchecked = { $n } checks OK · { $u } not checked
+
+## section illustration
+ui.section.preview = Section
+ui.section.rolled = Rolled I shape
+ui.section.welded = Welded I shape
+ui.section.tapered = I shape with tapered flanges (tf is the mean thickness)
+ui.section.hollow = Hollow section
+ui.section.official = Manufacturer's table
+ui.section.illustrative = Illustrative values

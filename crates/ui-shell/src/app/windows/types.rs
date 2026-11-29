@@ -76,6 +76,7 @@ impl StructureApp {
             .map(|e| e.id.to_string())
             .collect();
         let profiles: Vec<String> = ws.profiles().iter().map(|p| p.to_string()).collect();
+        let fmt = self.fmt();
 
         let mut cmds: Vec<(String, Command)> = Vec::new();
         let mut switch_to: Option<Id> = None;
@@ -199,6 +200,7 @@ impl StructureApp {
                         &mut d,
                         &profiles,
                         &t("ui.form.search_profile"),
+                        &fmt,
                     ) && d != now
                     {
                         cmds.push(set(None, None, Some(dialog::steel_section(&d))));
@@ -238,6 +240,11 @@ impl StructureApp {
                     }
                 }
             });
+
+            // ---- the section drawn to scale with its properties
+            dialog::section(ui, &t("ui.section.preview"));
+            let w = ui.available_width();
+            crate::app::section_preview::section_card(ui, &ty.section, &fmt, w);
 
             // ---- use
             dialog::section(ui, &t("ui.types.use"));

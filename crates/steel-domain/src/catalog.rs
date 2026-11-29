@@ -367,6 +367,12 @@ fn normalize(s: &str) -> String {
         .to_ascii_uppercase()
 }
 
+/// The catalog file and row of a designation (the last loaded wins), e.g. for its root radius
+/// or the flange slope of its table.
+pub fn entry(designation: &str) -> Option<(&'static CatalogFile, &'static Shape)> {
+    find(designation)
+}
+
 fn find(designation: &str) -> Option<(&'static CatalogFile, &'static Shape)> {
     let key = normalize(designation);
     catalogs().iter().rev().find_map(|c| {

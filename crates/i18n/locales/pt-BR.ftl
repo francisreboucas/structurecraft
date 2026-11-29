@@ -989,3 +989,12 @@ ui.props.thickness = Espessura
 ui.props.plate_nonstandard = Espessura fora da série comercial do workspace.
 ui.intent.plate_thickness = Trocar { $element } para { $plate }
 ui.status.checks_ok_unchecked = { $n } verificações OK · { $u } não verificadas
+
+## ilustração da seção
+ui.section.preview = Seção
+ui.section.rolled = Perfil I laminado
+ui.section.welded = Perfil I soldado
+ui.section.tapered = Perfil I de abas inclinadas (tf é a espessura média)
+ui.section.hollow = Perfil tubular
+ui.section.official = Tabela do fabricante
+ui.section.illustrative = Valores ilustrativos

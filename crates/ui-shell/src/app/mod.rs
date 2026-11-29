@@ -32,6 +32,7 @@ mod dialog;
 mod menus;
 mod panels;
 mod preferences;
+mod section_preview;
 mod settings;
 mod windows;
 pub mod workspace;

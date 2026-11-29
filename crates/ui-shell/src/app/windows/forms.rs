@@ -175,6 +175,7 @@ impl StructureApp {
                         &mut f.profile,
                         &profiles,
                         &t("ui.form.search_profile"),
+                        &f_len,
                     );
                 }
                 MaterialFamily::Concrete => {
@@ -194,6 +195,15 @@ impl StructureApp {
                     );
                 }
             });
+            let preview = match f.family {
+                MaterialFamily::Steel => dialog::steel_section(&f.profile),
+                MaterialFamily::Concrete => SectionRef::Rectangular {
+                    b: f.b_cm / 100.0,
+                    h: f.h_cm / 100.0,
+                },
+            };
+            let w = ui.available_width();
+            super::super::section_preview::section_card(ui, &preview, &f_len, w);
 
             dialog::section(ui, &t("ui.form.sec.orientation"));
             dialog::field(ui, &t("ui.props.rotation"), None, |ui| {

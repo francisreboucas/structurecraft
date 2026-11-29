@@ -484,7 +484,11 @@ pub(crate) fn section_combo(
     value: &mut String,
     items: &[String],
     hint: &str,
+    f: &app_api::i18n::Formatter,
 ) -> bool {
+    let card = |ui: &mut Ui, d: &str| {
+        super::section_preview::section_card(ui, &steel_section(d), f, 380.0)
+    };
     let mut changed = false;
     let query_id = egui::Id::new((id, "query"));
     egui::ComboBox::from_id_salt(id)
@@ -508,7 +512,9 @@ pub(crate) fn section_combo(
                 match p.validate() {
                     Ok(()) => {
                         let d = p.to_string();
-                        let pick = ui.selectable_label(*value == d, RichText::new(&d).strong());
+                        let pick = ui
+                            .selectable_label(*value == d, RichText::new(&d).strong())
+                            .on_hover_ui(|ui| card(ui, &d));
                         if pick.clicked()
                             || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                         {
@@ -528,7 +534,11 @@ pub(crate) fn section_combo(
             let mut shown = 0;
             for it in items.iter().filter(|i| i.to_lowercase().contains(&ql)) {
                 shown += 1;
-                if ui.selectable_label(value == it, it).clicked() {
+                if ui
+                    .selectable_label(value == it, it)
+                    .on_hover_ui(|ui| card(ui, it))
+                    .clicked()
+                {
                     *value = it.clone();
                     changed = true;
                     ui.close();

@@ -21,6 +21,10 @@ pub struct McpServer {
     session: Session,
     fmt: Formatter,
     author: Author,
+    /// Resource URIs the client subscribed to (`resources/subscribe`).
+    subscriptions: std::collections::BTreeSet<String>,
+    /// Model revision and pending proposals last reported, to detect changes.
+    seen: (u64, usize),
 }
 
 enum ToolError {
@@ -52,10 +56,16 @@ impl McpServer {
             model: "unknown-agent".into(),
             session: Id::new().short(),
         };
+        let seen = (
+            session.model().revision,
+            session.summary().pending_proposals.len(),
+        );
         Self {
             session,
             fmt,
             author,
+            subscriptions: Default::default(),
+            seen,
         }
     }
 
@@ -93,6 +103,20 @@ impl McpServer {
                 }
             }
             "resources/list" => Ok(json!({ "resources": resource_defs(&self.session) })),
+            "resources/subscribe" => {
+                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                if uri.starts_with("structurecraft://") {
+                    self.subscriptions.insert(uri.to_string());
+                    Ok(json!({}))
+                } else {
+                    Err((-32602, format!("unknown resource: {uri}")))
+                }
+            }
+            "resources/unsubscribe" => {
+                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                self.subscriptions.remove(uri);
+                Ok(json!({}))
+            }
             "resources/read" => {
                 self.read_resource(params.get("uri").and_then(Value::as_str).unwrap_or(""))
             }
@@ -128,7 +152,7 @@ impl McpServer {
             .unwrap_or(&PROTOCOL_VERSIONS[0]);
         json!({
             "protocolVersion": version,
-            "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
+            "capabilities": { "tools": {}, "resources": { "subscribe": true, "listChanged": false }, "prompts": {} },
             "serverInfo": { "name": "structurecraft", "version": env!("CARGO_PKG_VERSION") },
             "instructions": format!(
                 "StructureCraft structural BIM model '{}'. Units are SI (m, N, N/m, Pa). \
@@ -304,27 +328,71 @@ impl McpServer {
         )
     }
 
-    /// Stdio loop. stdout is reserved for the protocol; logs go to stderr.
+    /// `notifications/resources/updated` for the subscribed resources when the project changed
+    /// since the last call: a new revision (an edit from the app, the CLI, another agent or this
+    /// server) or a different set of pending proposals.
+    pub fn pending_notifications(&mut self) -> Vec<Value> {
+        let _ = self.session.refresh();
+        let now = (
+            self.session.model().revision,
+            self.session.summary().pending_proposals.len(),
+        );
+        if now == self.seen {
+            return vec![];
+        }
+        let model_changed = now.0 != self.seen.0;
+        self.seen = now;
+        self.subscriptions
+            .iter()
+            .filter(|uri| model_changed || uri.as_str() == "structurecraft://proposals")
+            .map(|uri| {
+                json!({ "jsonrpc": "2.0", "method": "notifications/resources/updated",
+                        "params": { "uri": uri } })
+            })
+            .collect()
+    }
+
+    /// Stdio loop. stdout is reserved for the protocol; logs go to stderr. Requests are read on
+    /// a thread so the project can be watched between them (every 500 ms) for subscriptions.
     pub fn run_stdio(mut self) -> std::io::Result<()> {
-        let stdin = std::io::stdin();
         let mut stdout = std::io::stdout();
         eprintln!(
             "structurecraft MCP server ready (mode: {:?})",
             self.session.policy.agent_mode
         );
-        for line in stdin.lock().lines() {
-            let line = line?;
-            if line.trim().is_empty() {
-                continue;
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
             }
-            let resp = match serde_json::from_str::<Value>(&line) {
-                Ok(msg) => self.handle(&msg),
-                Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null,
-                                        "error": { "code": -32700, "message": format!("parse error: {e}") } })),
-            };
-            if let Some(r) = resp {
-                writeln!(stdout, "{r}")?;
-                stdout.flush()?;
+        });
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                Ok(line) => {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let resp = match serde_json::from_str::<Value>(&line) {
+                        Ok(msg) => self.handle(&msg),
+                        Err(e) => Some(json!({ "jsonrpc": "2.0", "id": null,
+                                                "error": { "code": -32700, "message": format!("parse error: {e}") } })),
+                    };
+                    if let Some(r) = resp {
+                        writeln!(stdout, "{r}")?;
+                        stdout.flush()?;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if !self.subscriptions.is_empty() {
+                for n in self.pending_notifications() {
+                    writeln!(stdout, "{n}")?;
+                    stdout.flush()?;
+                }
             }
         }
         Ok(())
@@ -468,6 +536,47 @@ mod tests {
     fn call(s: &mut McpServer, method: &str, params: Value) -> Value {
         s.handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
             .unwrap()
+    }
+
+    /// A subscribed client is told when another process changes the project file.
+    #[test]
+    fn subscriptions_report_external_changes() {
+        let dir = std::env::temp_dir().join(format!("stcad-mcp-sub-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.stcad");
+        let mut s0 = Session::new("p", "en-US");
+        s0.save_as(&path, true).unwrap();
+        let mut s = McpServer::new(
+            Session::open(&path).unwrap(),
+            Formatter::new(Locale::EnUs, UnitSystem::SiKn),
+        );
+        let r = call(
+            &mut s,
+            "resources/subscribe",
+            json!({ "uri": "structurecraft://model/summary" }),
+        );
+        assert!(r.get("result").is_some(), "{r}");
+        assert!(s.pending_notifications().is_empty());
+        // another process (the CLI, the app) edits and saves
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut other = Session::open(&path).unwrap();
+        let ctx = ExecContext::local_human(Origin::Cli, "add level");
+        other
+            .execute(
+                &[app_api::Command::CreateLevel {
+                    name: "L1".into(),
+                    elevation: 3.0,
+                }],
+                &ctx,
+            )
+            .unwrap();
+        other.save().unwrap();
+        let n = s.pending_notifications();
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert_eq!(n[0]["method"], "notifications/resources/updated");
+        assert_eq!(n[0]["params"]["uri"], "structurecraft://model/summary");
+        assert!(s.pending_notifications().is_empty(), "reported once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -196,7 +196,8 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member
 - [x] IS 800:2007 and IS 456:2000 for the Indian workspace (ISMB catalog)
 - [ ] Dedicated wgpu renderer; direct editing in the 3D viewport
-- [ ] Single-writer topology (UI hosts MCP); `resources/updated` notifications
+- [x] MCP `resources/subscribe` with `notifications/resources/updated` when the project changes (app, CLI, other agents)
+- [ ] Single-writer topology (UI hosts MCP)
 - [x] Concrete columns: local second-order effects of braced columns (NBR 6118 15.8.3.3.2, ACI 318 6.6.4.5, EN 1992-1-1 5.8.8, IS 456 39.7), effective length factors per member
 - [x] Concrete slabs by the grillage analogy (rectangular, at a level), designed per metre in X/Y with the four concrete codes
 - [ ] Concrete: non-rectangular slabs, punching shear, reinforcement detailing

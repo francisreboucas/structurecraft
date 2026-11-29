@@ -286,6 +286,9 @@ pub struct MemberResult {
     /// Weak-axis moment with the largest magnitude (signed).
     #[serde(default)]
     pub m_minor: f64,
+    /// Weak-axis shear with the largest magnitude (absolute); `v_max` is the strong-axis one.
+    #[serde(default)]
+    pub v_minor: f64,
     /// Internal forces along the member (frame solver), for diagrams; empty for solvers that
     /// only give extremes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -293,6 +296,14 @@ pub struct MemberResult {
     /// Slab rows (grillage): the direction, with moments and shears per metre of width.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strip: Option<grillage::StripInfo>,
+}
+
+impl MemberResult {
+    /// The largest shear in either axis, for summaries (a column bending about its weak axis
+    /// carries its shear in `v_minor`).
+    pub fn shear(&self) -> f64 {
+        self.v_max.max(self.v_minor)
+    }
 }
 
 /// Internal forces and displacement at a point of a member, in its local axes (x along the
@@ -411,6 +422,7 @@ impl Solver for SimpleSpanSolver {
                     m_pos: (q * l * l / 8.0).max(0.0),
                     m_neg: (q * l * l / 8.0).min(0.0),
                     m_minor: 0.0,
+                    v_minor: 0.0,
                     stations: vec![],
                     strip: None,
                 });
@@ -443,6 +455,7 @@ impl Solver for SimpleSpanSolver {
                     m_pos: 0.0,
                     m_neg: 0.0,
                     m_minor: 0.0,
+                    v_minor: 0.0,
                     stations: vec![],
                     strip: None,
                 });

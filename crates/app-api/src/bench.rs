@@ -11,7 +11,7 @@
 //!       "value": 97570, "tol": 0.001 } ] }
 //! ```
 //!
-//! `result` reads the analysis (`n`, `v_max`, `m_max`, `m_pos`, `m_neg`, `m_minor`,
+//! `result` reads the analysis (`n`, `v_max`, `v_minor`, `m_max`, `m_pos`, `m_neg`, `m_minor`,
 //! `deflection`) of the first combination whose name starts with `combination`; `check` reads a
 //! design check's `demand`, `capacity` or `utilization`. `tol` is relative.
 
@@ -138,6 +138,7 @@ pub fn run(b: &Benchmark) -> BenchReport {
                 "m_pos" => Some(r.m_pos),
                 "m_neg" => Some(r.m_neg),
                 "m_minor" => Some(r.m_minor),
+                "v_minor" => Some(r.v_minor),
                 "deflection" => Some(r.deflection),
                 _ => None,
             });

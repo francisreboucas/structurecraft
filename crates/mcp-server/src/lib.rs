@@ -250,6 +250,10 @@ impl McpServer {
                     json!({ "items": checks }),
                 ))
             }
+            "material_list" => {
+                let m = app_api::bom::material_list(self.session.model());
+                Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
+            }
             "explain_check" => {
                 let element = arg_str(args, "element")?;
                 let code = args.get("code").and_then(Value::as_str);
@@ -377,6 +381,10 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": { "type": "object", "required": ["code"], "properties": {
               "code": { "type": "string", "enum": codes },
               "only_failing": { "type": "boolean" } } },
+          "annotations": ro },
+        { "name": "material_list", "title": "Material list",
+          "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, reinforcement by diameter, connection plates and bolts. Net quantities (no laps, anchorages or waste).",
+          "inputSchema": { "type": "object", "properties": {} },
           "annotations": ro },
         { "name": "explain_check", "title": "Explain checks of an element",
           "description": "Calculation record of an element's checks: inputs, formulas with the code's symbols, intermediate values, resistance, ratio, clause and assumptions. Use it to justify a result to the user or to understand why a member fails.",

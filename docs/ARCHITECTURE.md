@@ -205,6 +205,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [ ] IFC import; container format; Eurocode/AISC as external plugins
 
 **Phase 3 — Production**
-- [ ] Detailing and drawings (steel: parts/assembly; concrete: reinforcement), material lists
+- [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)
+- [ ] Detailing and drawings (steel: parts/assembly; concrete: reinforcement)
 - [ ] Finite-element slabs/shells, foundations, composite structures
 - [ ] Traceable calculation report; multi-user collaboration over the journal

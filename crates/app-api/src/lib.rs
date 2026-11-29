@@ -6,6 +6,7 @@
 //! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
 pub mod bench;
+pub mod bom;
 pub mod command;
 pub mod error;
 pub mod export;

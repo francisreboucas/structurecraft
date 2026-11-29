@@ -75,6 +75,11 @@ enum Cmd {
     Info {
         file: PathBuf,
     },
+    /// Material list: steel by profile, concrete by class, reinforcement by diameter,
+    /// connection plates and bolts (net quantities).
+    Bom {
+        file: PathBuf,
+    },
     /// Lists elements.
     Ls {
         file: PathBuf,
@@ -636,6 +641,11 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             println!("created {path} (rev {})", s.model().revision);
+        }
+        Cmd::Bom { file } => {
+            let (s, out) = open(cli, file)?;
+            let m = app_api::bom::material_list(s.model());
+            out.print(&m, || app_api::bom::material_text(&m, &out.fmt));
         }
         Cmd::Info { file } => {
             let (s, out) = open(cli, file)?;

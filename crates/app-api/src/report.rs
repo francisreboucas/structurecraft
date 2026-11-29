@@ -187,6 +187,114 @@ pub fn explain_text(c: &CheckResult, f: &Formatter) -> String {
     out
 }
 
+/// Material list section of the HTML report.
+fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> String {
+    let mut h = format!("<h2>{}</h2>", t("report.materials"));
+    if !m.steel.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>n</th><th>L (m)</th><th>kg/m</th><th>kg</th></tr>",
+            t("bom.steel"),
+            t("bom.grade"),
+            t("bom.profile")
+        );
+        for l in &m.steel {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.2}</td><td>{:.2}</td><td>{:.1}</td></tr>",
+                esc(&l.grade),
+                esc(&l.profile),
+                l.count,
+                l.length,
+                l.kg_per_m,
+                l.mass
+            );
+        }
+        h += "</table>";
+    }
+    if !m.concrete.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>m³</th></tr>",
+            t("bom.concrete"),
+            t("bom.class"),
+            t("bom.element")
+        );
+        for l in &m.concrete {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{:.3}</td></tr>",
+                esc(&l.class),
+                t(&format!("bom.kind.{}", l.kind)),
+                l.volume
+            );
+        }
+        h += "</table>";
+    }
+    if !m.rebar.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>ϕ (mm)</th><th>L (m)</th><th>kg</th></tr>",
+            t("bom.rebar")
+        );
+        for l in &m.rebar {
+            h += &format!(
+                "<tr><td>{:.1}</td><td>{:.1}</td><td>{:.1}</td></tr>",
+                l.diameter * 1000.0,
+                l.length,
+                l.mass
+            );
+        }
+        h += "</table>";
+    }
+    if !m.plates.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>t × b × h (mm)</th><th>kg</th></tr>",
+            t("bom.plates"),
+            t("bom.connection"),
+            t("bom.grade")
+        );
+        for l in &m.plates {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{:.0} × {:.0} × {:.0}</td><td>{:.1}</td></tr>",
+                esc(&l.connection),
+                esc(&l.grade),
+                l.size[0] * 1000.0,
+                l.size[1] * 1000.0,
+                l.size[2] * 1000.0,
+                l.mass
+            );
+        }
+        h += "</table>";
+    }
+    if !m.bolts.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>ϕ (mm)</th><th>n</th></tr>",
+            t("bom.bolts"),
+            t("bom.standard")
+        );
+        for l in &m.bolts {
+            h += &format!(
+                "<tr><td>{}</td><td>{:.0}</td><td>{}</td></tr>",
+                esc(&l.standard),
+                l.diameter * 1000.0,
+                l.count
+            );
+        }
+        h += "</table>";
+    }
+    let tt = &m.totals;
+    h += &format!(
+        "<p><b>{}</b>: {:.1} kg · <b>{}</b>: {:.1} kg · <b>{}</b>: {:.3} m³ · <b>{}</b>: {:.1} kg ({:.1} kg/m³)</p><p class=\"muted\">{}</p>",
+        t("bom.total_steel"),
+        tt.steel_kg,
+        t("bom.total_plates"),
+        tt.plates_kg,
+        t("bom.total_concrete"),
+        tt.concrete_m3,
+        t("bom.total_rebar"),
+        tt.rebar_kg,
+        tt.rebar_kg_per_m3,
+        t("bom.note")
+    );
+    h
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -287,6 +395,7 @@ pub fn html_report(
         );
     }
     h += "</table>";
+    h += &materials_html(&crate::bom::material_list(model), &t);
     h += &format!("<h2>{}</h2>", t("report.records"));
     let mut last = String::new();
     for c in &rows {

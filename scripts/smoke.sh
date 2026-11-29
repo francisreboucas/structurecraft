@@ -70,6 +70,10 @@ sf="$OUT/slab-cli.stcad"
 "$STCAD" level add "$sf" --name "Level 1" --elevation 3
 "$STCAD" slab add "$sf" --level "Level 1" --outline "0,0 4,0 4,3 0,3" --thickness 0.10 --material C25 --name S9 --loads "G=1 Q=2"
 "$STCAD" validate "$sf"
+"$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
+grep -q "kg/m³" "$OUT/bom.txt"
+"$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"
+grep -q '"plates"' "$OUT/bom.json"
 
 # Another region's code is refused, not silently used.
 if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then

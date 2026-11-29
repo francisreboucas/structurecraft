@@ -623,3 +623,26 @@ note.slab_grillage = Slab analysed by the grillage analogy (moments per metre, n
 note.slab_as_min_assumed = No slab bars given: the code minimum reinforcement is assumed.
 step.as_slab = Reinforcement per metre
 step.m_slab = Design moment per metre
+
+## Material list
+report.materials = Material list
+bom.steel = Steel members
+bom.concrete = Concrete
+bom.rebar = Reinforcement
+bom.plates = Connection plates
+bom.bolts = Bolts and anchor rods
+bom.grade = Grade
+bom.profile = Profile
+bom.class = Class
+bom.element = Elements
+bom.connection = Connection
+bom.standard = Standard
+bom.kind.beams = beams
+bom.kind.columns = columns
+bom.kind.braces = braces
+bom.kind.slabs = slabs
+bom.total_steel = Steel
+bom.total_plates = Plates
+bom.total_concrete = Concrete
+bom.total_rebar = Reinforcement
+bom.note = Net quantities: member lengths between nodes, bars without laps, anchorages or hooks, no waste.

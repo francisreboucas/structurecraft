@@ -622,3 +622,26 @@ note.slab_grillage = Laje analisada por analogia de grelha (momentos por metro, 
 note.slab_as_min_assumed = Laje sem armadura informada: armadura mínima da norma adotada.
 step.as_slab = Armadura por metro
 step.m_slab = Momento de cálculo por metro
+
+## Lista de materiais
+report.materials = Lista de materiais
+bom.steel = Perfis de aço
+bom.concrete = Concreto
+bom.rebar = Armaduras
+bom.plates = Chapas das ligações
+bom.bolts = Parafusos e chumbadores
+bom.grade = Aço
+bom.profile = Perfil
+bom.class = Classe
+bom.element = Elementos
+bom.connection = Ligação
+bom.standard = Norma
+bom.kind.beams = vigas
+bom.kind.columns = pilares
+bom.kind.braces = diagonais
+bom.kind.slabs = lajes
+bom.total_steel = Aço
+bom.total_plates = Chapas
+bom.total_concrete = Concreto
+bom.total_rebar = Armadura
+bom.note = Quantidades líquidas: comprimentos entre nós, barras sem traspasse, ancoragem ou ganchos, sem perdas.

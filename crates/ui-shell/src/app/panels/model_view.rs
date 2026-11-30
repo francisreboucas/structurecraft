@@ -89,6 +89,7 @@ impl StructureApp {
                 axial: tr(self.locale, "ui.legend.axial"),
             },
             place,
+            gpu: self.gpu_ready,
         };
         let out = viewport::show(ui, &mut self.cam, &self.view, &scene, &mut self.grip3d);
         // the snapped point shows in the status bar; a click places

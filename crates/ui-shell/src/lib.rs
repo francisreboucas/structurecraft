@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod commands;
+pub mod gpu3d;
 pub mod icons;
 pub mod ribbon;
 pub mod theme;

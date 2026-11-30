@@ -47,6 +47,7 @@ pub enum Action {
     ToggleGrid,
     ToggleLoads,
     ToggleLabels,
+    ToggleSolids,
     Language(Locale),
     Units(UnitSystem),
     Theme(ThemePreference),
@@ -362,6 +363,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ToggleGrid, "ui.cmd.toggle_grid").icon(Icon::Grid),
         cmd(A::ToggleLoads, "ui.cmd.toggle_loads").icon(Icon::Load),
         cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
+        cmd(A::ToggleSolids, "ui.cmd.toggle_solids").icon(Icon::ViewIso),
         // preferences
         cmd(A::Theme(ThemePreference::Dark), "ui.cmd.theme_dark")
             .icon(Icon::Settings)

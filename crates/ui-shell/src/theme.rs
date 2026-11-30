@@ -260,6 +260,8 @@ pub mod scene {
     pub const WELD: Color32 = Color32::from_rgb(150, 70, 50);
     pub const ANCHOR: Color32 = Color32::from_rgb(95, 100, 110);
     pub const PANEL: Color32 = Color32::from_rgb(208, 214, 220);
+    /// Edges of the depth-buffered solids.
+    pub const SOLID_EDGE: Color32 = Color32::from_rgba_premultiplied(6, 8, 12, 150);
     /// Thumbnail backgrounds (top and bottom of the gradient) in the dark and light themes,
     /// and the thumbnails' edges.
     pub const THUMB_DARK: [Color32; 2] =

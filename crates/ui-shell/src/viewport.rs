@@ -240,6 +240,9 @@ pub struct ViewOptions {
     pub show_loads: bool,
     pub show_labels: bool,
     pub show_grid: bool,
+    /// Draw the model as solids with a depth buffer (each pixel shows the nearest surface)
+    /// instead of sorting whole faces.
+    pub solids: bool,
 }
 
 impl Default for ViewOptions {
@@ -250,6 +253,7 @@ impl Default for ViewOptions {
             show_loads: true,
             show_labels: true,
             show_grid: true,
+            solids: false,
         }
     }
 }
@@ -269,6 +273,8 @@ pub struct Scene<'a> {
     /// The placement tool, when one is active: the pointer snaps to the grid guides and a click
     /// places a member.
     pub place: Option<PlaceTool>,
+    /// The depth-buffered pass is available (wgpu with a depth buffer).
+    pub gpu: bool,
 }
 
 /// A placement tool in the 3D view.
@@ -968,9 +974,20 @@ pub fn show(
             }
         }
     }
-    faces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-    for f in faces {
-        paint_face(&painter, f.pts, f.fill, f.stroke, f.hide);
+    if opts.solids && scene.gpu {
+        // solids with a depth buffer: each pixel shows the nearest surface
+        let light = V3::new(0.35, -0.55, 0.75).norm();
+        let draw = crate::gpu3d::Draw {
+            scene: std::sync::Arc::new(gpu_scene(model, scene, opts)),
+            view_proj: view_proj(&pr, rect),
+            light: f3(light),
+        };
+        painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, draw));
+    } else {
+        faces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+        for f in faces {
+            paint_face(&painter, f.pts, f.fill, f.stroke, f.hide);
+        }
     }
 
     // ---- hinges: a ring near each released end
@@ -2129,6 +2146,144 @@ fn split_box(b: [V3; 8], seg: f64, max: usize) -> Vec<([V3; 8], (bool, bool))> {
             )
         })
         .collect()
+}
+
+// ------------------------------------------------------------------ solids view (depth buffer)
+
+fn rgba(c: Color32) -> [f32; 4] {
+    let [r, g, b, a] = c.to_srgba_unmultiplied();
+    [
+        r as f32 / 255.0,
+        g as f32 / 255.0,
+        b as f32 / 255.0,
+        a as f32 / 255.0,
+    ]
+}
+
+fn f3(v: V3) -> [f32; 3] {
+    [v.x as f32, v.y as f32, v.z as f32]
+}
+
+/// The colour an element is drawn in: utilization, material or cladding, the selection over it.
+fn element_fill(e: &Element, scene: &Scene, opts: &ViewOptions) -> Color32 {
+    if scene.selection.contains(&e.id) {
+        return SELECTED;
+    }
+    match (opts.color, scene.utilization.get(&e.id)) {
+        (ColorMode::Utilization, Some(u)) => utilization_color(*u),
+        (ColorMode::Utilization, None) => NOT_CHECKED,
+        _ if app_api::components::cladding_panel(e).is_some() => PANEL,
+        _ => match e.material.family {
+            MaterialFamily::Steel => STEEL,
+            MaterialFamily::Concrete => CONCRETE,
+        },
+    }
+}
+
+/// The world → clip matrix of the projector (column-major, depth 0..1), so that the GPU pass
+/// lands exactly where the painter's overlays expect it.
+fn view_proj(pr: &Projector, rect: Rect) -> [[f32; 4]; 4] {
+    let sx = pr.scale / (rect.width() as f64 / 2.0);
+    let sy = pr.scale / (rect.height() as f64 / 2.0);
+    let (near, far) = (0.05, 1.0e5);
+    let a = far / (far - near);
+    let b = -near * far / (far - near);
+    let rows = [
+        [
+            pr.r.x * sx,
+            pr.r.y * sx,
+            pr.r.z * sx,
+            -pr.r.dot(pr.eye) * sx,
+        ],
+        [
+            pr.u.x * sy,
+            pr.u.y * sy,
+            pr.u.z * sy,
+            -pr.u.dot(pr.eye) * sy,
+        ],
+        [
+            pr.f.x * a,
+            pr.f.y * a,
+            pr.f.z * a,
+            -pr.f.dot(pr.eye) * a + b,
+        ],
+        [pr.f.x, pr.f.y, pr.f.z, -pr.f.dot(pr.eye)],
+    ];
+    let mut cols = [[0.0f32; 4]; 4];
+    for (i, row) in rows.iter().enumerate() {
+        for (j, v) in row.iter().enumerate() {
+            cols[j][i] = *v as f32;
+        }
+    }
+    cols
+}
+
+/// The model as triangles and edges for the depth-buffered pass: every element's boxes, as
+/// the painter draws them.
+fn gpu_scene(model: &Model, scene: &Scene, opts: &ViewOptions) -> crate::gpu3d::Scene {
+    let mut out = crate::gpu3d::Scene::default();
+    let edge = rgba(SOLID_EDGE);
+    for e in model.elements.values() {
+        let fill = element_fill(e, scene, opts);
+        let boxes: Vec<([V3; 8], Color32)> =
+            if matches!(e.kind, app_api::core_bim::ElementKind::Connection { .. }) {
+                let plain =
+                    !scene.selection.contains(&e.id) && opts.color != ColorMode::Utilization;
+                connection_boxes(model, e, (!plain).then_some(fill))
+                    .into_iter()
+                    .map(|(b, c, _)| (b, c))
+                    .collect()
+            } else {
+                let (ts, te) = app_api::parts3d::trims(model, e);
+                member_boxes(e)
+                    .into_iter()
+                    .map(|b| (trim_box(b, ts, te), fill))
+                    .collect()
+            };
+        for (bx, fill) in boxes {
+            let color = rgba(fill);
+            let center = bx
+                .iter()
+                .fold(V3::default(), |s, p| s.add(*p))
+                .mul(1.0 / 8.0);
+            for fc in BOX_FACES {
+                let p: Vec<V3> = fc.iter().map(|&i| bx[i]).collect();
+                let mid = p.iter().fold(V3::default(), |s, q| s.add(*q)).mul(0.25);
+                let mut n = p[1].sub(p[0]).cross(p[3].sub(p[0]));
+                if n.len() < 1e-12 {
+                    n = p[2].sub(p[1]).cross(p[3].sub(p[1]));
+                }
+                let n = n.norm();
+                let n = if n.dot(mid.sub(center)) < 0.0 {
+                    n.mul(-1.0)
+                } else {
+                    n
+                };
+                let nn = [f3(n); 3];
+                out.push_triangle([f3(p[0]), f3(p[1]), f3(p[2])], nn, color);
+                out.push_triangle([f3(p[0]), f3(p[2]), f3(p[3])], nn, color);
+            }
+            for (i, j) in [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 0),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 4),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
+                if bx[i].sub(bx[j]).len() > 1e-9 {
+                    out.push_line(f3(bx[i]), f3(bx[j]), edge);
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

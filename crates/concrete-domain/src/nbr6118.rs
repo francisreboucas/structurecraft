@@ -602,6 +602,52 @@ impl DesignCode for Nbr6118 {
                         );
                     }
                 }
+                // Bars in the stirrups' corners at least as thick as the stirrup (18.3.3.2,
+                // Amendment 1:2026); without top bars by design, hanger bars of the stirrup's
+                // diameter go in the bar schedule.
+                if let (Some(rb), Some(r)) = (&rebar, ctx.governing(LimitState::Uls, |r| r.v_max)) {
+                    let top = rb.top.map_or(rb.stirrup_diameter, |t| t.diameter);
+                    let corner = rb.bottom.diameter.min(top);
+                    let notes: &[&str] = if rb.top.is_none() {
+                        &["note.hangers_added"]
+                    } else {
+                        &[]
+                    };
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "18.3.3.2 (Amendment 1:2026)",
+                            "check.stirrup_corner_bars",
+                            &r.combination,
+                            Quantity::SectionLength,
+                            rb.stirrup_diameter,
+                            corner,
+                            notes,
+                        )
+                        .with_steps(vec![
+                            S::fixed("ϕt", "step.stirrup", "", rb.stirrup_diameter, 1e3, "mm", 1),
+                            S::fixed(
+                                "ϕl,bottom",
+                                "step.bar_bottom",
+                                "",
+                                rb.bottom.diameter,
+                                1e3,
+                                "mm",
+                                1,
+                            ),
+                            S::fixed("ϕl,top", "step.bar_top", "", top, 1e3, "mm", 1),
+                            S::fixed(
+                                "ϕl,min",
+                                "step.corner_bar",
+                                "min(ϕl,bottom; ϕl,top) ≥ ϕt",
+                                corner,
+                                1e3,
+                                "mm",
+                                1,
+                            ),
+                        ]),
+                    );
+                }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let alpha_v2 = 1.0 - c.fck_mpa() / 250.0;
                     let v_rd2 = 0.27 * alpha_v2 * fcd * b * d;

@@ -362,13 +362,10 @@ fn paint_thumb(ui: &Ui, state: &mut ComponentsState, item: &'static Item, rect: 
     let t = crate::theme::of(ui);
     let dark = ui.visuals().dark_mode;
     // a soft vertical gradient behind the model, like a 3D view's background
-    let (top, bottom) = if dark {
-        (Color32::from_rgb(44, 50, 60), Color32::from_rgb(30, 34, 41))
+    let [top, bottom] = if dark {
+        crate::theme::scene::THUMB_DARK
     } else {
-        (
-            Color32::from_rgb(250, 251, 253),
-            Color32::from_rgb(222, 227, 234),
-        )
+        crate::theme::scene::THUMB_LIGHT
     };
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), top);
@@ -382,7 +379,7 @@ fn paint_thumb(ui: &Ui, state: &mut ComponentsState, item: &'static Item, rect: 
         th.paint(
             ui.painter(),
             rect.shrink(6.0),
-            Color32::from_black_alpha(110),
+            crate::theme::scene::THUMB_EDGE,
         );
     }
     ui.painter().rect_stroke(

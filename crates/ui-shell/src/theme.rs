@@ -260,6 +260,15 @@ pub mod scene {
     pub const WELD: Color32 = Color32::from_rgb(150, 70, 50);
     pub const ANCHOR: Color32 = Color32::from_rgb(95, 100, 110);
     pub const PANEL: Color32 = Color32::from_rgb(208, 214, 220);
+    /// Thumbnail backgrounds (top and bottom of the gradient) in the dark and light themes,
+    /// and the thumbnails' edges.
+    pub const THUMB_DARK: [Color32; 2] =
+        [Color32::from_rgb(44, 50, 60), Color32::from_rgb(30, 34, 41)];
+    pub const THUMB_LIGHT: [Color32; 2] = [
+        Color32::from_rgb(250, 251, 253),
+        Color32::from_rgb(222, 227, 234),
+    ];
+    pub const THUMB_EDGE: Color32 = Color32::from_black_alpha(110);
 
     /// Agent proposal preview: elements added or changed, and elements removed.
     pub const GHOST_NEW: Color32 = Color32::from_rgba_premultiplied(200, 110, 20, 150);

@@ -899,6 +899,7 @@ mod tests {
     /// Every UI source file, scanned for `ui.*` i18n keys and hard-coded colors.
     pub(crate) const UI_SOURCES: &[&str] = &[
         include_str!("mod.rs"),
+        include_str!("panels/components.rs"),
         include_str!("actions.rs"),
         include_str!("chrome.rs"),
         include_str!("panels/mod.rs"),

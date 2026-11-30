@@ -1,0 +1,24 @@
+[
+  { "op": "create_member", "kind": "beam", "start": [0, 3, 3], "end": [6, 3, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "SB2" },
+  { "op": "create_member", "kind": "column", "start": [0, 3, 0], "end": [0, 3, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "SC3", "rotation": 90 },
+  { "op": "create_member", "kind": "column", "start": [6, 3, 0], "end": [6, 3, 3], "material": "A572-50",
+    "section": { "type": "catalog", "designation": "W200x46.1" }, "name": "SC4", "rotation": 90 },
+  { "op": "create_connection", "members": ["SC3"], "material": "A36", "name": "BP3", "spec": {
+      "template": "base_plate", "plate": "CH 19", "b": 0.31, "l": 0.36, "anchor_shape": "j_hook", "embedment": 0.3,
+      "anchors": { "bolt": { "standard": "ASTM F1554 Gr36", "diameter": 0.01905 }, "rows": 2, "cols": 2, "pitch": 0.14, "gauge": 0.13 },
+      "stiffeners": { "thickness": 0.0095, "height": 0.16, "width": 0.08, "layout": "web",
+        "weld": { "type": "fillet", "throat": 0.005, "length": 0.16 } } } },
+  { "op": "create_connection", "members": ["SB2", "SC3"], "material": "A36", "name": "CA1", "spec": {
+      "template": "clip_angle", "at": "start", "angle_leg": 0.0762, "angle_thickness": 0.0063, "angle_length": 0.15,
+      "bolts": { "bolt": { "standard": "ASTM A325", "diameter": 0.01905 }, "rows": 2, "cols": 1, "pitch": 0.07, "gauge": 0 } } },
+  { "op": "create_connection", "members": ["SB2", "SC4"], "material": "A36", "name": "SA1", "spec": {
+      "template": "seat_angle", "at": "end", "angle_leg": 0.1016, "angle_thickness": 0.0125, "angle_length": 0.15,
+      "bolts": { "bolt": { "standard": "ASTM A325", "diameter": 0.01905 }, "rows": 1, "cols": 2, "pitch": 0.07, "gauge": 0.09 } } },
+  { "op": "create_component", "name": "CV1", "spec": { "component": "x_bracing", "columns": ["SC3", "SC4"] } },
+  { "op": "create_component", "name": "TR1", "spec": { "component": "tension_rods", "columns": ["SC1", "SC3"], "diameter": 0.016 } },
+  { "op": "create_component", "name": "PN1", "spec": { "component": "cladding", "supports": ["SB1", "SB2"], "panel": "ISOTELHA PIR 30" } },
+  { "op": "create_component", "name": "ESC1", "spec": { "component": "stair", "start": [1, -2.5, 0], "end": [5, -2.5, 3], "width": 1.0 } },
+  { "op": "create_component", "name": "GC1", "spec": { "component": "guardrail", "start": [0, 0, 3.13], "end": [6, 0, 3.13], "toe_board": true } }
+]

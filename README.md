@@ -33,6 +33,12 @@ structurecraft demo.stcad
 cargo run -p ui-shell --release -- demo.stcad
 ```
 
+The **Applications and components** panel (beside Properties) is a visual catalog of steel details: beam splices (bolted, welded), beam-to-column connections, base plates with J anchors and welded stiffeners, bracing, tension rods, roof and wall panels (Isoeste, Kingspan…), stairs and guardrails. Select the members, click an item, adjust it and Apply; the same details are commands for the CLI and agents:
+
+```bash
+stcad apply demo.stcad examples/components.json   # bracing, rods, stair, guardrail, panels
+```
+
 ## Project files
 
 A project is `name.stcad`, a versioned RON document with the model and its journal (who changed

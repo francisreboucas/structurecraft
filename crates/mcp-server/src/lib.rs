@@ -472,9 +472,14 @@ fn catalog_json(s: &Session) -> Value {
         "parametric_families": app_api::workspace::parametric_families(),
         "plate_series": app_api::workspace::plate_series_info(ws.plate_series),
         "bolt_series": app_api::workspace::bolt_series_info(ws.bolt_series),
+        "panel_series": ws.panels().map(|s| json!({
+            "id": s.id(), "name": s.name(), "source": s.source(), "status": s.status(),
+            "panels": s.panels(),
+        })),
+        "components": app_api::components::catalog_json(),
         "steel_grades": ["A36", "A572-50", "AR350"],
         "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        "note": "Steel members use section {type:'catalog', designation} or {type:'parametric', family, …} (dimensions in m; only welded_i is design-checked, the other families report check.not_covered). Concrete members use {type:'rectangular', b, h} in meters. Plates come from plate_series, a catalog of structural plates (designation, thickness, mass, sizes, grades): create_plate with the thickness of one, and connections with \"plate\": \"CH 25\" (the piece keeps its own size); others give a validate warning. Connection bolts: a standard and diameter from bolt_series (use 'bolt' for shear tabs and end plates, 'anchor' for base plates; others give a validate warning)."
+        "note": "Steel members use section {type:'catalog', designation} or {type:'parametric', family, …} (dimensions in m; only welded_i is design-checked, the other families report check.not_covered). Concrete members use {type:'rectangular', b, h} in meters. Plates come from plate_series, a catalog of structural plates (designation, thickness, mass, sizes, grades): create_plate with the thickness of one, and connections with \"plate\": \"CH 25\" (the piece keeps its own size); others give a validate warning. Connection bolts: a standard and diameter from bolt_series (use 'bolt' for shear tabs and end plates, 'anchor' for base plates; others give a validate warning). Connection templates: shear_tab, end_plate, clip_angle, seat_angle, gusset_plate, rod_end, bolted_splice, welded_splice, base_plate (anchor_shape straight|j_hook|l_hook|headed, optional welded stiffeners), anchor_plate; one connection per member end. Assemblies (components: x_bracing, tension_rods, stair, guardrail, cladding with a designation of panel_series) are built by create_component and removed by delete_component; to edit one, delete and create it under the same name in one batch."
     })
 }
 

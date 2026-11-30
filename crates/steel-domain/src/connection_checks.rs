@@ -255,6 +255,16 @@ impl Family {
         }
     }
 
+    /// Net section tension rupture of a plate of net area `an` (bolted, Ae = An).
+    fn tension_rupture(self, an: f64, fu: f64) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (an * fu / 1.35, "5.2.2", "Ae·fu/γa2, Ae = An"),
+            Family::Aisc360 => (0.75 * fu * an, "J4.1(b)", "φ·Fu·Ae, Ae = An, φ = 0.75"),
+            Family::Ec3 => (0.9 * an * fu / 1.25, "6.2.3", "0.9·Anet·fu/γM2"),
+            Family::Is800 => (0.9 * an * fu / 1.25, "6.3.1", "0.9·An·fu/γm1"),
+        }
+    }
+
     /// Plastic bending resistance of a rectangular strip with plastic modulus `z`.
     fn plate_bending(self, z: f64, fy: f64) -> (f64, &'static str, &'static str) {
         match self {
@@ -412,6 +422,10 @@ pub fn check(
             ConnectionTemplate::AnchorPlate { .. } => n.abs() + v,
             // braces and rods carry their axial force into the gusset or lug
             ConnectionTemplate::GussetPlate { .. } | ConnectionTemplate::RodEnd { .. } => n.abs(),
+            // splices carry the moment
+            ConnectionTemplate::BoltedSplice { .. } | ConnectionTemplate::WeldedSplice { .. } => {
+                end_moment(r, end) + 0.1 * v
+            }
             _ => v,
         }
     };
@@ -704,7 +718,7 @@ pub fn check(
             if fc.is_none() {
                 notes.push("note.fc_default");
             }
-            if *stiffeners {
+            if stiffeners.is_some() {
                 notes.push("note.stiffeners_ignored");
             }
             // uplift: the anchors pull, in the combination with the largest tension
@@ -873,6 +887,81 @@ pub fn check(
                     .chain(suggested)
                     .collect(),
                 );
+            }
+            // welded stiffeners: each takes the concrete pressure on its share of the plate's
+            // cantilever and carries it up into the column through its vertical welds
+            if let Some(st) = stiffeners {
+                let share = b / st.layout.per_side() as f64;
+                let fs = q * st.width * share;
+                let common = vec![
+                    S::q("σ", "step.pressure", "N / (b·l)", q, Quantity::Stress),
+                    S::q(
+                        "ws",
+                        "step.stiffener_width",
+                        "",
+                        st.width,
+                        Quantity::SectionLength,
+                    ),
+                    S::q(
+                        "bs",
+                        "step.tributary_width",
+                        "b / stiffeners per side",
+                        share,
+                        Quantity::SectionLength,
+                    ),
+                    S::q(
+                        "Fs",
+                        "step.stiffener_force",
+                        "σ · ws · bs",
+                        fs,
+                        Quantity::Force,
+                    ),
+                ];
+                let stiff = material::grade(&conn.material.grade)
+                    .map(|g| g.at_thickness(st.thickness))
+                    .unwrap_or(plate);
+                let ag = st.thickness * st.width;
+                let (ny, cl, f) = family.tension_yield(ag, stiff.fy);
+                let mut steps = common.clone();
+                steps.extend([
+                    S::q(
+                        "ts",
+                        "step.plate_thickness",
+                        "",
+                        st.thickness,
+                        Quantity::SectionLength,
+                    ),
+                    S::q("As", "step.area", "ts · ws", ag, Quantity::Area),
+                    S::q("Ns,Rd", "step.tension_rd", f, ny, Quantity::Force),
+                ]);
+                push(
+                    "check.stiffener_yield",
+                    cl,
+                    Quantity::Force,
+                    fs,
+                    ny,
+                    &["note.stiffener_share"],
+                    steps,
+                );
+                if let Weld::Fillet { throat, length } = st.weld {
+                    // two fillets up the column face; the bottom welds are left as reserve
+                    let aw = 2.0 * throat * length;
+                    let (fw, cl, f) = family.fillet(aw, stiff.fy, stiff.fu);
+                    let mut steps = common;
+                    steps.extend([
+                        S::q("Aw", "step.weld_area", "2 · a · L", aw, Quantity::Area),
+                        S::q("Fw,Rd", "step.weld_rd", f, fw, Quantity::Force),
+                    ]);
+                    push(
+                        "check.stiffener_weld",
+                        cl,
+                        Quantity::Force,
+                        fs,
+                        fw,
+                        &["note.stiffener_share", "note.stiffener_weld"],
+                        steps,
+                    );
+                }
             }
             let na = (anchors.rows * anchors.cols) as f64;
             let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
@@ -1445,9 +1534,254 @@ pub fn check(
             );
             weld_check(family, weld, f_ax, &plate, &mut push);
         }
+        ConnectionTemplate::BoltedSplice { .. } | ConnectionTemplate::WeldedSplice { .. } => {
+            splice_checks(
+                family,
+                &spec.template,
+                end_moment(r, end),
+                v,
+                n,
+                shape.as_ref(),
+                member_grade.as_ref(),
+                &plate,
+                &mut push,
+            );
+        }
     }
     out.extend(extra);
     out
+}
+
+/// Strong-axis moment of the supported member at the connection's end, in absolute value.
+fn end_moment(r: &MemberResult, end: MemberEnd) -> f64 {
+    let st = match end {
+        MemberEnd::Start => r.stations.first(),
+        MemberEnd::End => r.stations.last(),
+    };
+    st.map_or(0.0, |s| s.mz.abs())
+}
+
+/// Beam splices: the moment goes through the flanges as a couple, F = M/(d − tf) plus each
+/// flange's share of the axial force, and the shear through the web.
+#[allow(clippy::too_many_arguments)]
+fn splice_checks(
+    family: Family,
+    template: &ConnectionTemplate,
+    m: f64,
+    v: f64,
+    n: f64,
+    shape: Option<&IShape>,
+    member_grade: Option<&material::SteelGrade>,
+    plate: &material::SteelGrade,
+    push: &mut Push,
+) {
+    let (Some(s), Some(g)) = (shape, member_grade) else {
+        return;
+    };
+    let af = s.bf * s.tf;
+    let ff = m / (s.d - s.tf) + n.abs() * af / s.area.max(1e-12);
+    let force_steps = || {
+        vec![
+            S::q("M", "step.md", "", m, Quantity::Moment),
+            S::q("N", "step.n_sd", "", n.abs(), Quantity::Force),
+            S::q(
+                "Ff",
+                "step.flange_force",
+                "M/(d − tf) + |N|·Af/A",
+                ff,
+                Quantity::Force,
+            ),
+        ]
+    };
+    match template {
+        ConnectionTemplate::WeldedSplice { stagger } => {
+            let mut notes = vec!["note.cjp_matching"];
+            if stagger.is_some_and(|x| x > 0.0) {
+                notes.push("note.staggered_web");
+            }
+            // a complete joint penetration weld with matching filler is as strong as the
+            // base metal it joins
+            let (nf, cl, f) = family.tension_yield(af, g.fy);
+            let mut st = force_steps();
+            st.extend([
+                S::q("Af", "step.area", "bf · tf", af, Quantity::Area),
+                S::q("Nt,Rd", "step.tension_rd", f, nf, Quantity::Force),
+            ]);
+            push(
+                "check.splice_flange_weld",
+                cl,
+                Quantity::Force,
+                ff,
+                nf,
+                &notes,
+                st,
+            );
+            let aw = (s.d - 2.0 * s.tf) * s.tw;
+            let (vr, cl, f) = family.shear_yield(aw, g.fy);
+            push(
+                "check.splice_web_weld",
+                cl,
+                Quantity::Force,
+                v,
+                vr,
+                &notes,
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q("Aw", "step.area", "(d − 2·tf) · tw", aw, Quantity::Area),
+                    S::q("Vy,Rd", "step.vrd", f, vr, Quantity::Force),
+                ],
+            );
+        }
+        ConnectionTemplate::BoltedSplice {
+            flange_plate_thickness: tp,
+            inner_plates,
+            flange_bolts: fbg,
+            web_plate_thickness: twp,
+            web_plate_height: hwp,
+            web_bolts: wbg,
+            gap,
+            ..
+        } => {
+            let mut notes = vec!["note.splice_flanges_moment"];
+            if gap.is_none() {
+                notes.push("note.splice_gap_default");
+            }
+            // flange bolts: the bolts on one side of the joint carry the whole flange force
+            let d = fbg.bolt.diameter;
+            let d0 = family.hole(d);
+            let fub = bolt_fub(&fbg.bolt.standard).unwrap_or(400e6);
+            let nb = (fbg.rows * fbg.cols) as f64;
+            let planes = if *inner_plates { 2.0 } else { 1.0 };
+            let fb = ff / nb;
+            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let mut st = force_steps();
+            st.extend([
+                S::number("n", "step.bolt_count", "rows × columns", nb, 0),
+                S::number("m", "step.shear_planes", "", planes, 0),
+                S::q("Fb", "step.bolt_force", "Ff / n", fb, Quantity::Force),
+                S::q(
+                    "Fv,Rd",
+                    "step.bolt_shear_rd",
+                    f,
+                    planes * fv,
+                    Quantity::Force,
+                ),
+            ]);
+            push(
+                "check.splice_flange_bolts",
+                cl,
+                Quantity::Force,
+                fb,
+                planes * fv,
+                &notes,
+                st,
+            );
+            let p1 = (fbg.rows > 1).then_some(fbg.pitch);
+            let (fbr, cl, f) = family.bearing(d, s.tf, g.fu, fub, Some(1.5 * d0), p1, None);
+            push(
+                "check.bolt_bearing_flange",
+                cl,
+                Quantity::Force,
+                fb,
+                fbr,
+                &notes,
+                vec![
+                    S::q("Fb", "step.bolt_force", "Ff / n", fb, Quantity::Force),
+                    S::q("tf", "step.tf", "", s.tf, Quantity::SectionLength),
+                    S::q("Fb,Rd", "step.bearing_rd", f, fbr, Quantity::Force),
+                ],
+            );
+            // the cover plates in tension: gross and net section
+            let wi = if *inner_plates {
+                2.0 * ((s.bf - s.tw) / 2.0 - 0.01).max(0.0)
+            } else {
+                0.0
+            };
+            let ag = (s.bf + wi) * tp;
+            let an = ag - fbg.cols as f64 * d0 * tp * planes;
+            let (ny, cl, f) = family.tension_yield(ag, plate.fy);
+            let mut st = force_steps();
+            st.extend([
+                S::q(
+                    "Ag",
+                    "step.area",
+                    "(bf + inner plates) · t",
+                    ag,
+                    Quantity::Area,
+                ),
+                S::q("Nt,Rd", "step.tension_rd", f, ny, Quantity::Force),
+            ]);
+            push(
+                "check.splice_plate_yield",
+                cl,
+                Quantity::Force,
+                ff,
+                ny,
+                &notes,
+                st,
+            );
+            let (nu, cl, f) = family.tension_rupture(an, plate.fu);
+            let mut st = force_steps();
+            st.extend([
+                S::q("An", "step.net_area", "Ag − holes", an, Quantity::Area),
+                S::q("Nu,Rd", "step.tension_rd", f, nu, Quantity::Force),
+            ]);
+            push(
+                "check.splice_plate_rupture",
+                cl,
+                Quantity::Force,
+                ff,
+                nu,
+                &notes,
+                st,
+            );
+            // web bolts: the shear with its eccentricity from the joint, two shear planes
+            let dw = wbg.bolt.diameter;
+            let d0w = family.hole(dw);
+            let fubw = bolt_fub(&wbg.bolt.standard).unwrap_or(400e6);
+            let e = gap.unwrap_or(crate::connection::SPLICE_GAP) / 2.0
+                + 1.5 * d0w
+                + (wbg.cols - 1) as f64 * wbg.gauge / 2.0;
+            let fbw = critical_bolt(wbg, v, e);
+            let (fvw, cl, f) = family.bolt_shear(dw, fubw);
+            push(
+                "check.splice_web_bolts",
+                cl,
+                Quantity::Force,
+                fbw,
+                2.0 * fvw,
+                &["note.bolt_group_elastic"],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q(
+                        "e",
+                        "step.lever",
+                        "gap/2 + 1.5·d0 + (cols − 1)·g/2",
+                        e,
+                        Quantity::SectionLength,
+                    ),
+                    S::q("Fb", "step.bolt_force", "", fbw, Quantity::Force),
+                    S::q("Fv,Rd", "step.bolt_shear_rd", f, 2.0 * fvw, Quantity::Force),
+                ],
+            );
+            let agv = 2.0 * hwp * twp;
+            let (vy, cl, f) = family.shear_yield(agv, plate.fy);
+            push(
+                "check.plate_shear_yield",
+                cl,
+                Quantity::Force,
+                v,
+                vy,
+                &[],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::q("Ag", "step.area", "2 · hp · tp", agv, Quantity::Area),
+                    S::q("Vy,Rd", "step.vrd", f, vy, Quantity::Force),
+                ],
+            );
+        }
+        _ => {}
+    }
 }
 
 type Push<'a> = dyn FnMut(&str, &str, Quantity, f64, f64, &[&str], Vec<S>) + 'a;

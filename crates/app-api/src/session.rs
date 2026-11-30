@@ -2058,36 +2058,38 @@ impl Session {
             let Ok(spec) = ConnectionSpec::from_params(params) else {
                 continue;
             };
-            let bolt = &spec.template.bolts().bolt;
-            let d = steel_domain::catalog::mm_text(bolt.diameter);
-            let mut args = std::collections::BTreeMap::new();
-            args.insert("element".into(), e.label());
-            args.insert("standard".into(), bolt.standard.clone());
-            args.insert("series".into(), series.name().into());
-            let code = match series.grade(&bolt.standard) {
-                None => "issue.bolt_not_in_catalog",
-                Some(g) if !g.contains(bolt.diameter) => {
-                    args.insert("diameter".into(), d);
-                    let near = g.nearest(bolt.diameter).map(|n| g.label(n));
-                    args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
-                    "issue.nonstandard_bolt"
-                }
-                // anchor rods belong in concrete (base and anchor plates), bolts in steel
-                Some(g) if g.anchor != spec.template.anchored() => {
-                    if g.anchor {
-                        "issue.anchor_as_bolt"
-                    } else {
-                        "issue.bolt_as_anchor"
+            for (group, _) in spec.template.bolt_lines() {
+                let bolt = &group.bolt;
+                let d = steel_domain::catalog::mm_text(bolt.diameter);
+                let mut args = std::collections::BTreeMap::new();
+                args.insert("element".into(), e.label());
+                args.insert("standard".into(), bolt.standard.clone());
+                args.insert("series".into(), series.name().into());
+                let code = match series.grade(&bolt.standard) {
+                    None => "issue.bolt_not_in_catalog",
+                    Some(g) if !g.contains(bolt.diameter) => {
+                        args.insert("diameter".into(), d);
+                        let near = g.nearest(bolt.diameter).map(|n| g.label(n));
+                        args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
+                        "issue.nonstandard_bolt"
                     }
-                }
-                Some(_) => continue,
-            };
-            out.push(Issue {
-                severity: core_bim::Severity::Warning,
-                code: code.into(),
-                entity: Some(e.id),
-                args,
-            });
+                    // anchor rods belong in concrete (base and anchor plates), bolts in steel
+                    Some(g) if g.anchor != spec.template.anchored() => {
+                        if g.anchor {
+                            "issue.anchor_as_bolt"
+                        } else {
+                            "issue.bolt_as_anchor"
+                        }
+                    }
+                    Some(_) => continue,
+                };
+                out.push(Issue {
+                    severity: core_bim::Severity::Warning,
+                    code: code.into(),
+                    entity: Some(e.id),
+                    args,
+                });
+            }
         }
         out
     }
@@ -3118,6 +3120,52 @@ mod tests {
                     "b": 0.2, "l": 0.3, "bolts": bolts(3, 1),
                     "weld": {"type": "fillet", "throat": 0.005, "length": 0.3}}),
             ),
+            member(
+                "beam",
+                "SB2",
+                [6.0, 0.0, 3.0],
+                [10.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W250x25.3"}),
+            ),
+            member(
+                "beam",
+                "SB3",
+                [10.0, 0.0, 3.0],
+                [13.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W250x25.3"}),
+            ),
+            member(
+                "column",
+                "SC3",
+                [10.0, 0.0, 0.0],
+                [10.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W200x46.1"}),
+            ),
+            conn(
+                &["SB2", "SB3"],
+                "EM1",
+                serde_json::json!({"template": "bolted_splice", "at": "end",
+                    "flange_plate_thickness": 0.0095, "flange_plate_length": 0.4,
+                    "inner_plates": true, "flange_bolts": bolts(2, 2),
+                    "web_plate_thickness": 0.0063, "web_plate_height": 0.17,
+                    "web_plate_length": 0.25, "web_bolts": bolts(2, 1)}),
+            ),
+            conn(
+                &["SB3", "SB2"],
+                "EM2",
+                serde_json::json!({"template": "welded_splice", "at": "start", "stagger": 0.1}),
+            ),
+            conn(
+                &["SC3"],
+                "BP3",
+                serde_json::json!({"template": "base_plate", "plate": "CH 19", "b": 0.3,
+                    "l": 0.35, "anchor_shape": "j_hook",
+                    "anchors": {"bolt": {"standard": "F1554 Gr36", "diameter": 0.019},
+                        "rows": 2, "cols": 2, "pitch": 0.25, "gauge": 0.1},
+                    "stiffeners": {"thickness": 0.0095, "height": 0.15, "width": 0.07,
+                        "layout": "web",
+                        "weld": {"type": "fillet", "throat": 0.005, "length": 0.15}}}),
+            ),
             conn(
                 &["TR1", "SC1"],
                 "RE1",
@@ -3157,12 +3205,33 @@ mod tests {
             assert!(of("GU1").contains(&"check.gusset_whitmore"));
             let re = of("RE1");
             assert!(re.contains(&"check.rod_tension"), "{re:?}");
+            let em = of("EM1");
+            for k in [
+                "check.splice_flange_bolts",
+                "check.splice_plate_rupture",
+                "check.splice_web_bolts",
+            ] {
+                assert!(em.contains(&k), "{k} in {em:?}");
+            }
+            assert!(of("EM2").contains(&"check.splice_flange_weld"));
+            let bp = of("BP3");
+            assert!(bp.contains(&"check.stiffener_weld"), "{bp:?}");
         }
         let bom = crate::bom::material_list(s.model());
         assert_eq!(
             bom.plates.iter().filter(|p| p.connection == "CA1").count(),
             2
         );
+        // outer, inner and web plates; both stiffeners welded to the base plate
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "EM1").count(),
+            8
+        );
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "BP3").count(),
+            3
+        );
+        assert!(bom.plates.iter().all(|p| p.connection != "EM2"));
         // a clip angle on a column, a rod end on a beam and a seat on a brace are refused
         let wrong = [
             conn(

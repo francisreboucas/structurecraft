@@ -1596,6 +1596,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 CatalogKind::BoltSeries => {
                     format!("bolt series '{}', {} bolts", c.id, c.bolts.len())
                 }
+                CatalogKind::PanelSeries => {
+                    format!("panel series '{}', {} panels", c.id, c.panels.len())
+                }
             };
             println!(
                 "{}: ok, format {}, {what}, status {} ({})",

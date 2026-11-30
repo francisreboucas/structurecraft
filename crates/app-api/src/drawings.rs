@@ -770,6 +770,46 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     hole(&mut d, b / 2.0, l / 2.0, d0);
                     (*b, *l, *plate_thickness)
                 }
+                // the outer flange plate, with the bolts of both sides of the joint
+                T::BoltedSplice {
+                    flange_plate_thickness,
+                    flange_plate_length,
+                    inner_plates,
+                    flange_bolts: g,
+                    gap,
+                    ..
+                } => {
+                    let [_, w, _] = spec.template.plate_size();
+                    let d0 = g.bolt.diameter + 0.002;
+                    let mid = flange_plate_length / 2.0;
+                    let first =
+                        gap.unwrap_or(steel_domain::connection::SPLICE_GAP) / 2.0 + 1.5 * d0;
+                    for side in [-1.0, 1.0] {
+                        for i in 0..g.rows {
+                            for j in 0..g.cols {
+                                let x = w / 2.0 + (j as f64 - (g.cols - 1) as f64 / 2.0) * g.gauge;
+                                let y = mid + side * (first + i as f64 * g.pitch);
+                                hole(&mut d, x, y, d0);
+                            }
+                        }
+                    }
+                    d.line("TEXT", [0.0, mid], [w, mid]);
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        if *inner_plates {
+                            "2 outer + 4 inner flange plates, 2 web plates"
+                        } else {
+                            "2 outer flange plates, 2 web plates"
+                        },
+                        false,
+                    );
+                    (w, *flange_plate_length, *flange_plate_thickness)
+                }
+                T::WeldedSplice { .. } => {
+                    return Err(format!("{} is welded through and has no plate", e.label()));
+                }
             };
             d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
             d.text(

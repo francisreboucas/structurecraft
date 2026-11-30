@@ -1213,7 +1213,6 @@ impl StructureApp {
                             use app_api::steel_domain::connection::ConnectionSpec;
                             if let Ok(spec) = ConnectionSpec::from_params(params) {
                                 let [t, w, h] = spec.template.plate_size();
-                                let g = spec.template.bolts();
                                 // the catalog plate it is cut from, and the piece's size
                                 label(ui, &tr(l, "ui.props.plate"));
                                 let r = ui.add(
@@ -1239,14 +1238,26 @@ impl StructureApp {
                                     "ui.props.bolts"
                                 };
                                 label(ui, &tr(l, key));
+                                let lines: Vec<String> = spec
+                                    .template
+                                    .bolt_lines()
+                                    .iter()
+                                    .map(|(g, n)| {
+                                        format!(
+                                            "{} × ϕ{:.0} {}",
+                                            n,
+                                            g.bolt.diameter * 1000.0,
+                                            g.bolt.standard
+                                        )
+                                    })
+                                    .collect();
                                 value(
                                     ui,
-                                    format!(
-                                        "{} × ϕ{:.0} {}",
-                                        g.rows * g.cols,
-                                        g.bolt.diameter * 1000.0,
-                                        g.bolt.standard
-                                    ),
+                                    if lines.is_empty() {
+                                        "—".to_string()
+                                    } else {
+                                        lines.join(" + ")
+                                    },
                                 );
                                 ui.end_row();
                             }

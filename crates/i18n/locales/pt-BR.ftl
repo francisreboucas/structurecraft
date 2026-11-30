@@ -19,6 +19,7 @@ check.compression = Compressão (flambagem por flexão)
 check.bending_ductility = Flexão (ductilidade x/d ≤ 0,45)
 check.reinforcement = As necessária × existente
 check.shear_strut = Cisalhamento (biela VRd2)
+check.shear_minor = Cisalhamento paralelo às mesas (eixo de menor inércia)
 check.axial = Compressão centrada
 
 ## Hipóteses (exibidas ao usuário — nunca esconder simplificações)
@@ -472,6 +473,9 @@ step.lambda_p = Esbeltez limite plástica
 step.lambda_r = Esbeltez limite inelástica
 step.m_flt = Momento resistente à FLT
 step.lambda_flange = Esbeltez da mesa
+step.bf = Largura da mesa
+step.tf = Espessura da mesa
+step.cv2 = Coeficiente de flambagem por cisalhamento Cv2
 step.m_flm = Momento resistente à FLM
 step.lambda_web = Esbeltez da alma
 step.m_fla = Momento resistente à FLA

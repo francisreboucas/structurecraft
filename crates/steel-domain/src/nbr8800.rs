@@ -298,6 +298,39 @@ pub fn bending_resistance(
     Some((m_rd, steps, mode))
 }
 
+/// Design shear resistance parallel to the flanges of an I or H shape (5.4.3.5): 5.4.3.1.1
+/// with λ = bf/2tf, kv = 1.2 and Vpl = 0.60·Aw·fy, Aw = 2·bf·tf (5.4.3.1.2).
+pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64) -> (f64, Vec<S>) {
+    let kv = 1.2;
+    let lambda = s.bf / (2.0 * s.tf);
+    let lp = 1.10 * (kv * e / fy).sqrt();
+    let lr = 1.37 * (kv * e / fy).sqrt();
+    let aw = 2.0 * s.bf * s.tf;
+    let v_pl = 0.6 * aw * fy;
+    let (factor, formula) = if lambda <= lp {
+        (1.0, "Vpl / γa1 (λ ≤ λp)")
+    } else if lambda <= lr {
+        (lp / lambda, "(λp/λ) · Vpl / γa1 (λp < λ ≤ λr)")
+    } else {
+        (
+            1.24 * (lp / lambda).powi(2),
+            "1.24 (λp/λ)² · Vpl / γa1 (λ > λr)",
+        )
+    };
+    let v_rd = factor * v_pl / GAMMA_A1;
+    let steps = vec![
+        S::q("bf", "step.bf", "", s.bf, Quantity::SectionLength),
+        S::fixed("tf", "step.tf", "", s.tf, 1e3, "mm", 1),
+        S::q("Aw", "step.aw", "2 · bf · tf", aw, Quantity::Area),
+        S::number("λ", "step.lambda_flange", "bf / 2tf", lambda, 2),
+        S::number("λp", "step.lambda_p", "1.10 √(kv·E/fy), kv = 1.2", lp, 2),
+        S::number("λr", "step.lambda_r", "1.37 √(kv·E/fy)", lr, 2),
+        S::q("Vpl", "step.vpl", "0.60 · Aw · fy", v_pl, Quantity::Force),
+        S::q("VRd", "step.vrd", formula, v_rd, Quantity::Force),
+    ];
+    (v_rd, steps)
+}
+
 impl DesignCode for Nbr8800 {
     fn id(&self) -> &'static str {
         ID
@@ -478,6 +511,28 @@ impl DesignCode for Nbr8800 {
             }
             _ => {}
         }
+        // Shear parallel to the flanges (I and H bent about the minor axis, 5.4.3.5): the
+        // procedure of 5.4.3.1.1 with kv = 1.2, h = bf/2, tw = tf and Aw = 2·bf·tf.
+        if let (Some(r), Some(i)) = (
+            ctx.governing(LimitState::Uls, |r| r.v_minor),
+            IShape::from(s),
+        ) && r.v_minor > 0.0
+        {
+            let (v_rd, steps) = weak_axis_shear(&i, g.fy, g.e);
+            out.push(
+                ctx.result(
+                    ID,
+                    "5.4.3.5",
+                    "check.shear_minor",
+                    &r.combination,
+                    Quantity::Force,
+                    r.v_minor,
+                    v_rd,
+                    &[],
+                )
+                .with_steps(steps),
+            );
+        }
         out
     }
 }
@@ -632,5 +687,34 @@ mod tests {
         assert_eq!(mode, "FLM");
         assert!((w - 644_427.9).abs() / w < 1e-4, "{w}");
         assert!((r - 664_455.0).abs() / r < 1e-4, "{r}");
+    }
+    /// 5.4.3.5 by hand with fy = 345 MPa, E = 200 GPa: λp = 29.01, λr = 36.13; welded I with
+    /// bf/2tf = 12, 31.25 and 41.67 → VRd = 1411.36, 1397.68 and 678.81 kN (0.6·fy·2·bf·tf /
+    /// 1.10 times 1, λp/λ and 1.24(λp/λ)²).
+    #[test]
+    fn weak_axis_shear_follows_5_4_3_5() {
+        let welded = |bf: f64, tf: f64| {
+            IShape::from(&crate::shape::parametric(
+                &core_bim::ParametricSection::WeldedI {
+                    d: 0.5,
+                    bf,
+                    tw: 0.008,
+                    tf,
+                },
+            ))
+            .unwrap()
+        };
+        for (bf, tf, expected) in [
+            (0.3, 0.0125, 1_411_363.64),
+            (0.5, 0.008, 1_397_675.6),
+            (0.5, 0.006, 678_813.7),
+        ] {
+            let (v_rd, steps) = weak_axis_shear(&welded(bf, tf), 345e6, 200e9);
+            assert!(
+                (v_rd - expected).abs() / expected < 1e-6,
+                "{bf}x{tf}: {v_rd}"
+            );
+            assert!((steps.last().unwrap().value - v_rd).abs() < 1e-6);
+        }
     }
 }

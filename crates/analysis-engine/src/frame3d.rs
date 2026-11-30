@@ -538,7 +538,12 @@ impl Solver for FrameSolver {
                 continue;
             }
             for d in 0..6 {
-                let restrained = am.nodes[n].support && (d < 3 || !self.pinned_bases);
+                let node = &am.nodes[n];
+                let restrained = node.support
+                    && match &node.base {
+                        Some(b) => b.restrains(d),
+                        None => d < 3 || !self.pinned_bases,
+                    };
                 if !restrained {
                     eq[n][d] = Some(next);
                     next += 1;
@@ -580,6 +585,19 @@ impl Solver for FrameSolver {
                 }
             }
             kg_all.push(kl);
+        }
+        // elastic supports (RFC 0004): spring stiffness on the diagonal of free base DOFs
+        for (n, node) in am.nodes.iter().enumerate() {
+            let Some(base) = node.base.filter(|_| node.support) else {
+                continue;
+            };
+            for d in 0..6 {
+                if let (Some(kd), Some(e)) = (base.spring(d), eq[n][d])
+                    && kd > 0.0
+                {
+                    k.add(e, e, kd);
+                }
+            }
         }
         let diag_max = (0..neq).map(|j| k.get(j, j).abs()).fold(1.0, f64::max);
         let weak = k.factor(diag_max * 1e6);
@@ -955,6 +973,86 @@ mod tests {
         (r, beam, c1)
     }
 
+    /// The portal of [`portal`] with a horizontal load at the top as well (so the bases bend
+    /// under both gravity and sway) and an explicit condition on both bases.
+    fn portal_on(base: Option<crate::BaseSupport>, pinned: bool) -> Vec<MemberResult> {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let p = |x: f64, z: f64| Point3::new(x, 0.0, z);
+        let a0 = node_at(&mut am.nodes, p(0.0, 0.0), &tol);
+        let a1 = node_at(&mut am.nodes, p(0.0, 3.0), &tol);
+        let b0 = node_at(&mut am.nodes, p(6.0, 0.0), &tol);
+        let b1 = node_at(&mut am.nodes, p(6.0, 3.0), &tol);
+        for n in [a0, b0] {
+            am.nodes[n].support = true;
+            am.nodes[n].base = base;
+        }
+        let beam = Id::new();
+        am.bars.push(bar(beam, MemberKind::Beam, a1, b1, 6.0, 1e-4));
+        am.bars
+            .push(bar(Id::new(), MemberKind::Column, a0, a1, 3.0, 1e-4));
+        am.bars
+            .push(bar(Id::new(), MemberKind::Column, b0, b1, 3.0, 1e-4));
+        let mut loads = LoadSet::new();
+        loads.insert((beam, "Q".into()), 10_000.0);
+        loads.nodal.push(crate::NodalForce {
+            position: p(0.0, 3.0),
+            case: "Q".into(),
+            force: [20_000.0, 0.0, 0.0],
+            moment: [0.0; 3],
+        });
+        let r = FrameSolver {
+            pinned_bases: pinned,
+        }
+        .solve(&am, &loads, &[combo(LimitState::Sls)]);
+        assert!(
+            !r.warnings.iter().any(|w| w.starts_with("mechanism")),
+            "{:?}",
+            r.warnings
+        );
+        r.members
+    }
+
+    fn same_forces(a: &[MemberResult], b: &[MemberResult], rel: f64) {
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(b) {
+            for (u, v) in [(x.m_max, y.m_max), (x.v_max, y.v_max), (x.n, y.n)] {
+                assert!(
+                    (u - v).abs() <= rel * v.abs().max(1_000.0),
+                    "{:?}: {u} vs {v}",
+                    x.element
+                );
+            }
+        }
+    }
+
+    /// RFC 0004, limits on a portal: zero rotational springs give the pinned-base portal
+    /// exactly, very stiff ones (10⁴ × 4EI/h) the fixed-base portal.
+    #[test]
+    fn base_springs_reach_the_pinned_and_fixed_limits() {
+        use crate::BaseSupport;
+        let free = BaseSupport::Springs([None, None, None, Some(0.0), Some(0.0), Some(0.0)]);
+        same_forces(&portal_on(Some(free), false), &portal_on(None, true), 1e-9);
+        let k = 1e4 * 4.0 * 200e9 * 1e-4 / 3.0;
+        let stiff = BaseSupport::Springs([None, None, None, Some(k), Some(k), Some(k)]);
+        same_forces(
+            &portal_on(Some(stiff), false),
+            &portal_on(None, false),
+            1e-3,
+        );
+        // explicit conditions match the model-wide switch
+        same_forces(
+            &portal_on(Some(BaseSupport::Pinned), false),
+            &portal_on(None, true),
+            1e-12,
+        );
+        same_forces(
+            &portal_on(Some(BaseSupport::Fixed), true),
+            &portal_on(None, false),
+            1e-12,
+        );
+    }
+
     #[test]
     fn portal_statics_hold() {
         let (r, beam, c1) = portal(1e-4, false);
@@ -1056,6 +1154,7 @@ mod tests {
             index: 0,
             position: p(0.0, 0.0, 0.0),
             support: false,
+            base: None,
         };
     }
 

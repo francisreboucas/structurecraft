@@ -174,6 +174,11 @@ pub struct ModelSummary {
     /// Regional workspace id ("br-abnt", "us", "eu", "in").
     pub workspace: &'static str,
     pub analysis_up_to_date: bool,
+    /// Columns whose base sets its own condition (RFC 0004): mark → "fixed", "pinned" or
+    /// "springs kx/ky/kz/krx/kry/krz" (N/m, N·m/rad; "rigid" for a null). The other bases follow
+    /// the solver (fixed, or pinned with the pinned-bases solver).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_supports: BTreeMap<String, String>,
 }
 
 pub struct Session {
@@ -1558,22 +1563,26 @@ impl Session {
                         return Err("slab.loads must map load cases to pressures in Pa, e.g. {\"G\": 1500, \"Q\": 2000}".into());
                     }
                 }
+                if key == analysis_engine::SUPPORT_EXT {
+                    analysis_engine::parse_support(value)?;
+                }
                 if key == concrete_domain::footing::EXT_KEY {
                     let d: concrete_domain::footing::FootingDesign =
                         serde_json::from_value(value.clone()).map_err(|_| {
-                            "value does not match concrete.footing: {\"soil_pressure\": Pa, \"bars_x\"?, \"bars_y\"?, \"cover\"?}".to_string()
+                            "value does not match concrete.footing: {\"soil_pressure\": Pa, \"bars_x\"?, \"bars_y\"?, \"cover\"?, \"subgrade_modulus\"?: N/m³}".to_string()
                         })?;
                     let pos = |v: f64| v.is_finite() && v > 0.0;
                     let layers = [d.bars_x, d.bars_y];
                     if !pos(d.soil_pressure)
                         || !pos(d.cover)
+                        || d.subgrade_modulus.is_some_and(|k| !pos(k))
                         || layers
                             .iter()
                             .flatten()
                             .any(|l| !pos(l.diameter) || !pos(l.spacing))
                     {
                         return Err(
-                            "concrete.footing needs a positive soil pressure, cover and bar sizes"
+                            "concrete.footing needs a positive soil pressure, cover, bar sizes and subgrade modulus"
                                 .into(),
                         );
                     }
@@ -2154,6 +2163,25 @@ impl Session {
                 .analysis
                 .as_ref()
                 .is_some_and(|a| a.model_revision == m.revision),
+            base_supports: m
+                .elements
+                .values()
+                .filter(|e| e.member_kind() == Some(MemberKind::Column))
+                .filter_map(|e| {
+                    let b = DomainResolver.base_support(e, m)?;
+                    let text = match b {
+                        analysis_engine::BaseSupport::Springs(k) => format!(
+                            "springs {}",
+                            k.iter()
+                                .map(|v| v.map_or("rigid".to_string(), |v| format!("{v:.4e}")))
+                                .collect::<Vec<_>>()
+                                .join("/")
+                        ),
+                        other => other.name().to_string(),
+                    };
+                    Some((e.label(), text))
+                })
+                .collect(),
         }
     }
 
@@ -3066,5 +3094,100 @@ mod tests {
         let foreign = run(&example.replacen("ASTM A325", "ISO 4014 10.9", 1));
         assert_eq!(foreign.len(), 1);
         assert_eq!(foreign[0].code, "issue.bolt_not_in_catalog");
+    }
+    /// RFC 0004: base conditions are validated, listed in the summary, ignored (with a warning)
+    /// by the simple-span solver, and a footing that lifts off gets a note.
+    #[test]
+    fn base_supports_are_validated_listed_and_noted() {
+        let cmds = |v: serde_json::Value| -> Vec<Command> { serde_json::from_value(v).unwrap() };
+        let ctx = ExecContext::local_human(Origin::Script, "test");
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        s.set_self_weight(false);
+        s.execute(
+            &cmds(serde_json::json!([
+                {"op": "create_level", "name": "L0", "elevation": 0.0},
+                {"op": "create_level", "name": "L1", "elevation": 3.0},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
+                 "name": "P1", "level": "L0"},
+                {"op": "create_footing", "column": "P1", "b": 1.0, "l": 1.0, "h": 0.4,
+                 "material": "C30", "soil_pressure": 300000, "name": "S1"},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "G",
+                 "force": [20000, 0, -50000]}
+            ])),
+            &ctx,
+        )
+        .unwrap();
+        let set = |s: &mut Session, el: &str, key: &str, v: serde_json::Value| {
+            s.execute(
+                &cmds(serde_json::json!([{"op": "set_extension", "element": el, "key": key, "value": v}])),
+                &ctx,
+            )
+        };
+        for bad in [
+            serde_json::json!({"condition": "springs"}),
+            serde_json::json!({"condition": "springs", "k": [1, 2, 3]}),
+            serde_json::json!({"condition": "springs", "k": [null, null, -1, null, null, null]}),
+            serde_json::json!({"condition": "fixed", "k": [null, null, null, null, null, null]}),
+            serde_json::json!({"condition": "hinged"}),
+        ] {
+            let e = set(&mut s, "P1", "analysis.support", bad.clone()).unwrap_err();
+            assert!(e.to_string().contains("analysis.support"), "{bad}: {e}");
+        }
+        let e = set(
+            &mut s,
+            "S1",
+            "concrete.footing",
+            serde_json::json!({"soil_pressure": 3e5, "subgrade_modulus": 0}),
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("subgrade modulus"), "{e}");
+
+        // the footing's subgrade modulus gives springs: Kz = ks·B·L, Krx = Kry = ks·B⁴/12
+        set(
+            &mut s,
+            "S1",
+            "concrete.footing",
+            serde_json::json!({"soil_pressure": 3e5, "subgrade_modulus": 2e7}),
+        )
+        .unwrap();
+        let b = s.summary().base_supports;
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert!(
+            b.values()
+                .next()
+                .unwrap()
+                .starts_with("springs rigid/rigid/2.0000e7/1.6667e6/1.6667e6/rigid"),
+            "{b:?}"
+        );
+        // e = M/N = 60/50 = 1.2 m > B/6: the soil check notes the lift-off
+        let checks = s.check("nbr6118").unwrap();
+        let soil = checks
+            .iter()
+            .find(|c| c.check == "check.soil_bearing")
+            .unwrap();
+        assert!(
+            soil.notes.iter().any(|n| n == "note.springs_lift_off"),
+            "{:?}",
+            soil.notes
+        );
+
+        // the column's own condition takes precedence over the footing
+        set(
+            &mut s,
+            "P1",
+            "analysis.support",
+            serde_json::json!({"condition": "pinned"}),
+        )
+        .unwrap();
+        assert_eq!(s.summary().base_supports.values().next().unwrap(), "pinned");
+
+        s.set_solver(SolverKind::SimpleSpan);
+        assert!(
+            s.analyze()
+                .warnings
+                .iter()
+                .any(|w| w.contains("column base conditions"))
+        );
     }
 }

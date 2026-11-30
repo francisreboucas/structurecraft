@@ -31,6 +31,10 @@ pub struct FootingDesign {
     pub bars_y: Option<BarLayer>,
     #[serde(default = "default_cover")]
     pub cover: f64,
+    /// Modulus of subgrade reaction ks (N/m³): the column above gets Winkler springs over the
+    /// footing's area (RFC 0004).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subgrade_modulus: Option<f64>,
 }
 
 pub fn design(e: &Element) -> Option<FootingDesign> {
@@ -365,6 +369,21 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
         .max_by(|a, b| soil(a).0.total_cmp(&soil(b).0))
     {
         let (sigma, ex, ey, bx, ly, n) = soil(r);
+        // with springs from the subgrade modulus (RFC 0004), a footing that lifts off under some
+        // service combination is stiffer in the analysis than in reality
+        let lifts_off = des.subgrade_modulus.is_some()
+            && ctx
+                .results
+                .iter()
+                .filter(|r| r.limit_state == service)
+                .any(|r| {
+                    let (ex, ey) = ecc(r);
+                    ex > b / 6.0 || ey > l / 6.0
+                });
+        let mut notes = vec!["note.soil_meyerhof"];
+        if lifts_off {
+            notes.push("note.springs_lift_off");
+        }
         out.push(
             ctx.result(
                 code,
@@ -374,7 +393,7 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
                 Quantity::Stress,
                 sigma,
                 des.soil_pressure,
-                &["note.soil_meyerhof"],
+                &notes,
             )
             .with_steps(vec![
                 S::q("N", "step.n_sd", "service", n, Quantity::Force),

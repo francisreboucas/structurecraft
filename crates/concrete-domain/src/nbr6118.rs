@@ -1,10 +1,11 @@
 //! ABNT NBR 6118:2023 — MVP subset. Assumptions are declared in `notes`.
 //!
 //! Beams: simple bending with ductility limit x/d ≤ 0.45 (14.6.4.3), required vs. provided
-//! reinforcement (with As,min), compression strut VRd2 (Model I), elastic deflection L/250.
+//! reinforcement (with As,min), compression strut VRd2 (Model I), elastic deflection L/250,
+//! crack width of the bottom and top bars under the frequent combination (17.3.3.2).
 //! Columns: concentric compression and biaxial bending (17.2.5.2) with the minimum moment and
 //! the local second-order effects of the approximate-curvature method (15.8.3.3.2).
-//! Pending (Phase 2): Branson/creep in deflection, VRd3/stirrups, cracking (17.3),
+//! Pending (Phase 2): Branson/creep in deflection, VRd3/stirrups,
 //! columns with minimum eccentricities and second-order effects (15.x), slabs, punching shear,
 //! foundations.
 
@@ -264,6 +265,94 @@ fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<Check
         )
         .with_steps(steps),
     )
+}
+
+/// Crack width of the bottom (sagging) and top (hogging) bars under the frequent combination
+/// (17.3.3.2), against the limit of Table 13.4 for the member's aggressiveness class.
+fn crack_checks(
+    ctx: &CheckContext,
+    rb: &reinforcement::BeamReinforcement,
+    b: f64,
+    h: f64,
+    fck: f64,
+) -> Vec<CheckResult> {
+    let (class, default) = crate::crack::exposure_class(ctx.element);
+    let lim = crate::crack::wk_lim(class);
+    let mut notes = vec!["note.crack_corner_bar"];
+    if default {
+        notes.push("note.exposure_default");
+    }
+    let faces = [
+        (
+            Some(rb.bottom),
+            "bottom",
+            ctx.governing(LimitState::Frequent, |r| r.m_pos.max(0.0))
+                .map(|r| (r, r.m_pos.max(0.0))),
+        ),
+        (
+            rb.top,
+            "top",
+            ctx.governing(LimitState::Frequent, |r| r.m_neg.min(0.0))
+                .map(|r| (r, -r.m_neg.min(0.0))),
+        ),
+    ];
+    let mut out = Vec::new();
+    for (bars, face, gov) in faces {
+        let (Some(bars), Some((r, m))) = (bars, gov) else {
+            continue;
+        };
+        if m <= 0.0 || bars.count == 0 {
+            continue;
+        }
+        let edge = rb.cover + rb.stirrup_diameter + bars.diameter / 2.0;
+        let (wk, mut steps) = crate::crack::width(
+            crate::crack::Section {
+                b,
+                h,
+                d: h - edge,
+                fck,
+            },
+            crate::crack::TensionBars {
+                count: bars.count,
+                diameter: bars.diameter,
+                edge,
+            },
+            m,
+        );
+        steps.push(S::number(
+            "CAA",
+            "step.exposure_class",
+            "Table 6.1",
+            class as f64,
+            0,
+        ));
+        steps.push(S::q(
+            "wk,lim",
+            "step.wk_lim",
+            "Table 13.4",
+            lim,
+            Quantity::CrackWidth,
+        ));
+        let key = if face == "bottom" {
+            "check.crack_width_bottom"
+        } else {
+            "check.crack_width_top"
+        };
+        out.push(
+            ctx.result(
+                ID,
+                "17.3.3.2 / Table 13.4",
+                key,
+                &r.combination,
+                Quantity::CrackWidth,
+                wk,
+                lim,
+                &notes,
+            )
+            .with_steps(steps),
+        );
+    }
+    out
 }
 
 impl DesignCode for Nbr6118 {
@@ -642,6 +731,9 @@ impl DesignCode for Nbr6118 {
                             ),
                         ]),
                     );
+                }
+                if let Some(rb) = &rebar {
+                    out.extend(crack_checks(ctx, rb, b, h, c.fck));
                 }
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
                     out.push(

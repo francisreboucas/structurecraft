@@ -15,6 +15,8 @@ issue.unknown_case = O caso de carga { $case } não existe.
 check.bending = Flexão
 check.shear = Cisalhamento
 check.deflection = Flecha
+check.crack_width_bottom = Abertura de fissuras (armadura inferior)
+check.crack_width_top = Abertura de fissuras (armadura superior)
 check.compression = Compressão (flambagem por flexão)
 check.bending_ductility = Flexão (ductilidade x/d ≤ 0,45)
 check.reinforcement = As necessária × existente
@@ -29,6 +31,8 @@ note.k_equal_one = Coeficiente de flambagem K = 1,0.
 note.single_reinforcement = Armadura simples.
 note.as_required_reported = Armadura não definida: informada a As necessária.
 note.elastic_uncracked = Flecha elástica sem fissuração e sem fluência — preliminar.
+note.crack_corner_bar = Abertura calculada para a barra de canto da camada externa (menor área de envolvimento), estádio II com αe = 15, uma camada de barras.
+note.exposure_default = Classe de agressividade não informada: adotada a classe II (informe "exposure_class" na extensão "concrete.design").
 note.no_slenderness = Excentricidade mínima e efeitos de 2ª ordem não considerados.
 note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
 note.as_min_assumed = Adotada armadura longitudinal mínima (0,4% Ac).
@@ -371,6 +375,18 @@ step.ecs = Módulo de elasticidade secante
 step.ac = Área de concreto
 step.as_min_column = Armadura longitudinal mínima (adotada)
 step.sigma_s = Tensão na armadura
+step.as_tension = Armadura tracionada
+step.alpha_e = Relação entre módulos αe
+step.x_stage2 = Profundidade da linha neutra (estádio II)
+step.m_frequent = Momento (combinação frequente)
+step.fctm = Resistência média à tração do concreto
+step.acr = Área de envolvimento da barra
+step.rho_r = Taxa de armadura na área de envolvimento
+step.wk1 = Abertura de fissura (expressão 1)
+step.wk2 = Abertura de fissura (expressão 2)
+step.wk = Abertura característica de fissura
+step.exposure_class = Classe de agressividade ambiental
+step.wk_lim = Abertura limite
 step.nrd_concrete = Força normal resistente de cálculo
 
 ## Check report

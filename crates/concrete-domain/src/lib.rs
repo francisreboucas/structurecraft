@@ -14,6 +14,7 @@
 //! slabs (grillage/shell), foundations, automatic detailing and drawing sheets.
 
 pub mod aci318;
+pub mod crack;
 pub mod ec2;
 pub mod footing;
 pub mod is456;

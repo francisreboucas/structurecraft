@@ -16,6 +16,8 @@ issue.unknown_case = Load case { $case } does not exist.
 check.bending = Bending
 check.shear = Shear
 check.deflection = Deflection
+check.crack_width_bottom = Crack width (bottom bars)
+check.crack_width_top = Crack width (top bars)
 check.compression = Compression (flexural buckling)
 check.bending_ductility = Bending (ductility x/d ≤ 0.45)
 check.reinforcement = Required vs provided As
@@ -30,6 +32,8 @@ note.k_equal_one = Effective length factor K = 1.0.
 note.single_reinforcement = Singly reinforced section.
 note.as_required_reported = Reinforcement not defined: required As is reported.
 note.elastic_uncracked = Elastic, uncracked deflection (no creep) — preliminary.
+note.crack_corner_bar = Crack width of a corner bar of the outer layer (smallest envelope area), stage II with αe = 15, one layer of bars.
+note.exposure_default = Aggressiveness class not given: class II assumed (set "exposure_class" in the "concrete.design" extension).
 note.no_slenderness = Minimum eccentricity and second-order effects not considered.
 note.no_second_order = Second-order (slenderness) effects not considered.
 note.as_min_assumed = Minimum longitudinal reinforcement (0.4% Ac) assumed.
@@ -372,6 +376,18 @@ step.ecs = Secant modulus of elasticity
 step.ac = Concrete area
 step.as_min_column = Minimum longitudinal reinforcement (assumed)
 step.sigma_s = Reinforcement stress
+step.as_tension = Tension reinforcement
+step.alpha_e = Modular ratio αe
+step.x_stage2 = Neutral axis depth (stage II)
+step.m_frequent = Moment (frequent combination)
+step.fctm = Mean tensile strength of concrete
+step.acr = Concrete envelope area of the bar
+step.rho_r = Reinforcement ratio of the envelope
+step.wk1 = Crack width (expression 1)
+step.wk2 = Crack width (expression 2)
+step.wk = Characteristic crack width
+step.exposure_class = Environmental aggressiveness class
+step.wk_lim = Crack width limit
 step.nrd_concrete = Design axial resistance
 
 ## Check report

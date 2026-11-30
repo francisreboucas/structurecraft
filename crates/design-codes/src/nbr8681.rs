@@ -80,6 +80,32 @@ pub fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
         limit_state: LimitState::Sls,
         factors: qp,
     });
+    // frequent combinations (NBR 8681 5.1.5.2): Fgk + ψ1·Fq1k + Σ ψ2·Fqjk
+    if var.is_empty() {
+        out.push(Combination {
+            name: format!("ELS-FREQ: {}", label(&qp_base(&perm))),
+            limit_state: LimitState::Frequent,
+            factors: qp_base(&perm),
+        });
+    }
+    for i in 0..var.len() {
+        let mut f = qp_base(&perm);
+        for (j, v) in var.iter().enumerate() {
+            let k = if i == j {
+                psi1(v.nature)
+            } else {
+                psi2(v.nature)
+            };
+            if k > 0.0 {
+                f.push((v.id.clone(), k));
+            }
+        }
+        out.push(Combination {
+            name: format!("ELS-FREQ{}: {}", i + 1, label(&f)),
+            limit_state: LimitState::Frequent,
+            factors: f,
+        });
+    }
     // rare combinations (NBR 8681 5.1.5.3): Fgk + Fq1k + Σ ψ1·Fqjk
     let base: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
     if var.is_empty() {
@@ -104,6 +130,10 @@ pub fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
         });
     }
     out
+}
+
+fn qp_base(perm: &[&LoadCase]) -> Vec<(String, f64)> {
+    perm.iter().map(|c| (c.id.clone(), 1.0)).collect()
 }
 
 /// Frequent factor ψ1 (Table 6): wind 0.3, other variable actions 0.4.

@@ -1,4 +1,4 @@
-# RFC 0004: Applications and components
+# RFC 0005: Applications and components
 
 - Status: accepted (implemented)
 - Date: 2026-11-30

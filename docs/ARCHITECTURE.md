@@ -62,7 +62,7 @@
 - **Physical** (`core-bim::Element`): stable `id: Id(UUID)`, `name` (mark), `level`, `material: MaterialRef{family, grade}`,
   `kind: ElementKind` (Member{Beam|Column|Brace, axis, section} | Slab | Footing | Plate | Connection{template, members, params}),
   `ext: BTreeMap<String, Value>` for namespaced domain data (`concrete.reinforcement`).
-- **Components** (RFC 0004): an assembly (`create_component`: X bracing, tension rods, stair, guardrail, cladding) is a set of ordinary elements tagged with the extension `component.part` (`{id, component, name, spec, loads}`); editing is delete + create under the same name. Secondary members carry `analysis.non_structural` and stay out of the frame. `app_api::components` holds the panel's catalog and the connection presets; `app_api::parts3d` the pieces of every connection in model coordinates.
+- **Components** (RFC 0005): an assembly (`create_component`: X bracing, tension rods, stair, guardrail, cladding) is a set of ordinary elements tagged with the extension `component.part` (`{id, component, name, spec, loads}`); editing is delete + create under the same name. Secondary members carry `analysis.non_structural` and stay out of the frame. `app_api::components` holds the panel's catalog and the connection presets; `app_api::parts3d` the pieces of every connection in model coordinates.
 - **Loads**: `LoadCase{id, nature}`, `MemberLoad{element, case, q}`; self-weight added automatically to case `G`.
 - **Analytical** (derived, never edited by hand): `Node`, `Bar{element, n1, n2, props}`; `MemberResult` per combination.
 - **Traceability**: `Transaction{meta: TxMeta, ops}`;
@@ -216,7 +216,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Automatic reinforcement design (beams, columns, slabs, footings) with each code's checks as the oracle; minimum column steel checked
 - [x] Steel: LTB/FLB/WLB (Annex G, Lb/Cb per member), combined compression and bending
 - [x] Steel connections (shear tab/fin plate, end plate, base plate) with checks in the four steel codes
-- [x] Applications and components (RFC 0004): a visual panel of steel details; clip and seat angles, gussets, rod ends, bolted and welded splices, stiffened bases with J anchors; X bracing, tension rods, stairs, guardrails and cladding (panel catalogs with manufacturers) built of tagged parts; connections drawn as their pieces
+- [x] Applications and components (RFC 0005): a visual panel of steel details; clip and seat angles, gussets, rod ends, bolted and welded splices, stiffened bases with J anchors; X bracing, tension rods, stairs, guardrails and cladding (panel catalogs with manufacturers) built of tagged parts; connections drawn as their pieces
 - [x] IFC import (storeys, beams, columns, members, slabs; units; round trip and a file from another tool in CI)
 - [x] External design codes as plugins (JSON lines over stdio, manifest in `STCAD_PLUGINS`; example in `examples/plugins`)
 - [x] Long journals in an append-only sidecar (`project.stcad.journal`) with the `.stcad` as snapshot (format 6)

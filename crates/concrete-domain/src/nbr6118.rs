@@ -2,10 +2,11 @@
 //!
 //! Beams: simple bending with ductility limit x/d ≤ 0.45 (14.6.4.3), required vs. provided
 //! reinforcement (with As,min), shear by Model I (strut VRd2, stirrups VRd3 with the minimum
-//! ratio and the maximum spacing), elastic deflection L/250.
+//! ratio and the maximum spacing), elastic deflection L/250, crack width of the bottom and top
+//! bars under the frequent combination (17.3.3.2).
 //! Columns: concentric compression and biaxial bending (17.2.5.2) with the minimum moment and
 //! the local second-order effects of the approximate-curvature method (15.8.3.3.2).
-//! Pending (Phase 2): Branson/creep in deflection, cracking (17.3),
+//! Pending (Phase 2): Branson/creep in deflection,
 //! columns with minimum eccentricities and second-order effects (15.x), slabs, punching shear,
 //! foundations.
 

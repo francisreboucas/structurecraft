@@ -377,7 +377,6 @@ step.as_tension = Tension reinforcement
 step.alpha_e = Modular ratio αe
 step.x_stage2 = Neutral axis depth (stage II)
 step.m_frequent = Moment (frequent combination)
-step.fctm = Mean tensile strength of concrete
 step.acr = Concrete envelope area of the bar
 step.rho_r = Reinforcement ratio of the envelope
 step.wk1 = Crack width (expression 1)

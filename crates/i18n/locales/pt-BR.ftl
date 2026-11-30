@@ -376,7 +376,6 @@ step.as_tension = Armadura tracionada
 step.alpha_e = Relação entre módulos αe
 step.x_stage2 = Profundidade da linha neutra (estádio II)
 step.m_frequent = Momento (combinação frequente)
-step.fctm = Resistência média à tração do concreto
 step.acr = Área de envolvimento da barra
 step.rho_r = Taxa de armadura na área de envolvimento
 step.wk1 = Abertura de fissura (expressão 1)

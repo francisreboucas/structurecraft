@@ -32,6 +32,13 @@ fn kg_per_m(d: f64) -> f64 {
     std::f64::consts::PI * d * d / 4.0 * STEEL_DENSITY
 }
 
+/// Bars at `spacing` over `length`, both ends included. The tolerance keeps a spacing that
+/// divides the length exactly from losing a bar to rounding (12ϕ12.5 is stored as
+/// 0.15000000000000002 m, and 3.0 / that is 19.999…).
+fn count_at(length: f64, spacing: f64) -> u32 {
+    (length / spacing + 1e-9).floor().max(0.0) as u32 + 1
+}
+
 fn hooks(d: f64) -> f64 {
     2.0 * (10.0 * d).max(0.075)
 }
@@ -60,7 +67,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                 if let Some(t) = r.top {
                     v.push(("straight".into(), "top".into(), t.diameter, t.count, l));
                 }
-                let n = (l / r.stirrup_spacing).floor() as u32 + 1;
+                let n = count_at(l, r.stirrup_spacing);
                 let per = 2.0 * ((b - 2.0 * r.cover).max(0.0) + (h - 2.0 * r.cover).max(0.0));
                 v.push((
                     "stirrup".into(),
@@ -80,7 +87,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                     c.bars.count,
                     l,
                 ));
-                let n = (l / c.tie_spacing).floor() as u32 + 1;
+                let n = count_at(l, c.tie_spacing);
                 let per = 2.0 * ((b - 2.0 * c.cover).max(0.0) + (h - 2.0 * c.cover).max(0.0));
                 v.push((
                     "tie".into(),
@@ -96,7 +103,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                 let (x0, y0, x1, y1) = bbox(outline.iter().map(|p| (p.x, p.y)));
                 let (lx, ly) = (x1 - x0, y1 - y0);
                 let layer = |l: concrete_domain::slab::BarLayer, along: f64, across: f64| {
-                    ((across / l.spacing).floor() as u32 + 1, along)
+                    (count_at(across, l.spacing), along)
                 };
                 for (role, l, along, across) in [
                     ("bottom X", Some(r.bottom_x), lx, ly),
@@ -118,7 +125,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                     [("X", d.bars_x, *b, *l), ("Y", d.bars_y, *l, *b)]
                 {
                     if let Some(bl) = layer {
-                        let n = ((across - 2.0 * cover) / bl.spacing).floor() as u32 + 1;
+                        let n = count_at(across - 2.0 * cover, bl.spacing);
                         v.push((
                             "straight".into(),
                             role.into(),
@@ -747,6 +754,15 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn spacing_that_divides_the_length_keeps_its_last_bar() {
+        // ties at 12ϕ12.5 over a 3 m column: 3.0 / 0.15 + 1 = 21, not 20
+        assert_eq!(count_at(3.0, 12.0 * 0.0125), 21);
+        assert_eq!(count_at(6.0, 0.30), 21);
+        assert_eq!(count_at(5.0, 0.15), 34);
+        assert_eq!(count_at(0.0, 0.15), 1);
     }
 
     /// Shop drawings of the example frame's steel beam (holes from its shear tab) and plates.

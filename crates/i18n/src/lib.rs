@@ -116,6 +116,8 @@ pub enum Quantity {
     Stress,
     LinearLoad,
     Deflection,
+    /// Crack widths (tenths of a millimetre matter).
+    CrackWidth,
     Ratio,
 }
 
@@ -152,6 +154,7 @@ impl UnitSystem {
             (Self::SiKn | Self::MksTf, SectionLength) => ("cm", 100.0, 1),
             (Self::SiKn | Self::MksTf, Area) => ("cm²", 1e4, 2),
             (Self::SiKn | Self::MksTf, Deflection) => ("mm", 1e3, 1),
+            (Self::SiKn | Self::MksTf, CrackWidth) => ("mm", 1e3, 2),
             (Self::SiKn, Force) => ("kN", 1e-3, 2),
             (Self::SiKn, Moment) => ("kN·m", 1e-3, 2),
             (Self::SiKn, Stress) => ("MPa", 1e-6, 1),
@@ -164,6 +167,7 @@ impl UnitSystem {
             (Self::Imperial, SectionLength) => ("in", 1.0 / IN, 2),
             (Self::Imperial, Area) => ("in²", 1.0 / (IN * IN), 2),
             (Self::Imperial, Deflection) => ("in", 1.0 / IN, 2),
+            (Self::Imperial, CrackWidth) => ("in", 1.0 / IN, 4),
             (Self::Imperial, Force) => ("kip", 1.0 / KIP, 2),
             (Self::Imperial, Moment) => ("kip·ft", 1.0 / (KIP * FT), 2),
             (Self::Imperial, Stress) => ("ksi", 1.0 / 6.894_757e6, 2),

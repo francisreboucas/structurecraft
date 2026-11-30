@@ -405,6 +405,7 @@ ui.rb.solver_pinned = 3D frame — pinned bases
 ui.rb.solver_simple = Simple spans (didactic)
 ui.analysis.m_pos = M+ (sagging)
 ui.analysis.m_neg = M− (hogging)
+ui.analysis.m_minor = M weak axis
 
 ## Rotation and releases
 ui.props.rotation = Rotation

@@ -404,6 +404,7 @@ ui.rb.solver_pinned = Pórtico 3D — bases rotuladas
 ui.rb.solver_simple = Vigas biapoiadas (didático)
 ui.analysis.m_pos = M+ (positivo)
 ui.analysis.m_neg = M− (negativo)
+ui.analysis.m_minor = M eixo fraco
 
 ## Rotation and releases
 ui.props.rotation = Rotação

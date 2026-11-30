@@ -107,6 +107,56 @@ pub fn flexure(s: &IShape, fy: f64, e: f64, lb: f64, cb: f64) -> (f64, &'static 
 }
 
 /// Nominal compressive strength Pn (E3) about the minor axis, K = 1.
+/// Resistance factor for shear in the flanges (G1; φv = 1.0 of G2.1(a) is for webs only).
+const PHI_V_FLANGES: f64 = 0.9;
+
+/// Nominal shear strength parallel to the flanges of an I-shape (G6): each flange resists
+/// 0.6·Fy·bf·tf·Cv2 with h/tw = bf / 2tf and kv = 1.2 (G2.2).
+pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64) -> (f64, Vec<S>) {
+    let kv = 1.2;
+    let lambda = s.bf / (2.0 * s.tf);
+    let lp = 1.10 * (kv * e / fy).sqrt();
+    let lr = 1.37 * (kv * e / fy).sqrt();
+    let cv2 = if lambda <= lp {
+        1.0
+    } else if lambda <= lr {
+        lp / lambda
+    } else {
+        1.51 * kv * e / (lambda * lambda * fy)
+    };
+    let aw = 2.0 * s.bf * s.tf;
+    let vn = 0.6 * fy * aw * cv2;
+    let steps = vec![
+        S::q("bf", "step.bf", "", s.bf, Quantity::SectionLength),
+        S::fixed("tf", "step.tf", "", s.tf, 1e3, "mm", 1),
+        S::q(
+            "Aw",
+            "step.aw",
+            "2 · bf · tf (both flanges)",
+            aw,
+            Quantity::Area,
+        ),
+        S::number("h/tw", "step.lambda_flange", "bf / 2tf", lambda, 2),
+        S::number(
+            "Cv2",
+            "step.cv2",
+            "kv = 1.2; 1.0 if h/tw ≤ 1.10√(kv·E/Fy)",
+            cv2,
+            3,
+        ),
+        S::q("Vn", "step.vpl", "0.6 · Fy · Aw · Cv2", vn, Quantity::Force),
+        S::number("φv", "step.phi", "", PHI_V_FLANGES, 2),
+        S::q(
+            "φVn",
+            "step.vrd",
+            "φv · Vn",
+            PHI_V_FLANGES * vn,
+            Quantity::Force,
+        ),
+    ];
+    (vn, steps)
+}
+
 pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
     let slender = l / s.ry;
     let fe = std::f64::consts::PI.powi(2) * e / (slender * slender);
@@ -376,6 +426,26 @@ impl DesignCode for Aisc360 {
             }
             _ => {}
         }
+        // Shear parallel to the flanges (a member bent about its weak axis): the two flanges
+        // resist it as plates of b = bf and h/tw = bf / 2tf, kv = 1.2 (G6, with G2.1 and G2.2).
+        if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_minor)
+            && r.v_minor > 0.0
+        {
+            let (vn, steps) = weak_axis_shear(&s, fy, e);
+            out.push(
+                ctx.result(
+                    ID,
+                    "G6",
+                    "check.shear_minor",
+                    &r.combination,
+                    Quantity::Force,
+                    r.v_minor,
+                    PHI_V_FLANGES * vn,
+                    &[],
+                )
+                .with_steps(steps),
+            );
+        }
         out
     }
 }
@@ -431,5 +501,31 @@ mod tests {
         assert_eq!(mode, "FLB");
         assert!((mw - 708_870.7).abs() / mw < 1e-4, "{mw}");
         assert!((mr - 731_612.9).abs() / mr < 1e-4, "{mr}");
+    }
+    /// G6 by hand with Fy = 345 MPa, kv = 1.2: λp = 1.10√(kv·E/Fy) = 29.01, λr = 36.13.
+    /// bf/2tf = 12 → Cv2 = 1, Vn = 0.6·Fy·2·bf·tf = 1552.5 kN; 31.25 → Cv2 = λp/λ = 0.9284,
+    /// 1537.4 kN; 41.67 → Cv2 = 1.51·kv·E/(λ²·Fy) = 0.6051, 751.5 kN.
+    #[test]
+    fn weak_axis_shear_follows_g6() {
+        let welded = |bf: f64, tf: f64| {
+            IShape::from(&crate::shape::parametric(
+                &core_bim::ParametricSection::WeldedI {
+                    d: 0.5,
+                    bf,
+                    tw: 0.008,
+                    tf,
+                },
+            ))
+            .unwrap()
+        };
+        for (bf, tf, expected) in [
+            (0.3, 0.0125, 1_552_500.0),
+            (0.5, 0.008, 1_537_443.2),
+            (0.5, 0.006, 751_472.6),
+        ] {
+            let (vn, steps) = weak_axis_shear(&welded(bf, tf), 345e6, 200e9);
+            assert!((vn - expected).abs() / expected < 1e-6, "{bf}x{tf}: {vn}");
+            assert!((steps.last().unwrap().value - 0.9 * vn).abs() < 1e-6);
+        }
     }
 }

@@ -20,6 +20,7 @@ check.compression = Compression (flexural buckling)
 check.bending_ductility = Bending (ductility x/d ≤ 0.45)
 check.reinforcement = Required vs provided As
 check.shear_strut = Shear (compression strut VRd2)
+check.shear_minor = Shear parallel to the flanges (weak axis)
 check.axial = Centered compression
 
 ## Assumptions (shown to the user — never hide simplifications)
@@ -473,6 +474,9 @@ step.lambda_p = Plastic slenderness limit
 step.lambda_r = Inelastic slenderness limit
 step.m_flt = LTB resistance
 step.lambda_flange = Flange slenderness
+step.bf = Flange width
+step.tf = Flange thickness
+step.cv2 = Shear buckling coefficient Cv2
 step.m_flm = Flange local buckling resistance
 step.lambda_web = Web slenderness
 step.m_fla = Web local buckling resistance

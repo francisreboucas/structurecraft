@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use app_api::components::{self, Category, ComponentSpec, ITEMS, Item, Pick, Sizes};
+use app_api::components::{self, Category, ComponentSpec, Discipline, ITEMS, Item, Pick, Sizes};
 use app_api::core_bim::{Element, Model};
 use app_api::steel_domain::connection::{ConnectionSpec, MemberEnd};
 use egui::Color32;
@@ -715,22 +715,34 @@ impl StructureApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // disciplines, then their groups; empty ones (concrete, for now) are not shown
                 let mut shown_any = false;
-                for cat in Category::ALL {
-                    let items: Vec<&'static Item> = ITEMS
-                        .iter()
-                        .filter(|i| i.categories.contains(&cat))
-                        .filter(|i| matches(i))
-                        .filter(|i| {
-                            !self.comps.selected_only
-                                || model.as_ref().is_some_and(|m| applies(m, &sel, i))
+                for disc in Discipline::ALL {
+                    let groups: Vec<(Category, Vec<&'static Item>)> = disc
+                        .categories()
+                        .map(|cat| {
+                            let items = ITEMS
+                                .iter()
+                                .filter(|i| i.categories.contains(&cat))
+                                .filter(|i| matches(i))
+                                .filter(|i| {
+                                    !self.comps.selected_only
+                                        || model.as_ref().is_some_and(|m| applies(m, &sel, i))
+                                })
+                                .collect::<Vec<_>>();
+                            (cat, items)
                         })
+                        .filter(|(_, items)| !items.is_empty())
                         .collect();
-                    if items.is_empty() {
+                    if groups.is_empty() {
                         continue;
                     }
                     shown_any = true;
-                    let id = ui.make_persistent_id(("comp-cat", cat.label()));
+                    let count = ITEMS
+                        .iter()
+                        .filter(|i| groups.iter().any(|(_, g)| g.iter().any(|x| x.id == i.id)))
+                        .count();
+                    let id = ui.make_persistent_id(("comp-disc", disc.label()));
                     let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(
                         ui.ctx(),
                         id,
@@ -743,78 +755,113 @@ impl StructureApp {
                         st.set_open(true);
                     }
                     st.show_header(ui, |ui| {
-                        ui.label(RichText::new(tr(l, cat.label())).strong().color(tok.text));
                         ui.label(
-                            RichText::new(format!("{}", items.len()))
+                            RichText::new(tr(l, disc.label()).to_uppercase())
+                                .small()
+                                .strong()
+                                .color(tok.text_weak),
+                        );
+                        ui.label(
+                            RichText::new(format!("{count}"))
                                 .small()
                                 .color(tok.text_weak),
                         );
                     })
                     .body(|ui| {
-                        let avail = ui.available_width();
-                        let (cols, thumb_h) = if self.comps.compact {
-                            (((avail + 6.0) / 96.0).floor().max(2.0) as usize, 64.0)
-                        } else {
-                            (((avail + 8.0) / 190.0).floor().max(1.0) as usize, 118.0)
-                        };
-                        let gap = 6.0;
-                        let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-                        for row in items.chunks(cols) {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for it in row {
-                                    let name = tr(l, &it.label());
-                                    let text_h = if self.comps.compact { 30.0 } else { 36.0 };
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        egui::vec2(w, thumb_h + text_h),
-                                        egui::Sense::click(),
-                                    );
-                                    let on = active == Some(it.id);
-                                    if on || resp.hovered() {
-                                        ui.painter().rect_filled(
-                                            rect.expand(2.0),
-                                            crate::theme::space::RADIUS as f32 + 1.0,
-                                            if on {
-                                                tok.accent.gamma_multiply(0.30)
-                                            } else {
-                                                tok.bg_faint
-                                            },
-                                        );
-                                    }
-                                    let th =
-                                        egui::Rect::from_min_size(rect.min, egui::vec2(w, thumb_h));
-                                    paint_thumb(ui, &mut self.comps, rs.as_ref(), it, th);
-                                    let caption = format!("{name} ({})", it.number);
-                                    let galley = ui.painter().layout(
-                                        caption,
-                                        egui::FontId::proportional(if self.comps.compact {
-                                            10.5
-                                        } else {
-                                            12.0
-                                        }),
-                                        tok.text,
-                                        w - 4.0,
-                                    );
-                                    let pos = egui::pos2(
-                                        rect.center().x - galley.size().x / 2.0,
-                                        th.bottom() + 3.0,
-                                    );
-                                    ui.painter()
-                                        .with_clip_rect(rect)
-                                        .galley(pos, galley, tok.text);
-                                    let resp = resp.on_hover_ui(|ui| {
-                                        ui.set_max_width(260.0);
-                                        ui.label(RichText::new(&name).strong());
-                                        ui.label(tr(l, &format!("{}.desc", it.label())));
+                        for (cat, items) in groups {
+                            let id = ui.make_persistent_id(("comp-cat", cat.label()));
+                            let mut st =
+                                egui::collapsing_header::CollapsingState::load_with_default_open(
+                                    ui.ctx(),
+                                    id,
+                                    true,
+                                );
+                            if let Some(open) = fold {
+                                st.set_open(open);
+                            }
+                            if !q.is_empty() {
+                                st.set_open(true);
+                            }
+                            st.show_header(ui, |ui| {
+                                ui.label(
+                                    RichText::new(tr(l, cat.label())).strong().color(tok.text),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{}", items.len()))
+                                        .small()
+                                        .color(tok.text_weak),
+                                );
+                            })
+                            .body(|ui| {
+                                let avail = ui.available_width();
+                                let (cols, thumb_h) = if self.comps.compact {
+                                    (((avail + 6.0) / 96.0).floor().max(2.0) as usize, 64.0)
+                                } else {
+                                    (((avail + 8.0) / 190.0).floor().max(1.0) as usize, 118.0)
+                                };
+                                let gap = 6.0;
+                                let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+                                for row in items.chunks(cols) {
+                                    ui.horizontal_top(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        for it in row {
+                                            let name = tr(l, &it.label());
+                                            let text_h =
+                                                if self.comps.compact { 30.0 } else { 36.0 };
+                                            let (rect, resp) = ui.allocate_exact_size(
+                                                egui::vec2(w, thumb_h + text_h),
+                                                egui::Sense::click(),
+                                            );
+                                            let on = active == Some(it.id);
+                                            if on || resp.hovered() {
+                                                ui.painter().rect_filled(
+                                                    rect.expand(2.0),
+                                                    crate::theme::space::RADIUS as f32 + 1.0,
+                                                    if on {
+                                                        tok.accent.gamma_multiply(0.30)
+                                                    } else {
+                                                        tok.bg_faint
+                                                    },
+                                                );
+                                            }
+                                            let th = egui::Rect::from_min_size(
+                                                rect.min,
+                                                egui::vec2(w, thumb_h),
+                                            );
+                                            paint_thumb(ui, &mut self.comps, rs.as_ref(), it, th);
+                                            let caption = format!("{name} ({})", it.number);
+                                            let galley = ui.painter().layout(
+                                                caption,
+                                                egui::FontId::proportional(if self.comps.compact {
+                                                    10.5
+                                                } else {
+                                                    12.0
+                                                }),
+                                                tok.text,
+                                                w - 4.0,
+                                            );
+                                            let pos = egui::pos2(
+                                                rect.center().x - galley.size().x / 2.0,
+                                                th.bottom() + 3.0,
+                                            );
+                                            ui.painter()
+                                                .with_clip_rect(rect)
+                                                .galley(pos, galley, tok.text);
+                                            let resp = resp.on_hover_ui(|ui| {
+                                                ui.set_max_width(260.0);
+                                                ui.label(RichText::new(&name).strong());
+                                                ui.label(tr(l, &format!("{}.desc", it.label())));
+                                            });
+                                            if resp.double_clicked() {
+                                                chosen = Some((it, true));
+                                            } else if resp.clicked() {
+                                                chosen = Some((it, false));
+                                            }
+                                        }
                                     });
-                                    if resp.double_clicked() {
-                                        chosen = Some((it, true));
-                                    } else if resp.clicked() {
-                                        chosen = Some((it, false));
-                                    }
+                                    ui.add_space(gap);
                                 }
                             });
-                            ui.add_space(gap);
                         }
                     });
                 }

@@ -9,13 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::theme::scene::{self, *};
 use app_api::AnalysisResults;
-use app_api::PropertyResolver;
-use app_api::core_bim::ShapeClass;
-use app_api::core_bim::{
-    Element, GridDirection, Id, LimitState, MaterialFamily, MemberKind, Model, SectionProperties,
-};
+use app_api::core_bim::{GridDirection, Id, LimitState, MemberKind, Model};
 use app_api::i18n::{Formatter, Quantity};
-use app_api::resolver::DomainResolver;
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 // ------------------------------------------------------------------ vectors
@@ -85,7 +80,8 @@ impl Default for Camera {
             yaw: 0.0,
             pitch: 0.0,
             distance: 20.0,
-            fov: 40f64.to_radians(),
+            // render3d's field of view, so the image and the overlays agree
+            fov: render3d::VIEW_FOV_DEG.to_radians(),
             anim: None,
         };
         (c.yaw, c.pitch) = View::Iso.angles();
@@ -240,9 +236,6 @@ pub struct ViewOptions {
     pub show_loads: bool,
     pub show_labels: bool,
     pub show_grid: bool,
-    /// Draw the model as solids with a depth buffer (each pixel shows the nearest surface)
-    /// instead of sorting whole faces.
-    pub solids: bool,
 }
 
 impl Default for ViewOptions {
@@ -253,7 +246,6 @@ impl Default for ViewOptions {
             show_loads: true,
             show_labels: true,
             show_grid: true,
-            solids: false,
         }
     }
 }
@@ -273,8 +265,13 @@ pub struct Scene<'a> {
     /// The placement tool, when one is active: the pointer snaps to the grid guides and a click
     /// places a member.
     pub place: Option<PlaceTool>,
-    /// The depth-buffered pass is available (wgpu with a depth buffer).
-    pub gpu: bool,
+}
+
+/// The solids of the view (render3d): their image for the camera as it is once this frame's
+/// navigation is applied, and the element a ray meets first.
+pub trait SolidsView {
+    fn image(&mut self, rect: Rect, cam: &Camera) -> Option<egui::TextureId>;
+    fn pick(&self, ray: solids::Ray) -> Option<Id>;
 }
 
 /// A placement tool in the 3D view.
@@ -360,376 +357,6 @@ pub fn view_bounds(model: &Model) -> Option<(V3, V3)> {
     Some((min, max))
 }
 
-struct Face {
-    pts: Vec<Pos2>,
-    depth: f64,
-    fill: Color32,
-    stroke: Stroke,
-    /// Edges (i → i + 1) not to outline: the seams where a long member was cut.
-    hide: u8,
-}
-
-/// A box, its colour, and whether its first and last faces are cuts inside a longer solid.
-type Boxed = ([V3; 8], Color32, (bool, bool));
-
-/// Which edges of a box face (by corner indices) lie on a cut, as a mask, and whether the
-/// whole face is a cut.
-fn seams(f: [usize; 4], cut: (bool, bool)) -> (bool, u8) {
-    let on = |a: usize, b: usize| (a < 4 && b < 4 && cut.0) || (a >= 4 && b >= 4 && cut.1);
-    let whole = (f.iter().all(|&i| i < 4) && cut.0) || (f.iter().all(|&i| i >= 4) && cut.1);
-    let mut mask = 0u8;
-    for j in 0..4 {
-        if on(f[j], f[(j + 1) % 4]) {
-            mask |= 1 << j;
-        }
-    }
-    (whole, mask)
-}
-
-/// Paints a face: filled, outlined except along its seams.
-fn paint_face(painter: &egui::Painter, pts: Vec<Pos2>, fill: Color32, stroke: Stroke, hide: u8) {
-    // a face with a collapsed edge (the centre of a round bar's slice) would make the
-    // outline's join at that edge shoot across the view: drop repeated corners first
-    let mut q: Vec<Pos2> = Vec::with_capacity(pts.len());
-    let mut kept: Vec<usize> = vec![];
-    for (i, p) in pts.iter().enumerate() {
-        if q.last().is_none_or(|l: &Pos2| l.distance(*p) > 0.01) {
-            q.push(*p);
-            kept.push(i);
-        }
-    }
-    while q.len() > 1 && q[0].distance(q[q.len() - 1]) <= 0.01 {
-        q.pop();
-        kept.pop();
-    }
-    if q.len() < 3 {
-        return;
-    }
-    let collapsed = q.len() != pts.len();
-    let pts = q;
-    // which outline edges survive (an edge i → i + 1 of the kept corners was hidden when the
-    // original edge from that corner was)
-    let hide = if collapsed {
-        kept.iter().enumerate().fold(0u8, |m, (j, &i)| {
-            if hide & (1 << i) != 0 {
-                m | (1 << j)
-            } else {
-                m
-            }
-        })
-    } else {
-        hide
-    };
-    // a sliver (a thin rod's face seen edge-on, under a pixel wide) is not filled: the
-    // anti-aliasing fringe of a needle-sharp corner reaches far past it. Outlines are separate
-    // segments, which have no corner joins to overshoot.
-    let n = pts.len();
-    let area = (0..n)
-        .map(|i| {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum::<f32>()
-        .abs()
-        / 2.0;
-    let longest = (0..n)
-        .map(|i| pts[i].distance(pts[(i + 1) % n]))
-        .fold(0.0f32, f32::max);
-    if area >= longest.max(1.0) {
-        painter.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
-    } else if stroke.width > 0.0 {
-        // keep the sliver visible as a line in its own colour
-        painter.line_segment(
-            [
-                pts[0],
-                pts[(0..n)
-                    .max_by(|&i, &j| pts[0].distance(pts[i]).total_cmp(&pts[0].distance(pts[j])))
-                    .unwrap_or(0)],
-            ],
-            Stroke::new(1.0, fill),
-        );
-    }
-    if stroke.width <= 0.0 {
-        return;
-    }
-    for j in 0..n {
-        if hide & (1 << j) == 0 {
-            painter.line_segment([pts[j], pts[(j + 1) % pts.len()]], stroke);
-        }
-    }
-}
-
-/// Solid of a member: list of 3D boxes (each box = 6 faces).
-fn member_boxes(e: &Element) -> Vec<[V3; 8]> {
-    // footings: B × L × H below the column base
-    if let app_api::core_bim::ElementKind::Footing {
-        position: p,
-        b,
-        l,
-        h,
-    } = &e.kind
-    {
-        let (x0, x1, y0, y1) = (p.x - b / 2.0, p.x + b / 2.0, p.y - l / 2.0, p.y + l / 2.0);
-        let (zt, zb) = (p.z, p.z - h);
-        let f = |x: f64| {
-            [
-                V3::new(x, y0, zb),
-                V3::new(x, y1, zb),
-                V3::new(x, y1, zt),
-                V3::new(x, y0, zt),
-            ]
-        };
-        let (a, c) = (f(x0), f(x1));
-        return vec![[a[0], a[1], a[2], a[3], c[0], c[1], c[2], c[3]]];
-    }
-    // steel plates: the outline as a fan of triangles (degenerate quads) extruded along the
-    // plate's normal by its thickness
-    if let app_api::core_bim::ElementKind::Plate { outline, thickness } = &e.kind {
-        let pts: Vec<V3> = outline.iter().map(|p| V3::new(p.x, p.y, p.z)).collect();
-        if pts.len() < 3 {
-            return vec![];
-        }
-        let mut n = V3::default();
-        for i in 0..pts.len() {
-            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-            n = n.add(V3::new(
-                (a.y - b.y) * (a.z + b.z),
-                (a.z - b.z) * (a.x + b.x),
-                (a.x - b.x) * (a.y + b.y),
-            ));
-        }
-        if n.len() < 1e-12 {
-            return vec![];
-        }
-        let off = n.norm().mul(*thickness);
-        return (1..pts.len() - 1)
-            .map(|i| {
-                let (p0, p1, p2) = (pts[0], pts[i], pts[i + 1]);
-                [
-                    p0,
-                    p1,
-                    p2,
-                    p2,
-                    p0.add(off),
-                    p1.add(off),
-                    p2.add(off),
-                    p2.add(off),
-                ]
-            })
-            .collect();
-    }
-    // slabs: the box of the outline (top at the level, thickness downwards)
-    if let app_api::core_bim::ElementKind::Slab { outline, thickness } = &e.kind {
-        let Some(first) = outline.first() else {
-            return vec![];
-        };
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-        for p in outline {
-            x0 = x0.min(p.x);
-            y0 = y0.min(p.y);
-            x1 = x1.max(p.x);
-            y1 = y1.max(p.y);
-        }
-        let (zt, zb) = (first.z, first.z - thickness);
-        let f = |x: f64| {
-            [
-                V3::new(x, y0, zb),
-                V3::new(x, y1, zb),
-                V3::new(x, y1, zt),
-                V3::new(x, y0, zt),
-            ]
-        };
-        let (a, b) = (f(x0), f(x1));
-        return vec![[a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]];
-    }
-    let Some(axis) = e.axis() else { return vec![] };
-    let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
-    let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
-    let u = b.sub(a).norm();
-    if b.sub(a).len() < 1e-9 {
-        return vec![];
-    }
-    // section "height": the perpendicular to the axis closest to Z (beams); columns use Y.
-    let mut h = Z.sub(u.mul(Z.dot(u)));
-    if h.len() < 1e-6 {
-        h = V3::new(0.0, 1.0, 0.0);
-    }
-    let h = h.norm();
-    let w = u.cross(h).norm();
-    // section rotation about the axis (same convention as the solver's local axes)
-    let (s, c) = e.rotation().to_radians().sin_cos();
-    let h = h.mul(c).add(w.mul(s)).norm();
-    let w = u.cross(h).norm();
-    let props: Option<SectionProperties> = DomainResolver.resolve(e).ok().map(|p| p.section);
-    let (d, bf) = props.map(|s| (s.depth, s.width)).unwrap_or((0.2, 0.2));
-    // rectangle [w0,w1]×[h0,h1] in the section plane, extruded from a to b
-    let quad = |w0: f64, w1: f64, h0: f64, h1: f64| -> [V3; 8] {
-        let c = |p: V3, wv: f64, hv: f64| p.add(w.mul(wv)).add(h.mul(hv));
-        [
-            c(a, w0, h0),
-            c(a, w1, h0),
-            c(a, w1, h1),
-            c(a, w0, h1),
-            c(b, w0, h0),
-            c(b, w1, h0),
-            c(b, w1, h1),
-            c(b, w0, h1),
-        ]
-    };
-    // any quadrilateral (w, h) in the section plane, extruded from a to b
-    let prism = |q: [(f64, f64); 4]| -> [V3; 8] {
-        let c = |p: V3, (wv, hv): (f64, f64)| p.add(w.mul(wv)).add(h.mul(hv));
-        [
-            c(a, q[0]),
-            c(a, q[1]),
-            c(a, q[2]),
-            c(a, q[3]),
-            c(b, q[0]),
-            c(b, q[1]),
-            c(b, q[2]),
-            c(b, q[3]),
-        ]
-    };
-    // a ring between radii ri and ro as 16 segments (ri = 0: a solid round)
-    let ring = |ro: f64, ri: f64| -> Vec<[V3; 8]> {
-        const N: usize = 16;
-        (0..N)
-            .map(|k| {
-                let t0 = k as f64 / N as f64 * std::f64::consts::TAU;
-                let t1 = (k + 1) as f64 / N as f64 * std::f64::consts::TAU;
-                let p = |r: f64, t: f64| (r * t.cos(), r * t.sin());
-                prism([p(ro, t0), p(ro, t1), p(ri, t1), p(ri, t0)])
-            })
-            .collect()
-    };
-    let Some(s) = props.filter(|_| e.material.family == MaterialFamily::Steel) else {
-        return vec![quad(-bf / 2.0, bf / 2.0, -d / 2.0, d / 2.0)];
-    };
-    let wall = app_api::steel_domain::shape::wall_thickness(&s);
-    match (
-        app_api::steel_domain::shape::IShape::from(&s),
-        s.shape,
-        wall,
-    ) {
-        (Some(i), _, _) => {
-            let (tw, tf) = (i.tw, i.tf);
-            vec![
-                quad(-bf / 2.0, bf / 2.0, d / 2.0 - tf, d / 2.0),
-                quad(-bf / 2.0, bf / 2.0, -d / 2.0, -d / 2.0 + tf),
-                quad(-tw / 2.0, tw / 2.0, -d / 2.0 + tf, d / 2.0 - tf),
-            ]
-        }
-        (None, ShapeClass::Rhs, Some(t)) => vec![
-            quad(-bf / 2.0, bf / 2.0, d / 2.0 - t, d / 2.0),
-            quad(-bf / 2.0, bf / 2.0, -d / 2.0, -d / 2.0 + t),
-            quad(-bf / 2.0, -bf / 2.0 + t, -d / 2.0 + t, d / 2.0 - t),
-            quad(bf / 2.0 - t, bf / 2.0, -d / 2.0 + t, d / 2.0 - t),
-        ],
-        (None, ShapeClass::Chs, Some(t)) => ring(d / 2.0, d / 2.0 - t),
-        // a solid square-bounded section lighter than its box is a round bar
-        (None, ShapeClass::Solid, _) if (d - bf).abs() < 1e-9 && s.area < 0.8 * d * bf => {
-            ring(d / 2.0, 0.0)
-        }
-        _ => vec![quad(-bf / 2.0, bf / 2.0, -d / 2.0, d / 2.0)],
-    }
-}
-
-const BOX_FACES: [[usize; 4]; 6] = [
-    [0, 1, 2, 3],
-    [4, 7, 6, 5],
-    [0, 4, 5, 1],
-    [1, 5, 6, 2],
-    [2, 6, 7, 3],
-    [3, 7, 4, 0],
-];
-
-fn shade(c: Color32, k: f32) -> Color32 {
-    let f = |v: u8| ((v as f32) * k).clamp(0.0, 255.0) as u8;
-    Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), c.a())
-}
-
-fn push_element(faces: &mut Vec<Face>, pr: &Projector, e: &Element, fill: Color32, edge: Stroke) {
-    push_boxes(
-        faces,
-        pr,
-        member_boxes(e)
-            .into_iter()
-            .map(|b| (b, fill, (false, false))),
-        edge,
-    );
-}
-
-/// The colour of a connection piece.
-pub fn piece_color(k: app_api::parts3d::PieceKind) -> Color32 {
-    use app_api::parts3d::PieceKind as K;
-    match k {
-        K::Plate => PLATE,
-        K::Bolt => BOLT,
-        K::Weld => WELD,
-        K::Anchor => ANCHOR,
-    }
-}
-
-/// A connection's pieces as boxes with their colours (all `fill` when it is set: selection,
-/// utilization, ghost).
-fn connection_boxes(model: &Model, e: &Element, fill: Option<Color32>) -> Vec<Boxed> {
-    app_api::parts3d::connection_pieces(model, e)
-        .into_iter()
-        .map(|p| {
-            (
-                p.corners.map(|c| V3::new(c[0], c[1], c[2])),
-                fill.unwrap_or_else(|| piece_color(p.kind)),
-                (false, false),
-            )
-        })
-        .collect()
-}
-
-/// Shaded faces of hexahedra (back faces culled).
-fn push_boxes(
-    faces: &mut Vec<Face>,
-    pr: &Projector,
-    boxes: impl IntoIterator<Item = Boxed>,
-    edge: Stroke,
-) {
-    let light = V3::new(0.35, -0.55, 0.75).norm();
-    for (bx, fill, cut) in boxes {
-        let center = bx
-            .iter()
-            .fold(V3::default(), |s, p| s.add(*p))
-            .mul(1.0 / 8.0);
-        for f in BOX_FACES {
-            let (whole, hide) = seams(f, cut);
-            if whole {
-                continue;
-            }
-            let p: Vec<V3> = f.iter().map(|&i| bx[i]).collect();
-            let n = p[1].sub(p[0]).cross(p[3].sub(p[0])).norm();
-            // outward normal of the box
-            let mid = p.iter().fold(V3::default(), |s, q| s.add(*q)).mul(0.25);
-            let n = if n.dot(mid.sub(center)) < 0.0 {
-                n.mul(-1.0)
-            } else {
-                n
-            };
-            if n.dot(mid.sub(pr.eye)) >= 0.0 {
-                continue; // back face
-            }
-            let Some(proj) = p.iter().map(|q| pr.project(*q)).collect::<Option<Vec<_>>>() else {
-                continue;
-            };
-            let k = 0.55 + 0.45 * n.dot(light).max(0.0) as f32;
-            faces.push(Face {
-                depth: proj.iter().map(|x| x.1).sum::<f64>() / 4.0,
-                pts: proj.into_iter().map(|x| x.0).collect(),
-                fill: shade(fill, k),
-                stroke: edge,
-                hide,
-            });
-        }
-    }
-}
-
 fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
@@ -743,6 +370,7 @@ pub fn show(
     opts: &ViewOptions,
     scene: &Scene,
     grip: &mut Option<GripDrag>,
+    solids: &mut dyn SolidsView,
 ) -> ViewportOutput {
     let mut out = ViewportOutput::default();
     let rect = ui.available_rect_before_wrap();
@@ -893,101 +521,14 @@ pub fn show(
         }
     }
 
-    // ---- solids
-    let mut faces = Vec::new();
-    let connected: BTreeSet<Id> = model
-        .elements
-        .values()
-        .filter_map(|e| match &e.kind {
-            app_api::core_bim::ElementKind::Connection { members, .. } => Some(members.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    let edge = Stroke::new(0.6, EDGE_SHADE);
-    let changed = |id: &Id| -> bool {
-        scene
-            .ghost
-            .is_some_and(|g| g.elements.get(id) != model.elements.get(id))
-    };
-    for e in model.elements.values() {
-        let base = match (opts.color, scene.utilization.get(&e.id)) {
-            (ColorMode::Utilization, Some(u)) => utilization_color(*u),
-            (ColorMode::Utilization, None) => NOT_CHECKED,
-            _ => match e.material.family {
-                MaterialFamily::Steel => STEEL,
-                MaterialFamily::Concrete => CONCRETE,
-            },
-        };
-        // cladding panels read as panels, not as steel
-        let base = if opts.color != ColorMode::Utilization
-            && app_api::components::cladding_panel(e).is_some()
-        {
-            PANEL
-        } else {
-            base
-        };
-        let (fill, stroke) = if scene.ghost.is_some() && changed(&e.id) {
-            if scene.ghost.is_some_and(|g| !g.elements.contains_key(&e.id)) {
-                (GHOST_DEL, Stroke::new(1.0, GHOST_DEL_EDGE))
-            } else {
-                (base.gamma_multiply(0.35), edge)
-            }
-        } else if scene.selection.contains(&e.id) {
-            (SELECTED, Stroke::new(1.0, SELECTED_EDGE))
-        } else if scene.errors.contains(&e.id) {
-            (base, Stroke::new(2.0, ERROR_EDGE))
-        } else {
-            (base, edge)
-        };
-        if matches!(e.kind, app_api::core_bim::ElementKind::Connection { .. }) {
-            // its pieces in their own colours, unless selected, checked or previewed
-            let plain = fill == base && opts.color != ColorMode::Utilization;
-            let boxes = connection_boxes(model, e, (!plain).then_some(fill));
-            push_boxes(&mut faces, &pr, boxes, stroke);
-        } else if connected.contains(&e.id) {
-            // members with connections stop at their supports' faces, as the steel is cut,
-            // and are drawn in short pieces so their connections sort in front
-            let (ts, te) = app_api::parts3d::trims(model, e);
-            let boxes = member_boxes(e)
-                .into_iter()
-                .map(|b| trim_box(b, ts, te))
-                .flat_map(|b| split_box(b, 0.25, 48))
-                .map(|(b, cut)| (b, fill, cut));
-            push_boxes(&mut faces, &pr, boxes, stroke);
-        } else {
-            push_element(&mut faces, &pr, e, fill, stroke);
-        }
-    }
-    if let Some(g) = scene.ghost {
-        for e in g.elements.values().filter(|e| changed(&e.id)) {
-            let stroke = Stroke::new(1.0, GHOST_NEW_EDGE);
-            if matches!(e.kind, app_api::core_bim::ElementKind::Connection { .. }) {
-                push_boxes(
-                    &mut faces,
-                    &pr,
-                    connection_boxes(g, e, Some(GHOST_NEW)),
-                    stroke,
-                );
-            } else {
-                push_element(&mut faces, &pr, e, GHOST_NEW, stroke);
-            }
-        }
-    }
-    if opts.solids && scene.gpu {
-        // solids with a depth buffer: each pixel shows the nearest surface
-        let light = V3::new(0.35, -0.55, 0.75).norm();
-        let draw = crate::gpu3d::Draw {
-            scene: std::sync::Arc::new(gpu_scene(model, scene, opts)),
-            view_proj: view_proj(&pr, rect),
-            light: f3(light),
-        };
-        painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, draw));
-    } else {
-        faces.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-        for f in faces {
-            paint_face(&painter, f.pts, f.fill, f.stroke, f.hide);
-        }
+    // ---- solids: the image of render3d (depth-buffered, MSAA), under the overlays
+    if let Some(t) = solids.image(rect, cam) {
+        painter.image(
+            t,
+            rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
 
     // ---- hinges: a ring near each released end
@@ -1330,42 +871,18 @@ pub fn show(
                 best = Some((d, depth, e.id));
             }
         }
-        // connection pieces and plates under the cursor win over the members around them
-        let mut inside = |pts: Vec<(Pos2, f64)>, id: Id| {
-            if pts.len() < 3 {
-                return;
-            }
-            let r = Rect::from_points(&pts.iter().map(|p| p.0).collect::<Vec<_>>());
-            let depth = pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64;
-            if r.expand(2.0).contains(pos) && best.is_none_or(|(bd, bz, _)| bd > 0.5 || depth < bz)
-            {
-                best = Some((0.0, depth, id));
-            }
-        };
-        for e in model.elements.values() {
-            match &e.kind {
-                app_api::core_bim::ElementKind::Connection { .. } => {
-                    for p in app_api::parts3d::connection_pieces(model, e) {
-                        let pts = p
-                            .corners
-                            .iter()
-                            .filter_map(|c| pr.project(V3::new(c[0], c[1], c[2])))
-                            .collect();
-                        inside(pts, e.id);
-                    }
-                }
-                app_api::core_bim::ElementKind::Plate { outline, .. } => {
-                    let pts: Vec<(Pos2, f64)> = outline
-                        .iter()
-                        .filter_map(|c| pr.project(V3::new(c.x, c.y, c.z)))
-                        .collect();
-                    // a plate: only inside its outline, not its bounding box
-                    let poly: Vec<Pos2> = pts.iter().map(|p| p.0).collect();
-                    if poly.len() >= 3 && point_in_polygon(pos, &poly) {
-                        inside(pts, e.id);
-                    }
-                }
-                _ => {}
+        // the solid under the cursor (the nearest face along the ray, as ConstructCraft picks)
+        // wins over the members whose axes pass near it
+        {
+            let c = rect.center();
+            let ray = render3d::pick_ray(
+                &crate::view3d::camera_state(cam),
+                rect.width() / rect.height(),
+                (pos.x - c.x) / (rect.width() / 2.0),
+                (c.y - pos.y) / (rect.height() / 2.0),
+            );
+            if let Some(id) = solids.pick(ray) {
+                best = Some((0.0, 0.0, id));
             }
         }
         if secondary {
@@ -1972,362 +1489,9 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
         );
     }
 }
-
-/// Whether `p` lies inside the polygon (even-odd rule).
-fn point_in_polygon(p: Pos2, poly: &[Pos2]) -> bool {
-    let mut inside = false;
-    let mut j = poly.len() - 1;
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-// ------------------------------------------------------------------ thumbnails
-
-/// A model drawn flat for a thumbnail: shaded faces in an orthographic view, already sorted
-/// back to front, in projected model units (y down), with the rectangle to frame.
-pub struct Thumb {
-    pub faces: Vec<(Vec<Pos2>, Color32, u8)>,
-    pub frame: Rect,
-}
-
-impl Thumb {
-    /// Paints the thumbnail fitted into `rect` (clipped to it).
-    pub fn paint(&self, painter: &egui::Painter, rect: Rect, edge: Color32) {
-        if self.frame.width() <= 0.0 || self.frame.height() <= 0.0 {
-            return;
-        }
-        let k = (rect.width() / self.frame.width()).min(rect.height() / self.frame.height());
-        let off = rect.center() - self.frame.center().to_vec2() * k;
-        let p = painter.with_clip_rect(rect);
-        let stroke = Stroke::new(0.5, edge);
-        for (pts, fill, hide) in &self.faces {
-            let q: Vec<Pos2> = pts.iter().map(|v| off + v.to_vec2() * k).collect();
-            paint_face(&p, q, *fill, stroke, *hide);
-        }
-    }
-}
-
-/// Draws `model` for a thumbnail seen from (`yaw`, `pitch`) (radians, as the camera's). The
-/// frame covers the connections' pieces when `focus_connections` (a detail), else everything.
-pub fn thumbnail(model: &Model, yaw: f64, pitch: f64, focus_connections: bool) -> Thumb {
-    let cam = Camera {
-        yaw,
-        pitch,
-        ..Camera::default()
-    };
-    let (r, u, f) = cam.basis();
-    let light = V3::new(0.35, -0.55, 0.75).norm();
-    let mut faces: Vec<(f64, Vec<Pos2>, Color32, u8)> = vec![];
-    let mut frame: Option<Rect> = None;
-    let mut focus: Option<Rect> = None;
-    let proj = |p: V3| Pos2::new(p.dot(r) as f32, -(p.dot(u)) as f32);
-    for e in model.elements.values() {
-        let conn = matches!(e.kind, app_api::core_bim::ElementKind::Connection { .. });
-        let boxes: Vec<Boxed> = if conn {
-            connection_boxes(model, e, None)
-        } else {
-            let fill = if app_api::components::cladding_panel(e).is_some() {
-                PANEL
-            } else {
-                match e.material.family {
-                    MaterialFamily::Steel => STEEL,
-                    MaterialFamily::Concrete => CONCRETE,
-                }
-            };
-            let (ts, te) = app_api::parts3d::trims(model, e);
-            member_boxes(e)
-                .into_iter()
-                .map(|b| trim_box(b, ts, te))
-                .flat_map(|b| split_box(b, 0.08, 40))
-                .map(|(b, cut)| (b, fill, cut))
-                .collect()
-        };
-        for (bx, fill, cut) in boxes {
-            let center = bx
-                .iter()
-                .fold(V3::default(), |s, p| s.add(*p))
-                .mul(1.0 / 8.0);
-            let pts: Vec<Pos2> = bx.iter().map(|p| proj(*p)).collect();
-            let r = Rect::from_points(&pts);
-            frame = Some(frame.map_or(r, |f| f.union(r)));
-            if conn {
-                focus = Some(focus.map_or(r, |f| f.union(r)));
-            }
-            for fc in BOX_FACES {
-                let (whole, hide) = seams(fc, cut);
-                if whole {
-                    continue;
-                }
-                let p: Vec<V3> = fc.iter().map(|&i| bx[i]).collect();
-                let n = p[1].sub(p[0]).cross(p[3].sub(p[0])).norm();
-                let mid = p.iter().fold(V3::default(), |s, q| s.add(*q)).mul(0.25);
-                let n = if n.dot(mid.sub(center)) < 0.0 {
-                    n.mul(-1.0)
-                } else {
-                    n
-                };
-                if n.dot(f) >= 0.0 {
-                    continue;
-                }
-                let k = 0.55 + 0.45 * n.dot(light).max(0.0) as f32;
-                faces.push((
-                    mid.dot(f),
-                    p.iter().map(|q| proj(*q)).collect(),
-                    shade(fill, k),
-                    hide,
-                ));
-            }
-        }
-    }
-    faces.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let frame = match (focus_connections, focus) {
-        // a detail: the connection and a little of the members around it
-        (true, Some(c)) => {
-            let s = c.size().max_elem().max(0.25);
-            Rect::from_center_size(c.center(), egui::vec2(s, s) * 2.2)
-        }
-        _ => frame.unwrap_or(Rect::NOTHING),
-    };
-    Thumb {
-        faces: faces.into_iter().map(|(_, p, c, h)| (p, c, h)).collect(),
-        frame: frame.expand(frame.size().max_elem() * 0.04),
-    }
-}
-
-/// Shortens a box extruded from its first face (corners 0–3) to its second (4–7) by `ts` at
-/// the first and `te` at the second (m).
-fn trim_box(mut b: [V3; 8], ts: f64, te: f64) -> [V3; 8] {
-    if ts <= 0.0 && te <= 0.0 {
-        return b;
-    }
-    let along = b[4].sub(b[0]);
-    let len = along.len();
-    if len <= ts + te + 1e-6 {
-        return b;
-    }
-    let u = along.mul(1.0 / len);
-    for i in 0..4 {
-        b[i] = b[i].add(u.mul(ts));
-        b[i + 4] = b[i + 4].sub(u.mul(te));
-    }
-    b
-}
-
-/// Cuts a box extruded from its first face (corners 0–3) to its second (4–7) into pieces no
-/// longer than `seg`, so that the painter's sort sees short faces: a long web no longer hides
-/// the plate bolted to it.
-fn split_box(b: [V3; 8], seg: f64, max: usize) -> Vec<([V3; 8], (bool, bool))> {
-    let len = b[4].sub(b[0]).len();
-    let n = ((len / seg).ceil() as usize).clamp(1, max);
-    if n == 1 {
-        return vec![(b, (false, false))];
-    }
-    let at = |i: usize, k: usize| b[i].add(b[i + 4].sub(b[i]).mul(k as f64 / n as f64));
-    (0..n)
-        .map(|k| {
-            (
-                [
-                    at(0, k),
-                    at(1, k),
-                    at(2, k),
-                    at(3, k),
-                    at(0, k + 1),
-                    at(1, k + 1),
-                    at(2, k + 1),
-                    at(3, k + 1),
-                ],
-                (k > 0, k + 1 < n),
-            )
-        })
-        .collect()
-}
-
-// ------------------------------------------------------------------ solids view (depth buffer)
-
-fn rgba(c: Color32) -> [f32; 4] {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    [
-        r as f32 / 255.0,
-        g as f32 / 255.0,
-        b as f32 / 255.0,
-        a as f32 / 255.0,
-    ]
-}
-
-fn f3(v: V3) -> [f32; 3] {
-    [v.x as f32, v.y as f32, v.z as f32]
-}
-
-/// The colour an element is drawn in: utilization, material or cladding, the selection over it.
-fn element_fill(e: &Element, scene: &Scene, opts: &ViewOptions) -> Color32 {
-    if scene.selection.contains(&e.id) {
-        return SELECTED;
-    }
-    match (opts.color, scene.utilization.get(&e.id)) {
-        (ColorMode::Utilization, Some(u)) => utilization_color(*u),
-        (ColorMode::Utilization, None) => NOT_CHECKED,
-        _ if app_api::components::cladding_panel(e).is_some() => PANEL,
-        _ => match e.material.family {
-            MaterialFamily::Steel => STEEL,
-            MaterialFamily::Concrete => CONCRETE,
-        },
-    }
-}
-
-/// The world → clip matrix of the projector (column-major, depth 0..1), so that the GPU pass
-/// lands exactly where the painter's overlays expect it.
-fn view_proj(pr: &Projector, rect: Rect) -> [[f32; 4]; 4] {
-    let sx = pr.scale / (rect.width() as f64 / 2.0);
-    let sy = pr.scale / (rect.height() as f64 / 2.0);
-    let (near, far) = (0.05, 1.0e5);
-    let a = far / (far - near);
-    let b = -near * far / (far - near);
-    let rows = [
-        [
-            pr.r.x * sx,
-            pr.r.y * sx,
-            pr.r.z * sx,
-            -pr.r.dot(pr.eye) * sx,
-        ],
-        [
-            pr.u.x * sy,
-            pr.u.y * sy,
-            pr.u.z * sy,
-            -pr.u.dot(pr.eye) * sy,
-        ],
-        [
-            pr.f.x * a,
-            pr.f.y * a,
-            pr.f.z * a,
-            -pr.f.dot(pr.eye) * a + b,
-        ],
-        [pr.f.x, pr.f.y, pr.f.z, -pr.f.dot(pr.eye)],
-    ];
-    let mut cols = [[0.0f32; 4]; 4];
-    for (i, row) in rows.iter().enumerate() {
-        for (j, v) in row.iter().enumerate() {
-            cols[j][i] = *v as f32;
-        }
-    }
-    cols
-}
-
-/// The model as triangles and edges for the depth-buffered pass: every element's boxes, as
-/// the painter draws them.
-fn gpu_scene(model: &Model, scene: &Scene, opts: &ViewOptions) -> crate::gpu3d::Scene {
-    let mut out = crate::gpu3d::Scene::default();
-    let edge = rgba(SOLID_EDGE);
-    for e in model.elements.values() {
-        let fill = element_fill(e, scene, opts);
-        let boxes: Vec<([V3; 8], Color32)> =
-            if matches!(e.kind, app_api::core_bim::ElementKind::Connection { .. }) {
-                let plain =
-                    !scene.selection.contains(&e.id) && opts.color != ColorMode::Utilization;
-                connection_boxes(model, e, (!plain).then_some(fill))
-                    .into_iter()
-                    .map(|(b, c, _)| (b, c))
-                    .collect()
-            } else {
-                let (ts, te) = app_api::parts3d::trims(model, e);
-                member_boxes(e)
-                    .into_iter()
-                    .map(|b| (trim_box(b, ts, te), fill))
-                    .collect()
-            };
-        for (bx, fill) in boxes {
-            let color = rgba(fill);
-            let center = bx
-                .iter()
-                .fold(V3::default(), |s, p| s.add(*p))
-                .mul(1.0 / 8.0);
-            for fc in BOX_FACES {
-                let p: Vec<V3> = fc.iter().map(|&i| bx[i]).collect();
-                let mid = p.iter().fold(V3::default(), |s, q| s.add(*q)).mul(0.25);
-                let mut n = p[1].sub(p[0]).cross(p[3].sub(p[0]));
-                if n.len() < 1e-12 {
-                    n = p[2].sub(p[1]).cross(p[3].sub(p[1]));
-                }
-                let n = n.norm();
-                let n = if n.dot(mid.sub(center)) < 0.0 {
-                    n.mul(-1.0)
-                } else {
-                    n
-                };
-                let nn = [f3(n); 3];
-                out.push_triangle([f3(p[0]), f3(p[1]), f3(p[2])], nn, color);
-                out.push_triangle([f3(p[0]), f3(p[2]), f3(p[3])], nn, color);
-            }
-            for (i, j) in [
-                (0, 1),
-                (1, 2),
-                (2, 3),
-                (3, 0),
-                (4, 5),
-                (5, 6),
-                (6, 7),
-                (7, 4),
-                (0, 4),
-                (1, 5),
-                (2, 6),
-                (3, 7),
-            ] {
-                if bx[i].sub(bx[j]).len() > 1e-9 {
-                    out.push_line(f3(bx[i]), f3(bx[j]), edge);
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The solids of the example models stay within their elements' extent: a wrong section
-    /// frame or outline would draw a band across the view.
-    #[test]
-    fn solids_stay_at_their_elements() {
-        let mut s = app_api::Session::new("t", "en-US");
-        let h = app_api::ExecContext::local_human(app_api::core_bim::Origin::Cli, "t");
-        for text in [
-            include_str!("../../../examples/mixed-frame.json"),
-            include_str!("../../../examples/components.json"),
-        ] {
-            let cmds: Vec<app_api::Command> = serde_json::from_str(text).unwrap();
-            s.execute(&cmds, &h).unwrap();
-        }
-        let m = s.model();
-        let (lo, hi) = bounds(m).unwrap();
-        for e in m.elements.values() {
-            let (ts, te) = app_api::parts3d::trims(m, e);
-            let cut = member_boxes(e)
-                .into_iter()
-                .map(|b| trim_box(b, ts, te))
-                .flat_map(|b| split_box(b, 0.25, 48))
-                .map(|(b, _)| b);
-            for b in member_boxes(e).into_iter().chain(cut) {
-                for p in b {
-                    assert!(
-                        p.x > lo.x - 1.0
-                            && p.x < hi.x + 1.0
-                            && p.y > lo.y - 1.0
-                            && p.y < hi.y + 1.0
-                            && p.z > lo.z - 1.0
-                            && p.z < hi.z + 1.0,
-                        "{}: {p:?} outside {lo:?}..{hi:?}",
-                        e.label()
-                    );
-                }
-            }
-        }
-    }
 
     /// The pointer snaps to a grid crossing on any level, else along a grid line of a level
     /// (to 5 cm), and to nothing away from the guides.

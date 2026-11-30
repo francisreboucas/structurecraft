@@ -1140,7 +1140,6 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     st.view.show_labels,
                     Action::ToggleLabels,
                 ),
-                (t("ui.view.solids"), s, st.view.solids, Action::ToggleSolids),
             ],
             out,
         );

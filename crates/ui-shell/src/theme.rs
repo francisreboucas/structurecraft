@@ -238,8 +238,6 @@ pub mod scene {
     pub const OUTLINE: Color32 = Color32::BLACK;
     pub const LABEL_BG: Color32 = Color32::from_black_alpha(150);
     pub const LEGEND_BG: Color32 = Color32::from_black_alpha(160);
-    /// Silhouette edges of shaded members.
-    pub const EDGE_SHADE: Color32 = Color32::from_black_alpha(90);
     pub const GIZMO_IDLE: Color32 = Color32::from_rgba_premultiplied(10, 10, 10, 10);
     pub const GIZMO_HOVER: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
     pub const GIZMO_BUTTON: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
@@ -248,34 +246,20 @@ pub mod scene {
     pub const STEEL: Color32 = Color32::from_rgb(112, 146, 182);
     pub const CONCRETE: Color32 = Color32::from_rgb(178, 172, 162);
     pub const SELECTED: Color32 = Color32::from_rgb(255, 196, 0);
-    pub const SELECTED_EDGE: Color32 = Color32::from_rgb(255, 230, 120);
     pub const ERROR_EDGE: Color32 = Color32::from_rgb(235, 60, 50);
     pub const NOT_CHECKED: Color32 = Color32::from_gray(120);
     pub const NODE_FILL: Color32 = Color32::from_gray(30);
     pub const CONNECTION: Color32 = Color32::from_rgb(240, 150, 40);
-    /// Connection pieces: plates and angles, bolts and nuts, welds, anchor rods, and
-    /// cladding panels.
-    pub const PLATE: Color32 = Color32::from_rgb(176, 184, 196);
-    pub const BOLT: Color32 = Color32::from_rgb(214, 140, 40);
-    pub const WELD: Color32 = Color32::from_rgb(150, 70, 50);
-    pub const ANCHOR: Color32 = Color32::from_rgb(95, 100, 110);
-    pub const PANEL: Color32 = Color32::from_rgb(208, 214, 220);
-    /// Edges of the depth-buffered solids.
-    pub const SOLID_EDGE: Color32 = Color32::from_rgba_premultiplied(6, 8, 12, 150);
-    /// Thumbnail backgrounds (top and bottom of the gradient) in the dark and light themes,
-    /// and the thumbnails' edges.
+    /// Thumbnail backgrounds (top and bottom of the gradient) in the dark and light themes.
     pub const THUMB_DARK: [Color32; 2] =
         [Color32::from_rgb(44, 50, 60), Color32::from_rgb(30, 34, 41)];
     pub const THUMB_LIGHT: [Color32; 2] = [
         Color32::from_rgb(250, 251, 253),
         Color32::from_rgb(222, 227, 234),
     ];
-    pub const THUMB_EDGE: Color32 = Color32::from_black_alpha(110);
 
     /// Agent proposal preview: elements added or changed, and elements removed.
-    pub const GHOST_NEW: Color32 = Color32::from_rgba_premultiplied(200, 110, 20, 150);
     pub const GHOST_NEW_EDGE: Color32 = Color32::from_rgb(255, 170, 60);
-    pub const GHOST_DEL: Color32 = Color32::from_rgba_premultiplied(160, 20, 20, 120);
     pub const GHOST_DEL_EDGE: Color32 = Color32::from_rgb(230, 60, 60);
 
     pub const GROUND_GRID: Color32 = Color32::from_rgb(52, 60, 72);

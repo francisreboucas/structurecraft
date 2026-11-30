@@ -20,8 +20,6 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
-        // the 3D view's solids are drawn with a depth buffer (gpu3d)
-        depth_buffer: 32,
         ..Default::default()
     };
     eframe::run_native(

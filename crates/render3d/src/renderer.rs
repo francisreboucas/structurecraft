@@ -177,6 +177,9 @@ fn ranges(shown: Option<&[Range<u32>]>, count: u32) -> Vec<Range<u32>> {
 /// optional [`Highlight`] (the selection) over it, lit from the camera or by
 /// a sun fixed in the world (see [`Renderer3D::set_light`]).
 pub struct Renderer3D {
+    /// What the frame is cleared to: the light sky by default; a host drawing its own
+    /// background under the image clears to transparent (premultiplied).
+    background: wgpu::Color,
     faces: wgpu::RenderPipeline,
     /// Blended faces that do not write depth (transparent materials).
     blended: wgpu::RenderPipeline,
@@ -319,6 +322,7 @@ impl Renderer3D {
             highlight: None,
             targets: None,
             drawn: None,
+            background: BACKGROUND,
             unlit: false,
             grey: false,
             light: None,
@@ -470,6 +474,14 @@ impl Renderer3D {
 
     /// Upload a new base mesh; the highlight over the old one is dropped
     /// (its ranges refer to that mesh).
+    /// Clear the frame to `color` (the default sky when never set).
+    pub fn set_background(&mut self, color: wgpu::Color) {
+        if self.background != color {
+            self.background = color;
+            self.drawn = None;
+        }
+    }
+
     pub fn upload(&mut self, device: &wgpu::Device, mesh: &SceneMesh) {
         self.drawn = None;
         self.unlit = mesh.unlit;
@@ -748,7 +760,7 @@ impl Renderer3D {
                     depth_slice: None,
                     resolve_target: Some(&targets.resolve),
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(BACKGROUND),
+                        load: wgpu::LoadOp::Clear(self.background),
                         store: wgpu::StoreOp::Discard,
                     },
                 })],

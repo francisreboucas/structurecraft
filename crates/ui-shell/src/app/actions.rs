@@ -636,7 +636,6 @@ impl StructureApp {
             Action::ToggleGrid => self.view.show_grid = !self.view.show_grid,
             Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
             Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
-            Action::ToggleSolids => self.view.solids = !self.view.solids,
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,

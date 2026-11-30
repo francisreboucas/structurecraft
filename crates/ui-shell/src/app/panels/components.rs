@@ -28,7 +28,7 @@ pub(crate) struct ComponentsState {
     selected_only: bool,
     /// Open or close every group on the next frame.
     fold: Option<bool>,
-    thumbs: HashMap<&'static str, Option<viewport::Thumb>>,
+    thumbs: HashMap<&'static str, Option<egui::TextureHandle>>,
 }
 
 /// What an Apply replaces.
@@ -345,20 +345,48 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
     Some((s.model().clone(), view.0, view.1, item.connection))
 }
 
-fn thumb<'a>(state: &'a mut ComponentsState, item: &'static Item) -> Option<&'a viewport::Thumb> {
-    state
-        .thumbs
-        .entry(item.id)
-        .or_insert_with(|| {
-            thumb_model(item).map(|(m, yaw, pitch, detail)| {
-                viewport::thumbnail(&m, yaw.to_radians(), pitch.to_radians(), detail)
-            })
-        })
-        .as_ref()
+/// Pixels of a thumbnail (5:3, about twice the large card for sharp edges).
+const THUMB_PX: [usize; 2] = [400, 240];
+
+/// The thumbnail of `item`, rendered once by render3d from the item's own small model.
+fn thumb<'a>(
+    ctx: &egui::Context,
+    rs: Option<&eframe::egui_wgpu::RenderState>,
+    state: &'a mut ComponentsState,
+    item: &'static Item,
+) -> Option<&'a egui::TextureHandle> {
+    if !state.thumbs.contains_key(item.id) {
+        let rs = rs?;
+        let picture = thumb_model(item).and_then(|(m, yaw, pitch, detail)| {
+            crate::view3d::picture(
+                rs,
+                &m,
+                yaw.to_radians(),
+                pitch.to_radians(),
+                detail,
+                THUMB_PX,
+            )
+        });
+        let handle = picture.map(|p| {
+            ctx.load_texture(
+                format!("component-{}", item.id),
+                p,
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        state.thumbs.insert(item.id, handle);
+    }
+    state.thumbs.get(item.id)?.as_ref()
 }
 
 /// Paints the thumbnail of `item` in `rect`, on a faint card.
-fn paint_thumb(ui: &Ui, state: &mut ComponentsState, item: &'static Item, rect: egui::Rect) {
+fn paint_thumb(
+    ui: &Ui,
+    state: &mut ComponentsState,
+    rs: Option<&eframe::egui_wgpu::RenderState>,
+    item: &'static Item,
+    rect: egui::Rect,
+) {
     let t = crate::theme::of(ui);
     let dark = ui.visuals().dark_mode;
     // a soft vertical gradient behind the model, like a 3D view's background
@@ -375,12 +403,14 @@ fn paint_thumb(ui: &Ui, state: &mut ComponentsState, item: &'static Item, rect: 
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     ui.painter().add(egui::Shape::mesh(mesh));
-    if let Some(th) = thumb(state, item) {
-        th.paint(
-            ui.painter(),
-            rect.shrink(6.0),
-            crate::theme::scene::THUMB_EDGE,
-        );
+    if let Some(th) = thumb(ui.ctx(), rs, state, item) {
+        // the picture fitted in the card, keeping its proportions
+        let inner = rect.shrink(4.0);
+        let k = (inner.width() / THUMB_PX[0] as f32).min(inner.height() / THUMB_PX[1] as f32);
+        let size = egui::vec2(THUMB_PX[0] as f32, THUMB_PX[1] as f32) * k;
+        let at = egui::Rect::from_center_size(inner.center(), size);
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(th.id(), at, uv, Color32::WHITE);
     }
     ui.painter().rect_stroke(
         rect,
@@ -599,6 +629,8 @@ fn glyph_button(
 impl StructureApp {
     /// The Applications and components panel.
     pub(crate) fn components_panel(&mut self, ui: &mut Ui) {
+        // the device the thumbnails are rendered with (a cheap clone of shared handles)
+        let rs = self.render_state.clone();
         let l = self.locale;
         let t = |k: &str| tr(l, k);
         let tok = crate::theme::of(ui);
@@ -751,7 +783,7 @@ impl StructureApp {
                                     }
                                     let th =
                                         egui::Rect::from_min_size(rect.min, egui::vec2(w, thumb_h));
-                                    paint_thumb(ui, &mut self.comps, it, th);
+                                    paint_thumb(ui, &mut self.comps, rs.as_ref(), it, th);
                                     let caption = format!("{name} ({})", it.number);
                                     let galley = ui.painter().layout(
                                         caption,
@@ -1166,7 +1198,7 @@ impl StructureApp {
             egui::vec2(w, (w * 0.55).clamp(90.0, 170.0)),
             egui::Sense::hover(),
         );
-        paint_thumb(ui, &mut self.comps, item, r);
+        paint_thumb(ui, &mut self.comps, self.render_state.as_ref(), item, r);
         ui.add_space(6.0);
 
         let sel: Vec<Id> = self.multi.iter().copied().collect();
@@ -1597,8 +1629,18 @@ mod tests {
                     it.id
                 );
             }
-            let th = viewport::thumbnail(&m, yaw.to_radians(), pitch.to_radians(), detail);
-            assert!(!th.faces.is_empty() && th.frame.width() > 0.0, "{}", it.id);
+            // what the picture shows: solids, with the connection's own for a detail
+            let _ = (yaw, pitch);
+            let g = app_api::model_solids::build(&m);
+            assert!(!g.solids.is_empty(), "{}", it.id);
+            assert!(
+                !detail
+                    || g.solids
+                        .iter()
+                        .any(|s| s.category == solids::Category::Connection),
+                "{}",
+                it.id
+            );
         }
     }
 

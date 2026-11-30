@@ -24,6 +24,9 @@ serde.workspace = true
 rfd.workspace = true
 resvg.workspace = true
 serde_json.workspace = true
+render3d.workspace = true
+solids.workspace = true
+glam.workspace = true
 
 [lints]
 workspace = true

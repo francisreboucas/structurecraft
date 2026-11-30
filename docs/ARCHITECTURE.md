@@ -34,6 +34,8 @@
 | Crate | Responsibility | Contract stability |
 |---|---|---|
 | `geom-kernel` | Point3/Line3, tolerances; Phase 2: solids, cuts, snaps | medium |
+| `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
+| `render3d` | offscreen wgpu renderer of solids: tessellation, scene meshes, selection, sun and shadows (from ConstructCraft's `cc_render`) | low |
 | `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file | **high** (RFC to change) |
 | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
 | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
@@ -77,9 +79,8 @@ Connection→`IfcElementAssembly` + `IfcMechanicalFastener`; reinforcement→`If
 ## 3. UI, CLI and MCP
 
 ### Desktop app `structurecraft`
-`ui-shell` is a thin adapter over `app-api::Session`, like the CLI and MCP. It provides a 3D viewport (drawn with the
-egui `Painter`: members extruded along their axis with I-shapes for catalog steel and rectangles for concrete,
-painter's-algorithm depth sorting), a model tree, a properties panel, a command palette, bottom panels for
+`ui-shell` is a thin adapter over `app-api::Session`, like the CLI and MCP. It provides a 3D viewport (the model's
+solids drawn by `render3d`, with the grid, marks, grips and diagrams painted over), a model tree, a properties panel, a command palette, bottom panels for
 checks, analysis, issues and history, and a **Proposals** tab where pending agent proposals are reviewed: the selected
 proposal is shown as a ghost overlay in the viewport before it is applied or rejected.
 
@@ -150,9 +151,17 @@ JSON. For large models or long journals, Phase 2: journal in a separate append-o
 **Own MCP implementation × SDK.** A minimal implementation (~400 lines) avoids coupling to an evolving SDK; switching
 to `rmcp` means changing only the adapter.
 
-**egui `Painter` viewport × dedicated wgpu renderer.** The current viewport sorts extruded member solids by depth and
-draws them with the egui painter. It is enough for frame models with thousands of members and keeps `ui-shell` simple;
-a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until slabs, connections and cuts need it.
+**Geometry and 3D rendering come from ConstructCraft.** The solids and the renderer are ConstructCraft's
+(same author), copied and adapted rather than rewritten: `solids` (from `cc_geom`) holds `Solid`s of planar
+polygon faces with outward normals, BSP-tree CSG and polygon triangulation; `render3d` (from `cc_render`)
+tessellates them once per geometry, builds a scene mesh per visual style, draws offscreen with wgpu (4x MSAA,
+depth, sun and shadows) and overlays the selection without rebuilding the scene. Only feature edges (between
+faces in different planes) are drawn, and the facets of curved surfaces (round and hollow sections, root
+fillets, bolts) outline only where they turn away from the eye, so a model stays legible from afar.
+`app_api::model_solids` makes this model's solids: each member its section's rings
+(`app_api::section_outline`) swept along the axis and cut back to the supports where a connection says so,
+plates, slabs, footings, and each connection as a solid per kind of piece. `ui-shell::view3d` drives the
+renderer for the viewport (picking by ray against the solids) and the components panel's thumbnails.
 
 ## 5. Extensibility, UX and i18n
 
@@ -198,7 +207,7 @@ a dedicated wgpu renderer (depth buffer, picking, sections) is deferred until sl
 - [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member
 - [x] IS 800:2007 and IS 456:2000 for the Indian workspace (ISMB catalog)
 - [x] Direct editing in the 3D viewport (grips on member ends, horizontal or vertical drag, one transaction)
-- [ ] Dedicated wgpu renderer (depth buffer, picking of slabs and footings)
+- [x] Dedicated wgpu renderer (depth buffer, picking of slabs and footings): ConstructCraft's `render3d`
 - [x] MCP `resources/subscribe` with `notifications/resources/updated` when the project changes (app, CLI, other agents)
 - [x] Single-writer topology: the app hosts MCP on a loopback socket (token in `project.stcad.mcp.json`) and `stcad mcp` relays to it
 - [x] Concrete columns: local second-order effects of braced columns (NBR 6118 15.8.3.3.2, ACI 318 6.6.4.5, EN 1992-1-1 5.8.8, IS 456 39.7), effective length factors per member

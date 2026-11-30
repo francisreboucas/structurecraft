@@ -194,8 +194,10 @@ pub struct StructureApp {
     comps: panels::ComponentsState,
     /// The active component tool (its settings replace the properties panel).
     comp_tool: Option<panels::ComponentTool>,
-    /// The depth-buffered 3D pass is available (wgpu pipelines made at start).
-    gpu_ready: bool,
+    /// The wgpu device and queue (render3d draws the 3D view and the thumbnails with them).
+    render_state: Option<eframe::egui_wgpu::RenderState>,
+    /// The 3D view's solids: renderer and meshes.
+    view3d: crate::view3d::View3D,
     /// The open profile and material pickers.
     profile_picker: Option<windows::pickers::ProfilePicker>,
     material_picker: Option<windows::pickers::MaterialPicker>,
@@ -356,7 +358,8 @@ impl StructureApp {
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
             comps: Default::default(),
             comp_tool: None,
-            gpu_ready: false,
+            render_state: cc.wgpu_render_state.clone(),
+            view3d: Default::default(),
             profile_picker: None,
             material_picker: None,
             user_profiles: get(USER_PROFILES_KEY)
@@ -402,10 +405,6 @@ impl StructureApp {
         };
         if let Some(f) = args.file {
             app.open_path(&f);
-        }
-        if let Some(rs) = cc.wgpu_render_state.as_ref() {
-            crate::gpu3d::init(rs);
-            app.gpu_ready = true;
         }
         if get(workspace::STORAGE_KEY).is_some() && get(COMPONENTS_SEEN_KEY).is_none() {
             app.panel_ops.push(PanelOp::Show(Panel::Components));
@@ -907,7 +906,7 @@ mod tests {
     pub(crate) const UI_SOURCES: &[&str] = &[
         include_str!("mod.rs"),
         include_str!("panels/components.rs"),
-        include_str!("../gpu3d.rs"),
+        include_str!("../view3d.rs"),
         include_str!("actions.rs"),
         include_str!("chrome.rs"),
         include_str!("panels/mod.rs"),

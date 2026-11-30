@@ -23,14 +23,93 @@ use serde::{Deserialize, Serialize};
 /// the domains — keeps this crate independent of catalogs and design codes.
 pub trait PropertyResolver {
     fn resolve(&self, e: &Element) -> Result<MemberProperties, String>;
+
+    /// Support condition at the base of a column (RFC 0004). `None`: no condition of its own,
+    /// the solver's model-wide setting applies (fixed, or pinned with `pinned_bases`).
+    fn base_support(&self, _column: &Element, _model: &Model) -> Option<BaseSupport> {
+        None
+    }
+}
+
+/// Member extension with the base condition of a column (RFC 0004):
+/// `{"condition": "fixed" | "pinned" | "springs", "k": [kx, ky, kz, krx, kry, krz]}`.
+pub const SUPPORT_EXT: &str = "analysis.support";
+
+/// Reads the value of [`SUPPORT_EXT`]; the error explains the expected shape.
+pub fn parse_support(v: &serde_json::Value) -> Result<BaseSupport, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Raw {
+        condition: String,
+        #[serde(default)]
+        k: Option<Vec<Option<f64>>>,
+    }
+    const SHAPE: &str = "analysis.support must be {\"condition\": \"fixed\" | \"pinned\" | \"springs\", \"k\": [kx, ky, kz, krx, kry, krz]} with k only for springs: six stiffnesses ≥ 0 (N/m, N·m/rad) or null for rigid";
+    let r: Raw = serde_json::from_value(v.clone()).map_err(|_| SHAPE.to_string())?;
+    match (r.condition.as_str(), r.k) {
+        ("fixed", None) => Ok(BaseSupport::Fixed),
+        ("pinned", None) => Ok(BaseSupport::Pinned),
+        ("springs", Some(k))
+            if k.len() == 6 && k.iter().flatten().all(|x| x.is_finite() && *x >= 0.0) =>
+        {
+            let mut a = [None; 6];
+            a.copy_from_slice(&k);
+            Ok(BaseSupport::Springs(a))
+        }
+        _ => Err(SHAPE.to_string()),
+    }
+}
+
+/// Support condition of a column base (RFC 0004).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaseSupport {
+    /// All six degrees of freedom restrained.
+    Fixed,
+    /// Translations restrained, rotations free.
+    Pinned,
+    /// Stiffness per degree of freedom, global axes: [kx, ky, kz] in N/m and [krx, kry, krz] in
+    /// N·m/rad; `None` = rigid, `0` = free.
+    Springs([Option<f64>; 6]),
+}
+
+impl BaseSupport {
+    /// Whether degree of freedom `d` (0–5) is a rigid restraint.
+    pub fn restrains(&self, d: usize) -> bool {
+        match self {
+            Self::Fixed => true,
+            Self::Pinned => d < 3,
+            Self::Springs(k) => k[d].is_none(),
+        }
+    }
+
+    /// Spring stiffness of degree of freedom `d`, if it is a spring.
+    pub fn spring(&self, d: usize) -> Option<f64> {
+        match self {
+            Self::Springs(k) => k[d],
+            _ => None,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Pinned => "pinned",
+            Self::Springs(_) => "springs",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Node {
     pub index: usize,
     pub position: Point3,
-    /// Column base at the lowest level (pinned/fixed support: Phase 1).
+    /// Column base at the lowest level.
     pub support: bool,
+    /// Condition of that support when the column sets its own (RFC 0004); `None` follows the
+    /// solver's model-wide setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<BaseSupport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +154,7 @@ pub(crate) fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usiz
         index,
         position: p,
         support: false,
+        base: None,
     });
     index
 }
@@ -163,6 +243,9 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
     for b in am.bars.iter().filter(|b| b.kind == MemberKind::Column) {
         if am.nodes[b.n1].position.z <= base_z + tol.length {
             am.nodes[b.n1].support = true;
+            if let Some(e) = model.elements.get(&b.element) {
+                am.nodes[b.n1].base = resolver.base_support(e, model);
+            }
         }
     }
     am
@@ -396,6 +479,12 @@ impl Solver for SimpleSpanSolver {
         }
         if !am.slabs.is_empty() {
             warnings.push("slabs ignored by simple-span solver (use the frame solver)".into());
+        }
+        if am.nodes.iter().any(|n| n.base.is_some()) {
+            warnings.push(
+                "column base conditions (analysis.support, footing springs) ignored by simple-span solver (use the frame solver)"
+                    .into(),
+            );
         }
         let q_of = |id: Id, c: &Combination| -> f64 {
             c.factors

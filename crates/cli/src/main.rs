@@ -904,6 +904,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     sum.member_loads
                 );
                 t += &format!("  design codes: {}\n", sum.design_codes.join(", "));
+                for (c, b) in &sum.base_supports {
+                    t += &format!("  base of {c}: {b}\n");
+                }
                 if let Some(l) = &sum.last_change {
                     t += &format!("  last change: {l}\n");
                 }

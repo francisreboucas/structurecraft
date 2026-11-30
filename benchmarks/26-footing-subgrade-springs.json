@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "name": "Column on a footing with a subgrade modulus (Winkler springs)",
+  "source": "Winkler springs of a rigid footing (RFC 0004): footing B × L = 1.60 m (X) × 2.00 m (Y) with subgrade modulus ks = 3·10⁷ N/m³ under a 30×30 C30 column 3 m high; Kz = ks·B·L = 9.6000e+07 N/m, Kry = ks·L·B³/12 = 2.0480e+07 N·m/rad, Krx = ks·B·L³/12 = 3.2000e+07 N·m/rad, horizontal and torsion rigid. Load case G alone (ELS-QP = 1.0G) at the top: N = 200 kN downward, Hx = 10 kN, Hy = 5 kN. Base settlement N/Kz = 2.0833 mm; base rotations Hx·h/Kry = 1.4648 mrad about Y and −Hy·h/Krx = -0.4688 mrad about X (statics: the base moments are H·h).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "P1",
+      "level": "L0"
+    },
+    {
+      "op": "create_footing",
+      "column": "P1",
+      "b": 1.6,
+      "l": 2.0,
+      "h": 0.5,
+      "material": "C30",
+      "soil_pressure": 300000,
+      "name": "S1"
+    },
+    {
+      "op": "set_extension",
+      "element": "S1",
+      "key": "concrete.footing",
+      "value": {
+        "soil_pressure": 300000,
+        "subgrade_modulus": 30000000.0
+      }
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        10000.0,
+        5000.0,
+        -200000.0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.0020833333333333333,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "ry",
+      "combination": "ELS-QP",
+      "value": 0.0014648437499999998,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "rx",
+      "combination": "ELS-QP",
+      "value": -0.00046875,
+      "tol": 1e-06
+    }
+  ]
+}

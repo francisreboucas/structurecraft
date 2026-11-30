@@ -875,6 +875,7 @@ check.footing_flexure_x = Flexão da sapata, armadura em X
 check.footing_flexure_y = Flexão da sapata, armadura em Y
 check.punching = Punção
 note.soil_meyerhof = Tensão no solo na área efetiva (B − 2ex)·(L − 2ey), combinação rara de serviço, peso da sapata incluído.
+note.springs_lift_off = A excentricidade na base passa de B/6 ou L/6 numa combinação de serviço: a sapata descola e as molas lineares do coeficiente de reação superestimam a sua rigidez à rotação.
 note.punching_centric = Punção centrada (transferência de momento não incluída); reação do solo dentro do contorno descontada.
 step.eccentricity = Excentricidade da carga
 step.footing_weight = Peso próprio da sapata

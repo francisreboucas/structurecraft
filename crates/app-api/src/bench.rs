@@ -13,7 +13,9 @@
 //!
 //! `result` reads the analysis (`n`, `v_max`, `v_minor`, `m_max`, `m_pos`, `m_neg`, `m_minor`,
 //! `deflection`) of the first combination whose name starts with `combination`; `check` reads a
-//! design check's `demand`, `capacity` or `utilization`. `tol` is relative.
+//! design check's `demand`, `capacity` or `utilization`. A joint displacement is read with
+//! `{"node": [x, y, z], "dof": "ux" | "uy" | "uz" | "rx" | "ry" | "rz", "combination": …}`
+//! (global axes; m and rad), with no `element`. `tol` is relative.
 
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +50,13 @@ fn yes() -> bool {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Expect {
+    #[serde(default)]
     pub element: String,
+    /// Joint position (m) and degree of freedom of a displacement expectation.
+    #[serde(default)]
+    pub node: Option<[f64; 3]>,
+    #[serde(default)]
+    pub dof: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
@@ -122,6 +130,33 @@ pub fn run(b: &Benchmark) -> BenchReport {
         return fail(report, w.clone());
     }
     for x in &b.expect {
+        if let Some([px, py, pz]) = x.node {
+            let p = core_bim::Point3::new(px, py, pz);
+            let comb = x.combination.clone().unwrap_or_default();
+            let dof = x.dof.clone().unwrap_or_default();
+            let d = ["ux", "uy", "uz", "rx", "ry", "rz"]
+                .iter()
+                .position(|n| *n == dof);
+            let got = d.and_then(|d| {
+                results
+                    .nodes
+                    .iter()
+                    .find(|n| {
+                        n.combination.starts_with(&comb)
+                            && n.position.approx_eq(&p, &core_bim::Tolerance::default())
+                    })
+                    .map(|n| n.u[d])
+            });
+            let pass = got.is_some_and(|g| (g - x.value).abs() <= x.tol * x.value.abs().max(1e-12));
+            report.outcomes.push(Outcome {
+                label: format!("node ({px}, {py}, {pz}) {dof} [{comb}]"),
+                expected: x.value,
+                got,
+                tol: x.tol,
+                pass,
+            });
+            continue;
+        }
         let id = match s.model().resolve(&x.element) {
             Ok(id) => id,
             Err(e) => return fail(report, e.to_string()),

@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "name": "Cantilever column on elastic base springs (rotation and settlement)",
+  "source": "Closed form for a cantilever column on elastic base springs (Euler–Bernoulli, no shear deformation): W250x25.3 turned 90° so that the horizontal load bends it about the strong axis, I = 3473 cm⁴, A = 32.6 cm² (Gerdau table), E = 200 GPa, h = 3 m; base springs kθ = 5·10⁶ N·m/rad about global Y and kz = 10⁸ N/m, the other degrees of freedom rigid (RFC 0004). Load case G alone (ELS-QP = 1.0G): H = 10 kN along X and N = 50 kN downward at the top. Top displacement δ = H·h³/(3EI) + H·h²/kθ = 12.96 + 18.00 = 30.96 mm; base rotation θ = H·h/kθ = 6.0 mrad; settlement of the base N/kz = 0.50 mm and of the top N/kz + N·h/(EA) = 0.7301 mm. Base moment H·h = 30 kN·m (statics; negative in the solver's sign convention).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 90
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        10000.0,
+        0,
+        -50000.0
+      ]
+    },
+    {
+      "op": "set_extension",
+      "element": "C1",
+      "key": "analysis.support",
+      "value": {
+        "condition": "springs",
+        "k": [
+          null,
+          null,
+          100000000.0,
+          null,
+          5000000.0,
+          null
+        ]
+      }
+    }
+  ],
+  "expect": [
+    {
+      "node": [
+        0,
+        0,
+        3.0
+      ],
+      "dof": "ux",
+      "combination": "ELS-QP",
+      "value": 0.030957097610135327,
+      "tol": 0.0001
+    },
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "ry",
+      "combination": "ELS-QP",
+      "value": 0.006,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.0005,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        3.0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.0007300613496932515,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "m_max",
+      "combination": "ELS-QP",
+      "value": -30000.0,
+      "tol": 1e-06
+    }
+  ]
+}

@@ -39,6 +39,8 @@ pub struct Workspace {
     pub marks: [&'static str; 3],
     /// Id of the series of commercial plate thicknesses (`catalogs/plates-*.toml`).
     pub plate_series: &'static str,
+    /// Reinforcing steel the region's concrete code assumes (the bars' grade in exports).
+    pub rebar_grade: &'static str,
 }
 
 fn asce7(c: &[LoadCase]) -> Vec<Combination> {
@@ -67,6 +69,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
         marks: ["V", "P", "CV"],
         plate_series: "br",
+        rebar_grade: "CA-50",
     },
     Workspace {
         id: "us",
@@ -83,6 +86,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["W"],
         marks: ["B", "C", "BR"],
         plate_series: "us",
+        rebar_grade: "Grade 60",
     },
     Workspace {
         id: "eu",
@@ -101,6 +105,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["IPE", "HEA", "HEB"],
         marks: ["B", "C", "BR"],
         plate_series: "eu",
+        rebar_grade: "B500",
     },
     Workspace {
         id: "in",
@@ -117,6 +122,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["ISMB", "W"],
         marks: ["B", "C", "BR"],
         plate_series: "in",
+        rebar_grade: "Fe 500",
     },
 ];
 

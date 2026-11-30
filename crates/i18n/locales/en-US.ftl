@@ -562,14 +562,18 @@ step.nu = Relative axial force ν
 ## Steel connections
 cmd.create_connection = Create steel connection
 check.anchor_shear = Anchor rod shear
+check.anchor_tension = Anchor tension
+check.anchor_interaction = Combined tension and shear on the anchors
+check.anchor_plate_rigidity = Anchor plate rigidity (thickness)
 check.base_plate_bending = Base plate bending (thickness)
 check.bolt_bearing_plate = Bolt bearing on the plate
 check.bolt_bearing_web = Bolt bearing on the beam web
 check.bolt_shear = Bolt shear
-check.concrete_bearing = Concrete bearing under the base plate
+check.concrete_bearing = Concrete bearing under the plate
 check.plate_shear_rupture = Plate shear rupture (net section)
 check.plate_shear_yield = Plate shear yielding (gross section)
 check.weld = Fillet welds
+note.anchor_plate_rigid = Rigid anchor plate: the anchors share the force equally and the concrete pressure is uniform; the moment at the member end is not considered.
 note.base_plate_axial = Base plate checked for axial compression and shear; base moment not considered.
 note.bolt_group_elastic = Bolt group by the elastic method, with the eccentricity from the support face.
 note.end_plate_shear_only = The member end is not released: the end plate is checked for shear only.
@@ -583,6 +587,8 @@ step.bearing_strength = Concrete bearing strength
 step.bolt_count = Number of bolts
 step.bolt_force = Force on the most loaded bolt
 step.bolt_shear_rd = Shear resistance per bolt
+step.bolt_tension = Tension per anchor
+step.bolt_tension_rd = Tension resistance per anchor
 step.edge_distance = Edge distance across the force
 step.end_distance = End distance in the force direction
 step.fc = Concrete strength
@@ -602,6 +608,7 @@ ui.props.template = Template
 ui.props.connects = Connects
 ui.props.plate = Plate
 ui.props.bolts = Bolts
+ui.props.anchors = Anchors
 
 ## Slabs (grillage)
 cmd.create_slab = Create slab
@@ -982,9 +989,12 @@ ui.types.pick_hint = Picking a type fills material and section; a new combinatio
 
 ## RFC 0003: parametric sections and plates
 issue.bad_section = { $element }: { $section } is not a valid section.
+issue.anchor_as_bolt = { $element }: { $standard } is an anchor rod; use a structural bolt in this connection.
+issue.bolt_as_anchor = { $element }: { $standard } is a structural bolt; use an anchor rod in a plate anchored to concrete.
 issue.bolt_not_in_catalog = { $element }: bolt { $standard } is not in the catalog { $series }.
 issue.nonstandard_bolt = { $element }: { $standard } Ø{ $diameter } mm is not in the catalog { $series } (nearest: { $suggested }).
-issue.nonstandard_plate ={ $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
+issue.nonstandard_plate = { $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
+issue.plate_grade_not_supplied = { $element }: { $plate } is not supplied in { $grade } in the catalog { $series } (supplied in { $grades }).
 check.not_covered = Not checked (section not covered)
 note.section_not_covered = This code checks I shapes only; hollow sections and bars are analysed but not checked.
 step.plate_thickness_suggested = Suggested commercial thickness
@@ -993,7 +1003,12 @@ cmd.set_plate_thickness = Change plate thickness
 bom.plates_by_thickness = Plates by thickness
 bom.plate = Plate
 ui.props.thickness = Thickness
-ui.props.plate_nonstandard = Not a commercial thickness of the workspace's series.
+ui.props.plate_nonstandard = Not the thickness of a catalog plate; choose a plate.
+ui.plate.thickness = Thickness
+ui.plate.mass = Mass
+ui.plate.widths = Widths
+ui.plate.lengths = Lengths
+ui.plate.grades = Grades
 ui.intent.plate_thickness = Change { $element } to { $plate }
 ui.status.checks_ok_unchecked = { $n } checks OK · { $u } not checked
 

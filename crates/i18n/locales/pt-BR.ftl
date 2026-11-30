@@ -561,14 +561,18 @@ step.nu = Força normal relativa ν
 ## Ligações metálicas
 cmd.create_connection = Criar ligação metálica
 check.anchor_shear = Cisalhamento dos chumbadores
+check.anchor_tension = Tração dos chumbadores
+check.anchor_interaction = Tração e cisalhamento combinados nos chumbadores
+check.anchor_plate_rigidity = Rigidez da chapa de ancoragem (espessura)
 check.base_plate_bending = Flexão da placa de base (espessura)
 check.bolt_bearing_plate = Pressão de contato dos parafusos na chapa
 check.bolt_bearing_web = Pressão de contato dos parafusos na alma da viga
 check.bolt_shear = Cisalhamento dos parafusos
-check.concrete_bearing = Pressão no concreto sob a placa de base
+check.concrete_bearing = Pressão no concreto sob a chapa
 check.plate_shear_rupture = Ruptura da chapa por cisalhamento (seção líquida)
 check.plate_shear_yield = Escoamento da chapa por cisalhamento (seção bruta)
 check.weld = Soldas de filete
+note.anchor_plate_rigid = Chapa de ancoragem rígida: os chumbadores dividem igualmente a força e a pressão no concreto é uniforme; momento na extremidade da barra não considerado.
 note.base_plate_axial = Placa de base verificada à compressão e ao cortante; momento na base não considerado.
 note.bolt_group_elastic = Grupo de parafusos pelo método elástico, com a excentricidade a partir da face do apoio.
 note.end_plate_shear_only = A extremidade da barra não é rotulada: a chapa de topo é verificada só ao cortante.
@@ -582,6 +586,8 @@ step.bearing_strength = Resistência do concreto à pressão de contato
 step.bolt_count = Número de parafusos
 step.bolt_force = Força no parafuso mais solicitado
 step.bolt_shear_rd = Resistência ao cisalhamento por parafuso
+step.bolt_tension = Tração por chumbador
+step.bolt_tension_rd = Resistência à tração por chumbador
 step.edge_distance = Distância à borda transversal à força
 step.end_distance = Distância à borda na direção da força
 step.fc = Resistência do concreto
@@ -601,6 +607,7 @@ ui.props.template = Modelo
 ui.props.connects = Liga
 ui.props.plate = Chapa
 ui.props.bolts = Parafusos
+ui.props.anchors = Chumbadores
 
 ## Lajes (grelha)
 cmd.create_slab = Criar laje
@@ -981,9 +988,12 @@ ui.types.pick_hint = Escolher um tipo preenche material e seção; uma combinaç
 
 ## RFC 0003: perfis paramétricos e chapas
 issue.bad_section = { $element }: { $section } não é uma seção válida.
+issue.anchor_as_bolt = { $element }: { $standard } é chumbador; use um parafuso estrutural nesta ligação.
+issue.bolt_as_anchor = { $element }: { $standard } é parafuso estrutural; use um chumbador numa chapa ancorada no concreto.
 issue.bolt_not_in_catalog = { $element }: parafuso { $standard } fora do catálogo { $series }.
 issue.nonstandard_bolt = { $element }: { $standard } de Ø{ $diameter } mm fora do catálogo { $series } (mais próximo: { $suggested }).
-issue.nonstandard_plate ={ $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
+issue.nonstandard_plate = { $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
+issue.plate_grade_not_supplied = { $element }: a { $plate } não é fornecida em { $grade } no catálogo { $series } (fornecida em { $grades }).
 check.not_covered = Não verificado (seção não coberta)
 note.section_not_covered = Esta norma verifica apenas perfis I; tubos e barras são analisados, mas não verificados.
 step.plate_thickness_suggested = Espessura comercial sugerida
@@ -992,7 +1002,12 @@ cmd.set_plate_thickness = Trocar espessura da chapa
 bom.plates_by_thickness = Chapas por espessura
 bom.plate = Chapa
 ui.props.thickness = Espessura
-ui.props.plate_nonstandard = Espessura fora da série comercial do workspace.
+ui.props.plate_nonstandard = Espessura que não é de uma chapa do catálogo; escolha uma chapa.
+ui.plate.thickness = Espessura
+ui.plate.mass = Massa
+ui.plate.widths = Larguras
+ui.plate.lengths = Comprimentos
+ui.plate.grades = Aços
 ui.intent.plate_thickness = Trocar { $element } para { $plate }
 ui.status.checks_ok_unchecked = { $n } verificações OK · { $u } não verificadas
 

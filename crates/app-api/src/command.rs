@@ -170,7 +170,11 @@ pub enum Command {
     /// `{"template": "shear_tab", "at": "end", "plate_thickness": 0.008, "plate_height": 0.23,
     /// "bolts": {"bolt": {"standard": "ASTM A325", "diameter": 0.02}, "rows": 3, "cols": 1,
     /// "pitch": 0.07, "gauge": 0}, "weld": {"type": "fillet", "throat": 0.005, "length": 0.23}}`.
-    /// Templates: `shear_tab`, `end_plate`, `base_plate`. `material` is the plate steel.
+    /// Templates: `shear_tab`, `end_plate`, `base_plate` (columns) and `anchor_plate` (a rigid
+    /// plate embedded in concrete receiving a beam or brace end: `b`, `l`, `anchors`, `fc`).
+    /// The plate may be named from the workspace's plate catalog instead of `plate_thickness`:
+    /// `"plate": "CH 25"`; the piece keeps its own size (`b`, `l`, `plate_height`…).
+    /// `material` is the plate steel.
     CreateConnection {
         members: Vec<String>,
         material: String,

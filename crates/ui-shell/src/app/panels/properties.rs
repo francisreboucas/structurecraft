@@ -1013,31 +1013,35 @@ impl StructureApp {
                             label(ui, &tr(l, "ui.props.connects"));
                             value(ui, connects.join(", "));
                             ui.end_row();
-                            use app_api::steel_domain::connection::{
-                                ConnectionSpec, ConnectionTemplate as T,
-                            };
+                            use app_api::steel_domain::connection::ConnectionSpec;
                             if let Ok(spec) = ConnectionSpec::from_params(params) {
-                                let (th, g) = match &spec.template {
-                                    T::ShearTab {
-                                        plate_thickness,
-                                        bolts,
-                                        ..
-                                    }
-                                    | T::EndPlate {
-                                        plate_thickness,
-                                        bolts,
-                                        ..
-                                    } => (*plate_thickness, bolts),
-                                    T::BasePlate {
-                                        plate_thickness,
-                                        anchors,
-                                        ..
-                                    } => (*plate_thickness, anchors),
-                                };
+                                let [t, w, h] = spec.template.plate_size();
+                                let g = spec.template.bolts();
+                                // the catalog plate it is cut from, and the piece's size
                                 label(ui, &tr(l, "ui.props.plate"));
-                                value(ui, app_api::bom::plate_name_in(ws, th));
+                                let r = ui.add(
+                                    egui::Label::new(format!(
+                                        "{} · {} × {} mm",
+                                        app_api::bom::plate_name_in(ws, t),
+                                        app_api::steel_domain::catalog::mm_text(w),
+                                        app_api::steel_domain::catalog::mm_text(h)
+                                    ))
+                                    .wrap(),
+                                );
+                                if let Some((s, p)) =
+                                    ws.plates().and_then(|s| s.plate(t).map(|p| (s, p)))
+                                {
+                                    r.on_hover_ui(|ui| {
+                                        crate::app::section_preview::plate_card(ui, p, s, l)
+                                    });
+                                }
                                 ui.end_row();
-                                label(ui, &tr(l, "ui.props.bolts"));
+                                let key = if spec.template.anchored() {
+                                    "ui.props.anchors"
+                                } else {
+                                    "ui.props.bolts"
+                                };
+                                label(ui, &tr(l, key));
                                 value(
                                     ui,
                                     format!(
@@ -1053,44 +1057,40 @@ impl StructureApp {
                     }
                 }
 
-                // ---- steel plate: thickness from the workspace's series, or any value
+                // ---- steel plate: one of the workspace's catalog plates
                 if let ElementKind::Plate { thickness, .. } = &e.kind {
                     let cat = tr(l, "ui.props.plate");
                     if filter.shows(&cat, &[]) {
                         category(ui, "plate", &cat, true, filter.active(), |ui| {
-                            label(ui, &tr(l, "ui.props.thickness"));
+                            label(ui, &tr(l, "ui.props.plate"));
                             let series = ws.plates();
                             let mut chosen = *thickness;
                             ui.horizontal_wrapped(|ui| {
-                                egui::ComboBox::from_id_salt("plate-t")
-                                    .width(fit(ui, 110.0))
+                                let r = egui::ComboBox::from_id_salt("plate-t")
+                                    .width(fit(ui, 130.0))
                                     .selected_text(app_api::bom::plate_name_in(ws, chosen))
                                     .show_ui(ui, |ui| {
-                                        for t in series.map(|s| s.thicknesses()).unwrap_or_default()
-                                        {
+                                        let Some(s) = series else { return };
+                                        for p in s.plates() {
                                             ui.selectable_value(
                                                 &mut chosen,
-                                                t,
-                                                app_api::bom::plate_name_in(ws, t),
-                                            );
+                                                p.thickness(),
+                                                &p.designation,
+                                            )
+                                            .on_hover_ui(|ui| {
+                                                crate::app::section_preview::plate_card(ui, p, s, l)
+                                            });
                                         }
+                                    })
+                                    .response;
+                                if let Some((s, p)) =
+                                    series.and_then(|s| s.plate(*thickness).map(|p| (s, p)))
+                                {
+                                    r.on_hover_ui(|ui| {
+                                        crate::app::section_preview::plate_card(ui, p, s, l)
                                     });
-                                let key = egui::Id::new(("plate-mm", id));
-                                let mut mm: f64 =
-                                    ui.data(|d| d.get_temp(key)).unwrap_or(*thickness * 1000.0);
-                                let r = ui.add(
-                                    egui::DragValue::new(&mut mm)
-                                        .range(0.5..=200.0)
-                                        .speed(0.1)
-                                        .max_decimals(2)
-                                        .suffix(" mm"),
-                                );
-                                ui.data_mut(|d| d.insert_temp(key, mm));
-                                if r.drag_stopped() || r.lost_focus() {
-                                    ui.data_mut(|d| d.remove::<f64>(key));
-                                    chosen = mm / 1000.0;
-                                }
-                                if series.is_some_and(|s| !s.contains(*thickness)) {
+                                } else if series.is_some() {
+                                    // a thickness from before the catalog: offer to pick one
                                     ui.label(RichText::new("⚠").color(crate::theme::of(ui).warn))
                                         .on_hover_text(tr(l, "ui.props.plate_nonstandard"));
                                 }

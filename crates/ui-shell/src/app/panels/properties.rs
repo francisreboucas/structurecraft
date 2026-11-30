@@ -31,7 +31,7 @@ impl Filter {
 
 /// A collapsible category with a two-column grid. Its open state is remembered per category
 /// (so it is the same for every element), and it is forced open while filtering.
-fn category(
+pub(super) fn category(
     ui: &mut Ui,
     key: &str,
     title: &str,
@@ -76,7 +76,7 @@ fn category(
 const GRID_GAP: f32 = 12.0;
 
 /// Label cell of a property row (wraps in a narrow panel).
-fn label(ui: &mut Ui, text: &str) {
+pub(super) fn label(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(crate::theme::of(ui).text_weak)).wrap());
 }
 
@@ -91,7 +91,7 @@ fn value_width_id() -> egui::Id {
 }
 
 /// A field width: `preferred`, or the value column's width when it is narrower.
-fn fit(ui: &Ui, preferred: f32) -> f32 {
+pub(super) fn fit(ui: &Ui, preferred: f32) -> f32 {
     let col: f32 = ui
         .data(|d| d.get_temp(value_width_id()))
         .unwrap_or(preferred);
@@ -444,6 +444,12 @@ impl StructureApp {
     }
 
     pub(crate) fn properties(&mut self, ui: &mut Ui) {
+        // while a placement tool is active the panel shows its settings
+        if let Tool::Place(kind) = self.tool
+            && self.session.is_some()
+        {
+            return self.place_settings(ui, kind);
+        }
         let ws = self.ws();
         if self.multi.len() > 1 {
             return self.multi_properties(ui);

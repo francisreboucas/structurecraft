@@ -7,7 +7,6 @@ pub(crate) mod types;
 
 impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
-        self.member_window(ctx);
         self.level_window(ctx);
         self.load_window(ctx);
         self.new_window(ctx);
@@ -24,8 +23,7 @@ impl StructureApp {
 
     /// A dialog is open: Esc and single-key shortcuts belong to it.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.member_form.open
-            || self.level_form.open
+        self.level_form.open
             || self.load_form.open
             || self.new_form.open
             || self.grid_form.open

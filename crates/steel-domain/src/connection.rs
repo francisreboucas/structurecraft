@@ -192,20 +192,10 @@ impl ConnectionSpec {
     }
 }
 
-/// Ultimate tensile strength of a bolt or anchor rod from its standard or property class.
+/// Ultimate tensile strength (Pa) of a bolt or anchor rod, from the bolt catalogs
+/// (`catalogs/bolts-*.toml`) by its standard or property class.
 pub fn bolt_fub(standard: &str) -> Option<f64> {
-    let s = standard.to_ascii_uppercase();
-    let table: [(&str, f64); 8] = [
-        ("A490", 1035e6),
-        ("A325", 825e6),
-        ("A307", 415e6),
-        ("F1554", 400e6),
-        ("10.9", 1000e6),
-        ("8.8", 800e6),
-        ("5.6", 500e6),
-        ("4.6", 400e6),
-    ];
-    table.iter().find(|(k, _)| s.contains(k)).map(|(_, v)| *v)
+    crate::catalog::bolt_grade(standard).map(|g| g.fub_pa())
 }
 
 impl ConnectionTemplate {
@@ -291,5 +281,11 @@ mod tests {
         assert!(spec.validate().is_ok());
         assert_eq!(bolt_fub("ISO 4014 8.8"), Some(800e6));
         assert_eq!(bolt_fub("ASTM A325"), Some(825e6));
+        // free text from before the catalog keeps its strength
+        assert_eq!(bolt_fub("A490 bolts"), Some(1035e6));
+        assert_eq!(bolt_fub("class 10.9"), Some(1000e6));
+        assert_eq!(bolt_fub("F1554 Gr55"), Some(517e6));
+        assert_eq!(bolt_fub("F1554"), Some(400e6));
+        assert_eq!(bolt_fub("unknown"), None);
     }
 }

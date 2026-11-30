@@ -981,7 +981,9 @@ ui.types.pick_hint = Escolher um tipo preenche material e seção; uma combinaç
 
 ## RFC 0003: perfis paramétricos e chapas
 issue.bad_section = { $element }: { $section } não é uma seção válida.
-issue.nonstandard_plate = { $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
+issue.bolt_not_in_catalog = { $element }: parafuso { $standard } fora do catálogo { $series }.
+issue.nonstandard_bolt = { $element }: { $standard } de Ø{ $diameter } mm fora do catálogo { $series } (mais próximo: { $suggested }).
+issue.nonstandard_plate ={ $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
 check.not_covered = Não verificado (seção não coberta)
 note.section_not_covered = Esta norma verifica apenas perfis I; tubos e barras são analisados, mas não verificados.
 step.plate_thickness_suggested = Espessura comercial sugerida

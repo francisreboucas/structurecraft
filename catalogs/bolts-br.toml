@@ -1,0 +1,50 @@
+# Structural bolts and anchor rods, Brazil. Both inch and metric sizes are sold for ASTM bolts.
+format = 2
+kind = "bolt_series"
+id = "br"
+name = "Parafusos estruturais e chumbadores"
+source = "fub from ABNT NBR 8800:2008 Table A.4 (A325: 825 MPa up to 24 mm); diameters are common commercial sizes, transcribed for illustration"
+status = "illustrative"
+
+[[bolt]]
+standard = "ASTM A307"
+aliases = ["A307"]
+fub = 415.0
+diameters = [12.7, 15.875, 19.05, 22.225, 25.4]
+labels = ["1/2\"", "5/8\"", "3/4\"", "7/8\"", "1\""]
+
+[[bolt]]
+standard = "ASTM A325"
+aliases = ["A325"]
+fub = 825.0
+diameters = [12.7, 15.875, 16.0, 19.05, 20.0, 22.0, 22.225, 24.0, 25.4]
+labels = ["1/2\"", "5/8\"", "M16", "3/4\"", "M20", "M22", "7/8\"", "M24", "1\""]
+
+[[bolt]]
+standard = "ASTM A490"
+aliases = ["A490"]
+fub = 1035.0
+diameters = [15.875, 19.05, 22.225, 25.4]
+labels = ["5/8\"", "3/4\"", "7/8\"", "1\""]
+
+[[bolt]]
+standard = "ISO 4017 8.8"
+aliases = ["8.8"]
+fub = 800.0
+diameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0]
+labels = ["M12", "M16", "M20", "M22", "M24", "M27", "M30"]
+
+[[bolt]]
+standard = "ISO 4016 4.6"
+aliases = ["4.6"]
+fub = 400.0
+diameters = [12.0, 16.0, 20.0, 24.0]
+labels = ["M12", "M16", "M20", "M24"]
+
+[[bolt]]
+standard = "F1554 Gr36"
+aliases = ["F1554", "F1554 GR36"]
+fub = 400.0
+anchor = true
+diameters = [15.875, 19.05, 22.225, 25.4, 31.75, 38.1]
+labels = ["5/8\"", "3/4\"", "7/8\"", "1\"", "1 1/4\"", "1 1/2\""]

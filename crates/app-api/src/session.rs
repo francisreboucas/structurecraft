@@ -1972,9 +1972,11 @@ impl Session {
     // ------------------------------------------------------------------ queries
 
     /// Model consistency plus the domain warnings the core cannot know about: plates and
-    /// connection plates whose thickness is not in the workspace's series (RFC 0003).
+    /// connection plates whose thickness is not in the workspace's series (RFC 0003), and bolts
+    /// or anchor rods that are not in the workspace's bolt catalog.
     pub fn validate(&self) -> Vec<Issue> {
         let mut out = self.doc.model.validate(&self.tol);
+        out.extend(self.bolt_issues());
         let Some(series) = self.workspace().plates() else {
             return out;
         };
@@ -2002,6 +2004,50 @@ impl Session {
                     args,
                 });
             }
+        }
+        out
+    }
+
+    /// Connections whose bolts (or anchor rods) are not in the workspace's bolt catalog: an
+    /// unknown standard, or a diameter that is not a commercial one (with the nearest).
+    fn bolt_issues(&self) -> Vec<Issue> {
+        use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
+        let Some(series) = self.workspace().bolts() else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for e in self.doc.model.elements.values() {
+            let ElementKind::Connection { params, .. } = &e.kind else {
+                continue;
+            };
+            let Ok(spec) = ConnectionSpec::from_params(params) else {
+                continue;
+            };
+            let bolt = match &spec.template {
+                T::ShearTab { bolts, .. } | T::EndPlate { bolts, .. } => &bolts.bolt,
+                T::BasePlate { anchors, .. } => &anchors.bolt,
+            };
+            let d = steel_domain::catalog::mm_text(bolt.diameter);
+            let mut args = std::collections::BTreeMap::new();
+            args.insert("element".into(), e.label());
+            args.insert("standard".into(), bolt.standard.clone());
+            args.insert("series".into(), series.name().into());
+            let code = match series.grade(&bolt.standard) {
+                None => "issue.bolt_not_in_catalog",
+                Some(g) if !g.contains(bolt.diameter) => {
+                    args.insert("diameter".into(), d);
+                    let near = g.nearest(bolt.diameter).map(|n| g.label(n));
+                    args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
+                    "issue.nonstandard_bolt"
+                }
+                Some(_) => continue,
+            };
+            out.push(Issue {
+                severity: core_bim::Severity::Warning,
+                code: code.into(),
+                entity: Some(e.id),
+                args,
+            });
         }
         out
     }
@@ -2920,5 +2966,31 @@ mod tests {
                 .iter()
                 .any(|i| i.code == "issue.nonstandard_plate")
         );
+    }
+
+    /// The example's bolts and anchor rods are in the Brazilian catalog; another region's bolt
+    /// or a non-commercial diameter gets a warning (the latter naming the nearest size).
+    #[test]
+    fn bolts_come_from_the_workspace_catalog() {
+        let run = |text: &str| {
+            let cmds: Vec<Command> = serde_json::from_str(text).unwrap();
+            let mut s = Session::new("t", "en-US");
+            s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+                .unwrap();
+            s.validate()
+                .into_iter()
+                .filter(|i| i.code.contains("bolt"))
+                .collect::<Vec<_>>()
+        };
+        let example = include_str!("../../../examples/mixed-frame.json");
+        assert!(run(example).is_empty(), "{:?}", run(example));
+        let odd = run(&example.replacen("\"diameter\": 0.020", "\"diameter\": 0.018", 1));
+        assert_eq!(odd.len(), 1);
+        assert_eq!(odd[0].code, "issue.nonstandard_bolt");
+        assert_eq!(odd[0].args["suggested"], "3/4\"");
+        // a European class is a known bolt, but not one of the Brazilian catalog
+        let foreign = run(&example.replacen("ASTM A325", "ISO 4014 10.9", 1));
+        assert_eq!(foreign.len(), 1);
+        assert_eq!(foreign[0].code, "issue.bolt_not_in_catalog");
     }
 }

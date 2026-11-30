@@ -134,28 +134,26 @@ impl StructureApp {
                     },
                 );
             }
-            dialog::field(ui, &t("ui.props.material"), None, |ui| {
-                match f.family {
-                    MaterialFamily::Steel => {
-                        egui::ComboBox::from_id_salt("grade")
-                            .width(120.0)
-                            .selected_text(&f.steel_grade)
-                            .show_ui(ui, |ui| {
-                                for g in ws.steel_grades.iter().copied() {
-                                    ui.selectable_value(&mut f.steel_grade, g.to_string(), g);
-                                }
-                            });
-                    }
-                    MaterialFamily::Concrete => {
-                        egui::ComboBox::from_id_salt("class")
-                            .width(120.0)
-                            .selected_text(&f.concrete_class)
-                            .show_ui(ui, |ui| {
-                                for c in ws.concrete_classes {
-                                    ui.selectable_value(&mut f.concrete_class, c.to_string(), *c);
-                                }
-                            });
-                    }
+            dialog::field(ui, &t("ui.props.material"), None, |ui| match f.family {
+                MaterialFamily::Steel => {
+                    egui::ComboBox::from_id_salt("grade")
+                        .width(120.0)
+                        .selected_text(&f.steel_grade)
+                        .show_ui(ui, |ui| {
+                            for g in ws.steel_grades.iter().copied() {
+                                ui.selectable_value(&mut f.steel_grade, g.to_string(), g);
+                            }
+                        });
+                }
+                MaterialFamily::Concrete => {
+                    egui::ComboBox::from_id_salt("class")
+                        .width(120.0)
+                        .selected_text(&f.concrete_class)
+                        .show_ui(ui, |ui| {
+                            for c in ws.concrete_classes {
+                                ui.selectable_value(&mut f.concrete_class, c.to_string(), *c);
+                            }
+                        });
                 }
             });
             dialog::field(ui, &t("ui.props.section"), None, |ui| match f.family {
@@ -824,11 +822,11 @@ impl StructureApp {
                                             .collect::<Vec<_>>()
                                             .join(" · ")
                                     };
-                                    ui.label(
-                                        RichText::new(codes)
-                                            .small()
-                                            .color(if on { tk.accent } else { tk.text_weak }),
-                                    );
+                                    ui.label(RichText::new(codes).small().color(if on {
+                                        tk.accent
+                                    } else {
+                                        tk.text_weak
+                                    }));
                                 });
                             })
                             .response

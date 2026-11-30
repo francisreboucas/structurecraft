@@ -982,7 +982,9 @@ ui.types.pick_hint = Picking a type fills material and section; a new combinatio
 
 ## RFC 0003: parametric sections and plates
 issue.bad_section = { $element }: { $section } is not a valid section.
-issue.nonstandard_plate = { $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
+issue.bolt_not_in_catalog = { $element }: bolt { $standard } is not in the catalog { $series }.
+issue.nonstandard_bolt = { $element }: { $standard } Ø{ $diameter } mm is not in the catalog { $series } (nearest: { $suggested }).
+issue.nonstandard_plate ={ $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
 check.not_covered = Not checked (section not covered)
 note.section_not_covered = This code checks I shapes only; hollow sections and bars are analysed but not checked.
 step.plate_thickness_suggested = Suggested commercial thickness

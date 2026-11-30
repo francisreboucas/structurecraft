@@ -8,7 +8,8 @@
 //! columns `tf`, `r`, `t`, `j` and `iw`, the file-level `fabrication` and `shape_class`, and
 //! rows given by their dimensions alone (the properties are then computed, and checked against
 //! the dimensions when both are given). A format 2 file with `kind = "plate_series"` lists the
-//! commercial plate thicknesses of a region instead of shapes.
+//! commercial plate thicknesses of a region instead of shapes, and one with
+//! `kind = "bolt_series"` its bolts and anchor rods: standard, fub and commercial diameters.
 
 use std::sync::OnceLock;
 
@@ -24,6 +25,7 @@ pub enum CatalogKind {
     #[default]
     Shapes,
     PlateSeries,
+    BoltSeries,
 }
 
 /// A catalog file.
@@ -61,6 +63,66 @@ pub struct CatalogFile {
     /// Plate series: optional display names, one per thickness (`1/2"`).
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Bolt series: the bolts and anchor rods of the region.
+    #[serde(default, rename = "bolt")]
+    pub bolts: Vec<BoltGrade>,
+}
+
+/// A bolt or anchor rod of a bolt series: its standard (or property class), strength and
+/// commercial diameters.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BoltGrade {
+    /// What the model stores in `bolt.standard`: "ASTM A325", "ISO 4014 8.8".
+    pub standard: String,
+    /// Shorter names found inside free-text standards ("A325", "8.8"), so files written before
+    /// the catalog keep their strength.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Ultimate tensile strength (MPa).
+    pub fub: f64,
+    /// An anchor rod (base plates) rather than a structural bolt.
+    #[serde(default)]
+    pub anchor: bool,
+    /// Nominal diameters in mm, ascending.
+    pub diameters: Vec<f64>,
+    /// Optional display names, one per diameter ("M20", `3/4"`).
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+/// Two bolt diameters closer than this (m) are the same diameter: inch sizes are often written
+/// in round mm (3/4" = 19.05 as 19).
+pub const BOLT_TOLERANCE: f64 = 0.1e-3;
+
+impl BoltGrade {
+    /// Ultimate tensile strength (Pa).
+    pub fn fub_pa(&self) -> f64 {
+        self.fub * 1e6
+    }
+    /// Diameters in m, ascending.
+    pub fn diameters(&self) -> Vec<f64> {
+        self.diameters.iter().map(|d| d * 1e-3).collect()
+    }
+    /// Whether `d` (m) is one of the commercial diameters.
+    pub fn contains(&self, d: f64) -> bool {
+        self.diameters()
+            .iter()
+            .any(|s| (s - d).abs() <= BOLT_TOLERANCE)
+    }
+    /// The commercial diameter closest to `d` (m).
+    pub fn nearest(&self, d: f64) -> Option<f64> {
+        self.diameters()
+            .into_iter()
+            .min_by(|a, b| (a - d).abs().total_cmp(&(b - d).abs()))
+    }
+    /// Display name of a diameter (m): the label when there is one ("M20"), else "Ø20 mm".
+    pub fn label(&self, d: f64) -> String {
+        self.diameters()
+            .iter()
+            .position(|s| (s - d).abs() <= BOLT_TOLERANCE)
+            .and_then(|i| self.labels.get(i).cloned())
+            .unwrap_or_else(|| format!("Ø{} mm", mm_text(d)))
+    }
 }
 
 /// A shape row in the usual table units (mm, cm², cm⁴, cm³, cm⁶).
@@ -267,6 +329,43 @@ impl PlateSeries {
     }
 }
 
+/// The bolts and anchor rods of a region.
+#[derive(Debug, Clone, Copy)]
+pub struct BoltSeries {
+    file: &'static CatalogFile,
+}
+
+impl BoltSeries {
+    pub fn id(&self) -> &'static str {
+        &self.file.id
+    }
+    pub fn name(&self) -> &'static str {
+        &self.file.name
+    }
+    pub fn source(&self) -> &'static str {
+        &self.file.source
+    }
+    pub fn status(&self) -> &'static str {
+        &self.file.status
+    }
+    pub fn grades(&self) -> &'static [BoltGrade] {
+        &self.file.bolts
+    }
+    /// Structural bolts (not anchor rods).
+    pub fn bolts(&self) -> impl Iterator<Item = &'static BoltGrade> {
+        self.grades().iter().filter(|g| !g.anchor)
+    }
+    /// Anchor rods.
+    pub fn anchors(&self) -> impl Iterator<Item = &'static BoltGrade> {
+        self.grades().iter().filter(|g| g.anchor)
+    }
+    /// The series' entry for a standard, by its exact name (spaces and case aside).
+    pub fn grade(&self, standard: &str) -> Option<&'static BoltGrade> {
+        let key = normalize(standard);
+        self.grades().iter().find(|g| normalize(&g.standard) == key)
+    }
+}
+
 /// A thickness (m) in mm without trailing zeros: "12.5", "16".
 pub fn mm_text(t: f64) -> String {
     let s = format!("{:.2}", t * 1000.0);
@@ -287,6 +386,10 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/plates-us.toml"),
     include_str!("../../../catalogs/plates-eu.toml"),
     include_str!("../../../catalogs/plates-in.toml"),
+    include_str!("../../../catalogs/bolts-br.toml"),
+    include_str!("../../../catalogs/bolts-us.toml"),
+    include_str!("../../../catalogs/bolts-eu.toml"),
+    include_str!("../../../catalogs/bolts-in.toml"),
 ];
 
 /// Parses a catalog file, checking every value and resolving every row.
@@ -323,6 +426,26 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
             }
             if !c.labels.is_empty() && c.labels.len() != c.thicknesses.len() {
                 return Err(format!("{}: one label per thickness", c.id));
+            }
+        }
+        CatalogKind::BoltSeries => {
+            if c.format < 2 || c.id.is_empty() || c.bolts.is_empty() {
+                return Err("a bolt series needs format 2, an id and bolts".into());
+            }
+            for b in &c.bolts {
+                let who = format!("{} {}", c.id, b.standard);
+                if b.standard.trim().is_empty() || !b.fub.is_finite() || b.fub <= 0.0 {
+                    return Err(format!("{who}: needs a standard and a positive fub (MPa)"));
+                }
+                if b.diameters.is_empty()
+                    || b.diameters.iter().any(|d| !d.is_finite() || *d <= 0.0)
+                    || b.diameters.windows(2).any(|w| w[1] <= w[0])
+                {
+                    return Err(format!("{who}: diameters must be positive and ascending"));
+                }
+                if !b.labels.is_empty() && b.labels.len() != b.diameters.len() {
+                    return Err(format!("{who}: one label per diameter"));
+                }
             }
         }
     }
@@ -438,6 +561,61 @@ pub fn plate_series_ids() -> Vec<&'static str> {
     v
 }
 
+/// The bolt series with this id (the last loaded wins).
+pub fn bolt_series(id: &str) -> Option<BoltSeries> {
+    catalogs()
+        .iter()
+        .rev()
+        .find(|c| c.kind == CatalogKind::BoltSeries && c.id == id)
+        .map(|file| BoltSeries { file })
+}
+
+/// Ids of every loaded bolt series, in load order.
+pub fn bolt_series_ids() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = vec![];
+    for c in catalogs() {
+        if c.kind == CatalogKind::BoltSeries && !v.contains(&c.id.as_str()) {
+            v.push(c.id.as_str());
+        }
+    }
+    v
+}
+
+/// The catalog entry of a bolt standard, from any series: the exact name first ("ASTM A325"),
+/// then the longest alias found inside it ("A325 bolts" → A325, "F1554 Gr55" → Gr55, not Gr36).
+/// The last loaded series wins, so a folder in `STCAD_CATALOGS` can correct a strength.
+pub fn bolt_grade(standard: &str) -> Option<&'static BoltGrade> {
+    let key = normalize(standard);
+    let all = || {
+        catalogs()
+            .iter()
+            .rev()
+            .filter(|c| c.kind == CatalogKind::BoltSeries)
+            .flat_map(|c| c.bolts.iter())
+    };
+    all().find(|g| normalize(&g.standard) == key).or_else(|| {
+        all()
+            .filter_map(|g| {
+                g.aliases
+                    .iter()
+                    .map(|a| normalize(a))
+                    .filter(|a| !a.is_empty() && key.contains(a.as_str()))
+                    .map(|a| a.len())
+                    .max()
+                    .map(|n| (n, g))
+            })
+            // longest alias wins; among equals, the first found (the last loaded)
+            .fold(
+                None,
+                |best: Option<(usize, &BoltGrade)>, (n, g)| match best {
+                    Some((m, _)) if m >= n => best,
+                    _ => Some((n, g)),
+                },
+            )
+            .map(|(_, g)| g)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use core_bim::Fabrication;
@@ -453,7 +631,7 @@ mod tests {
     fn catalogs_declare_their_source() {
         for c in super::catalogs() {
             assert!(!c.source.is_empty());
-            assert!(!c.shapes.is_empty() || !c.thicknesses.is_empty());
+            assert!(!c.shapes.is_empty() || !c.thicknesses.is_empty() || !c.bolts.is_empty());
             assert!(c.status == "illustrative" || c.status == "official");
         }
         let (src, status) = super::provenance("IPE300").unwrap();
@@ -534,6 +712,32 @@ tf = 8.28
         assert!((p.flange_thickness.unwrap() - 0.0107).abs() < 1e-12);
         assert!((p.torsion_constant.unwrap() - 20.12e-8).abs() < 1e-14);
         assert!(super::parse(&row(9000.0)).is_err());
+    }
+
+    /// Each region has bolts and anchor rods; diameters snap to the commercial ones and keep
+    /// their names; a malformed series is refused.
+    #[test]
+    fn bolt_series_list_the_regions_bolts() {
+        for id in ["br", "us", "eu", "in"] {
+            let s = super::bolt_series(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(s.bolts().next().is_some(), "{id} has no bolts");
+            assert!(s.anchors().next().is_some(), "{id} has no anchor rods");
+        }
+        let br = super::bolt_series("br").unwrap();
+        let a325 = br.grade("astm  a325").unwrap();
+        assert!(a325.contains(0.020) && a325.contains(0.01905));
+        assert_eq!(a325.label(0.01905), "3/4\"");
+        assert_eq!(a325.label(0.018), "Ø18 mm");
+        let us = super::bolt_series("us")
+            .unwrap()
+            .grade("ASTM A325")
+            .unwrap();
+        assert!(!us.contains(0.020));
+        assert!((us.nearest(0.020).unwrap() - 0.01905).abs() < 1e-9);
+        let bad = "format = 2\nkind = \"bolt_series\"\nid = \"x\"\nname = \"x\"\nsource = \"y\"\n\
+                   status = \"official\"\n[[bolt]]\nstandard = \"A\"\nfub = 400\n\
+                   diameters = [20.0, 16.0]\n";
+        assert!(super::parse(bad).is_err());
     }
 
     /// The VS rows are welded and their nominal mass (the number after the x, kg/m) matches

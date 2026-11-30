@@ -39,6 +39,8 @@ pub struct Workspace {
     pub marks: [&'static str; 3],
     /// Id of the series of commercial plate thicknesses (`catalogs/plates-*.toml`).
     pub plate_series: &'static str,
+    /// Id of the series of bolts and anchor rods (`catalogs/bolts-*.toml`).
+    pub bolt_series: &'static str,
     /// Reinforcing steel the region's concrete code assumes (the bars' grade in exports).
     pub rebar_grade: &'static str,
 }
@@ -69,6 +71,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
         marks: ["V", "P", "CV"],
         plate_series: "br",
+        bolt_series: "br",
         rebar_grade: "CA-50",
     },
     Workspace {
@@ -86,6 +89,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["W"],
         marks: ["B", "C", "BR"],
         plate_series: "us",
+        bolt_series: "us",
         rebar_grade: "Grade 60",
     },
     Workspace {
@@ -105,6 +109,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["IPE", "HEA", "HEB"],
         marks: ["B", "C", "BR"],
         plate_series: "eu",
+        bolt_series: "eu",
         rebar_grade: "B500",
     },
     Workspace {
@@ -122,6 +127,7 @@ pub const WORKSPACES: &[Workspace] = &[
         profile_prefixes: &["ISMB", "W"],
         marks: ["B", "C", "BR"],
         plate_series: "in",
+        bolt_series: "in",
         rebar_grade: "Fe 500",
     },
 ];
@@ -177,6 +183,31 @@ pub fn plate_series_info(id: &str) -> Option<serde_json::Value> {
     }))
 }
 
+/// A bolt series for discovery: each bolt or anchor rod with its fub and diameters.
+pub fn bolt_series_info(id: &str) -> Option<serde_json::Value> {
+    let s = steel_domain::catalog::bolt_series(id)?;
+    let grades: Vec<_> = s
+        .grades()
+        .iter()
+        .map(|g| {
+            serde_json::json!({
+                "standard": g.standard,
+                "use": if g.anchor { "anchor" } else { "bolt" },
+                "fub_mpa": g.fub,
+                "diameters_mm": g.diameters,
+                "labels": g.diameters().iter().map(|d| g.label(*d)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "id": s.id(),
+        "name": s.name(),
+        "source": s.source(),
+        "status": s.status(),
+        "bolts": grades,
+    }))
+}
+
 impl Workspace {
     pub fn profiles(&self) -> Vec<&'static str> {
         steel_domain::catalog::designations_with(self.profile_prefixes)
@@ -185,6 +216,11 @@ impl Workspace {
     /// The workspace's series of commercial plate thicknesses.
     pub fn plates(&self) -> Option<steel_domain::catalog::PlateSeries> {
         steel_domain::catalog::plate_series(self.plate_series)
+    }
+
+    /// The workspace's bolts and anchor rods.
+    pub fn bolts(&self) -> Option<steel_domain::catalog::BoltSeries> {
+        steel_domain::catalog::bolt_series(self.bolt_series)
     }
 }
 
@@ -211,6 +247,7 @@ mod tests {
             }
             assert!(!w.profiles().is_empty(), "{} has no profiles", w.id);
             assert!(w.plates().is_some(), "{} has no plate series", w.id);
+            assert!(w.bolts().is_some(), "{} has no bolt series", w.id);
             let cases = core_bim::Model::new("t", "en-US")
                 .load_cases
                 .into_values()

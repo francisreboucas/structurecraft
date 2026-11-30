@@ -295,10 +295,13 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Beam)
             .keys(&[shift(Key::B)])
             .model("create_member"),
-        cmd(A::Member(MK::Column, MF::Concrete), "ui.action.concrete_column")
-            .icon(Icon::Column)
-            .keys(&[shift(Key::C)])
-            .model("create_member"),
+        cmd(
+            A::Member(MK::Column, MF::Concrete),
+            "ui.action.concrete_column",
+        )
+        .icon(Icon::Column)
+        .keys(&[shift(Key::C)])
+        .model("create_member"),
         cmd(A::Load, "ui.action.load")
             .icon(Icon::Load)
             .keys(&[key(Key::L)])
@@ -574,8 +577,8 @@ mod tests {
         ] {
             let r = search(q, l, &c);
             assert!(
-                r.iter().any(|s| s.action
-                    == Action::Member(MemberKind::Beam, MaterialFamily::Steel)),
+                r.iter()
+                    .any(|s| s.action == Action::Member(MemberKind::Beam, MaterialFamily::Steel)),
                 "query {q} in {}",
                 l.tag()
             );

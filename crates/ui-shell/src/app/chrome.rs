@@ -46,7 +46,10 @@ impl StructureApp {
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())
                         .unwrap_or_else(|| p.display().to_string());
-                    let dir = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
+                    let dir = p
+                        .parent()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_default();
                     if ui
                         .link(RichText::new(&name).strong())
                         .on_hover_text(p.display().to_string())

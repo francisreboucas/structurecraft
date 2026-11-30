@@ -758,25 +758,43 @@ impl StructureApp {
             modal: true,
         };
         let mut ws_choice = self.new_workspace.clone();
+        let mut quick = false;
         let f = &mut self.new_form;
         let choice = dialog::show(ctx, &spec, |ui| {
             let r = dialog::field(ui, &t("ui.props.name"), None, |ui| {
-                ui.add_sized([300.0, 24.0], egui::TextEdit::singleline(&mut f.name))
+                ui.add(
+                    egui::TextEdit::singleline(&mut f.name)
+                        .desired_width(ui.available_width())
+                        .min_size(egui::vec2(0.0, crate::theme::space::FIELD)),
+                )
             });
             if f.focus {
                 r.request_focus();
+                // select the default name so typing replaces it
+                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), r.id) {
+                    let all = egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(f.name.chars().count()),
+                    );
+                    st.cursor.set_char_range(Some(all));
+                    st.store(ui.ctx(), r.id);
+                }
                 f.focus = false;
             }
             dialog::section(ui, &t("ui.new.region"));
             let tk = crate::theme::of(ui);
-            egui::Grid::new("ws-cards")
-                .num_columns(2)
-                .spacing([10.0, 10.0])
-                .show(ui, |ui| {
-                    for (k, w) in app_api::workspace::WORKSPACES.iter().enumerate() {
+            let gap = 10.0;
+            let margin = 10.0;
+            // two equal columns spanning the dialog body
+            let card_w = ((ui.available_width() - gap) / 2.0 - 2.0 * margin).floor();
+            let cards = app_api::workspace::WORKSPACES;
+            for pair in cards.chunks(2) {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for w in pair {
                         let on = ws_choice == w.id;
                         let frame = egui::Frame::new()
-                            .inner_margin(egui::Margin::same(10))
+                            .inner_margin(egui::Margin::same(margin as i8))
                             .corner_radius(8)
                             .fill(if on {
                                 tk.accent.gamma_multiply(0.14)
@@ -789,8 +807,8 @@ impl StructureApp {
                             ));
                         let r = frame
                             .show(ui, |ui| {
-                                ui.set_width(232.0);
-                                ui.set_min_height(64.0);
+                                ui.set_width(card_w);
+                                ui.set_min_height(86.0);
                                 ui.vertical(|ui| {
                                     ui.label(
                                         RichText::new(tr(l, w.name_key)).strong().color(tk.text),
@@ -803,6 +821,22 @@ impl StructureApp {
                                         )
                                         .wrap(),
                                     );
+                                    let codes = if w.codes.is_empty() {
+                                        tr(l, "ui.ws.planned")
+                                    } else {
+                                        w.codes
+                                            .iter()
+                                            .map(|c| {
+                                                c.split(':').next().unwrap_or(c).to_uppercase()
+                                            })
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                    };
+                                    ui.label(
+                                        RichText::new(codes)
+                                            .small()
+                                            .color(if on { tk.accent } else { tk.text_weak }),
+                                    );
                                 });
                             })
                             .response
@@ -811,11 +845,14 @@ impl StructureApp {
                         if r.clicked() {
                             ws_choice = w.id.to_string();
                         }
-                        if k % 2 == 1 {
-                            ui.end_row();
+                        if r.double_clicked() {
+                            ws_choice = w.id.to_string();
+                            quick = true;
                         }
                     }
                 });
+                ui.add_space(gap - ui.spacing().item_spacing.y);
+            }
             Footer {
                 primary: t("ui.new.submit"),
                 ready: if f.name.trim().is_empty() {
@@ -829,6 +866,11 @@ impl StructureApp {
             }
         });
         self.new_workspace = ws_choice;
+        let choice = if quick && !self.new_form.name.trim().is_empty() {
+            Choice::Primary
+        } else {
+            choice
+        };
         match choice {
             Choice::Cancel => self.new_form.open = false,
             Choice::Primary => {

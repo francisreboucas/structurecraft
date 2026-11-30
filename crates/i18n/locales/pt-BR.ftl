@@ -387,7 +387,6 @@ ui.ws.eu.desc = Combinações EN 1990, perfis IPE/HEA, aços S235–S355, classe
 ui.ws.in.name = Índia — normas IS
 ui.ws.in.desc = Combinações IS 875/IS 456, aços E250/E350, concretos M20–M40. IS 800 e IS 456 ainda não implementadas.
 ui.ws.title = Workspace
-ui.ws.choose = Escolha o workspace regional: normas, combinações, unidades e catálogos.
 ui.ws.codes = Normas de dimensionamento
 ui.ws.planned = Previstas (ainda não implementadas)
 ui.ws.combinations = Combinações

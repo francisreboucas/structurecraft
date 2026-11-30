@@ -388,7 +388,6 @@ ui.ws.eu.desc = EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 
 ui.ws.in.name = India — IS codes
 ui.ws.in.desc = IS 875/IS 456 combinations, E250/E350 steel, M20–M40 concrete. IS 800 and IS 456 not implemented yet.
 ui.ws.title = Workspace
-ui.ws.choose = Choose the regional workspace: design codes, combinations, units and catalogs.
 ui.ws.codes = Design codes
 ui.ws.planned = Planned (not implemented yet)
 ui.ws.combinations = Combinations

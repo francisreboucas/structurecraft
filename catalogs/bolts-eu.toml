@@ -1,0 +1,43 @@
+# Structural bolts and anchor bolts, Europe (ISO metric, property classes of ISO 898-1)
+format = 2
+kind = "bolt_series"
+id = "eu"
+name = "Structural bolts, ISO metric"
+source = "fub of the property classes of EN 1993-1-8 Table 3.1; common metric diameters, transcribed for illustration"
+status = "illustrative"
+
+[[bolt]]
+standard = "ISO 4016 4.6"
+aliases = ["4.6"]
+fub = 400.0
+diameters = [12.0, 16.0, 20.0, 24.0, 30.0]
+labels = ["M12", "M16", "M20", "M24", "M30"]
+
+[[bolt]]
+standard = "ISO 4016 5.6"
+aliases = ["5.6"]
+fub = 500.0
+diameters = [12.0, 16.0, 20.0, 24.0, 30.0]
+labels = ["M12", "M16", "M20", "M24", "M30"]
+
+[[bolt]]
+standard = "ISO 4014 8.8"
+aliases = ["8.8"]
+fub = 800.0
+diameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0, 36.0]
+labels = ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]
+
+[[bolt]]
+standard = "ISO 4014 10.9"
+aliases = ["10.9"]
+fub = 1000.0
+diameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0, 36.0]
+labels = ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]
+
+[[bolt]]
+standard = "EN 1090 anchor 4.6"
+aliases = ["ANCHOR 4.6"]
+fub = 400.0
+anchor = true
+diameters = [16.0, 20.0, 24.0, 30.0, 36.0]
+labels = ["M16", "M20", "M24", "M30", "M36"]

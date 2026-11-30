@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use app_api::core_bim::Id;
+use app_api::core_bim::{Id, MaterialFamily, MemberKind};
 use app_api::i18n::{Locale, UnitSystem};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, Ui, vec2};
 
@@ -30,6 +30,10 @@ use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
 pub enum Tab {
     #[default]
     Model,
+    /// Steel members (like the Steel tab of Tekla or ProStructures).
+    Steel,
+    /// Concrete members.
+    Concrete,
     Analyze,
     View,
     Collaborate,
@@ -632,6 +636,8 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
         ui.add_space(6.0);
         for (tb, key, count) in [
             (Tab::Model, "ui.ribbon.tab.model", 0),
+            (Tab::Steel, "ui.ribbon.tab.steel", 0),
+            (Tab::Concrete, "ui.ribbon.tab.concrete", 0),
             (Tab::Analyze, "ui.ribbon.tab.analyze", 0),
             (Tab::View, "ui.ribbon.tab.view", 0),
             (Tab::Collaborate, "ui.ribbon.tab.collaborate", st.proposals),
@@ -690,6 +696,8 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 ui.add_space(4.0);
                 match tab {
                     Tab::Model => model_tab(ui, st, &mut out),
+                    Tab::Steel => material_tab(ui, st, MaterialFamily::Steel, &mut out),
+                    Tab::Concrete => material_tab(ui, st, MaterialFamily::Concrete, &mut out),
                     Tab::Analyze => analyze_tab(ui, st, &mut out),
                     Tab::View => view_tab(ui, st, &mut out),
                     Tab::Collaborate => collaborate_tab(ui, st, &mut out),
@@ -769,20 +777,6 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     if launched.is_some() {
         *out = launched;
     }
-    group(ui, &t("ui.ribbon.group.members"), None, |ui| {
-        for (icon, key, action) in [
-            (Icon::Beam, "ui.rb.beam", Action::Beam),
-            (Icon::Column, "ui.rb.column", Action::Column),
-            (Icon::Brace, "ui.rb.brace", Action::Brace),
-        ] {
-            fire(big(ui, icon, None, &t(key), s, false), action, out);
-        }
-        fire(
-            big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
-            Action::TypeProperties,
-            out,
-        );
-    });
     group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
         fire(
             big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
@@ -828,6 +822,41 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     Action::ClearSelection,
                 ),
             ],
+            out,
+        );
+    });
+}
+
+/// The Steel or Concrete tab: the members of that material, then its types. Each tab places
+/// only its own material, so a click never lands a member in the other one.
+fn material_tab(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
+    let kinds: &[(Icon, &str, MemberKind)] = match family {
+        MaterialFamily::Steel => &[
+            (Icon::Beam, "ui.rb.beam", MemberKind::Beam),
+            (Icon::Column, "ui.rb.column", MemberKind::Column),
+            (Icon::Brace, "ui.rb.brace", MemberKind::Brace),
+        ],
+        MaterialFamily::Concrete => &[
+            (Icon::Beam, "ui.rb.beam", MemberKind::Beam),
+            (Icon::Column, "ui.rb.column", MemberKind::Column),
+        ],
+    };
+    group(ui, &t("ui.ribbon.group.members"), None, |ui| {
+        for &(icon, key, kind) in kinds {
+            fire(
+                big(ui, icon, None, &t(key), s, false),
+                Action::Member(kind, family),
+                out,
+            );
+        }
+    });
+    group(ui, &t("ui.ribbon.group.types"), None, |ui| {
+        fire(
+            big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
+            Action::TypeProperties,
             out,
         );
     });

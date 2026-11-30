@@ -1,0 +1,52 @@
+# Structural bolts and anchor rods, United States (inch sizes, written in mm)
+format = 2
+kind = "bolt_series"
+id = "us"
+name = "Structural bolts and anchor rods"
+source = "Minimum tensile strengths of ASTM A307, A325 (F3125 Gr A325, 120 ksi), A490 (150 ksi) and F1554; common inch diameters, transcribed for illustration"
+status = "illustrative"
+
+[[bolt]]
+standard = "ASTM A307"
+aliases = ["A307"]
+fub = 415.0
+diameters = [12.7, 15.875, 19.05, 22.225, 25.4]
+labels = ["1/2\"", "5/8\"", "3/4\"", "7/8\"", "1\""]
+
+[[bolt]]
+standard = "ASTM A325"
+aliases = ["A325"]
+fub = 825.0
+diameters = [12.7, 15.875, 19.05, 22.225, 25.4, 28.575, 31.75]
+labels = ["1/2\"", "5/8\"", "3/4\"", "7/8\"", "1\"", "1 1/8\"", "1 1/4\""]
+
+[[bolt]]
+standard = "ASTM A490"
+aliases = ["A490"]
+fub = 1035.0
+diameters = [12.7, 15.875, 19.05, 22.225, 25.4, 28.575, 31.75]
+labels = ["1/2\"", "5/8\"", "3/4\"", "7/8\"", "1\"", "1 1/8\"", "1 1/4\""]
+
+[[bolt]]
+standard = "F1554 Gr36"
+aliases = ["F1554", "F1554 GR36"]
+fub = 400.0
+anchor = true
+diameters = [19.05, 22.225, 25.4, 31.75, 38.1, 50.8]
+labels = ["3/4\"", "7/8\"", "1\"", "1 1/4\"", "1 1/2\"", "2\""]
+
+[[bolt]]
+standard = "F1554 Gr55"
+aliases = ["F1554 GR55"]
+fub = 517.0
+anchor = true
+diameters = [19.05, 22.225, 25.4, 31.75, 38.1, 50.8]
+labels = ["3/4\"", "7/8\"", "1\"", "1 1/4\"", "1 1/2\"", "2\""]
+
+[[bolt]]
+standard = "F1554 Gr105"
+aliases = ["F1554 GR105"]
+fub = 862.0
+anchor = true
+diameters = [19.05, 22.225, 25.4, 31.75, 38.1, 50.8]
+labels = ["3/4\"", "7/8\"", "1\"", "1 1/4\"", "1 1/2\"", "2\""]

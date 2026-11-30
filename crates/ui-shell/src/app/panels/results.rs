@@ -149,7 +149,7 @@ impl StructureApp {
         let mut clicked = None;
         egui::Grid::new("analysis")
             .striped(true)
-            .num_columns(8)
+            .num_columns(9)
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
                 for h in [
@@ -159,6 +159,7 @@ impl StructureApp {
                     "ui.analysis.v",
                     "ui.analysis.m_pos",
                     "ui.analysis.m_neg",
+                    "ui.analysis.m_minor",
                     "ui.analysis.deflection",
                     "ui.props.length",
                 ] {
@@ -182,6 +183,7 @@ impl StructureApp {
                     ui.label(f.quantity(Quantity::Force, r.shear()));
                     ui.label(f.quantity(Quantity::Moment, r.m_pos));
                     ui.label(f.quantity(Quantity::Moment, r.m_neg));
+                    ui.label(f.quantity(Quantity::Moment, r.m_minor));
                     ui.label(f.quantity(Quantity::Deflection, r.deflection));
                     ui.label(f.quantity(Quantity::Length, r.length));
                     ui.end_row();

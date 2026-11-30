@@ -1,9 +1,92 @@
-# Commercial plate thicknesses, United States (inch fractions, written in mm)
+# Structural steel plates, United States, ASTM A6 sizes
 format = 2
 kind = "plate_series"
 id = "us"
-name = "Steel plate, common fractional thicknesses"
-source = "Common fractional-inch plate thicknesses, transcribed for illustration"
+prefix = "PL"
+name = "Steel plate (United States, ASTM A6 sizes)"
+source = "Common fractional-inch thicknesses written in mm; tolerances approximate ASTM A6 (0.01 in under, over by thickness); widths 48 to 120 in and lengths 8 to 40 ft; transcribed for illustration"
 status = "illustrative"
-thicknesses = [4.7625, 6.35, 7.9375, 9.525, 11.1125, 12.7, 15.875, 19.05, 22.225, 25.4, 31.75, 38.1, 44.45, 50.8, 63.5, 76.2]
-labels = ["3/16\"", "1/4\"", "5/16\"", "3/8\"", "7/16\"", "1/2\"", "5/8\"", "3/4\"", "7/8\"", "1\"", "1 1/4\"", "1 1/2\"", "1 3/4\"", "2\"", "2 1/2\"", "3\""]
+# supplied sizes (mm) and grades of every plate below, unless a plate gives its own
+widths = [1219.2, 1524, 1828.8, 2438.4, 3048]
+lengths = [2438.4, 3048, 6096, 12192]
+grades = ["A36", "A572-50"]
+
+[[plate]]
+designation = "PL 3/16\""
+t = 4.7625
+tolerance = [-0.25, 0.8]
+
+[[plate]]
+designation = "PL 1/4\""
+t = 6.35
+tolerance = [-0.25, 0.8]
+
+[[plate]]
+designation = "PL 5/16\""
+t = 7.9375
+tolerance = [-0.25, 0.8]
+
+[[plate]]
+designation = "PL 3/8\""
+t = 9.525
+tolerance = [-0.25, 0.8]
+
+[[plate]]
+designation = "PL 7/16\""
+t = 11.1125
+tolerance = [-0.25, 0.8]
+
+[[plate]]
+designation = "PL 1/2\""
+t = 12.7
+tolerance = [-0.25, 1.0]
+
+[[plate]]
+designation = "PL 5/8\""
+t = 15.875
+tolerance = [-0.25, 1.0]
+
+[[plate]]
+designation = "PL 3/4\""
+t = 19.05
+tolerance = [-0.25, 1.0]
+
+[[plate]]
+designation = "PL 7/8\""
+t = 22.225
+tolerance = [-0.25, 1.0]
+
+[[plate]]
+designation = "PL 1\""
+t = 25.4
+tolerance = [-0.25, 1.3]
+
+[[plate]]
+designation = "PL 1 1/4\""
+t = 31.75
+tolerance = [-0.25, 1.3]
+
+[[plate]]
+designation = "PL 1 1/2\""
+t = 38.1
+tolerance = [-0.25, 1.3]
+
+[[plate]]
+designation = "PL 1 3/4\""
+t = 44.45
+tolerance = [-0.25, 1.3]
+
+[[plate]]
+designation = "PL 2\""
+t = 50.8
+tolerance = [-0.25, 1.8]
+
+[[plate]]
+designation = "PL 2 1/2\""
+t = 63.5
+tolerance = [-0.25, 1.8]
+
+[[plate]]
+designation = "PL 3\""
+t = 76.2
+tolerance = [-0.25, 1.8]

@@ -49,35 +49,55 @@ pub(super) fn category(
         state.set_open(true);
     }
     let t = crate::theme::of(ui);
-    state
+    // a faint band behind the header separates the categories
+    let band = ui.painter().add(egui::Shape::Noop);
+    let (toggle, header, _) = state
         .show_header(ui, |ui| {
             ui.label(RichText::new(title).strong().color(t.text));
+            ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
         })
         .body(|ui| {
-            // the columns share the panel's width (labels about 40 %), so a narrow panel wraps
-            // and shrinks its fields instead of pushing them past its edge
+            // the columns split the panel's width exactly (labels about 40 %): every field
+            // fills the value column, so fields line up on both edges and none reaches past
+            // the panel's margin
+            ui.add_space(2.0);
             let avail = ui.available_width();
-            let label_w = (avail * 0.4).clamp(64.0, 110.0);
-            let value_w = (avail - label_w - GRID_GAP).max(64.0);
-            ui.data_mut(|d| d.insert_temp(value_width_id(), value_w));
+            let label_w = (avail * 0.4).clamp(64.0, 120.0).floor();
+            let value_w = (avail - label_w - GRID_GAP).max(48.0).floor();
+            ui.data_mut(|d| d.insert_temp(cols_id(), (label_w, value_w)));
             // egui grids never shrink a column (each cell is at least last frame's width) and
             // their state outlives the session: a new panel width starts a new grid state
-            egui::Grid::new(("props-grid", key, avail.round() as i32))
+            egui::Grid::new(("props-grid-v2", key, avail.round() as i32))
                 .num_columns(2)
-                .spacing([GRID_GAP, 6.0])
+                .spacing([GRID_GAP, 4.0])
+                .min_row_height(crate::theme::space::FIELD)
                 .min_col_width(label_w)
                 .max_col_width(value_w)
                 .show(ui, add);
+            ui.add_space(4.0);
         });
+    let r = toggle.rect.union(header.response.rect);
+    let r = egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), r.y_range().expand(1.0));
+    ui.painter()
+        .set(band, egui::Shape::rect_filled(r, 3.0, t.bg_faint));
     ui.add_space(2.0);
 }
 
 /// Gap between the label and value columns.
-const GRID_GAP: f32 = 12.0;
+const GRID_GAP: f32 = 10.0;
 
-/// Label cell of a property row (wraps in a narrow panel).
+/// Label cell of a property row: exactly the label column wide (wraps when longer).
 pub(super) fn label(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(crate::theme::of(ui).text_weak)).wrap());
+    let w = cols(ui).0;
+    let col = crate::theme::of(ui).text_weak;
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, crate::theme::space::FIELD),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(w);
+            ui.add(egui::Label::new(RichText::new(text).color(col)).wrap());
+        },
+    );
 }
 
 /// A read-only value (wraps in a narrow panel).
@@ -85,17 +105,153 @@ fn value(ui: &mut Ui, text: impl Into<String>) {
     ui.add(egui::Label::new(text.into()).wrap());
 }
 
-/// Where `category` keeps the width of its value column for the fields inside it.
-fn value_width_id() -> egui::Id {
-    egui::Id::new("props-value-width")
+/// Where `category` keeps the widths of its columns for the fields inside it.
+fn cols_id() -> egui::Id {
+    egui::Id::new("props-cols")
+}
+
+/// Label and value column widths of the category being drawn.
+fn cols(ui: &Ui) -> (f32, f32) {
+    ui.data(|d| d.get_temp(cols_id())).unwrap_or((100.0, 140.0))
+}
+
+/// The width of the value column: what a field fills.
+pub(super) fn value_width(ui: &Ui) -> f32 {
+    cols(ui).1
 }
 
 /// A field width: `preferred`, or the value column's width when it is narrower.
 pub(super) fn fit(ui: &Ui, preferred: f32) -> f32 {
-    let col: f32 = ui
-        .data(|d| d.get_temp(value_width_id()))
-        .unwrap_or(preferred);
-    preferred.min(col).max(40.0)
+    preferred.min(value_width(ui)).max(40.0)
+}
+
+/// Gap between a field and the button that trails it.
+const TRAIL_GAP: f32 = 4.0;
+
+/// A field filling the value column with a trailing button (`…` opens the full picker or
+/// editor, `+90°` steps); `field` gets the width left for it. Returns whether the button was
+/// clicked.
+pub(super) fn with_button(
+    ui: &mut Ui,
+    button: &str,
+    tip: &str,
+    field: impl FnOnce(&mut Ui, f32),
+) -> bool {
+    let w = value_width(ui);
+    let bw = if button.chars().count() > 1 {
+        44.0
+    } else {
+        26.0
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = TRAIL_GAP;
+        sized(ui, (w - bw - TRAIL_GAP).max(40.0), field);
+        ui.add_sized([bw, crate::theme::space::FIELD], egui::Button::new(button))
+            .on_hover_text(tip)
+            .clicked()
+    })
+    .inner
+}
+
+/// Draws `field` in a box exactly `w` wide (a combo box's width is only its minimum: the box
+/// keeps a long selected text from widening it past the column).
+pub(super) fn sized(ui: &mut Ui, w: f32, field: impl FnOnce(&mut Ui, f32)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(w, crate::theme::space::FIELD),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(w);
+            field(ui, w);
+        },
+    );
+}
+
+/// Two numbers side by side ("b × h"), together filling the value column.
+pub(super) fn pair(
+    ui: &mut Ui,
+    a: egui::DragValue<'_>,
+    b: egui::DragValue<'_>,
+) -> (egui::Response, egui::Response) {
+    let w = value_width(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = TRAIL_GAP;
+        let half = ((w - 12.0 - 2.0 * TRAIL_GAP) / 2.0).floor();
+        let h = crate::theme::space::FIELD;
+        let ra = ui.add_sized([half, h], a);
+        ui.add_sized([12.0, h], egui::Label::new("×"));
+        let rb = ui.add_sized([half, h], b);
+        (ra, rb)
+    })
+    .inner
+}
+
+/// Three equal cells filling the value column (X, Y, Z); `cell` draws cell `i` at width `w`.
+pub(super) fn xyz(ui: &mut Ui, mut cell: impl FnMut(&mut Ui, usize, f32)) {
+    let w = value_width(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = TRAIL_GAP;
+        let third = ((w - 2.0 * TRAIL_GAP) / 3.0).floor();
+        for i in 0..3 {
+            cell(ui, i, third);
+        }
+    });
+}
+
+/// A number filling the value column.
+pub(super) fn number(ui: &mut Ui, d: egui::DragValue<'_>) -> egui::Response {
+    let w = value_width(ui);
+    ui.add_sized([w, crate::theme::space::FIELD], d)
+}
+
+/// The header of a side panel: kind icon, title and a muted subtitle (`tip` on hover).
+pub(super) fn panel_header(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, tip: &str) {
+    let t = crate::theme::of(ui);
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 34.0), egui::Sense::hover());
+        let tones = icons::Tones::of(ui.visuals(), true, false);
+        icons::paint(
+            ui.painter(),
+            r.center(),
+            icon,
+            icons::IconSize::Medium,
+            tones,
+            None,
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(egui::Label::new(RichText::new(title).heading().strong()).truncate());
+            let r = ui.add(
+                egui::Label::new(RichText::new(subtitle).small().color(t.text_weak)).truncate(),
+            );
+            if !tip.is_empty() {
+                r.on_hover_text(tip);
+            }
+        });
+    });
+    ui.add_space(6.0);
+}
+
+/// A short instruction under a panel's header: plain small text on a faint card with an
+/// accent bar on its left.
+pub(super) fn hint_card(ui: &mut Ui, text: &str) {
+    let t = crate::theme::of(ui);
+    let r = egui::Frame::new()
+        .fill(t.bg_faint)
+        .corner_radius(crate::theme::space::RADIUS)
+        .inner_margin(egui::Margin {
+            left: 11,
+            right: 8,
+            top: 5,
+            bottom: 5,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(text).small().color(t.text)).wrap());
+        })
+        .response;
+    let bar = egui::Rect::from_min_size(r.rect.min, egui::vec2(3.0, r.rect.height()));
+    ui.painter().rect_filled(bar, 1.5, t.tool);
+    ui.add_space(6.0);
 }
 
 /// The kind of an element: i18n key and icon.
@@ -114,31 +270,13 @@ fn kind_of(e: &app_api::core_bim::Element) -> (&'static str, Icon) {
 impl StructureApp {
     /// Fixed header: kind icon, title, subtitle, then the field search box.
     fn props_header(&mut self, ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, tip: &str) {
-        let t = crate::theme::of(ui);
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-            let tones = icons::Tones::of(ui.visuals(), true, false);
-            icons::paint(
-                ui.painter(),
-                r.center(),
-                icon,
-                icons::IconSize::Medium,
-                tones,
-                None,
-            );
-            ui.vertical(|ui| {
-                ui.label(RichText::new(title).heading().strong());
-                ui.label(RichText::new(subtitle).small().color(t.text_weak))
-                    .on_hover_text(tip);
-            });
-        });
-        ui.add_space(4.0);
+        panel_header(ui, icon, title, subtitle, tip);
         ui.add(
             egui::TextEdit::singleline(&mut self.props_filter)
                 .hint_text(tr(self.locale, "ui.props.filter"))
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(4.0);
+        ui.add_space(6.0);
     }
 
     /// Properties of several selected elements: what they share, ‹varies› where they differ,
@@ -235,6 +373,8 @@ impl StructureApp {
                             label(ui, &f_sec);
                             if all_steel {
                                 egui::ComboBox::from_id_salt("multi-sec")
+                                    .width(value_width(ui))
+                                    .truncate()
                                     .selected_text(one_or_varies(&sections))
                                     .show_ui(ui, |ui| {
                                         for d in ws.profiles() {
@@ -413,18 +553,31 @@ impl StructureApp {
                 });
                 let cat = tr(l, "ui.props.cat.contents");
                 category(ui, "contents", &cat, true, filter.active(), |ui| {
+                    // one row per kind ("connection:steel.shear_tab" and
+                    // "connection:steel.base_plate" are both connections), the variants on hover
+                    let mut kinds: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
                     for (k, n) in &sum.element_counts {
-                        let name = tr(l, &format!("ui.kind.{}", k.split(':').next().unwrap_or(k)));
+                        let (kind, variant) = k.split_once(':').unwrap_or((k, ""));
+                        let e = kinds.entry(kind).or_default();
+                        e.0 += n;
+                        if !variant.is_empty() {
+                            e.1.push(format!("{variant} · {n}"));
+                        }
+                    }
+                    for (kind, (n, variants)) in kinds {
+                        let name = tr(l, &format!("ui.kind.{kind}"));
                         if filter.row(&cat, &name) {
                             label(ui, &name);
-                            value(ui, n.to_string());
+                            let r = ui.label(n.to_string());
+                            if !variants.is_empty() {
+                                r.on_hover_text(variants.join("\n"));
+                            }
                             ui.end_row();
                         }
                     }
                 });
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr(l, "ui.props.hint")).small().weak());
-                ui.add_space(4.0);
+                ui.add_space(6.0);
+                hint_card(ui, &tr(l, "ui.props.hint"));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(tr(l, "ui.rb.axes")).clicked() {
                         act = Some(Action::Grids);
@@ -524,9 +677,10 @@ impl StructureApp {
             .show(ui, |ui| {
                 // ---- identity
                 let cat = tr(l, "ui.props.cat.identity");
+                // (the kind is in the header's subtitle)
                 let fields = [
                     tr(l, "ui.props.mark"),
-                    tr(l, "ui.props.kind"),
+                    type_label.clone(),
                     tr(l, "ui.props.level"),
                     tr(l, "ui.props.material"),
                 ];
@@ -546,7 +700,7 @@ impl StructureApp {
                                     let empty = self.rename_buf.1.trim().is_empty();
                                     let mut edit =
                                         egui::TextEdit::singleline(&mut self.rename_buf.1)
-                                            .desired_width(f32::INFINITY);
+                                            .desired_width(value_width(ui));
                                     if empty {
                                         edit = edit.background_color(t.error.gamma_multiply(0.15));
                                     }
@@ -581,25 +735,34 @@ impl StructureApp {
                                 });
                                 ui.end_row();
                             }
-                            if filter.row(&cat, &fields[1]) {
+                            if e.member_kind().is_some() && filter.row(&cat, &fields[1]) {
                                 label(ui, &fields[1]);
-                                value(ui, tr(l, kind_key));
-                                ui.end_row();
-                            }
-                            if e.member_kind().is_some() && filter.row(&cat, &type_label) {
-                                label(ui, &type_label);
-                                ui.horizontal_wrapped(|ui| match &current_type {
+                                match &current_type {
                                     Some((current_id, current_name)) => {
                                         let mut picked = *current_id;
-                                        egui::ComboBox::from_id_salt("elem-type")
-                                            .width(fit(ui, 150.0))
-                                            .truncate()
-                                            .selected_text(current_name)
-                                            .show_ui(ui, |ui| {
-                                                for (tid, name) in &kind_types {
-                                                    ui.selectable_value(&mut picked, *tid, name);
-                                                }
-                                            });
+                                        // the type, and "…" for its properties
+                                        if with_button(
+                                            ui,
+                                            "…",
+                                            &tr(l, "ui.cmd.type_properties"),
+                                            |ui, w| {
+                                                egui::ComboBox::from_id_salt("elem-type")
+                                                    .width(w)
+                                                    .truncate()
+                                                    .selected_text(current_name)
+                                                    .show_ui(ui, |ui| {
+                                                        for (tid, name) in &kind_types {
+                                                            ui.selectable_value(
+                                                                &mut picked,
+                                                                *tid,
+                                                                name,
+                                                            );
+                                                        }
+                                                    });
+                                            },
+                                        ) {
+                                            open_type = true;
+                                        }
                                         if picked != *current_id {
                                             cmds.push((
                                                 tra(
@@ -613,25 +776,20 @@ impl StructureApp {
                                                 },
                                             ));
                                         }
-                                        if ui
-                                            .small_button(tr(l, "ui.types.edit"))
-                                            .on_hover_text(tr(l, "ui.cmd.type_properties"))
-                                            .clicked()
-                                        {
-                                            open_type = true;
-                                        }
                                     }
                                     None => {
-                                        ui.label(
-                                            RichText::new(tr(l, "ui.types.untyped"))
-                                                .italics()
-                                                .weak(),
-                                        );
-                                        if ui.small_button(tr(l, "ui.types.assign")).clicked() {
-                                            assign = true;
-                                        }
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(tr(l, "ui.types.untyped"))
+                                                    .italics()
+                                                    .weak(),
+                                            );
+                                            if ui.small_button(tr(l, "ui.types.assign")).clicked() {
+                                                assign = true;
+                                            }
+                                        });
                                     }
-                                });
+                                }
                                 ui.end_row();
                             }
                             if filter.row(&cat, &fields[2]) {
@@ -664,33 +822,29 @@ impl StructureApp {
                                     let mut chosen = now.clone();
                                     let profiles: Vec<String> =
                                         ws.profiles().iter().map(|p| p.to_string()).collect();
-                                    let w = fit(ui, 180.0) - 30.0;
-                                    ui.horizontal(|ui| {
-                                        super::super::dialog::section_combo(
-                                            ui,
-                                            "sec",
-                                            w,
-                                            &mut chosen,
-                                            &profiles,
-                                            &tr(l, "ui.form.search_profile"),
-                                            &f,
-                                        );
-                                        // the full catalog tree
-                                        if ui
-                                            .button("…")
-                                            .on_hover_text(tr(l, "ui.pick.profile_title"))
-                                            .clicked()
-                                        {
-                                            self.profile_picker = Some(
-                                                crate::app::windows::pickers::ProfilePicker::new(
-                                                    crate::app::windows::pickers::PickFor::Element(
-                                                        id,
-                                                    ),
-                                                    &now,
-                                                ),
+                                    // typed or searched here; the full catalog tree with "…"
+                                    if with_button(
+                                        ui,
+                                        "…",
+                                        &tr(l, "ui.pick.profile_title"),
+                                        |ui, w| {
+                                            super::super::dialog::section_combo(
+                                                ui,
+                                                "sec",
+                                                w,
+                                                &mut chosen,
+                                                &profiles,
+                                                &tr(l, "ui.form.search_profile"),
+                                                &f,
                                             );
-                                        }
-                                    });
+                                        },
+                                    ) {
+                                        self.profile_picker =
+                                            Some(crate::app::windows::pickers::ProfilePicker::new(
+                                                crate::app::windows::pickers::PickFor::Element(id),
+                                                &now,
+                                            ));
+                                    }
                                     if chosen != now {
                                         cmds.push((
                                             tra(
@@ -708,46 +862,40 @@ impl StructureApp {
                                     }
                                 }
                                 Some(SectionRef::Rectangular { b, h }) => {
-                                    ui.horizontal_wrapped(|ui| {
-                                        let rb = ui.add(
-                                            egui::DragValue::new(&mut self.section_buf.1)
-                                                .range(5.0..=300.0)
-                                                .speed(1.0)
-                                                .suffix(" cm"),
-                                        );
-                                        ui.label("×");
-                                        let rh = ui.add(
-                                            egui::DragValue::new(&mut self.section_buf.2)
-                                                .range(5.0..=300.0)
-                                                .speed(1.0)
-                                                .suffix(" cm"),
-                                        );
-                                        let done =
-                                            |r: &egui::Response| r.drag_stopped() || r.lost_focus();
-                                        let (nb, nh) = (
-                                            self.section_buf.1 / 100.0,
-                                            self.section_buf.2 / 100.0,
-                                        );
-                                        if (done(&rb) || done(&rh))
-                                            && ((nb - b).abs() > 1e-9 || (nh - h).abs() > 1e-9)
-                                        {
-                                            let sec = SectionRef::Rectangular { b: nb, h: nh };
-                                            cmds.push((
-                                                tra(
-                                                    l,
-                                                    "ui.intent.section",
-                                                    &[
-                                                        ("element", &e.label()),
-                                                        ("section", &sec.to_string()),
-                                                    ],
-                                                ),
-                                                Command::SetSection {
-                                                    element: id.to_string(),
-                                                    section: sec,
-                                                },
-                                            ));
-                                        }
-                                    });
+                                    let (rb, rh) = pair(
+                                        ui,
+                                        egui::DragValue::new(&mut self.section_buf.1)
+                                            .range(5.0..=300.0)
+                                            .speed(1.0)
+                                            .suffix(" cm"),
+                                        egui::DragValue::new(&mut self.section_buf.2)
+                                            .range(5.0..=300.0)
+                                            .speed(1.0)
+                                            .suffix(" cm"),
+                                    );
+                                    let done =
+                                        |r: &egui::Response| r.drag_stopped() || r.lost_focus();
+                                    let (nb, nh) =
+                                        (self.section_buf.1 / 100.0, self.section_buf.2 / 100.0);
+                                    if (done(&rb) || done(&rh))
+                                        && ((nb - b).abs() > 1e-9 || (nh - h).abs() > 1e-9)
+                                    {
+                                        let sec = SectionRef::Rectangular { b: nb, h: nh };
+                                        cmds.push((
+                                            tra(
+                                                l,
+                                                "ui.intent.section",
+                                                &[
+                                                    ("element", &e.label()),
+                                                    ("section", &sec.to_string()),
+                                                ],
+                                            ),
+                                            Command::SetSection {
+                                                element: id.to_string(),
+                                                section: sec,
+                                            },
+                                        ));
+                                    }
                                 }
                                 None => value(ui, "—"),
                             }
@@ -755,34 +903,39 @@ impl StructureApp {
                             // the section drawn to scale with its properties
                             if let Some(sec) = &section {
                                 label(ui, "");
-                                let w = fit(ui, 160.0);
+                                let w = value_width(ui);
                                 crate::app::section_preview::section_sketch(ui, sec, &f, w);
                                 ui.end_row();
                             }
                         }
                         if e.axis().is_some() && filter.row(&cat, &fields[1]) {
                             label(ui, &fields[1]);
-                            ui.horizontal_wrapped(|ui| {
+                            {
                                 if self.rot_buf.0 != Some(id) {
                                     self.rot_buf = (Some(id), e.rotation());
                                 }
-                                let r = ui.add(
-                                    egui::DragValue::new(&mut self.rot_buf.1)
-                                        .range(0.0..=359.9)
-                                        .speed(1.0)
-                                        .max_decimals(1)
-                                        .suffix("°"),
-                                );
+                                // the angle, and +90° to turn a quarter (as when placing)
+                                let mut r = None;
+                                let quarter = with_button(ui, "+90°", "+90°", |ui, w| {
+                                    r = Some(
+                                        ui.add_sized(
+                                            [w, crate::theme::space::FIELD],
+                                            egui::DragValue::new(&mut self.rot_buf.1)
+                                                .range(0.0..=359.9)
+                                                .speed(1.0)
+                                                .max_decimals(1)
+                                                .suffix("°"),
+                                        ),
+                                    );
+                                });
                                 let mut target = None;
-                                if (r.drag_stopped() || r.lost_focus())
+                                if r.is_some_and(|r| r.drag_stopped() || r.lost_focus())
                                     && (self.rot_buf.1 - e.rotation()).abs() > 1e-9
                                 {
                                     target = Some(self.rot_buf.1);
                                 }
-                                for q in [0.0, 90.0] {
-                                    if ui.small_button(format!("{q:.0}°")).clicked() {
-                                        target = Some(q);
-                                    }
+                                if quarter {
+                                    target = Some((e.rotation() + 90.0) % 360.0);
                                 }
                                 if let Some(deg) = target {
                                     self.rot_buf.1 = deg;
@@ -801,7 +954,7 @@ impl StructureApp {
                                         },
                                     ));
                                 }
-                            });
+                            }
                             ui.end_row();
                         }
                     });
@@ -830,37 +983,50 @@ impl StructureApp {
                                 value(ui, f.quantity(Quantity::Length, a.length()));
                                 ui.end_row();
                             }
-                            for (k, which) in [(1usize, 0), (2, 1)] {
-                                if !filter.row(&cat, &fields[k]) {
-                                    continue;
-                                }
+                            // the ends as a small X / Y / Z table (unit in the header row)
+                            let ends = [(1usize, 0), (2, 1)]
+                                .into_iter()
+                                .filter(|(k, _)| filter.row(&cat, &fields[*k]))
+                                .collect::<Vec<_>>();
+                            if !ends.is_empty() {
+                                label(ui, &format!("({lu})"));
+                                xyz(ui, |ui, i, w| {
+                                    use crate::theme::scene::{AXIS_X, AXIS_Y, AXIS_Z};
+                                    let (axis, col) =
+                                        [("X", AXIS_X), ("Y", AXIS_Y), ("Z", AXIS_Z)][i];
+                                    ui.add_sized(
+                                        [w, crate::theme::space::FIELD],
+                                        egui::Label::new(RichText::new(axis).strong().color(col)),
+                                    );
+                                });
+                                ui.end_row();
+                            }
+                            for (k, which) in ends {
                                 label(ui, &fields[k]);
-                                ui.horizontal_wrapped(|ui| {
-                                    let pt = if which == 0 {
-                                        &mut self.axis_buf.1
-                                    } else {
-                                        &mut self.axis_buf.2
-                                    };
-                                    for v in pt.iter_mut() {
-                                        let mut x = *v * lk;
-                                        if ui
-                                            .add(
-                                                egui::DragValue::new(&mut x)
-                                                    .speed(0.05)
-                                                    .max_decimals(3)
-                                                    .suffix(format!(" {lu}")),
-                                            )
-                                            .changed()
-                                        {
-                                            *v = x / lk;
-                                        }
+                                let pt = if which == 0 {
+                                    &mut self.axis_buf.1
+                                } else {
+                                    &mut self.axis_buf.2
+                                };
+                                xyz(ui, |ui, i, w| {
+                                    let mut x = pt[i] * lk;
+                                    if ui
+                                        .add_sized(
+                                            [w, crate::theme::space::FIELD],
+                                            egui::DragValue::new(&mut x)
+                                                .speed(0.05)
+                                                .max_decimals(3),
+                                        )
+                                        .changed()
+                                    {
+                                        pt[i] = x / lk;
                                     }
                                 });
                                 ui.end_row();
                             }
                             if (self.axis_buf.1, self.axis_buf.2) != (s0, e0) {
-                                ui.label("");
-                                ui.horizontal_wrapped(|ui| {
+                                label(ui, "");
+                                ui.horizontal(|ui| {
                                     if ui.button(tr(l, "ui.apply")).clicked() {
                                         cmds.push((
                                             tra(l, "ui.intent.move", &[("element", &e.label())]),
@@ -893,12 +1059,18 @@ impl StructureApp {
                             let mut changed = false;
                             if filter.row(&cat, &fields[0]) {
                                 label(ui, &fields[0]);
-                                changed |= release_combo(ui, "rel-start", l, &mut rel.start);
+                                changed |= {
+                                    let w = value_width(ui);
+                                    release_combo(ui, "rel-start", l, &mut rel.start, w)
+                                };
                                 ui.end_row();
                             }
                             if filter.row(&cat, &fields[1]) {
                                 label(ui, &fields[1]);
-                                changed |= release_combo(ui, "rel-end", l, &mut rel.end);
+                                changed |= {
+                                    let w = value_width(ui);
+                                    release_combo(ui, "rel-end", l, &mut rel.end, w)
+                                };
                                 ui.end_row();
                             }
                             if changed {
@@ -924,26 +1096,28 @@ impl StructureApp {
                             let mut cb = br.cb.unwrap_or(1.0);
                             label(ui, &f_lb);
                             let mut lb_user = br.lb.unwrap_or(0.0) * lk;
-                            let r1 = ui
-                                .add(
-                                    egui::DragValue::new(&mut lb_user)
-                                        .range(0.0..=100.0)
-                                        .speed(0.05)
-                                        .suffix(format!(" {lu}"))
-                                        .custom_formatter(|v, _| {
-                                            if v == 0.0 {
-                                                "L".into()
-                                            } else {
-                                                format!("{v:.2}")
-                                            }
-                                        }),
-                                )
-                                .on_hover_text(tr(l, "ui.props.lb_hint"));
+                            let r1 = number(
+                                ui,
+                                egui::DragValue::new(&mut lb_user)
+                                    .range(0.0..=100.0)
+                                    .speed(0.05)
+                                    .suffix(format!(" {lu}"))
+                                    .custom_formatter(|v, _| {
+                                        if v == 0.0 {
+                                            "L".into()
+                                        } else {
+                                            format!("{v:.2}")
+                                        }
+                                    }),
+                            )
+                            .on_hover_text(tr(l, "ui.props.lb_hint"));
                             let lb = lb_user / lk;
                             ui.end_row();
                             label(ui, "Cb");
-                            let r2 =
-                                ui.add(egui::DragValue::new(&mut cb).range(1.0..=3.0).speed(0.01));
+                            let r2 = number(
+                                ui,
+                                egui::DragValue::new(&mut cb).range(1.0..=3.0).speed(0.01),
+                            );
                             ui.end_row();
                             let done = |r: &egui::Response| r.drag_stopped() || r.lost_focus();
                             if (done(&r1) && (lb - br.lb.unwrap_or(0.0)).abs() > 1e-9)
@@ -1090,7 +1264,7 @@ impl StructureApp {
                             let mut chosen = *thickness;
                             ui.horizontal_wrapped(|ui| {
                                 let r = egui::ComboBox::from_id_salt("plate-t")
-                                    .width(fit(ui, 130.0))
+                                    .width(value_width(ui) - 24.0)
                                     .selected_text(app_api::bom::plate_name_in(ws, chosen))
                                     .show_ui(ui, |ui| {
                                         let Some(s) = series else { return };

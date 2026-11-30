@@ -4,7 +4,9 @@
 //! Tie to levels and End releases. Nothing opens in front of the model: the settings apply to
 //! the next click.
 
-use super::properties::{category, fit, label};
+use super::properties::{
+    category, fit, hint_card, label, pair, panel_header, value_width, with_button,
+};
 use super::*;
 use crate::app::placing::STANDARD;
 
@@ -20,7 +22,6 @@ impl StructureApp {
         levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
         let f_len = self.fmt();
         let (lu, lk) = self.unit(Quantity::Length);
-        let tk = crate::theme::of(ui);
 
         // ---- header: what is being placed and what to click
         let title_key = match (family, kind) {
@@ -42,23 +43,8 @@ impl StructureApp {
             (_, _, false) => "ui.tool.hint_start",
             (_, _, true) => "ui.tool.hint_end",
         };
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-            let tones = icons::Tones::of(ui.visuals(), true, false);
-            icons::paint(
-                ui.painter(),
-                r.center(),
-                icon,
-                icons::IconSize::Medium,
-                tones,
-                None,
-            );
-            ui.vertical(|ui| {
-                ui.label(RichText::new(t(title_key)).heading().strong());
-                ui.label(RichText::new(t(hint)).small().color(tk.tool));
-            });
-        });
-        ui.add_space(4.0);
+        panel_header(ui, icon, &t(title_key), &t("ui.place.subtitle"), "");
+        hint_card(ui, &t(hint));
 
         // ---- preset: load, save, save as, delete
         let names = self.placing.preset_names(kind, family);
@@ -68,29 +54,44 @@ impl StructureApp {
         let mut save = false;
         let mut delete = false;
         ui.horizontal(|ui| {
-            let shown = if modified {
-                format!("{active} *")
-            } else {
-                active.clone()
+            // the built-in preset reads in the interface's language
+            let name_of = |n: &str| {
+                if n == STANDARD {
+                    t("ui.place.preset_standard")
+                } else {
+                    n.to_string()
+                }
             };
+            let shown = if modified {
+                format!("{} *", name_of(&active))
+            } else {
+                name_of(&active)
+            };
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let h = crate::theme::space::FIELD;
+            let save_w = 64.0;
             egui::ComboBox::from_id_salt("place-preset")
-                .width((ui.available_width() - 90.0).max(80.0))
+                .width((ui.available_width() - save_w - 26.0 - 8.0).max(80.0))
+                .truncate()
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
                     for n in &names {
-                        if ui.selectable_label(*n == active, n).clicked() {
+                        if ui.selectable_label(*n == active, name_of(n)).clicked() {
                             load = Some(n.clone());
                         }
                     }
                 });
             if ui
-                .button(t("ui.place.save_short"))
-                .on_hover_text(tra(l, "ui.place.save", &[("preset", &active)]))
+                .add_sized([save_w, h], egui::Button::new(t("ui.place.save_short")))
+                .on_hover_text(tra(l, "ui.place.save", &[("preset", &name_of(&active))]))
                 .clicked()
             {
                 save = true;
             }
-            ui.menu_button("…", |ui| {
+            egui::containers::menu::MenuButton::from_button(
+                egui::Button::new("…").min_size(egui::vec2(26.0, h)),
+            )
+            .ui(ui, |ui| {
                 if ui.button(t("ui.place.save_as")).clicked() {
                     self.placing.save_as = Some(String::new());
                     ui.close();
@@ -166,76 +167,63 @@ impl StructureApp {
                         match family {
                             MaterialFamily::Steel => {
                                 // typed or searched here; the full catalog tree with "…"
-                                ui.horizontal(|ui| {
+                                if with_button(ui, "…", &t("ui.pick.profile_title"), |ui, w| {
                                     dialog::section_combo(
                                         ui,
                                         "place-profile",
-                                        fit(ui, 200.0) - 30.0,
+                                        w,
                                         &mut st.profile,
                                         &profiles,
                                         &t("ui.form.search_profile"),
                                         &f_len,
                                     );
-                                    if ui
-                                        .button("…")
-                                        .on_hover_text(t("ui.pick.profile_title"))
-                                        .clicked()
-                                    {
-                                        pick_profile = Some(st.profile.clone());
-                                    }
-                                });
+                                }) {
+                                    pick_profile = Some(st.profile.clone());
+                                }
                             }
                             MaterialFamily::Concrete => {
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::DragValue::new(&mut st.b_cm)
-                                            .range(5.0..=300.0)
-                                            .suffix(" cm"),
-                                    );
-                                    ui.label("×");
-                                    ui.add(
-                                        egui::DragValue::new(&mut st.h_cm)
-                                            .range(5.0..=300.0)
-                                            .suffix(" cm"),
-                                    );
-                                });
+                                pair(
+                                    ui,
+                                    egui::DragValue::new(&mut st.b_cm)
+                                        .range(5.0..=300.0)
+                                        .suffix(" cm"),
+                                    egui::DragValue::new(&mut st.h_cm)
+                                        .range(5.0..=300.0)
+                                        .suffix(" cm"),
+                                );
                             }
                         }
+                        ui.end_row();
+                        // the section to scale, so the choice is visible without opening anything
+                        label(ui, "");
+                        let w = value_width(ui);
+                        crate::app::section_preview::section_sketch(
+                            ui,
+                            &st.section(family),
+                            &f_len,
+                            w,
+                        );
                         ui.end_row();
                         label(ui, &t("ui.props.material"));
                         let grades: &[&str] = match family {
                             MaterialFamily::Steel => ws.steel_grades,
                             MaterialFamily::Concrete => ws.concrete_classes,
                         };
-                        ui.horizontal(|ui| {
+                        if with_button(ui, "…", &t("ui.pick.material_title"), |ui, w| {
                             egui::ComboBox::from_id_salt("place-grade")
-                                .width(fit(ui, 170.0) - 30.0)
+                                .width(w)
                                 .selected_text(&st.grade)
                                 .show_ui(ui, |ui| {
                                     for g in grades {
                                         ui.selectable_value(&mut st.grade, g.to_string(), *g);
                                     }
                                 });
-                            if ui
-                                .button("…")
-                                .on_hover_text(t("ui.pick.material_title"))
-                                .clicked()
-                            {
-                                pick_material = Some(st.grade.clone());
-                            }
-                        });
+                        }) {
+                            pick_material = Some(st.grade.clone());
+                        }
                         ui.end_row();
                     },
                 );
-                // the section to scale, so the choice is visible without opening anything
-                let w = ui.available_width();
-                crate::app::section_preview::section_sketch(
-                    ui,
-                    &st.section(family),
-                    &f_len,
-                    w * 0.5,
-                );
-
                 category(
                     ui,
                     "place-position",
@@ -244,17 +232,17 @@ impl StructureApp {
                     false,
                     |ui| {
                         label(ui, &t("ui.props.rotation"));
-                        ui.horizontal(|ui| {
-                            ui.add(
+                        if with_button(ui, "+90°", "+90°", |ui, w| {
+                            ui.add_sized(
+                                [w, crate::theme::space::FIELD],
                                 egui::DragValue::new(&mut st.rotation)
                                     .range(0.0..=359.9)
                                     .speed(1.0)
                                     .suffix("°"),
                             );
-                            if ui.button("+90°").clicked() {
-                                st.rotation = (st.rotation + 90.0) % 360.0;
-                            }
-                        });
+                        }) {
+                            st.rotation = (st.rotation + 90.0) % 360.0;
+                        }
                         ui.end_row();
                     },
                 );
@@ -275,7 +263,8 @@ impl StructureApp {
                                  offset: &mut f64| {
                                     label(ui, name);
                                     egui::ComboBox::from_id_salt(id)
-                                        .width(fit(ui, 150.0))
+                                        .width(value_width(ui))
+                                        .truncate()
                                         .selected_text(
                                             level.clone().unwrap_or_else(|| t("ui.place.auto")),
                                         )
@@ -299,7 +288,7 @@ impl StructureApp {
                                     ui.end_row();
                                     // the offset from that level, on its own row
                                     label(ui, &t("ui.place.offset"));
-                                    dialog::number(ui, offset, lu, lk, 0.01, fit(ui, 90.0));
+                                    dialog::number(ui, offset, lu, lk, 0.01, value_width(ui));
                                     ui.end_row();
                                 };
                             if kind == MemberKind::Column {
@@ -337,7 +326,11 @@ impl StructureApp {
                 });
 
                 ui.add_space(8.0);
-                if ui.button(t("ui.tool.finish")).clicked() {
+                let w = ui.available_width();
+                if ui
+                    .add_sized([w, 28.0], egui::Button::new(t("ui.tool.finish")))
+                    .clicked()
+                {
                     finish = true;
                 }
             });

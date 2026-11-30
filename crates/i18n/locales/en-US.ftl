@@ -134,7 +134,8 @@ ui.new.submit = Choose location and create…
 ui.new.default_name = New project
 ui.example.name = Mixed frame (example)
 ui.example.intent = Load mixed frame example
-ui.tree.filter = Filter by mark or section…
+ui.tree.filter = Filter…
+ui.tree.filter_tip = Filter by mark or section (Ctrl+F)
 ui.tree.no_level = No level
 ui.kind.beam = Beam
 ui.kind.column = Column
@@ -1058,6 +1059,8 @@ ui.place.pinned = Hinges
 ui.place.both_ends = At both ends
 ui.place.offset = Offset
 ui.place.save_short = Save
+ui.place.subtitle = Settings for the next placement
+ui.place.preset_standard = Standard
 
 ## Profile and material pickers
 ui.pick.profile_title = Select profile

@@ -689,6 +689,7 @@ fn release_combo(
     id: &str,
     l: Locale,
     value: &mut app_api::core_bim::EndRelease,
+    width: f32,
 ) -> bool {
     let current = RELEASE_PRESETS
         .iter()
@@ -697,6 +698,8 @@ fn release_combo(
         .unwrap_or("ui.rel.rigid");
     let mut changed = false;
     egui::ComboBox::from_id_salt(id)
+        .width(width)
+        .truncate()
         .selected_text(tr(l, current))
         .show_ui(ui, |ui| {
             for (preset, key) in RELEASE_PRESETS {

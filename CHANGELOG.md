@@ -97,6 +97,7 @@ Nothing has been released yet; everything below will make up 0.1.0.
 
 ### Changed
 
+- **Side panels polished.** The property grids split the panel's width exactly, so every field fills the value column, rows share one height and nothing reaches past the panel's edge (combo boxes keep long names truncated); each category has a header band. A field with a picker or editor carries it as a "…" beside it (section, material, member type), rotation is the angle with +90°, a rectangular section is b × h side by side and a member's ends are an X / Y / Z table. The kind is no longer repeated in the grid (it is in the header), the project's contents count each kind once (connection templates on hover), and hints sit in a muted card instead of coloured text. The placement panel uses the same layout, shows the built-in preset as "Standard" in the interface's language and its section sketch inside General. In the navigator a level's elevation and each group's count are muted, the count on the right, and loads are a collapsible group like the others.
 - The minimum Rust version is 1.95 (it was declared as 1.85, which the dependencies never supported). The example uses 25×40 concrete columns turned 90° and 2 ϕ12.5 top bars in B1, so every check passes with the frame solver.
 
 - Analysis uses the 3D frame solver by default, so beams framing into columns get hogging moments at their ends and columns get bending; a model without column bases is a mechanism. At rotation 0 a column's strong axis faces global Y; turn it with the section rotation.

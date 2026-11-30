@@ -494,6 +494,7 @@ pub(crate) fn section_combo(
     egui::ComboBox::from_id_salt(id)
         .width(width)
         .height(300.0)
+        .truncate()
         .selected_text(value.as_str())
         .show_ui(ui, |ui| {
             let mut q: String = ui.data(|d| d.get_temp(query_id)).unwrap_or_default();

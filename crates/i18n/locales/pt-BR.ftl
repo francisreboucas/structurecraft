@@ -133,7 +133,8 @@ ui.new.submit = Escolher local e criar…
 ui.new.default_name = Novo projeto
 ui.example.name = Pórtico misto (exemplo)
 ui.example.intent = Carregar exemplo de pórtico misto
-ui.tree.filter = Filtrar por marca ou seção…
+ui.tree.filter = Filtrar…
+ui.tree.filter_tip = Filtrar por marca ou seção (Ctrl+F)
 ui.tree.no_level = Sem pavimento
 ui.kind.beam = Viga
 ui.kind.column = Pilar
@@ -1057,6 +1058,8 @@ ui.place.pinned = Rótulas
 ui.place.both_ends = Nas duas extremidades
 ui.place.offset = Deslocamento
 ui.place.save_short = Salvar
+ui.place.subtitle = Configuração do próximo lançamento
+ui.place.preset_standard = Padrão
 
 ## Seletores de perfil e material
 ui.pick.profile_title = Selecionar perfil

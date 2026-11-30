@@ -74,19 +74,18 @@ impl StructureApp {
                 MemberKind::Column => "ui.kind.column",
                 MemberKind::Brace => "ui.kind.brace",
             };
+            let f = &mut self.member_form;
+            // the material came with the command (Steel or Concrete tab): shown, not switched
+            let family_key = match f.family {
+                MaterialFamily::Steel => "ui.form.steel",
+                MaterialFamily::Concrete => "ui.form.concrete",
+            };
             ui.label(
-                RichText::new(tr(l, kind_key))
+                RichText::new(format!("{} · {}", tr(l, kind_key), tr(l, family_key)))
                     .strong()
                     .color(crate::theme::of(ui).tool),
             );
             ui.separator();
-            let f = &mut self.member_form;
-            ui.radio_value(&mut f.family, MaterialFamily::Steel, tr(l, "ui.form.steel"));
-            ui.radio_value(
-                &mut f.family,
-                MaterialFamily::Concrete,
-                tr(l, "ui.form.concrete"),
-            );
             match f.family {
                 MaterialFamily::Steel => {
                     egui::ComboBox::from_id_salt("ts-grade")

@@ -128,9 +128,20 @@ impl StructureApp {
     fn empty_menu(&mut self, ui: &mut Ui) {
         let l = self.locale;
         ui.menu_button(tr(l, "ui.menu.create"), |ui| {
-            for a in [Action::Beam, Action::Column, Action::Brace, Action::Load] {
-                self.menu_cmd(ui, a);
+            for (kind, family) in [
+                (MemberKind::Beam, MaterialFamily::Steel),
+                (MemberKind::Column, MaterialFamily::Steel),
+                (MemberKind::Brace, MaterialFamily::Steel),
+                (MemberKind::Beam, MaterialFamily::Concrete),
+                (MemberKind::Column, MaterialFamily::Concrete),
+            ] {
+                if kind == MemberKind::Beam && family == MaterialFamily::Concrete {
+                    ui.separator();
+                }
+                self.menu_cmd(ui, Action::Member(kind, family));
             }
+            ui.separator();
+            self.menu_cmd(ui, Action::Load);
             ui.separator();
             self.menu_cmd(ui, Action::Level);
             self.menu_cmd(ui, Action::Grids);

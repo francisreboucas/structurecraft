@@ -127,9 +127,10 @@ impl StructureApp {
         }
     }
 
-    /// Beam/column/brace buttons: in a 2D view they start the click placement tool, in 3D
-    /// they open the placement form.
-    pub(crate) fn member_action(&mut self, kind: MemberKind) {
+    /// Member buttons of the Steel and Concrete tabs: in a 2D view they start the click
+    /// placement tool, in 3D they open the placement form. The command carries the material.
+    pub(crate) fn member_action(&mut self, kind: MemberKind, family: MaterialFamily) {
+        self.member_form.family = family;
         if self.view_kind == ViewKind::ThreeD {
             self.open_member_form(kind);
         } else {
@@ -652,9 +653,7 @@ impl StructureApp {
             Action::LevelUp => self.step_view(true),
             Action::LevelDown => self.step_view(false),
             Action::Level => self.open_level_form(),
-            Action::Beam => self.member_action(MemberKind::Beam),
-            Action::Column => self.member_action(MemberKind::Column),
-            Action::Brace => self.member_action(MemberKind::Brace),
+            Action::Member(kind, family) => self.member_action(kind, family),
             Action::Grids => self.grid_form.open = true,
             Action::ThreeD => self.set_view(ViewKind::ThreeD),
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),

@@ -40,8 +40,17 @@ impl StructureApp {
                 format!("{:.0}×{:.0} cm", f.b_cm, f.h_cm),
             ),
         };
+        let family_word = match f.family {
+            MaterialFamily::Steel => t("ui.form.steel"),
+            MaterialFamily::Concrete => t("ui.form.concrete"),
+        };
         let subtitle = format!("{} · {grade} · {section}", kind_word(f.kind));
-        let title = t("ui.form.member.title");
+        let title = format!("{} — {family_word}", t("ui.form.member.title"));
+        // concrete is placed as beams and columns only (as in the Concrete tab)
+        let kinds: Vec<MemberKind> = match f.family {
+            MaterialFamily::Steel => vec![MemberKind::Beam, MemberKind::Column, MemberKind::Brace],
+            MaterialFamily::Concrete => vec![MemberKind::Beam, MemberKind::Column],
+        };
         let profiles: Vec<String> = ws.profiles().iter().map(|p| p.to_string()).collect();
         let column_mode = self.member_form.kind == MemberKind::Column && !levels.is_empty();
         let mut draw_in_plan = false;
@@ -55,33 +64,24 @@ impl StructureApp {
         };
         let f = &mut self.member_form;
         let choice = dialog::show(ctx, &spec, |ui| {
-            dialog::segmented(
-                ui,
-                &mut f.kind,
-                &[
-                    (
-                        MemberKind::Beam,
-                        Some(Icon::Beam),
-                        kind_word(MemberKind::Beam),
-                    ),
-                    (
-                        MemberKind::Column,
-                        Some(Icon::Column),
-                        kind_word(MemberKind::Column),
-                    ),
-                    (
-                        MemberKind::Brace,
-                        Some(Icon::Brace),
-                        kind_word(MemberKind::Brace),
-                    ),
-                ],
-            );
+            let options: Vec<_> = kinds
+                .iter()
+                .map(|&k| {
+                    let icon = match k {
+                        MemberKind::Beam => Icon::Beam,
+                        MemberKind::Column => Icon::Column,
+                        MemberKind::Brace => Icon::Brace,
+                    };
+                    (k, Some(icon), kind_word(k))
+                })
+                .collect();
+            dialog::segmented(ui, &mut f.kind, &options);
 
             dialog::section(ui, &t("ui.form.sec.material"));
             let same_kind: Vec<&app_api::core_bim::MemberType> = m
                 .member_types
                 .values()
-                .filter(|x| x.kind == f.kind)
+                .filter(|x| x.kind == f.kind && x.material.family == f.family)
                 .collect();
             if !same_kind.is_empty() {
                 let (grade, section) = match f.family {
@@ -135,14 +135,6 @@ impl StructureApp {
                 );
             }
             dialog::field(ui, &t("ui.props.material"), None, |ui| {
-                dialog::segmented(
-                    ui,
-                    &mut f.family,
-                    &[
-                        (MaterialFamily::Steel, None, t("ui.form.steel")),
-                        (MaterialFamily::Concrete, None, t("ui.form.concrete")),
-                    ],
-                );
                 match f.family {
                     MaterialFamily::Steel => {
                         egui::ComboBox::from_id_salt("grade")

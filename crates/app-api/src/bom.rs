@@ -52,7 +52,7 @@ pub struct PlateLine {
     pub grade: String,
     /// Thickness × width × height (m); for a plate element, its extents in its plane.
     pub size: [f64; 3],
-    /// Plate name by thickness in the workspace ("CH 12.5", `PL 1/2"`).
+    /// The catalog plate it is cut from ("CH 12.5", `PL 1/2"`).
     pub name: String,
     /// Area (m²).
     pub area: f64,
@@ -106,14 +106,20 @@ pub fn plate_name(model: &Model, t: f64) -> String {
     plate_name_in(crate::workspace::workspace(&model.info.workspace), t)
 }
 
-/// [`plate_name`] in a given workspace.
+/// [`plate_name`] in a given workspace: the catalog plate's designation.
 pub fn plate_name_in(ws: &crate::workspace::Workspace, t: f64) -> String {
-    let prefix = if ws.id == "br-abnt" { "CH" } else { "PL" };
-    let size = ws
+    match ws.plates() {
+        Some(s) => s.name_of(t),
+        None => format!("PL {}", steel_domain::catalog::mm_text(t)),
+    }
+}
+
+/// Mass per area (kg/m²) of a plate of thickness `t` (m): the catalog plate's, else steel's.
+fn plate_kg_per_m2(model: &Model, t: f64) -> f64 {
+    crate::workspace::workspace(&model.info.workspace)
         .plates()
-        .map(|s| s.label(t))
-        .unwrap_or_else(|| steel_domain::catalog::mm_text(t));
-    format!("{prefix} {size}")
+        .and_then(|s| s.plate(t))
+        .map_or(t * STEEL_DENSITY, |p| p.mass_per_m2())
 }
 
 /// Area of a plane polygon in space (half the length of Newell's normal) and its extents along
@@ -225,51 +231,20 @@ pub fn material_list(model: &Model) -> MaterialList {
                     .or_default() += b * l * h;
             }
             ElementKind::Connection { params, .. } => {
-                use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
+                use steel_domain::connection::ConnectionSpec;
                 let Ok(spec) = ConnectionSpec::from_params(params) else {
                     continue;
                 };
-                let (size, group) = match &spec.template {
-                    T::ShearTab {
-                        plate_thickness,
-                        plate_height,
-                        bolts: g,
-                        lever,
-                        edge,
-                        ..
-                    } => {
-                        let d0 = g.bolt.diameter + 0.002;
-                        let width = lever.unwrap_or(0.05)
-                            + edge.unwrap_or(1.5 * d0)
-                            + (g.cols - 1) as f64 * g.gauge;
-                        ([*plate_thickness, width, *plate_height], g)
-                    }
-                    T::EndPlate {
-                        plate_thickness,
-                        bolts: g,
-                        edge,
-                        ..
-                    } => {
-                        let e1 = edge.unwrap_or(1.5 * (g.bolt.diameter + 0.002));
-                        let h = (g.rows - 1) as f64 * g.pitch + 2.0 * e1;
-                        let w = (g.cols - 1) as f64 * g.gauge + 2.0 * e1;
-                        ([*plate_thickness, w, h], g)
-                    }
-                    T::BasePlate {
-                        plate_thickness,
-                        b,
-                        l,
-                        anchors,
-                        ..
-                    } => ([*plate_thickness, *b, *l], anchors),
-                };
+                let size = spec.template.plate_size();
+                let group = spec.template.bolts();
+                let area = size[1] * size[2];
                 plates.push(PlateLine {
                     connection: e.label(),
                     grade: e.material.grade.clone(),
                     size,
                     name: plate_name(model, size[0]),
-                    area: size[1] * size[2],
-                    mass: size[0] * size[1] * size[2] * STEEL_DENSITY,
+                    area,
+                    mass: area * plate_kg_per_m2(model, size[0]),
                 });
                 *bolts
                     .entry((
@@ -286,7 +261,7 @@ pub fn material_list(model: &Model) -> MaterialList {
                     size: [*thickness, w, h],
                     name: plate_name(model, *thickness),
                     area,
-                    mass: area * thickness * STEEL_DENSITY,
+                    mass: area * plate_kg_per_m2(model, *thickness),
                 });
             }
         }
@@ -300,7 +275,7 @@ pub fn material_list(model: &Model) -> MaterialList {
             .or_insert(PlateGroup {
                 grade: p.grade.clone(),
                 thickness: p.size[0],
-                name: p.name.clone(),
+                name: plate_name(model, p.size[0]),
                 count: 0,
                 area: 0.0,
                 mass: 0.0,

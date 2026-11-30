@@ -1585,14 +1585,17 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
             let c = app_api::steel_domain::catalog::parse(&text)
                 .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
-            let what = if c.thicknesses.is_empty() {
-                format!("{} shapes", c.shapes.len())
-            } else {
-                format!(
+            use app_api::steel_domain::catalog::CatalogKind;
+            let what = match c.kind {
+                CatalogKind::Shapes => format!("{} shapes", c.shapes.len()),
+                CatalogKind::PlateSeries => format!(
                     "plate series '{}', {} thicknesses",
                     c.id,
                     c.thicknesses.len()
-                )
+                ),
+                CatalogKind::BoltSeries => {
+                    format!("bolt series '{}', {} bolts", c.id, c.bolts.len())
+                }
             };
             println!(
                 "{}: ok, format {}, {what}, status {} ({})",
@@ -1611,6 +1614,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 "steel_profiles": app_api::steel_domain::catalog::designations(),
                 "parametric_families": app_api::workspace::parametric_families(),
                 "plate_series": series,
+                "bolt_series": app_api::steel_domain::catalog::bolt_series_ids()
+                    .into_iter()
+                    .filter_map(app_api::workspace::bolt_series_info)
+                    .collect::<Vec<_>>(),
                 "steel_grades": ["A36", "A572-50", "AR350"],
                 "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
             });

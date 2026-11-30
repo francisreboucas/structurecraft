@@ -16,58 +16,9 @@ impl StructureApp {
             ui.add(egui::Image::new(&*logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.heading(RichText::new("StructureCraft").size(34.0).strong());
             ui.label(tr(self.locale, "ui.welcome.tagline"));
-            ui.add_space(16.0);
-            ui.label(RichText::new(tr(self.locale, "ui.ws.choose")).strong());
-            ui.add_space(6.0);
-            let width = 230.0;
-            let n = app_api::workspace::WORKSPACES.len() as f32;
-            ui.allocate_ui(egui::vec2((width + 8.0) * n, 120.0), |ui| {
-                ui.horizontal(|ui| {
-                    for w in app_api::workspace::WORKSPACES {
-                        let selected = self.new_workspace == w.id;
-                        let stroke = if selected {
-                            egui::Stroke::new(2.0, ui.visuals().selection.bg_fill)
-                        } else {
-                            ui.visuals().widgets.noninteractive.bg_stroke
-                        };
-                        let r = egui::Frame::group(ui.style())
-                            .stroke(stroke)
-                            .show(ui, |ui| {
-                                ui.set_width(width);
-                                ui.set_min_height(104.0);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(tr(self.locale, w.name_key)).strong());
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(tr(self.locale, w.description_key))
-                                                .small(),
-                                        )
-                                        .wrap(),
-                                    );
-                                    let codes = if w.codes.is_empty() {
-                                        tr(self.locale, "ui.ws.planned")
-                                    } else {
-                                        w.codes
-                                            .iter()
-                                            .map(|c| {
-                                                c.split(':').next().unwrap_or(c).to_uppercase()
-                                            })
-                                            .collect::<Vec<_>>()
-                                            .join(" · ")
-                                    };
-                                    ui.weak(RichText::new(codes).small());
-                                });
-                            })
-                            .response
-                            .interact(egui::Sense::click());
-                        if r.clicked() {
-                            self.new_workspace = w.id.to_string();
-                        }
-                        r.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    }
-                });
-            });
-            ui.add_space(14.0);
+            // The start page only starts things: the region belongs to the project, so it is
+            // chosen in the new-project dialog (its default lives in the preferences).
+            ui.add_space(24.0);
             let big = |ui: &mut Ui, s: String| {
                 ui.add_sized(
                     [260.0, 34.0],
@@ -86,114 +37,32 @@ impl StructureApp {
                 self.action_example();
             }
             if !self.recent.is_empty() {
-                ui.add_space(16.0);
+                ui.add_space(20.0);
                 ui.label(RichText::new(tr(self.locale, "ui.menu.recent")).strong());
+                ui.add_space(4.0);
                 for p in self.recent.clone() {
-                    if ui.link(p.display().to_string()).clicked() {
+                    // the file name is the link; its folder sits under it in the weak colour
+                    let name = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| p.display().to_string());
+                    let dir = p
+                        .parent()
+                        .map(|d| d.display().to_string())
+                        .unwrap_or_default();
+                    if ui
+                        .link(RichText::new(&name).strong())
+                        .on_hover_text(p.display().to_string())
+                        .clicked()
+                    {
                         self.open_path(&p);
                     }
+                    ui.weak(RichText::new(&dir).small());
+                    ui.add_space(4.0);
                 }
             }
             ui.add_space(16.0);
             ui.weak(tr(self.locale, "ui.welcome.drop"));
-        });
-    }
-
-    /// Options of the active placement tool: material and section, and what to click next.
-    pub(crate) fn tool_strip(&mut self, ui: &mut Ui) {
-        let ws = self.ws();
-        let Tool::Place(kind) = self.tool else { return };
-        let l = self.locale;
-        ui.horizontal(|ui| {
-            let kind_key = match kind {
-                MemberKind::Beam => "ui.kind.beam",
-                MemberKind::Column => "ui.kind.column",
-                MemberKind::Brace => "ui.kind.brace",
-            };
-            ui.label(
-                RichText::new(tr(l, kind_key))
-                    .strong()
-                    .color(crate::theme::of(ui).tool),
-            );
-            ui.separator();
-            let f = &mut self.member_form;
-            ui.radio_value(&mut f.family, MaterialFamily::Steel, tr(l, "ui.form.steel"));
-            ui.radio_value(
-                &mut f.family,
-                MaterialFamily::Concrete,
-                tr(l, "ui.form.concrete"),
-            );
-            match f.family {
-                MaterialFamily::Steel => {
-                    egui::ComboBox::from_id_salt("ts-grade")
-                        .selected_text(&f.steel_grade)
-                        .show_ui(ui, |ui| {
-                            for g in ws.steel_grades.iter().copied() {
-                                ui.selectable_value(&mut f.steel_grade, g.to_string(), g);
-                            }
-                        });
-                    egui::ComboBox::from_id_salt("ts-profile")
-                        .selected_text(&f.profile)
-                        .show_ui(ui, |ui| {
-                            for d in ws.profiles() {
-                                ui.selectable_value(&mut f.profile, d.to_string(), d);
-                            }
-                        });
-                }
-                MaterialFamily::Concrete => {
-                    egui::ComboBox::from_id_salt("ts-class")
-                        .selected_text(&f.concrete_class)
-                        .show_ui(ui, |ui| {
-                            for c in ws.concrete_classes {
-                                ui.selectable_value(&mut f.concrete_class, c.to_string(), *c);
-                            }
-                        });
-                    ui.add(
-                        egui::DragValue::new(&mut f.b_cm)
-                            .range(5.0..=300.0)
-                            .suffix(" cm"),
-                    );
-                    ui.label("×");
-                    ui.add(
-                        egui::DragValue::new(&mut f.h_cm)
-                            .range(5.0..=300.0)
-                            .suffix(" cm"),
-                    );
-                }
-            }
-            ui.separator();
-            let f = &mut self.member_form;
-            ui.label(tr(l, "ui.props.rotation"));
-            ui.add(
-                egui::DragValue::new(&mut f.rotation)
-                    .range(0.0..=359.9)
-                    .speed(1.0)
-                    .suffix("°"),
-            );
-            for q in [0.0, 90.0] {
-                if ui
-                    .selectable_label(f.rotation == q, format!("{q:.0}°"))
-                    .clicked()
-                {
-                    f.rotation = q;
-                }
-            }
-            ui.checkbox(&mut f.pinned, tr(l, "ui.form.pinned"));
-            ui.separator();
-            let hint = match (kind, self.pending.is_some()) {
-                (MemberKind::Column, _) if matches!(self.view_kind, ViewKind::Plan(_)) => {
-                    "ui.tool.hint_column"
-                }
-                (_, false) => "ui.tool.hint_start",
-                (_, true) => "ui.tool.hint_end",
-            };
-            ui.weak(tr(l, hint));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr(l, "ui.tool.finish")).clicked() {
-                    self.tool = Tool::Select;
-                    self.pending = None;
-                }
-            });
         });
     }
 

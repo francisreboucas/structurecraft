@@ -1,0 +1,36 @@
+# Structural bolts and anchor bolts, India (ISO metric property classes)
+format = 2
+kind = "bolt_series"
+id = "in"
+name = "Structural bolts, IS metric"
+source = "fub of the property classes in IS 800:2007 (IS 1367); common metric diameters, transcribed for illustration"
+status = "illustrative"
+
+[[bolt]]
+standard = "IS 1363 4.6"
+aliases = ["4.6"]
+fub = 400.0
+diameters = [12.0, 16.0, 20.0, 24.0, 30.0]
+labels = ["M12", "M16", "M20", "M24", "M30"]
+
+[[bolt]]
+standard = "IS 1367 8.8"
+aliases = ["8.8"]
+fub = 800.0
+diameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0, 36.0]
+labels = ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]
+
+[[bolt]]
+standard = "IS 1367 10.9"
+aliases = ["10.9"]
+fub = 1000.0
+diameters = [16.0, 20.0, 22.0, 24.0, 27.0, 30.0]
+labels = ["M16", "M20", "M22", "M24", "M27", "M30"]
+
+[[bolt]]
+standard = "IS 5624 anchor 4.6"
+aliases = ["IS 5624"]
+fub = 400.0
+anchor = true
+diameters = [16.0, 20.0, 24.0, 30.0, 36.0]
+labels = ["M16", "M20", "M24", "M30", "M36"]

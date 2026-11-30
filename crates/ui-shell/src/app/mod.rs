@@ -31,6 +31,7 @@ mod chrome;
 mod dialog;
 mod menus;
 mod panels;
+mod placing;
 mod preferences;
 mod section_preview;
 mod settings;
@@ -59,55 +60,11 @@ struct Status {
     at: Instant,
 }
 
+/// Where the user's parametric profiles are remembered.
+const USER_PROFILES_KEY: &str = "user_profiles.v1";
+
 /// How many status messages the log under the status bar keeps.
 const LOG_MAX: usize = 50;
-
-/// "Place member" form.
-struct MemberForm {
-    open: bool,
-    kind: MemberKind,
-    family: MaterialFamily,
-    steel_grade: String,
-    concrete_class: String,
-    profile: String,
-    b_cm: f64,
-    h_cm: f64,
-    start: [f64; 3],
-    end: [f64; 3],
-    base_level: Option<Id>,
-    top_level: Option<Id>,
-    level: Option<Id>,
-    name: String,
-    /// Section rotation (degrees) and pinned ends for new members.
-    rotation: f64,
-    pinned: bool,
-    /// Stay open after placing, for members in sequence.
-    keep_open: bool,
-}
-
-impl Default for MemberForm {
-    fn default() -> Self {
-        Self {
-            open: false,
-            kind: MemberKind::Beam,
-            family: MaterialFamily::Steel,
-            steel_grade: "A572-50".into(),
-            concrete_class: "C30".into(),
-            profile: "W250x25.3".into(),
-            b_cm: 20.0,
-            h_cm: 50.0,
-            start: [0.0, 0.0, 3.0],
-            end: [6.0, 0.0, 3.0],
-            base_level: None,
-            top_level: None,
-            level: None,
-            name: String::new(),
-            rotation: 0.0,
-            pinned: false,
-            keep_open: true,
-        }
-    }
-}
 
 /// Grid window: spacing text per direction.
 struct GridForm {
@@ -227,7 +184,13 @@ pub struct StructureApp {
     utilization: HashMap<Id, f64>,
     checks_rev: Option<u64>,
     status: Option<Status>,
-    member_form: MemberForm,
+    /// Placement tools: their settings and presets (side panel).
+    placing: placing::Placing,
+    /// The open profile and material pickers.
+    profile_picker: Option<windows::pickers::ProfilePicker>,
+    material_picker: Option<windows::pickers::MaterialPicker>,
+    /// Parametric profiles the user kept ("My profiles" in the profile picker).
+    user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
     new_form: NewProjectForm,
@@ -380,7 +343,12 @@ impl StructureApp {
             utilization: HashMap::new(),
             checks_rev: None,
             status: None,
-            member_form: MemberForm::default(),
+            placing: placing::Placing::load(get(placing::STORAGE_KEY)),
+            profile_picker: None,
+            material_picker: None,
+            user_profiles: get(USER_PROFILES_KEY)
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
             new_form: NewProjectForm::default(),
@@ -538,23 +506,6 @@ impl StructureApp {
             self.error(msg);
         }
         self.units = ws.units;
-        let f = &mut self.member_form;
-        if !ws.steel_grades.contains(&f.steel_grade.as_str()) {
-            f.steel_grade = ws.steel_grades[0].to_string();
-        }
-        if !ws.concrete_classes.contains(&f.concrete_class.as_str()) {
-            f.concrete_class = ws.concrete_classes[0].to_string();
-        }
-        let profiles = ws.profiles();
-        if !profiles.contains(&f.profile.as_str()) {
-            f.profile = profiles
-                .iter()
-                .rev()
-                .nth(1)
-                .or(profiles.first())
-                .map(|p| p.to_string())
-                .unwrap_or_default();
-        }
         self.checks_filter = None;
         self.session = Some(s);
         self.select(None, false);
@@ -826,6 +777,11 @@ impl eframe::App for StructureApp {
             storage.set_string(workspace::STORAGE_KEY, json);
         }
         storage.set_string("workspace", self.new_workspace.clone());
+        storage.set_string(placing::STORAGE_KEY, self.placing.to_json());
+        storage.set_string(
+            USER_PROFILES_KEY,
+            serde_json::to_string(&self.user_profiles).unwrap_or_default(),
+        );
         storage.set_string(
             "recent",
             serde_json::to_string(&self.recent).unwrap_or_default(),
@@ -864,9 +820,6 @@ impl eframe::App for StructureApp {
 
         let ribbon = egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         let tabs_bottom = ribbon.response.rect.bottom();
-        if matches!(self.tool, Tool::Place(_)) && self.session.is_some() {
-            egui::Panel::top("tool-strip").show(ui, |ui| self.tool_strip(ui));
-        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.bring_new_proposals_forward();
         self.apply_panel_ops();

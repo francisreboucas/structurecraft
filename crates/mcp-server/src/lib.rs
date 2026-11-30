@@ -471,9 +471,10 @@ fn catalog_json(s: &Session) -> Value {
         "steel_profiles": app_api::steel_domain::catalog::designations(),
         "parametric_families": app_api::workspace::parametric_families(),
         "plate_series": app_api::workspace::plate_series_info(ws.plate_series),
+        "bolt_series": app_api::workspace::bolt_series_info(ws.bolt_series),
         "steel_grades": ["A36", "A572-50", "AR350"],
         "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        "note": "Steel members use section {type:'catalog', designation} or {type:'parametric', family, …} (dimensions in m; only welded_i is design-checked, the other families report check.not_covered). Concrete members use {type:'rectangular', b, h} in meters. Plates: create_plate with a thickness from plate_series (others give a validate warning)."
+        "note": "Steel members use section {type:'catalog', designation} or {type:'parametric', family, …} (dimensions in m; only welded_i is design-checked, the other families report check.not_covered). Concrete members use {type:'rectangular', b, h} in meters. Plates come from plate_series, a catalog of structural plates (designation, thickness, mass, sizes, grades): create_plate with the thickness of one, and connections with \"plate\": \"CH 25\" (the piece keeps its own size); others give a validate warning. Connection bolts: a standard and diameter from bolt_series (use 'bolt' for shear tabs and end plates, 'anchor' for base plates; others give a validate warning)."
     })
 }
 

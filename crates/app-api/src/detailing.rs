@@ -444,4 +444,31 @@ mod tests {
             .collect();
         assert!(failing.is_empty(), "{failing:?}");
     }
+
+    /// The designed stirrups respect the maximum spacing of NBR 6118 18.3.3.2: the 20×50 beam of
+    /// the portal benchmark (d ≈ 46 cm, low shear) used to get ϕ5 @ 300 mm, above 0.6·d.
+    #[test]
+    fn designed_stirrups_respect_the_maximum_spacing() {
+        let bench: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../benchmarks/20-nbr8681-portal-gravity-wind.json"
+        ))
+        .unwrap();
+        let cmds: Vec<Command> = serde_json::from_value(bench["commands"].clone()).unwrap();
+        let mut s = Session::new("t", "en-US");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &ctx).unwrap();
+        let d = design(&mut s, "nbr6118").unwrap();
+        assert!(d.unresolved.is_empty(), "{:?}", d.unresolved);
+        s.execute(&d.commands, &ctx).unwrap();
+        let m = s.model();
+        let beam = m.elements.values().find(|e| e.label() == "V1").unwrap();
+        let rb = concrete_domain::reinforcement::get(beam).unwrap();
+        let d_eff = rb.effective_depth(0.50);
+        assert!(
+            rb.stirrup_spacing <= 0.6 * d_eff + 1e-9,
+            "s = {} > 0.6·d = {}",
+            rb.stirrup_spacing,
+            0.6 * d_eff
+        );
+    }
 }

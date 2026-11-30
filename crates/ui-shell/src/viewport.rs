@@ -266,6 +266,19 @@ pub struct Scene<'a> {
     pub fmt: &'a Formatter,
     /// Translated legend texts: utilization title, "not checked", diagram titles (M, V, N).
     pub legend: Legend,
+    /// The placement tool, when one is active: the pointer snaps to the grid guides and a click
+    /// places a member.
+    pub place: Option<PlaceTool>,
+}
+
+/// A placement tool in the 3D view.
+pub struct PlaceTool {
+    pub kind: MemberKind,
+    /// First point of a two-click member (beams, braces).
+    pub pending: Option<[f64; 3]>,
+    /// For columns: (level elevation, base z, top z): where a click on each level puts the
+    /// column, with the tool's level ties and offsets.
+    pub column_spans: Vec<(f64, f64, f64)>,
 }
 
 #[derive(Default, Clone)]
@@ -288,6 +301,9 @@ pub struct ViewportOutput {
     pub context: Option<Option<Id>>,
     /// The view's response, to attach the context menu to.
     pub response: Option<egui::Response>,
+    /// Placement: the snapped point under the pointer, and the one clicked.
+    pub hover: Option<[f64; 3]>,
+    pub point: Option<[f64; 3]>,
 }
 
 /// A grip being dragged in the 3D view: the node, the member ends at it and the plane of the
@@ -317,6 +333,23 @@ pub fn bounds(model: &Model) -> Option<(V3, V3)> {
     for l in it {
         grow(to(&l.start));
         grow(to(&l.end));
+    }
+    Some((min, max))
+}
+
+/// What "fit" frames: the members and, when there is a structural grid, the grid as drawn on
+/// every level (its lines run 2 m past the outer axes).
+pub fn view_bounds(model: &Model) -> Option<(V3, V3)> {
+    let members = bounds(model);
+    if model.grids.is_empty() {
+        return members;
+    }
+    let g = Guides::of(model, members);
+    let (z0, z1) = (g.zs[0], *g.zs.last().unwrap_or(&g.zs[0]));
+    let (mut min, mut max) = (V3::new(g.x.0, g.y.0, z0), V3::new(g.x.1, g.y.1, z1));
+    if let Some((a, b)) = members {
+        min = V3::new(min.x.min(a.x), min.y.min(a.y), min.z.min(a.z));
+        max = V3::new(max.x.max(b.x), max.y.max(b.y), max.z.max(b.z));
     }
     Some((min, max))
 }
@@ -612,10 +645,19 @@ pub fn show(
     let model = scene.model;
     let bb = bounds(scene.ghost.unwrap_or(model)).or_else(|| bounds(model));
 
+    let guides = Guides::of(model, bb);
     if opts.show_grid {
-        let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
-        let (x0, x1) = ((min.x - 3.0).floor(), (max.x + 3.0).ceil());
-        let (y0, y1) = ((min.y - 3.0).floor(), (max.y + 3.0).ceil());
+        // the ground mesh and the level outlines cover what the structural grid covers (its
+        // lines run 2 m past the outer axes), or the model with a margin when there is no grid
+        let ((x0, x1), (y0, y1)) = if model.grids.is_empty() {
+            let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
+            (
+                ((min.x - 3.0).floor(), (max.x + 3.0).ceil()),
+                ((min.y - 3.0).floor(), (max.y + 3.0).ceil()),
+            )
+        } else {
+            (guides.x, guides.y)
+        };
         let line = |p: V3, q: V3, s: Stroke| {
             if let (Some((a, _)), Some((b, _))) = (pr.project(p), pr.project(q)) {
                 painter.line_segment([a, b], s);
@@ -660,47 +702,46 @@ pub fn show(
         }
     }
 
-    // ---- structural grid at ground level, with bubbles at both ends
+    // ---- structural grid as a guide on every level: bubbles on the lowest one, the grid
+    // repeated on the others, and vertical guides at its crossings
     if opts.show_grid && !model.grids.is_empty() {
-        let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
-        let gx: Vec<f64> = model
-            .grids
-            .values()
-            .filter(|g| g.direction == GridDirection::X)
-            .map(|g| g.offset)
-            .collect();
-        let gy: Vec<f64> = model
-            .grids
-            .values()
-            .filter(|g| g.direction == GridDirection::Y)
-            .map(|g| g.offset)
-            .collect();
-        let lo = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::min) - 2.0;
-        let hi = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::max) + 2.0;
-        let (x0, x1) = (lo(&gx, min.x), hi(&gx, max.x));
-        let (y0, y1) = (lo(&gy, min.y), hi(&gy, max.y));
-        let col = GRID;
-        for g in model.grids.values() {
-            let (a, b) = match g.direction {
-                GridDirection::X => (V3::new(g.offset, y0, 0.0), V3::new(g.offset, y1, 0.0)),
-                GridDirection::Y => (V3::new(x0, g.offset, 0.0), V3::new(x1, g.offset, 0.0)),
-            };
+        let line = |a: V3, b: V3, s: Stroke, dash: f32, gap: f32| {
             if let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b)) {
-                painter.extend(Shape::dashed_line(
-                    &[pa, pb],
-                    Stroke::new(1.0, col),
-                    12.0,
-                    5.0,
-                ));
-                for c in [pa, pb] {
-                    painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
-                    painter.text(
-                        c,
-                        Align2::CENTER_CENTER,
-                        &g.name,
-                        FontId::proportional(11.0),
-                        INK,
+                painter.extend(Shape::dashed_line(&[pa, pb], s, dash, gap));
+            }
+        };
+        let (zmin, zmax) = (guides.zs[0], *guides.zs.last().unwrap_or(&guides.zs[0]));
+        if zmax > zmin {
+            for &x in &guides.gx {
+                for &y in &guides.gy {
+                    line(
+                        V3::new(x, y, zmin),
+                        V3::new(x, y, zmax),
+                        Stroke::new(1.0, GRID_VERTICAL),
+                        4.0,
+                        4.0,
                     );
+                }
+            }
+        }
+        for (k, &z) in guides.zs.iter().enumerate() {
+            let col = if k == 0 { GRID } else { GRID_UPPER };
+            for g in model.grids.values() {
+                let (a, b) = guides.line(g.direction, g.offset, z);
+                line(a, b, Stroke::new(1.0, col), 12.0, 5.0);
+                if k == 0
+                    && let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b))
+                {
+                    for c in [pa, pb] {
+                        painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
+                        painter.text(
+                            c,
+                            Align2::CENTER_CENTER,
+                            &g.name,
+                            FontId::proportional(11.0),
+                            INK,
+                        );
+                    }
                 }
             }
         }
@@ -1043,10 +1084,25 @@ pub fn show(
     );
     nav_gizmo_draw(&painter, &pr, rect, &nav);
 
+    // ---- placement: snap to the grid guides and member ends, preview, click to place
+    if let Some(tool) = &scene.place {
+        let hover = resp
+            .hover_pos()
+            .and_then(|pos| snap_to_guides(&pr, model, &guides, pos));
+        if let Some(h) = hover {
+            out.hover = Some([h.x, h.y, h.z]);
+            draw_placement(&painter, &pr, tool, h, scene.fmt);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+        if resp.clicked_by(PointerButton::Primary) {
+            out.point = out.hover;
+        }
+    }
+
     // ---- click selection: the member whose projected axis is closest to the cursor
     // (a right click without dragging asks for the context menu of that member)
     let secondary = resp.clicked_by(PointerButton::Secondary);
-    if (resp.clicked_by(PointerButton::Primary) || secondary)
+    if ((resp.clicked_by(PointerButton::Primary) && scene.place.is_none()) || secondary)
         && let Some(pos) = resp.interact_pointer_pos()
     {
         let mut best: Option<(f32, f64, Id)> = None;
@@ -1074,6 +1130,151 @@ pub fn show(
     }
     out.response = Some(resp);
     out
+}
+
+/// The grid guides of the 3D view: the levels' elevations (0 without levels), the grid
+/// offsets and the extent the grid lines are drawn over.
+struct Guides {
+    zs: Vec<f64>,
+    gx: Vec<f64>,
+    gy: Vec<f64>,
+    x: (f64, f64),
+    y: (f64, f64),
+}
+
+impl Guides {
+    fn of(model: &Model, bb: Option<(V3, V3)>) -> Self {
+        let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
+        let offsets = |d: GridDirection| -> Vec<f64> {
+            let mut v: Vec<f64> = model
+                .grids
+                .values()
+                .filter(|g| g.direction == d)
+                .map(|g| g.offset)
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v
+        };
+        let (gx, gy) = (offsets(GridDirection::X), offsets(GridDirection::Y));
+        let lo = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::min) - 2.0;
+        let hi = |v: &[f64], m: f64| v.iter().copied().fold(m, f64::max) + 2.0;
+        let mut zs: Vec<f64> = model.levels.values().map(|l| l.elevation).collect();
+        zs.sort_by(f64::total_cmp);
+        if zs.is_empty() {
+            zs.push(0.0);
+        }
+        Self {
+            x: (lo(&gx, min.x), hi(&gx, max.x)),
+            y: (lo(&gy, min.y), hi(&gy, max.y)),
+            gx,
+            gy,
+            zs,
+        }
+    }
+
+    /// The ends of a grid line at height `z`.
+    fn line(&self, d: GridDirection, offset: f64, z: f64) -> (V3, V3) {
+        match d {
+            GridDirection::X => (V3::new(offset, self.y.0, z), V3::new(offset, self.y.1, z)),
+            GridDirection::Y => (V3::new(self.x.0, offset, z), V3::new(self.x.1, offset, z)),
+        }
+    }
+}
+
+/// Snap radius for points and lines (px).
+const SNAP_POINT_PX: f32 = 14.0;
+const SNAP_LINE_PX: f32 = 8.0;
+
+/// The point the pointer snaps to: a grid crossing on a level or a member end (the nearest
+/// within 14 px), else a point along a grid line on a level (within 8 px, rounded to 5 cm along
+/// it). Nothing away from the guides: in 3D a free point has no depth.
+fn snap_to_guides(pr: &Projector, model: &Model, g: &Guides, pos: Pos2) -> Option<V3> {
+    let mut points: Vec<V3> = vec![];
+    for &z in &g.zs {
+        for &x in &g.gx {
+            for &y in &g.gy {
+                points.push(V3::new(x, y, z));
+            }
+        }
+    }
+    for e in model.elements.values() {
+        if let Some(a) = e.axis() {
+            points.push(V3::new(a.start.x, a.start.y, a.start.z));
+            points.push(V3::new(a.end.x, a.end.y, a.end.z));
+        }
+    }
+    let best = points
+        .into_iter()
+        .filter_map(|p| pr.project(p).map(|(s, d)| (p, s.distance(pos), d)))
+        .filter(|(_, px, _)| *px <= SNAP_POINT_PX)
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
+    if let Some((p, _, _)) = best {
+        return Some(p);
+    }
+    // along a grid line: the point of the line closest to the pointer's ray
+    let (o, d) = pr.ray(pos);
+    let mut found: Option<(f32, V3)> = None;
+    for &z in &g.zs {
+        for gl in model.grids.values() {
+            let (a, b) = g.line(gl.direction, gl.offset, z);
+            let u = b.sub(a);
+            let w0 = o.sub(a);
+            let (bb, cc, dd, ee) = (d.dot(u), u.dot(u), d.dot(w0), u.dot(w0));
+            let den = cc - bb * bb;
+            if den.abs() < 1e-9 {
+                continue;
+            }
+            let t = ((ee - bb * dd) / den).clamp(0.0, 1.0);
+            let mut p = a.add(u.mul(t));
+            // round along the line to 5 cm
+            match gl.direction {
+                GridDirection::X => p.y = (p.y * 20.0).round() / 20.0,
+                GridDirection::Y => p.x = (p.x * 20.0).round() / 20.0,
+            }
+            if let Some((s, _)) = pr.project(p) {
+                let px = s.distance(pos);
+                if px <= SNAP_LINE_PX && found.is_none_or(|(f, _)| px < f) {
+                    found = Some((px, p));
+                }
+            }
+        }
+    }
+    found.map(|(_, p)| p)
+}
+
+/// The snapped point and what the next click would place: a column's axis between its levels,
+/// or the line from the first point of a beam or brace, with its length.
+fn draw_placement(painter: &egui::Painter, pr: &Projector, tool: &PlaceTool, h: V3, f: &Formatter) {
+    let Some((c, _)) = pr.project(h) else { return };
+    let thin = Stroke::new(1.0, SNAP);
+    painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+    painter.line_segment([c - Vec2::new(10.0, 0.0), c + Vec2::new(10.0, 0.0)], thin);
+    painter.line_segment([c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)], thin);
+    let segment = |a: V3, b: V3| {
+        if let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b)) {
+            painter.line_segment([pa, pb], Stroke::new(2.0, SNAP));
+            painter.text(
+                pa.lerp(pb, 0.5) + Vec2::new(6.0, -6.0),
+                Align2::LEFT_BOTTOM,
+                f.quantity(Quantity::Length, b.sub(a).len()),
+                FontId::proportional(12.0),
+                SNAP,
+            );
+        }
+    };
+    match (tool.kind, tool.pending) {
+        (MemberKind::Column, _) => {
+            if let Some((_, zb, zt)) = tool
+                .column_spans
+                .iter()
+                .find(|(z, _, _)| (z - h.z).abs() < 0.02)
+            {
+                segment(V3::new(h.x, h.y, *zb), V3::new(h.x, h.y, *zt));
+            }
+        }
+        (_, Some(a)) => segment(V3::new(a[0], a[1], a[2]), h),
+        _ => {}
+    }
 }
 
 /// Governing ULS value of a member for a diagram (signed as computed by the solver).
@@ -1529,6 +1730,62 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pointer snaps to a grid crossing on any level, else along a grid line of a level
+    /// (to 5 cm), and to nothing away from the guides.
+    #[test]
+    fn placement_snaps_to_the_grid_on_every_level() {
+        use app_api::{Command, ExecContext, Session};
+        let mut s = Session::new("t", "en-US");
+        let mut cmds = vec![
+            Command::CreateLevel {
+                name: "L0".into(),
+                elevation: 0.0,
+            },
+            Command::CreateLevel {
+                name: "L1".into(),
+                elevation: 3.0,
+            },
+        ];
+        for (n, d, o) in [
+            ("1", GridDirection::X, 0.0),
+            ("2", GridDirection::X, 6.0),
+            ("A", GridDirection::Y, 0.0),
+            ("B", GridDirection::Y, 5.0),
+        ] {
+            cmds.push(Command::CreateGridLine {
+                name: n.into(),
+                direction: d,
+                offset: o,
+            });
+        }
+        s.execute(
+            &cmds,
+            &ExecContext::local_human(app_api::core_bim::Origin::Cli, "t"),
+        )
+        .unwrap();
+        let m = s.model();
+        let mut cam = Camera::default();
+        cam.fit(V3::new(0.0, 0.0, 0.0), V3::new(6.0, 5.0, 3.0));
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let pr = Projector::new(&cam, rect);
+        let g = Guides::of(m, bounds(m));
+        assert_eq!(g.zs, vec![0.0, 3.0]);
+        // a crossing of the upper level
+        let c = V3::new(6.0, 5.0, 3.0);
+        let (at, _) = pr.project(c).unwrap();
+        let hit = snap_to_guides(&pr, m, &g, at + Vec2::new(3.0, 2.0)).unwrap();
+        assert!(hit.sub(c).len() < 1e-9, "{hit:?}");
+        // along grid line 1 on the upper level, halfway between A and B
+        let mid = V3::new(0.0, 2.5, 3.0);
+        let (at, _) = pr.project(mid).unwrap();
+        let hit = snap_to_guides(&pr, m, &g, at).unwrap();
+        assert!(hit.x.abs() < 1e-9 && (hit.z - 3.0).abs() < 1e-9, "{hit:?}");
+        assert!((hit.y - 2.5).abs() <= 0.05 + 1e-9, "{hit:?}");
+        assert!(((hit.y * 20.0).round() - hit.y * 20.0).abs() < 1e-9);
+        // nothing in an empty corner
+        assert!(snap_to_guides(&pr, m, &g, Pos2::new(2.0, 2.0)).is_none());
+    }
 
     #[test]
     fn projection_centers_target_and_rejects_points_behind() {

@@ -73,6 +73,54 @@ impl Family {
         }
     }
 
+    /// Design tension resistance of one bolt or anchor rod.
+    fn bolt_tension(self, d: f64, fub: f64) -> (f64, &'static str, &'static str) {
+        let ab = std::f64::consts::PI * d * d / 4.0;
+        match self {
+            Family::Nbr8800 => (0.75 * ab * fub / 1.35, "6.3.3.1", "0.75·Ab·fub/γa2"),
+            Family::Aisc360 => (
+                0.75 * 0.75 * fub * ab,
+                "J3.6",
+                "φ·Fnt·Ab, Fnt = 0.75·Fu, φ = 0.75",
+            ),
+            Family::Ec3 => (
+                0.9 * fub * 0.78 * ab / 1.25,
+                "EN 1993-1-8 Table 3.4",
+                "k2·fub·As/γM2, k2 = 0.9, As ≈ 0.78·A",
+            ),
+            Family::Is800 => (
+                0.9 * fub * 0.78 * ab / 1.25,
+                "10.3.5",
+                "0.90·fub·An/γmb, An ≈ 0.78·Asb",
+            ),
+        }
+    }
+
+    /// Combined shear and tension on one bolt: the interaction value (≤ 1).
+    fn bolt_interaction(
+        self,
+        fv: f64,
+        fv_rd: f64,
+        ft: f64,
+        ft_rd: f64,
+    ) -> (f64, &'static str, &'static str) {
+        let (v, t) = (fv / fv_rd, ft / ft_rd);
+        match self {
+            Family::Nbr8800 => (v * v + t * t, "6.3.3.4", "(Ft/Ft,Rd)² + (Fv/Fv,Rd)²"),
+            Family::Aisc360 => (
+                v * v + t * t,
+                "J3.7 (Commentary, elliptical)",
+                "(ft/φFnt)² + (fv/φFnv)²",
+            ),
+            Family::Ec3 => (
+                v + t / 1.4,
+                "EN 1993-1-8 Table 3.4",
+                "Fv/Fv,Rd + Ft/(1.4·Ft,Rd)",
+            ),
+            Family::Is800 => (v * v + t * t, "10.3.6", "(V/Vd)² + (T/Td)²"),
+        }
+    }
+
     /// Design bearing resistance of one bolt on a ply of thickness `t` and strength `fu`, with
     /// end distance `e1` and pitch `p1` in the force direction (`None` when not applicable) and
     /// edge distance `e2` across it (`None`: far from edges).
@@ -294,18 +342,25 @@ pub fn check(
     let Ok(spec) = ConnectionSpec::from_params(params) else {
         return vec![];
     };
-    let Some(plate) = material::grade(&conn.material.grade) else {
+    // the plate's fy is the one of its thickness (thick plates have a lower one)
+    let Some(plate) = material::grade(&conn.material.grade)
+        .map(|g| g.at_thickness(spec.template.plate_thickness()))
+    else {
         return vec![];
     };
     let Some(axis) = ctx.element.axis() else {
         return vec![];
     };
     let end = spec.end(axis.start.z, axis.end.z);
-    // governing ULS combination for the connection: largest end shear, or axial force for bases
-    let base = matches!(spec.template, ConnectionTemplate::BasePlate { .. });
+    // governing ULS combination for the connection: largest end shear, plus the compression of
+    // a base or the pull or push on an anchor plate
     let pick = |r: &&&MemberResult| {
         let (v, n) = end_forces(r, end);
-        if base { n.max(0.0) + v } else { v }
+        match spec.template {
+            ConnectionTemplate::BasePlate { .. } => n.max(0.0) + v,
+            ConnectionTemplate::AnchorPlate { .. } => n.abs() + v,
+            _ => v,
+        }
     };
     let Some(r) = ctx
         .results
@@ -685,6 +740,159 @@ pub fn check(
                 ],
             );
         }
+        ConnectionTemplate::AnchorPlate {
+            plate_thickness: t,
+            b,
+            l,
+            anchors,
+            fc,
+        } => {
+            // a rigid plate: the anchors share the forces equally and the concrete pressure is
+            // uniform; the member's axial force pushes (compression) or pulls (tension) it
+            let mut notes = vec!["note.anchor_plate_rigid"];
+            if fc.is_none() {
+                notes.push("note.fc_default");
+            }
+            let fc = fc.unwrap_or(DEFAULT_FC);
+            let area = b * l;
+            let (push_n, pull_n) = (n.max(0.0), (-n).max(0.0));
+            if push_n > 0.0 {
+                let q = push_n / area;
+                let (fp, cl, f) = family.concrete_bearing(fc);
+                push(
+                    "check.concrete_bearing",
+                    cl,
+                    Quantity::Stress,
+                    q,
+                    fp,
+                    &notes,
+                    vec![
+                        S::q("N", "step.n_sd", "", push_n, Quantity::Force),
+                        S::q("A1", "step.area", "b · l", area, Quantity::Area),
+                        S::q("σ", "step.pressure", "N / A1", q, Quantity::Stress),
+                        S::q("fc", "step.fc", "", fc, Quantity::Stress),
+                        S::q("fp,Rd", "step.bearing_strength", f, fp, Quantity::Stress),
+                    ],
+                );
+            }
+            // rigidity: the plate must carry the uniform pressure (or anchor pull) over its
+            // cantilevers beyond the member's footprint without bending noticeably
+            if let Some(s) = &shape
+                && push_n.max(pull_n) > 0.0
+            {
+                let q = push_n.max(pull_n) / area;
+                let m = (l - 0.95 * s.d) / 2.0;
+                let nn = (b - 0.8 * s.bf) / 2.0;
+                let (a, bb) = if m >= nn { (m, nn) } else { (nn, m) };
+                let (treq, cl, f) = family.plate_thickness(q, a.max(0.0), bb.max(0.0), plate.fy);
+                let suggested = (treq > *t)
+                    .then(|| crate::catalog::plate_series(family.plate_series()))
+                    .flatten()
+                    .and_then(|ps| ps.at_least(treq).map(|ts| (ps, ts)))
+                    .map(|(ps, ts)| {
+                        S::q(
+                            "t,sug",
+                            "step.plate_thickness_suggested",
+                            ps.name(),
+                            ts,
+                            Quantity::SectionLength,
+                        )
+                    });
+                push(
+                    "check.anchor_plate_rigidity",
+                    cl,
+                    Quantity::SectionLength,
+                    treq,
+                    *t,
+                    &notes,
+                    vec![
+                        S::q("σ", "step.pressure", "max(N) / (b·l)", q, Quantity::Stress),
+                        S::q(
+                            "m",
+                            "step.projection",
+                            "(l − 0.95·d)/2",
+                            m,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "n",
+                            "step.projection",
+                            "(b − 0.80·bf)/2",
+                            nn,
+                            Quantity::SectionLength,
+                        ),
+                        S::q(
+                            "treq",
+                            "step.plate_thickness_req",
+                            f,
+                            treq,
+                            Quantity::SectionLength,
+                        ),
+                        S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
+                    ]
+                    .into_iter()
+                    .chain(suggested)
+                    .collect(),
+                );
+            }
+            let na = (anchors.rows * anchors.cols) as f64;
+            let d = anchors.bolt.diameter;
+            let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
+            let (fv, v_rd, v_cl, v_f) = {
+                let (r, cl, f) = family.bolt_shear(d, fub);
+                (v / na, r, cl, f)
+            };
+            push(
+                "check.anchor_shear",
+                v_cl,
+                Quantity::Force,
+                fv,
+                v_rd,
+                &["note.no_friction", "note.anchor_plate_rigid"],
+                vec![
+                    S::q("V", "step.v_sd", "", v, Quantity::Force),
+                    S::number("n", "step.bolt_count", "anchors", na, 0),
+                    S::q("Fv", "step.bolt_force", "V / n", fv, Quantity::Force),
+                    S::q("Fv,Rd", "step.bolt_shear_rd", v_f, v_rd, Quantity::Force),
+                ],
+            );
+            if pull_n > 0.0 {
+                let ft = pull_n / na;
+                let (t_rd, cl, f) = family.bolt_tension(d, fub);
+                push(
+                    "check.anchor_tension",
+                    cl,
+                    Quantity::Force,
+                    ft,
+                    t_rd,
+                    &["note.anchor_plate_rigid"],
+                    vec![
+                        S::q("Nt", "step.n_sd", "", pull_n, Quantity::Force),
+                        S::number("n", "step.bolt_count", "anchors", na, 0),
+                        S::q("Ft", "step.bolt_tension", "Nt / n", ft, Quantity::Force),
+                        S::q("Ft,Rd", "step.bolt_tension_rd", f, t_rd, Quantity::Force),
+                    ],
+                );
+                if fv > 0.0 {
+                    let (k, cl, f) = family.bolt_interaction(fv, v_rd, ft, t_rd);
+                    push(
+                        "check.anchor_interaction",
+                        cl,
+                        Quantity::Ratio,
+                        k,
+                        1.0,
+                        &["note.anchor_plate_rigid"],
+                        vec![
+                            S::q("Fv", "step.bolt_force", "V / n", fv, Quantity::Force),
+                            S::q("Fv,Rd", "step.bolt_shear_rd", v_f, v_rd, Quantity::Force),
+                            S::q("Ft", "step.bolt_tension", "Nt / n", ft, Quantity::Force),
+                            S::q("Ft,Rd", "step.bolt_tension_rd", "", t_rd, Quantity::Force),
+                            S::q("k", "step.interaction", f, k, Quantity::Ratio),
+                        ],
+                    );
+                }
+            }
+        }
     }
     out
 }
@@ -752,5 +960,25 @@ mod tests {
         // bearing far from edges: φ·2.4·d·t·Fu
         let (fb, _, _) = Family::Aisc360.bearing(0.020, 0.010, 400e6, 825e6, None, Some(0.1), None);
         assert!((fb - 0.75 * 2.4 * 0.020 * 0.010 * 400e6).abs() < 1e-6);
+    }
+
+    /// Anchor tension and the tension–shear interaction of each code, by hand.
+    #[test]
+    fn anchor_tension_and_interaction() {
+        let ab = std::f64::consts::PI * 0.019f64.powi(2) / 4.0;
+        // NBR 8800 6.3.3.1: 0.75·Ab·fub/γa2, F1554 Gr36 Ø19
+        let (ft, _, _) = Family::Nbr8800.bolt_tension(0.019, 400e6);
+        assert!((ft - 0.75 * ab * 400e6 / 1.35).abs() < 1e-6);
+        // AISC J3.6: φ·0.75·Fu·Ab
+        let (ft, _, _) = Family::Aisc360.bolt_tension(0.019, 400e6);
+        assert!((ft - 0.75 * 0.75 * 400e6 * ab).abs() < 1e-6);
+        // EN 1993-1-8: 0.9·fub·As/γM2
+        let (ft, _, _) = Family::Ec3.bolt_tension(0.019, 400e6);
+        assert!((ft - 0.9 * 400e6 * 0.78 * ab / 1.25).abs() < 1e-6);
+        // elliptical for NBR/AISC/IS, linear with 1.4 for EC3
+        let (k, _, _) = Family::Nbr8800.bolt_interaction(30.0, 60.0, 40.0, 80.0);
+        assert!((k - 0.5).abs() < 1e-12);
+        let (k, _, _) = Family::Ec3.bolt_interaction(30.0, 60.0, 56.0, 80.0);
+        assert!((k - 1.0).abs() < 1e-12);
     }
 }

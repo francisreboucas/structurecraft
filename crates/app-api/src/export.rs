@@ -275,8 +275,8 @@ fn member_bar_runs(e: &Element) -> Vec<BarRun> {
                     mark: m,
                 });
             }
-            if let (Some(m), Some(t)) = (find("top"), r.top) {
-                let inset = r.cover + st + t.diameter / 2.0;
+            if let Some(m) = find("top").or_else(|| find("hangers")) {
+                let inset = r.cover + st + m.diameter / 2.0;
                 out.push(BarRun {
                     origins: row(m.count, inset, h / 2.0 - inset),
                     centreline: straight(),

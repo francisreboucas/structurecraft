@@ -106,7 +106,6 @@ pub fn flexure(s: &IShape, fy: f64, e: f64, lb: f64, cb: f64) -> (f64, &'static 
     (mn, mode, steps)
 }
 
-/// Nominal compressive strength Pn (E3) about the minor axis, K = 1.
 /// Resistance factor for shear in the flanges (G1; φv = 1.0 of G2.1(a) is for webs only).
 const PHI_V_FLANGES: f64 = 0.9;
 
@@ -157,6 +156,7 @@ pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64) -> (f64, Vec<S>) {
     (vn, steps)
 }
 
+/// Nominal compressive strength Pn (E3) about the minor axis, K = 1.
 pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
     let slender = l / s.ry;
     let fe = std::f64::consts::PI.powi(2) * e / (slender * slender);

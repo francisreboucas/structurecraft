@@ -135,6 +135,8 @@ impl StructureApp {
         let next = self.next_place_mark(kind, &next_prefix);
         let mut go_plan = None;
         let mut finish = false;
+        let mut pick_profile: Option<String> = None;
+        let mut pick_material: Option<String> = None;
         let st = self.placing.settings(kind, family, ws);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -163,15 +165,25 @@ impl StructureApp {
                         label(ui, &t("ui.props.section"));
                         match family {
                             MaterialFamily::Steel => {
-                                dialog::section_combo(
-                                    ui,
-                                    "place-profile",
-                                    fit(ui, 200.0),
-                                    &mut st.profile,
-                                    &profiles,
-                                    &t("ui.form.search_profile"),
-                                    &f_len,
-                                );
+                                // typed or searched here; the full catalog tree with "…"
+                                ui.horizontal(|ui| {
+                                    dialog::section_combo(
+                                        ui,
+                                        "place-profile",
+                                        fit(ui, 200.0) - 30.0,
+                                        &mut st.profile,
+                                        &profiles,
+                                        &t("ui.form.search_profile"),
+                                        &f_len,
+                                    );
+                                    if ui
+                                        .button("…")
+                                        .on_hover_text(t("ui.pick.profile_title"))
+                                        .clicked()
+                                    {
+                                        pick_profile = Some(st.profile.clone());
+                                    }
+                                });
                             }
                             MaterialFamily::Concrete => {
                                 ui.horizontal(|ui| {
@@ -195,14 +207,23 @@ impl StructureApp {
                             MaterialFamily::Steel => ws.steel_grades,
                             MaterialFamily::Concrete => ws.concrete_classes,
                         };
-                        egui::ComboBox::from_id_salt("place-grade")
-                            .width(fit(ui, 140.0))
-                            .selected_text(&st.grade)
-                            .show_ui(ui, |ui| {
-                                for g in grades {
-                                    ui.selectable_value(&mut st.grade, g.to_string(), *g);
-                                }
-                            });
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_id_salt("place-grade")
+                                .width(fit(ui, 170.0) - 30.0)
+                                .selected_text(&st.grade)
+                                .show_ui(ui, |ui| {
+                                    for g in grades {
+                                        ui.selectable_value(&mut st.grade, g.to_string(), *g);
+                                    }
+                                });
+                            if ui
+                                .button("…")
+                                .on_hover_text(t("ui.pick.material_title"))
+                                .clicked()
+                            {
+                                pick_material = Some(st.grade.clone());
+                            }
+                        });
                         ui.end_row();
                     },
                 );
@@ -230,13 +251,8 @@ impl StructureApp {
                                     .speed(1.0)
                                     .suffix("°"),
                             );
-                            for q in [0.0, 90.0] {
-                                if ui
-                                    .selectable_label(st.rotation == q, format!("{q:.0}°"))
-                                    .clicked()
-                                {
-                                    st.rotation = q;
-                                }
+                            if ui.button("+90°").clicked() {
+                                st.rotation = (st.rotation + 90.0) % 360.0;
                             }
                         });
                         ui.end_row();
@@ -353,6 +369,19 @@ impl StructureApp {
                 self.placing.save_preset(kind, family, &n);
             }
             self.placing.save_as = None;
+        }
+        if let Some(d) = pick_profile {
+            self.pick_profile(
+                crate::app::windows::pickers::PickFor::Place(kind, family),
+                &d,
+            );
+        }
+        if let Some(g) = pick_material {
+            self.pick_material(
+                crate::app::windows::pickers::PickFor::Place(kind, family),
+                family,
+                &g,
+            );
         }
         if let Some(lid) = go_plan {
             self.set_view(ViewKind::Plan(lid));

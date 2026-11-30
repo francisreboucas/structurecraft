@@ -3,6 +3,7 @@ use crate::app::dialog::{self, Choice, Footer, Spec};
 
 mod forms;
 mod levels;
+pub(crate) mod pickers;
 pub(crate) mod types;
 
 impl StructureApp {
@@ -16,6 +17,8 @@ impl StructureApp {
         self.help_window(ctx);
         self.preferences_window(ctx);
         self.type_window(ctx);
+        self.profile_picker_window(ctx);
+        self.material_picker_window(ctx);
         if self.connect_open {
             self.connect_window(ctx);
         }

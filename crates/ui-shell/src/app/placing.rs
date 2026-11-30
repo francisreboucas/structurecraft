@@ -107,15 +107,17 @@ impl PlaceSettings {
         }
     }
 
-    /// Keeps the settings valid in a workspace: a grade or section it does not offer goes back
-    /// to the standard one.
+    /// Keeps the settings valid: an unknown grade or section goes back to the standard one.
     fn fit(&mut self, kind: MemberKind, family: MaterialFamily, ws: &Workspace) {
         let std = Self::standard(kind, family, ws);
-        let grades: &[&str] = match family {
-            MaterialFamily::Steel => ws.steel_grades,
-            MaterialFamily::Concrete => ws.concrete_classes,
+        // any grade the system knows (the material picker can show them all)
+        let known = match family {
+            MaterialFamily::Steel => app_api::steel_domain::material::grade(&self.grade).is_some(),
+            MaterialFamily::Concrete => {
+                app_api::concrete_domain::material::grade(&self.grade).is_some()
+            }
         };
-        if !grades.contains(&self.grade.as_str()) {
+        if !known {
             self.grade = std.grade;
         }
         if family == MaterialFamily::Steel
@@ -447,8 +449,10 @@ mod tests {
         assert_eq!(back.presets, p.presets);
         p.delete_preset(k, f, "girt");
         assert_eq!(p.preset_names(k, f), vec![STANDARD.to_string()]);
-        // a European grade is not offered in Brazil
+        // a grade from another region is kept; an unknown one goes back to the standard
         p.settings(k, f, br).grade = "S355".into();
+        assert_eq!(p.settings(k, f, br).grade, "S355");
+        p.settings(k, f, br).grade = "XYZ".into();
         assert_eq!(p.settings(k, f, br).grade, br.steel_grades[0]);
         // tools keep separate settings
         assert_ne!(

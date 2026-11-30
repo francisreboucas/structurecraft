@@ -60,6 +60,9 @@ struct Status {
     at: Instant,
 }
 
+/// Where the user's parametric profiles are remembered.
+const USER_PROFILES_KEY: &str = "user_profiles.v1";
+
 /// How many status messages the log under the status bar keeps.
 const LOG_MAX: usize = 50;
 
@@ -183,6 +186,11 @@ pub struct StructureApp {
     status: Option<Status>,
     /// Placement tools: their settings and presets (side panel).
     placing: placing::Placing,
+    /// The open profile and material pickers.
+    profile_picker: Option<windows::pickers::ProfilePicker>,
+    material_picker: Option<windows::pickers::MaterialPicker>,
+    /// Parametric profiles the user kept ("My profiles" in the profile picker).
+    user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
     new_form: NewProjectForm,
@@ -336,6 +344,11 @@ impl StructureApp {
             checks_rev: None,
             status: None,
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
+            profile_picker: None,
+            material_picker: None,
+            user_profiles: get(USER_PROFILES_KEY)
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
             new_form: NewProjectForm::default(),
@@ -765,6 +778,10 @@ impl eframe::App for StructureApp {
         }
         storage.set_string("workspace", self.new_workspace.clone());
         storage.set_string(placing::STORAGE_KEY, self.placing.to_json());
+        storage.set_string(
+            USER_PROFILES_KEY,
+            serde_json::to_string(&self.user_profiles).unwrap_or_default(),
+        );
         storage.set_string(
             "recent",
             serde_json::to_string(&self.recent).unwrap_or_default(),

@@ -664,16 +664,33 @@ impl StructureApp {
                                     let mut chosen = now.clone();
                                     let profiles: Vec<String> =
                                         ws.profiles().iter().map(|p| p.to_string()).collect();
-                                    let w = fit(ui, 180.0);
-                                    super::super::dialog::section_combo(
-                                        ui,
-                                        "sec",
-                                        w,
-                                        &mut chosen,
-                                        &profiles,
-                                        &tr(l, "ui.form.search_profile"),
-                                        &f,
-                                    );
+                                    let w = fit(ui, 180.0) - 30.0;
+                                    ui.horizontal(|ui| {
+                                        super::super::dialog::section_combo(
+                                            ui,
+                                            "sec",
+                                            w,
+                                            &mut chosen,
+                                            &profiles,
+                                            &tr(l, "ui.form.search_profile"),
+                                            &f,
+                                        );
+                                        // the full catalog tree
+                                        if ui
+                                            .button("…")
+                                            .on_hover_text(tr(l, "ui.pick.profile_title"))
+                                            .clicked()
+                                        {
+                                            self.profile_picker = Some(
+                                                crate::app::windows::pickers::ProfilePicker::new(
+                                                    crate::app::windows::pickers::PickFor::Element(
+                                                        id,
+                                                    ),
+                                                    &now,
+                                                ),
+                                            );
+                                        }
+                                    });
                                     if chosen != now {
                                         cmds.push((
                                             tra(

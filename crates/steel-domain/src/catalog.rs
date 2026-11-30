@@ -81,6 +81,9 @@ pub struct CatalogFile {
     /// Bolt series: the bolts and anchor rods of the region.
     #[serde(default, rename = "bolt")]
     pub bolts: Vec<BoltGrade>,
+    /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
+    #[serde(skip)]
+    pub user: bool,
 }
 
 /// A bolt or anchor rod of a bolt series: its standard (or property class), strength and
@@ -636,7 +639,10 @@ pub fn catalogs() -> &'static [CatalogFile] {
                     .map_err(|e| e.to_string())
                     .and_then(|t| parse(&t))
                 {
-                    Ok(c) => out.push(c),
+                    Ok(mut c) => {
+                        c.user = true;
+                        out.push(c)
+                    }
                     Err(e) => eprintln!("catalog {}: {e}", f.display()),
                 }
             }
@@ -675,6 +681,35 @@ pub fn lookup(designation: &str) -> Option<SectionProperties> {
 /// Source and status of the table a shape comes from.
 pub fn provenance(designation: &str) -> Option<(&'static str, &'static str)> {
     find(designation).map(|(c, _)| (c.source.as_str(), c.status.as_str()))
+}
+
+/// Every shape of the loaded catalogs with the file it comes from, in load order; a designation
+/// given by several files appears once, from the last one (the one `lookup` uses).
+pub fn shapes() -> Vec<(&'static CatalogFile, &'static Shape)> {
+    let mut out: Vec<(&'static CatalogFile, &'static Shape)> = vec![];
+    for c in catalogs() {
+        for s in &c.shapes {
+            let key = normalize(&s.designation);
+            match out
+                .iter()
+                .position(|(_, o)| normalize(&o.designation) == key)
+            {
+                Some(i) => out[i] = (c, s),
+                None => out.push((c, s)),
+            }
+        }
+    }
+    out
+}
+
+/// The series a designation belongs to: its leading letters ("W", "HP", "CVS", "IPE").
+pub fn series_of(designation: &str) -> String {
+    designation
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_ascii_uppercase()
 }
 
 pub fn designations() -> Vec<&'static str> {
@@ -874,6 +909,29 @@ tf = 8.28
         assert!((p.flange_thickness.unwrap() - 0.0107).abs() < 1e-12);
         assert!((p.torsion_constant.unwrap() - 20.12e-8).abs() < 1e-14);
         assert!(super::parse(&row(9000.0)).is_err());
+    }
+
+    /// The profile tree lists every designation once, with the table it comes from, and
+    /// groups it by its series.
+    #[test]
+    fn shapes_are_listed_once_with_their_series() {
+        let all = super::shapes();
+        let mut seen = std::collections::HashSet::new();
+        for (_, s) in &all {
+            assert!(
+                seen.insert(super::normalize(&s.designation)),
+                "{}",
+                s.designation
+            );
+        }
+        let (c, _) = all
+            .iter()
+            .find(|(_, s)| s.designation == "HP310x79")
+            .unwrap();
+        assert!(c.status == "official" && !c.user);
+        assert_eq!(super::series_of("HP310x79"), "HP");
+        assert_eq!(super::series_of("cvs 300x47"), "CVS");
+        assert_eq!(super::series_of("IPE300"), "IPE");
     }
 
     /// Every plate of the catalogs has its physical parameters: mass from the thickness, the

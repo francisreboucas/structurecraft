@@ -67,13 +67,15 @@ impl StructureApp {
             ui.memory_mut(|mem| mem.request_focus(search_id));
         }
         ui.horizontal(|ui| {
-            let combo_w = 110.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let combo_w = 104.0;
             ui.add(
                 egui::TextEdit::singleline(&mut self.tree_filter)
                     .id(search_id)
                     .hint_text(tr(l, "ui.tree.filter"))
-                    .desired_width(ui.available_width() - combo_w - 8.0),
-            );
+                    .desired_width(ui.available_width() - combo_w - 4.0),
+            )
+            .on_hover_text(tr(l, "ui.tree.filter_tip"));
             egui::ComboBox::from_id_salt("nav-group")
                 .width(combo_w)
                 .selected_text(tr(l, self.nav_group.label()))
@@ -85,7 +87,7 @@ impl StructureApp {
                 .response
                 .on_hover_text(tr(l, "ui.tree.group_by"));
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
         // ---- groups
         let filter = self.tree_filter.trim().to_lowercase();
@@ -101,7 +103,9 @@ impl StructureApp {
                 3
             }
         };
-        let mut groups: Vec<(String, Vec<&app_api::core_bim::Element>, GroupKey)> = Vec::new();
+        // (name, muted detail, elements, key)
+        let mut groups: Vec<(String, String, Vec<&app_api::core_bim::Element>, GroupKey)> =
+            Vec::new();
         let matches = |e: &app_api::core_bim::Element| {
             filter.is_empty()
                 || e.label().to_lowercase().contains(&filter)
@@ -119,12 +123,12 @@ impl StructureApp {
                         .copied()
                         .filter(|e| e.level == Some(lv.id))
                         .collect();
-                    let title = format!(
-                        "{} ({})",
-                        lv.name,
-                        f.quantity(Quantity::Length, lv.elevation)
-                    );
-                    groups.push((title, items, GroupKey::Level(Some(lv.id))));
+                    groups.push((
+                        lv.name.clone(),
+                        f.quantity(Quantity::Length, lv.elevation),
+                        items,
+                        GroupKey::Level(Some(lv.id)),
+                    ));
                 }
                 let loose: Vec<_> = elements
                     .iter()
@@ -132,7 +136,12 @@ impl StructureApp {
                     .filter(|e| e.level.is_none())
                     .collect();
                 if !loose.is_empty() {
-                    groups.push((tr(l, "ui.tree.no_level"), loose, GroupKey::Level(None)));
+                    groups.push((
+                        tr(l, "ui.tree.no_level"),
+                        String::new(),
+                        loose,
+                        GroupKey::Level(None),
+                    ));
                 }
             }
             NavGroup::Kind => {
@@ -141,7 +150,12 @@ impl StructureApp {
                     by.entry(kind_key(e)).or_default().push(*e);
                 }
                 for (k, items) in by {
-                    groups.push((tr(l, k), items, GroupKey::Other(k.to_string())));
+                    groups.push((
+                        tr(l, k),
+                        String::new(),
+                        items,
+                        GroupKey::Other(k.to_string()),
+                    ));
                 }
             }
             NavGroup::Section => {
@@ -151,7 +165,7 @@ impl StructureApp {
                     by.entry(k).or_default().push(*e);
                 }
                 for (k, items) in by {
-                    groups.push((k.clone(), items, GroupKey::Other(k)));
+                    groups.push((k.clone(), String::new(), items, GroupKey::Other(k)));
                 }
             }
             NavGroup::Status => {
@@ -168,18 +182,23 @@ impl StructureApp {
                         .filter(|e| status_of(&e.id) as usize == k)
                         .collect();
                     if !items.is_empty() {
-                        groups.push((tr(l, name), items, GroupKey::Other(name.to_string())));
+                        groups.push((
+                            tr(l, name),
+                            String::new(),
+                            items,
+                            GroupKey::Other(name.to_string()),
+                        ));
                     }
                 }
             }
         }
         for g in &mut groups {
-            g.1.sort_by_key(|e| e.label());
+            g.2.sort_by_key(|e| e.label());
         }
         // flat order of the rows, for Shift ranges and the arrow keys
         let order: Vec<Id> = groups
             .iter()
-            .flat_map(|g| g.1.iter().map(|e| e.id))
+            .flat_map(|g| g.2.iter().map(|e| e.id))
             .collect();
 
         let mut clicked: Option<(Id, egui::Modifiers)> = None;
@@ -190,7 +209,7 @@ impl StructureApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (title, items, key) in &groups {
+                for (title, detail, items, key) in &groups {
                     if items.is_empty() && !filter.is_empty() {
                         continue;
                     }
@@ -209,11 +228,12 @@ impl StructureApp {
                     }
                     let head = state.show_header(ui, |ui| {
                         let r = ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{title}  ·  {}", items.len())).strong(),
-                            )
-                            .sense(egui::Sense::click()),
+                            egui::Label::new(RichText::new(title).strong())
+                                .sense(egui::Sense::click()),
                         );
+                        if !detail.is_empty() {
+                            ui.label(RichText::new(detail).small().color(t.text_weak));
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if eye(ui, !all_hidden)
                                 .on_hover_text(tr(l, "ui.tree.toggle_visibility"))
@@ -221,6 +241,7 @@ impl StructureApp {
                             {
                                 toggle_hidden.push((ids.clone(), !all_hidden));
                             }
+                            count_badge(ui, items.len());
                         });
                         r
                     });
@@ -315,15 +336,46 @@ impl StructureApp {
                     }
                 }
                 // loads and grid lines: read-only summaries with shortcuts to their editors
+                ui.add_space(4.0);
                 ui.separator();
                 let n_loads = m.member_loads.len();
-                ui.label(
-                    RichText::new(format!("{}  ·  {}", tr(l, "ui.props.loads"), n_loads)).strong(),
-                );
-                for c in m.load_cases.keys() {
-                    let n = m.member_loads.values().filter(|ld| &ld.case == c).count();
-                    ui.label(RichText::new(format!("   {c}  ·  {n}")).color(t.text_weak));
-                }
+                egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    egui::Id::new("nav-loads"),
+                    true,
+                )
+                .show_header(ui, |ui| {
+                    ui.label(RichText::new(tr(l, "ui.props.loads")).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(18.0 + 4.0);
+                        count_badge(ui, n_loads);
+                    });
+                })
+                .body(|ui| {
+                    for c in m.load_cases.keys() {
+                        let n = m.member_loads.values().filter(|ld| &ld.case == c).count();
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), crate::theme::space::ROW),
+                            egui::Sense::hover(),
+                        );
+                        let p = ui.painter();
+                        let cy = rect.center().y;
+                        p.text(
+                            egui::pos2(rect.left() + 6.0, cy),
+                            egui::Align2::LEFT_CENTER,
+                            c,
+                            egui::TextStyle::Body.resolve(ui.style()),
+                            t.text,
+                        );
+                        p.text(
+                            egui::pos2(rect.right() - 30.0, cy),
+                            egui::Align2::RIGHT_CENTER,
+                            n.to_string(),
+                            egui::TextStyle::Small.resolve(ui.style()),
+                            t.text_weak,
+                        );
+                    }
+                });
             });
 
         // ---- keyboard (pointer over the panel, nothing being typed)
@@ -477,6 +529,12 @@ fn kind_icon(e: &app_api::core_bim::Element) -> Icon {
         None if matches!(e.kind, ElementKind::Connection { .. }) => Icon::Connect,
         None => Icon::Material,
     }
+}
+
+/// The number of elements of a group, muted, at the right of its header.
+fn count_badge(ui: &mut Ui, n: usize) {
+    let t = crate::theme::of(ui);
+    ui.label(RichText::new(n.to_string()).small().color(t.text_weak));
 }
 
 /// A clickable visibility eye (open: shown, struck through: hidden).

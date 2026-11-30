@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "AISC 360-22 shear parallel to the flanges (G6) of a W250x25.3 (A992) cantilever column bent about its weak axis",
+  "source": "ANSI/AISC 360-22 G6 with G2.2 (Cv2, kv = 1.2, h/tw = bf/2tf) and G1 (φv = 0.90); properties from the Gerdau table (rev. 11/2018): bf = 102 mm, tf = 8.4 mm; bf/2tf = 6.07 ≤ 1.10√(kv·E/Fy) = 29.01 → Cv2 = 1.0; Vn = 0.6·345 MPa·2·102·8.4 mm² = 354.72 kN; φVn = 319.24 kN. Demand = the factored tip load by statics: 10 kN live load in the minor-axis direction × 1.6 (ASCE 7-22 2.3.1, 1.2D + 1.6L) = 16 kN.",
+  "workspace": "us",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "Q",
+      "force": [
+        10000,
+        0,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "check": "check.shear_minor",
+      "code": "aisc360",
+      "field": "demand",
+      "value": 16000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "check": "check.shear_minor",
+      "code": "aisc360",
+      "field": "capacity",
+      "value": 319243.68,
+      "tol": 1e-06
+    }
+  ]
+}

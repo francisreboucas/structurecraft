@@ -1192,7 +1192,11 @@ impl Session {
                 let mat = Self::material_ref(material)
                     .filter(|m| m.family == MaterialFamily::Steel)
                     .ok_or_else(|| format!("'{material}' is not a steel grade"))?;
-                let spec: ConnectionSpec = serde_json::from_value(spec.clone())
+                // a catalog plate ("CH 25") gives the template its thickness
+                let mut spec = spec.clone();
+                let plates = crate::workspace::workspace(&m.info.workspace).plates();
+                steel_domain::connection::apply_plate(&mut spec, plates)?;
+                let spec: ConnectionSpec = serde_json::from_value(spec)
                     .map_err(|e| format!("invalid connection spec: {e}"))?;
                 spec.validate()?;
                 if members.is_empty() {
@@ -1215,7 +1219,9 @@ impl Session {
                         return Err("base plates go on columns".into());
                     }
                     (_, MemberKind::Column) => {
-                        return Err("shear tabs and end plates go on beams or braces".into());
+                        return Err(
+                            "shear tabs, end plates and anchor plates go on beams or braces".into(),
+                        );
                     }
                     _ => {}
                 }
@@ -1990,20 +1996,34 @@ impl Session {
                 }
                 _ => None,
             };
-            if let Some(t) = t.filter(|t| *t > 0.0 && !series.contains(*t)) {
-                let mut args = std::collections::BTreeMap::new();
-                args.insert("element".into(), e.label());
-                args.insert("thickness".into(), steel_domain::catalog::mm_text(t));
-                args.insert("series".into(), series.name().into());
-                let next = series.at_least(t).map(|s| series.label(s));
-                args.insert("suggested".into(), next.unwrap_or_else(|| "—".into()));
-                out.push(Issue {
-                    severity: core_bim::Severity::Warning,
-                    code: "issue.nonstandard_plate".into(),
-                    entity: Some(e.id),
-                    args,
-                });
-            }
+            let Some(t) = t.filter(|t| *t > 0.0) else {
+                continue;
+            };
+            let mut args = std::collections::BTreeMap::new();
+            args.insert("element".into(), e.label());
+            args.insert("series".into(), series.name().into());
+            let code = match series.plate(t) {
+                None => {
+                    args.insert("thickness".into(), steel_domain::catalog::mm_text(t));
+                    let next = series.at_least(t).map(|s| series.name_of(s));
+                    args.insert("suggested".into(), next.unwrap_or_else(|| "—".into()));
+                    "issue.nonstandard_plate"
+                }
+                // the catalog plate does not come in the element's steel
+                Some(p) if !p.supplied_in(&e.material.grade) => {
+                    args.insert("plate".into(), p.designation.clone());
+                    args.insert("grade".into(), e.material.grade.clone());
+                    args.insert("grades".into(), p.grades.join(", "));
+                    "issue.plate_grade_not_supplied"
+                }
+                Some(_) => continue,
+            };
+            out.push(Issue {
+                severity: core_bim::Severity::Warning,
+                code: code.into(),
+                entity: Some(e.id),
+                args,
+            });
         }
         out
     }
@@ -2011,7 +2031,7 @@ impl Session {
     /// Connections whose bolts (or anchor rods) are not in the workspace's bolt catalog: an
     /// unknown standard, or a diameter that is not a commercial one (with the nearest).
     fn bolt_issues(&self) -> Vec<Issue> {
-        use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
+        use steel_domain::connection::ConnectionSpec;
         let Some(series) = self.workspace().bolts() else {
             return vec![];
         };
@@ -2023,10 +2043,7 @@ impl Session {
             let Ok(spec) = ConnectionSpec::from_params(params) else {
                 continue;
             };
-            let bolt = match &spec.template {
-                T::ShearTab { bolts, .. } | T::EndPlate { bolts, .. } => &bolts.bolt,
-                T::BasePlate { anchors, .. } => &anchors.bolt,
-            };
+            let bolt = &spec.template.bolts().bolt;
             let d = steel_domain::catalog::mm_text(bolt.diameter);
             let mut args = std::collections::BTreeMap::new();
             args.insert("element".into(), e.label());
@@ -2039,6 +2056,14 @@ impl Session {
                     let near = g.nearest(bolt.diameter).map(|n| g.label(n));
                     args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
                     "issue.nonstandard_bolt"
+                }
+                // anchor rods belong in concrete (base and anchor plates), bolts in steel
+                Some(g) if g.anchor != spec.template.anchored() => {
+                    if g.anchor {
+                        "issue.anchor_as_bolt"
+                    } else {
+                        "issue.bolt_as_anchor"
+                    }
                 }
                 Some(_) => continue,
             };
@@ -2902,7 +2927,7 @@ mod tests {
         .unwrap();
         let w = warn(&s);
         assert_eq!(w.len(), 1);
-        assert_eq!(w[0].args["suggested"], "12.5");
+        assert_eq!(w[0].args["suggested"], "CH 12.5");
         // not plane, not steel, absurd thickness
         let skew = Command::CreatePlate {
             outline: vec![
@@ -2965,6 +2990,55 @@ mod tests {
             s.validate()
                 .iter()
                 .any(|i| i.code == "issue.nonstandard_plate")
+        );
+    }
+
+    /// A rigid anchor plate cut from a catalog plate is placed on a beam end, checked
+    /// (anchors in shear, plate rigidity under the end forces), listed under its plate with the
+    /// catalog mass and not warned about; on a column it is refused; a plate in a steel it is
+    /// not supplied in gets a warning.
+    #[test]
+    fn anchor_plates_are_cut_from_catalog_plates() {
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        let anchor = |member: &str, name: &str| {
+            serde_json::from_value::<Command>(serde_json::json!({
+                "op": "create_connection", "members": [member], "material": "A36", "name": name,
+                "spec": {"template": "anchor_plate", "at": "end", "plate": "CH 19", "b": 0.25,
+                    "l": 0.35, "fc": 30e6,
+                    "anchors": {"bolt": {"standard": "F1554 Gr36", "diameter": 0.019},
+                        "rows": 2, "cols": 2, "pitch": 0.25, "gauge": 0.15}}
+            }))
+            .unwrap()
+        };
+        cmds.push(anchor("SB1", "AP1"));
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        let ap = s.model().resolve("AP1").unwrap();
+        let checks = s.check("nbr8800").unwrap();
+        let mine: Vec<_> = checks.iter().filter(|c| c.element == ap).collect();
+        for key in ["check.anchor_shear", "check.anchor_plate_rigidity"] {
+            assert!(mine.iter().any(|c| c.check == key), "{key} in {mine:?}");
+        }
+        let bom = crate::bom::material_list(s.model());
+        let line = bom.plates.iter().find(|p| p.connection == "AP1").unwrap();
+        assert_eq!(line.name, "CH 19");
+        assert!((line.mass - 0.25 * 0.35 * 7.85 * 19.0).abs() < 1e-9);
+        assert!((line.size[2] - 0.35).abs() < 1e-12);
+        assert!(s.validate().iter().all(|i| i.entity != Some(ap)));
+        assert!(s.execute(&[anchor("SC1", "AP2")], &h).is_err());
+        // S355 is not supplied as a Brazilian plate
+        let mut odd = anchor("SB1", "AP3");
+        if let Command::CreateConnection { material, .. } = &mut odd {
+            *material = "S355".into();
+        }
+        s.execute(&[odd], &h).unwrap();
+        let ap3 = s.model().resolve("AP3").unwrap();
+        assert!(
+            s.validate()
+                .iter()
+                .any(|i| i.entity == Some(ap3) && i.code == "issue.plate_grade_not_supplied")
         );
     }
 

@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "name": "NBR 8800 shear parallel to the flanges (5.4.3.5) of a W250x25.3 (A572-50) cantilever column bent about its weak axis",
+  "source": "ABNT NBR 8800 5.4.3.5 with 5.4.3.1.1 and 5.4.3.1.2 (kv = 1.2, λ = bf/2tf, Aw = 2·bf·tf, γa1 = 1.10); properties from the Gerdau table (rev. 11/2018): bf = 102 mm, tf = 8.4 mm; λ = 6.07 ≤ λp = 1.10√(kv·E/fy) = 29.01 → VRd = Vpl/γa1 = 0.60·345 MPa·2·102·8.4 mm² / 1.10 = 322.47 kN. Demand = the factored tip load by statics: 10 kN variable action in the minor-axis direction × γq = 1.4 (NBR 8681, normal combination) = 14 kN.",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "Q",
+      "force": [
+        10000,
+        0,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "check": "check.shear_minor",
+      "code": "nbr8800",
+      "field": "demand",
+      "value": 14000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "check": "check.shear_minor",
+      "code": "nbr8800",
+      "field": "capacity",
+      "value": 322468.36,
+      "tol": 1e-06
+    }
+  ]
+}

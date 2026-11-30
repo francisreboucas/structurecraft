@@ -127,103 +127,6 @@ impl StructureApp {
         }
     }
 
-    /// Member buttons of the Steel and Concrete tabs: in a 2D view they start the click
-    /// placement tool, in 3D they open the placement form. The command carries the material.
-    pub(crate) fn member_action(&mut self, kind: MemberKind, family: MaterialFamily) {
-        self.member_form.family = family;
-        if self.view_kind == ViewKind::ThreeD {
-            self.open_member_form(kind);
-        } else {
-            self.open_member_form(kind);
-            self.member_form.open = false;
-            self.tool = Tool::Place(kind);
-            self.pending = None;
-        }
-    }
-
-    /// A placement click at a snapped world point.
-    pub(crate) fn place_point(&mut self, p: [f64; 3]) {
-        let marks = self.ws().marks;
-        let Tool::Place(kind) = self.tool else { return };
-        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
-            return;
-        };
-        let mut levels: Vec<_> = m.levels.values().cloned().collect();
-        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-        let (start, end) = match (kind, self.view_kind) {
-            (MemberKind::Column, ViewKind::Plan(lid)) => {
-                // columns placed in a plan rise from the level below up to this level
-                let i = levels.iter().position(|l| l.id == lid).unwrap_or(0);
-                let (base, top) = if i > 0 {
-                    (&levels[i - 1], &levels[i])
-                } else if let Some(next) = levels.get(1) {
-                    (&levels[0], next)
-                } else {
-                    return self.error(tr(self.locale, "ui.err.column_two_levels"));
-                };
-                ([p[0], p[1], base.elevation], [p[0], p[1], top.elevation])
-            }
-            (MemberKind::Brace, ViewKind::Plan(_)) => {
-                return self.error(tr(self.locale, "ui.err.brace_in_elevation"));
-            }
-            _ => match self.pending.take() {
-                None => {
-                    self.pending = Some(p);
-                    return;
-                }
-                Some(a) => (a, p),
-            },
-        };
-        let len = ((end[0] - start[0]).powi(2)
-            + (end[1] - start[1]).powi(2)
-            + (end[2] - start[2]).powi(2))
-        .sqrt();
-        if len < 1e-3 {
-            self.pending = Some(p);
-            return;
-        }
-        let base_z = start[2].min(end[2]);
-        let level = levels
-            .iter()
-            .find(|l| (l.elevation - base_z).abs() < 0.02)
-            .map(|l| l.name.clone());
-        let f = &self.member_form;
-        let (material, section) = match f.family {
-            MaterialFamily::Steel => (
-                f.steel_grade.clone(),
-                super::dialog::steel_section(&f.profile),
-            ),
-            MaterialFamily::Concrete => (
-                f.concrete_class.clone(),
-                SectionRef::Rectangular {
-                    b: f.b_cm / 100.0,
-                    h: f.h_cm / 100.0,
-                },
-            ),
-        };
-        let name = next_mark(&m, kind, marks);
-        let intent = tra(self.locale, "ui.intent.member", &[("element", &name)]);
-        let cmd = Command::CreateMember {
-            member_type: None,
-            kind,
-            start,
-            end,
-            material,
-            section,
-            name: Some(name),
-            level,
-            rotation: self.member_form.rotation,
-            releases: self
-                .member_form
-                .pinned
-                .then_some(app_api::core_bim::Releases::PINNED),
-        };
-        if self.run(&intent, vec![cmd]) && kind == MemberKind::Beam {
-            // beams chain: the end point starts the next one (Esc stops)
-            self.pending = Some(end);
-        }
-    }
-
     /// Runs the new axes of a direct edit as one transaction.
     pub(crate) fn apply_axes(&mut self, edits: Vec<view2d::AxisEdit>) {
         if edits.is_empty() {
@@ -418,36 +321,10 @@ impl StructureApp {
         if let Some((min, max)) = self
             .session
             .as_ref()
-            .and_then(|s| viewport::bounds(s.model()))
+            .and_then(|s| viewport::view_bounds(s.model()))
         {
             self.cam.fit(min, max);
         }
-    }
-
-    pub(crate) fn open_member_form(&mut self, kind: MemberKind) {
-        let marks = self.ws().marks;
-        let Some(s) = &self.session else { return };
-        let m = s.model();
-        let mut levels: Vec<_> = m.levels.values().collect();
-        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
-        let f = &mut self.member_form;
-        f.kind = kind;
-        f.pinned = kind == MemberKind::Brace;
-        f.base_level = levels.first().map(|l| l.id);
-        f.top_level = levels.get(1).or(levels.first()).map(|l| l.id);
-        f.level = if kind == MemberKind::Column {
-            f.base_level
-        } else {
-            f.top_level
-        };
-        if kind == MemberKind::Beam
-            && let Some(top) = levels.get(1).or(levels.first())
-        {
-            f.start[2] = top.elevation;
-            f.end[2] = top.elevation;
-        }
-        f.name = next_mark(m, kind, marks);
-        f.open = true;
     }
 
     pub(crate) fn open_load_form(&mut self) {

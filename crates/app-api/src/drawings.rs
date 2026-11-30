@@ -19,7 +19,7 @@ pub struct BarMark {
     pub mark: String,
     /// "straight", "stirrup" (closed with hooks), "tie".
     pub shape: String,
-    /// What the bar is: "bottom", "top", "stirrups", "longitudinal", "ties", "bottom X"…
+    /// What the bar is: "bottom", "top", "hangers", "stirrups", "longitudinal", "ties", "bottom X"…
     pub role: String,
     pub diameter: f64,
     pub count: u32,
@@ -64,8 +64,17 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                     r.bottom.count,
                     l,
                 ));
-                if let Some(t) = r.top {
-                    v.push(("straight".into(), "top".into(), t.diameter, t.count, l));
+                match r.top {
+                    Some(t) => v.push(("straight".into(), "top".into(), t.diameter, t.count, l)),
+                    // no top bars by design: two hanger bars hold the stirrups' top corners, at
+                    // least as thick as the stirrup (NBR 6118 18.3.3.2, Amendment 1:2026)
+                    None => v.push((
+                        "straight".into(),
+                        "hangers".into(),
+                        r.stirrup_diameter,
+                        2,
+                        l,
+                    )),
                 }
                 let n = count_at(l, r.stirrup_spacing);
                 let per = 2.0 * ((b - 2.0 * r.cover).max(0.0) + (h - 2.0 * r.cover).max(0.0));
@@ -242,8 +251,8 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 let yb = r.cover + r.stirrup_diameter + r.bottom.diameter / 2.0;
                 d.line("REBAR", [r.cover, yb], [l - r.cover, yb]);
                 d.text("TEXT", [l / 2.0, yb - 0.12], th, &label(&bars[0]), true);
-                if let (Some(t), Some(m)) = (r.top, bars.iter().find(|m| m.role == "top")) {
-                    let yt = h - r.cover - r.stirrup_diameter - t.diameter / 2.0;
+                if let Some(m) = bars.iter().find(|m| m.role == "top" || m.role == "hangers") {
+                    let yt = h - r.cover - r.stirrup_diameter - m.diameter / 2.0;
                     d.line("REBAR", [r.cover, yt], [l - r.cover, yt]);
                     d.text("TEXT", [l / 2.0, h + 0.08], th, &label(m), true);
                 }
@@ -647,6 +656,34 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                     (*b, *l, *plate_thickness)
                 }
+                T::AnchorPlate {
+                    plate_thickness,
+                    b,
+                    l,
+                    anchors,
+                    ..
+                } => {
+                    // anchor bars or studs are welded on, so the plate has no holes: mark them
+                    let r = anchors.bolt.diameter / 2.0;
+                    for i in 0..anchors.rows {
+                        for j in 0..anchors.cols {
+                            let x = b / 2.0
+                                + (j as f64 - (anchors.cols - 1) as f64 / 2.0) * anchors.gauge;
+                            let y = l / 2.0
+                                + (i as f64 - (anchors.rows - 1) as f64 / 2.0) * anchors.pitch;
+                            d.line("TEXT", [x - r, y], [x + r, y]);
+                            d.line("TEXT", [x, y - r], [x, y + r]);
+                        }
+                    }
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        "anchors welded to the back face",
+                        false,
+                    );
+                    (*b, *l, *plate_thickness)
+                }
             };
             d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
             d.text(
@@ -763,6 +800,36 @@ mod tests {
         assert_eq!(count_at(6.0, 0.30), 21);
         assert_eq!(count_at(5.0, 0.15), 34);
         assert_eq!(count_at(0.0, 0.15), 1);
+    }
+
+    /// A beam without top bars by design gets two hanger bars of the stirrup's diameter in its
+    /// stirrups' top corners (NBR 6118 18.3.3.2, Amendment 1:2026); with top bars, none.
+    #[test]
+    fn beams_without_top_bars_get_hangers() {
+        let mut s = Session::new("t", "en-US");
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        cmds.push(
+            serde_json::from_value(serde_json::json!({
+                "op": "set_extension", "element": "B1", "key": "concrete.reinforcement",
+                "value": { "bottom": { "count": 3, "diameter": 0.0125 },
+                           "stirrup_diameter": 0.0063, "stirrup_spacing": 0.15, "cover": 0.03 }
+            }))
+            .unwrap(),
+        );
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let rows = bar_schedule(s.model());
+        let b1: Vec<_> = rows.iter().filter(|r| r.element == "B1").collect();
+        let hangers = b1.iter().find(|r| r.role == "hangers").unwrap();
+        assert_eq!((hangers.count, hangers.diameter), (2, 0.0063));
+        assert!(!b1.iter().any(|r| r.role == "top"));
+        // the example's other beams keep their top bars and get no hangers
+        assert!(
+            rows.iter()
+                .filter(|r| r.element != "B1")
+                .all(|r| r.role != "hangers")
+        );
     }
 
     /// Shop drawings of the example frame's steel beam (holes from its shear tab) and plates.

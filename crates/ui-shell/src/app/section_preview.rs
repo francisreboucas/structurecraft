@@ -363,6 +363,57 @@ pub(crate) fn section_card(ui: &mut Ui, section: &SectionRef, f: &Formatter, wid
     });
 }
 
+/// The card of a catalog plate: its physical parameters (thickness and tolerance, mass, the
+/// sheets it comes in, the grades it is supplied in) and the catalog it comes from.
+pub(crate) fn plate_card(
+    ui: &mut Ui,
+    p: &app_api::steel_domain::catalog::Plate,
+    series: app_api::steel_domain::catalog::PlateSeries,
+    l: app_api::i18n::Locale,
+) {
+    use app_api::steel_domain::catalog::mm_text;
+    let t = |k: &str| tr(l, k, &[]);
+    let list = |v: &[f64]| {
+        v.iter()
+            .map(|x| mm_text(x * 1e-3))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    ui.set_max_width(320.0);
+    ui.label(egui::RichText::new(&p.designation).strong());
+    ui.label(egui::RichText::new(series.name()).small().weak());
+    ui.add_space(4.0);
+    let thickness = match p.tolerance {
+        Some([lo, hi]) => format!("{} mm  ({lo:+} / {hi:+})", mm_text(p.thickness())),
+        None => format!("{} mm", mm_text(p.thickness())),
+    };
+    let rows = [
+        (t("ui.plate.thickness"), thickness),
+        (t("ui.plate.mass"), format!("{:.1} kg/m²", p.mass_per_m2())),
+        (t("ui.plate.widths"), format!("{} mm", list(&p.widths))),
+        (t("ui.plate.lengths"), format!("{} mm", list(&p.lengths))),
+        (t("ui.plate.grades"), p.grades.join(" · ")),
+    ];
+    egui::Grid::new(("plate-card", &p.designation))
+        .num_columns(2)
+        .spacing([12.0, 2.0])
+        .show(ui, |ui| {
+            for (k, v) in rows {
+                ui.label(egui::RichText::new(k).weak());
+                ui.label(v);
+                ui.end_row();
+            }
+        });
+    let tk = crate::theme::of(ui);
+    let (key, col) = if series.status() == "official" {
+        ("ui.section.official", tk.ok)
+    } else {
+        ("ui.section.illustrative", tk.warn)
+    };
+    ui.label(egui::RichText::new(t(key)).small().color(col))
+        .on_hover_text(series.source());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

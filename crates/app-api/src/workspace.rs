@@ -169,17 +169,30 @@ pub fn parametric_families() -> serde_json::Value {
     ])
 }
 
-/// A plate thickness series for discovery: thicknesses in mm and their names.
+/// A plate catalog for discovery: each structural plate with its physical parameters.
 pub fn plate_series_info(id: &str) -> Option<serde_json::Value> {
     let s = steel_domain::catalog::plate_series(id)?;
-    let t = s.thicknesses();
+    let plates: Vec<_> = s
+        .plates()
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "designation": p.designation,
+                "t_mm": p.t,
+                "mass_kg_m2": p.mass_per_m2(),
+                "tolerance_mm": p.tolerance,
+                "widths_mm": p.widths,
+                "lengths_mm": p.lengths,
+                "grades": p.grades,
+            })
+        })
+        .collect();
     Some(serde_json::json!({
         "id": s.id(),
         "name": s.name(),
         "source": s.source(),
         "status": s.status(),
-        "thicknesses_mm": t.iter().map(|v| v * 1000.0).collect::<Vec<_>>(),
-        "labels": t.iter().map(|v| s.label(*v)).collect::<Vec<_>>(),
+        "plates": plates,
     }))
 }
 

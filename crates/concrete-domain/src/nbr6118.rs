@@ -1,11 +1,11 @@
 //! ABNT NBR 6118:2023 — MVP subset. Assumptions are declared in `notes`.
 //!
 //! Beams: simple bending with ductility limit x/d ≤ 0.45 (14.6.4.3), required vs. provided
-//! reinforcement (with As,min), compression strut VRd2 (Model I), elastic deflection L/250,
-//! crack width of the bottom and top bars under the frequent combination (17.3.3.2).
+//! reinforcement (with As,min), shear by Model I (strut VRd2, stirrups VRd3 with the minimum
+//! ratio and the maximum spacing), elastic deflection L/250.
 //! Columns: concentric compression and biaxial bending (17.2.5.2) with the minimum moment and
 //! the local second-order effects of the approximate-curvature method (15.8.3.3.2).
-//! Pending (Phase 2): Branson/creep in deflection, VRd3/stirrups,
+//! Pending (Phase 2): Branson/creep in deflection, cracking (17.3),
 //! columns with minimum eccentricities and second-order effects (15.x), slabs, punching shear,
 //! foundations.
 
@@ -690,6 +690,52 @@ impl DesignCode for Nbr6118 {
                         );
                     }
                 }
+                // Bars in the stirrups' corners at least as thick as the stirrup (18.3.3.2,
+                // Amendment 1:2026); without top bars by design, hanger bars of the stirrup's
+                // diameter go in the bar schedule.
+                if let (Some(rb), Some(r)) = (&rebar, ctx.governing(LimitState::Uls, |r| r.v_max)) {
+                    let top = rb.top.map_or(rb.stirrup_diameter, |t| t.diameter);
+                    let corner = rb.bottom.diameter.min(top);
+                    let notes: &[&str] = if rb.top.is_none() {
+                        &["note.hangers_added"]
+                    } else {
+                        &[]
+                    };
+                    out.push(
+                        ctx.result(
+                            ID,
+                            "18.3.3.2 (Amendment 1:2026)",
+                            "check.stirrup_corner_bars",
+                            &r.combination,
+                            Quantity::SectionLength,
+                            rb.stirrup_diameter,
+                            corner,
+                            notes,
+                        )
+                        .with_steps(vec![
+                            S::fixed("ϕt", "step.stirrup", "", rb.stirrup_diameter, 1e3, "mm", 1),
+                            S::fixed(
+                                "ϕl,bottom",
+                                "step.bar_bottom",
+                                "",
+                                rb.bottom.diameter,
+                                1e3,
+                                "mm",
+                                1,
+                            ),
+                            S::fixed("ϕl,top", "step.bar_top", "", top, 1e3, "mm", 1),
+                            S::fixed(
+                                "ϕl,min",
+                                "step.corner_bar",
+                                "min(ϕl,bottom; ϕl,top) ≥ ϕt",
+                                corner,
+                                1e3,
+                                "mm",
+                                1,
+                            ),
+                        ]),
+                    );
+                }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let alpha_v2 = 1.0 - c.fck_mpa() / 250.0;
                     let v_rd2 = 0.27 * alpha_v2 * fcd * b * d;
@@ -731,6 +777,252 @@ impl DesignCode for Nbr6118 {
                             ),
                         ]),
                     );
+                    // Stirrups, Model I (17.4.2.2): VRd3 = Vc + Vsw, with Vc = Vc0 in bending
+                    // (no axial force), the minimum ratio (17.4.1.1.1) and the maximum spacing
+                    // (18.3.3.2). Vertical two-leg stirrups, CA-50 (fywk = fyk).
+                    let fctm = 0.3 * c.fck_mpa().powf(2.0 / 3.0) * 1e6;
+                    let fctd = 0.7 * fctm / material::GAMMA_C;
+                    let vc0 = 0.6 * fctd * b * d;
+                    let fywd = material::fyd().min(435e6);
+                    let rho_min = 0.2 * fctm / material::FYK;
+                    let asw_s_min = rho_min * b;
+                    let asw_s_calc = (r.v_max - vc0).max(0.0) / (0.9 * d * fywd);
+                    let asw_s_req = asw_s_calc.max(asw_s_min);
+                    let s_max = if r.v_max <= 0.67 * v_rd2 {
+                        (0.6 * d).min(0.30)
+                    } else {
+                        (0.3 * d).min(0.20)
+                    };
+                    let shear_base = vec![
+                        S::q("bw", "step.width", "", b, Quantity::SectionLength),
+                        S::q("d", "step.effective_depth", "", d, Quantity::SectionLength),
+                        S::q(
+                            "fctm",
+                            "step.fctm",
+                            "0.3 · fck^(2/3) (fck in MPa)",
+                            fctm,
+                            Quantity::Stress,
+                        ),
+                        S::q(
+                            "fctd",
+                            "step.fctd",
+                            "0.7 · fctm / γc",
+                            fctd,
+                            Quantity::Stress,
+                        ),
+                        S::q(
+                            "Vc0",
+                            "step.vc0",
+                            "0.6 · fctd · bw · d",
+                            vc0,
+                            Quantity::Force,
+                        ),
+                        S::q(
+                            "fywd",
+                            "step.fywd",
+                            "fyk / γs ≤ 435 MPa",
+                            fywd,
+                            Quantity::Stress,
+                        ),
+                    ];
+                    let rho_step = S::fixed(
+                        "ρsw,min",
+                        "step.rho_sw_min",
+                        "0.2 · fctm / fywk",
+                        rho_min,
+                        100.0,
+                        "%",
+                        3,
+                    );
+                    match &rebar {
+                        Some(rb) => {
+                            let asw =
+                                2.0 * std::f64::consts::PI * rb.stirrup_diameter.powi(2) / 4.0;
+                            let s = rb.stirrup_spacing;
+                            let v_sw = asw / s * 0.9 * d * fywd;
+                            let v_rd3 = vc0 + v_sw;
+                            let rho = asw / (b * s);
+                            let mut steps = shear_base.clone();
+                            steps.extend([
+                                S::fixed(
+                                    "ϕt",
+                                    "step.stirrup",
+                                    "",
+                                    rb.stirrup_diameter,
+                                    1e3,
+                                    "mm",
+                                    1,
+                                ),
+                                S::q("Asw", "step.asw", "2 legs", asw, Quantity::Area),
+                                S::fixed("s", "step.stirrup_spacing", "", s, 1e2, "cm", 1),
+                                S::q(
+                                    "Vsw",
+                                    "step.vsw",
+                                    "(Asw / s) · 0.9 · d · fywd",
+                                    v_sw,
+                                    Quantity::Force,
+                                ),
+                                S::q("VRd3", "step.vrd3", "Vc0 + Vsw", v_rd3, Quantity::Force),
+                            ]);
+                            out.push(
+                                ctx.result(
+                                    ID,
+                                    "17.4.2.2 (Model I)",
+                                    "check.shear_stirrups",
+                                    &r.combination,
+                                    Quantity::Force,
+                                    r.v_max,
+                                    v_rd3,
+                                    &[],
+                                )
+                                .with_steps(steps),
+                            );
+                            out.push(
+                                ctx.result(
+                                    ID,
+                                    "17.4.1.1.1",
+                                    "check.shear_min_ratio",
+                                    &r.combination,
+                                    Quantity::Area,
+                                    asw_s_min,
+                                    asw / s,
+                                    &["note.per_metre"],
+                                )
+                                .with_steps(vec![
+                                    S::q("bw", "step.width", "", b, Quantity::SectionLength),
+                                    S::q(
+                                        "fctm",
+                                        "step.fctm",
+                                        "0.3 · fck^(2/3) (fck in MPa)",
+                                        fctm,
+                                        Quantity::Stress,
+                                    ),
+                                    rho_step.clone(),
+                                    S::fixed(
+                                        "Asw/s,min",
+                                        "step.asw_s_min",
+                                        "ρsw,min · bw",
+                                        asw_s_min,
+                                        1e4,
+                                        "cm²/m",
+                                        2,
+                                    ),
+                                    S::fixed(
+                                        "ρsw",
+                                        "step.rho_sw",
+                                        "Asw / (bw · s)",
+                                        rho,
+                                        100.0,
+                                        "%",
+                                        3,
+                                    ),
+                                    S::q("Asw", "step.asw", "2 legs", asw, Quantity::Area),
+                                    S::fixed("s", "step.stirrup_spacing", "", s, 1e2, "cm", 1),
+                                    S::fixed(
+                                        "Asw/s",
+                                        "step.asw_s",
+                                        "Asw / s",
+                                        asw / s,
+                                        1e4,
+                                        "cm²/m",
+                                        2,
+                                    ),
+                                ]),
+                            );
+                            out.push(
+                                ctx.result(
+                                    ID,
+                                    "18.3.3.2",
+                                    "check.stirrup_spacing",
+                                    &r.combination,
+                                    Quantity::SectionLength,
+                                    s,
+                                    s_max,
+                                    &[],
+                                )
+                                .with_steps(vec![
+                                    S::q("VSd", "step.v_sd", "", r.v_max, Quantity::Force),
+                                    S::q("VRd2", "step.vrd2", "", v_rd2, Quantity::Force),
+                                    S::q(
+                                        "d",
+                                        "step.effective_depth",
+                                        "",
+                                        d,
+                                        Quantity::SectionLength,
+                                    ),
+                                    S::fixed("s", "step.stirrup_spacing", "", s, 1e2, "cm", 1),
+                                    S::q(
+                                        "smax",
+                                        "step.s_max",
+                                        "VSd ≤ 0.67·VRd2: 0.6·d ≤ 300 mm; else 0.3·d ≤ 200 mm",
+                                        s_max,
+                                        Quantity::SectionLength,
+                                    ),
+                                ]),
+                            );
+                        }
+                        None => {
+                            let v_rd3_req = vc0 + asw_s_req * 0.9 * d * fywd;
+                            let mut steps = shear_base.clone();
+                            steps.extend([
+                                S::fixed(
+                                    "Asw/s,calc",
+                                    "step.asw_s_calc",
+                                    "(VSd − Vc0) / (0.9 · d · fywd)",
+                                    asw_s_calc,
+                                    1e4,
+                                    "cm²/m",
+                                    2,
+                                ),
+                                rho_step,
+                                S::fixed(
+                                    "Asw/s,min",
+                                    "step.asw_s_min",
+                                    "ρsw,min · bw",
+                                    asw_s_min,
+                                    1e4,
+                                    "cm²/m",
+                                    2,
+                                ),
+                                S::fixed(
+                                    "Asw/s",
+                                    "step.asw_s_req",
+                                    "max(Asw/s,calc; Asw/s,min)",
+                                    asw_s_req,
+                                    1e4,
+                                    "cm²/m",
+                                    2,
+                                ),
+                                S::q(
+                                    "smax",
+                                    "step.s_max",
+                                    "VSd ≤ 0.67·VRd2: 0.6·d ≤ 300 mm; else 0.3·d ≤ 200 mm",
+                                    s_max,
+                                    Quantity::SectionLength,
+                                ),
+                                S::q(
+                                    "VRd3",
+                                    "step.vrd3",
+                                    "Vc0 + (Asw/s) · 0.9 · d · fywd",
+                                    v_rd3_req,
+                                    Quantity::Force,
+                                ),
+                            ]);
+                            out.push(
+                                ctx.result(
+                                    ID,
+                                    "17.4.2.2 (Model I)",
+                                    "check.shear_stirrups",
+                                    &r.combination,
+                                    Quantity::Force,
+                                    r.v_max,
+                                    v_rd3_req,
+                                    &["note.stirrups_required_reported"],
+                                )
+                                .with_steps(steps),
+                            );
+                        }
+                    }
                 }
                 if let Some(rb) = &rebar {
                     out.extend(crack_checks(ctx, rb, b, h, c.fck));

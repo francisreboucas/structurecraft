@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "name": "NBR 6118 beam 20×50 C25: stirrups ϕ5 @ 150 mm (VRd3 by Model I, minimum ratio, maximum spacing)",
+  "source": "Bastos, P. S. S., Torção em vigas de concreto armado, UNESP Bauru, May 2024, Example 1, beam V2 (pp. 28–29): bw = 20 cm, h = 50 cm, d = 46 cm, C25, CA-50, VSd = 73.4 kN, Vc0 = 70.8 kN, Asw,mín = 2.05 cm²/m, smax = 0.6·d = 27.6 cm (VSd ≤ 0.67·VRd2), stirrups ϕ5 @ 15 cm (2 legs). Vsw = (Asw/s)·0.9·d·fywd by NBR 6118 17.4.2.2 (Model I, α = 90°) with Asw/s = 2.618 cm²/m and fywd = 434.8 MPa = 47.12 kN, so VRd3 = Vc0 + Vsw = 117.92 kN. d = h − c − ϕt − ϕl/2 = 50 − 2.5 − 0.5 − 1.0 = 46 cm; the beam is simply supported (released ends), span 5 m, with the load that gives VSd = 73.4 kN. Tolerances cover the rounding of the source (Vc0 and Asw,mín to three figures).",
+  "workspace": "br-abnt",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3
+      ],
+      "material": "C25",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.3
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        5,
+        0,
+        0
+      ],
+      "end": [
+        5,
+        0,
+        3
+      ],
+      "material": "C25",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.3
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        5,
+        0,
+        3
+      ],
+      "material": "C25",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V2",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "V2",
+      "case": "G",
+      "q": 20971.429
+    },
+    {
+      "op": "set_extension",
+      "element": "V2",
+      "key": "concrete.reinforcement",
+      "value": {
+        "bottom": {
+          "count": 3,
+          "diameter": 0.02
+        },
+        "stirrup_diameter": 0.005,
+        "stirrup_spacing": 0.15,
+        "cover": 0.025
+      }
+    }
+  ],
+  "expect": [
+    {
+      "element": "V2",
+      "check": "check.shear_stirrups",
+      "code": "nbr6118",
+      "field": "demand",
+      "value": 73400.0,
+      "tol": 0.0001
+    },
+    {
+      "element": "V2",
+      "check": "check.shear_stirrups",
+      "code": "nbr6118",
+      "field": "capacity",
+      "value": 117923.9,
+      "tol": 0.002
+    },
+    {
+      "element": "V2",
+      "check": "check.shear_min_ratio",
+      "code": "nbr6118",
+      "field": "demand",
+      "value": 0.000205,
+      "tol": 0.002
+    },
+    {
+      "element": "V2",
+      "check": "check.stirrup_spacing",
+      "code": "nbr6118",
+      "field": "capacity",
+      "value": 0.276,
+      "tol": 1e-06
+    }
+  ]
+}

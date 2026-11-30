@@ -1006,6 +1006,26 @@ note.hangers_added = Sem armadura superior de cálculo: dois porta-estribos com 
 step.bar_bottom = Diâmetro da barra inferior
 step.bar_top = Diâmetro da barra superior (ou porta-estribo)
 step.corner_bar = Menor barra de canto
+check.shear_stirrups = Cisalhamento (estribos VRd3)
+check.shear_min_ratio = Taxa mínima de estribos
+check.stirrup_spacing = Espaçamento máximo dos estribos
+note.stirrups_required_reported = Estribos não definidos: informado o Asw/s necessário.
+step.fctm = Resistência média à tração do concreto
+step.fctd = Resistência de cálculo à tração do concreto
+step.vc0 = Parcela do concreto
+step.fywd = Resistência de cálculo dos estribos
+step.asw = Área do estribo (todos os ramos)
+step.stirrup_spacing = Espaçamento dos estribos
+step.vsw = Parcela dos estribos
+step.vrd3 = Força cortante resistente com estribos
+step.rho_sw_min = Taxa mínima de estribos
+step.rho_sw = Taxa de estribos
+step.s_max = Espaçamento máximo dos estribos
+step.asw_s_calc = Estribos necessários pela força cortante
+step.asw_s_min = Estribos mínimos
+step.asw_s_req = Estribos necessários
+note.per_metre = Valores por metro de comprimento da peça (cm²/m).
+step.asw_s = Estribos existentes
 
 ## Lançamento (painel lateral)
 ui.place.steel_column = Pilar metálico

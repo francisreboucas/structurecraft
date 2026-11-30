@@ -679,6 +679,7 @@ check.footing_flexure_x = Footing bending, bars along X
 check.footing_flexure_y = Footing bending, bars along Y
 check.punching = Punching shear
 note.soil_meyerhof = Soil pressure on the effective area (B − 2ex)·(L − 2ey), characteristic (rare) service combination, footing weight included.
+note.springs_lift_off = The base eccentricity exceeds B/6 or L/6 in a service combination: the footing lifts off and the linear springs of its subgrade modulus overestimate its rotational stiffness.
 note.punching_centric = Centric punching (moment transfer not included); soil reaction inside the perimeter deducted.
 step.eccentricity = Load eccentricity
 step.footing_weight = Footing self-weight

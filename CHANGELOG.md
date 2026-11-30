@@ -83,6 +83,7 @@ Nothing has been released yet; everything below will make up 0.1.0.
 - **Reference benchmarks.** `benchmarks/*.json` are versioned models with expected results, tolerances and their sources (simply supported and fixed-fixed limits, a wind-loaded cantilever, NBR 8800 bending and shear resistances, the NBR 6118 limiting moment); `stcad bench` runs them (exit code 4 on a failure), as do the test suite and CI. Benchmarks can turn self-weight off to compare with hand calculations.
 - **Continuous integration.** GitHub Actions runs formatting, clippy and tests on Linux, Windows and macOS, a build with the minimum Rust version (1.95, required by egui 0.36), the translation check and an end-to-end CLI smoke test (`scripts/smoke.sh`) in every workspace.
 - **Documentation.** `docs/ARCHITECTURE.md`, `docs/ui-study.md` (UI study of structural BIM software), `README.md` with a Portuguese copy in `README.pt-BR.md`, `CONTRIBUTING.md`.
+- **Portal benchmark under gravity and wind.** `benchmarks/20-nbr8681-portal-gravity-wind.json`: a fixed-base concrete portal (C30, columns 20×40 turned into the frame's plane, beam 20×50) under a beam line load and a wind force, checked in two NBR 8681 combinations against the slope-deflection closed form (moments, shear and axial forces).
 
 ### Changed
 

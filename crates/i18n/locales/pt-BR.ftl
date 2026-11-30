@@ -1004,11 +1004,12 @@ ui.section.illustrative = Valores ilustrativos
 
 ## Lançamento (painel lateral)
 ui.place.steel_column = Pilar metálico
+ui.place.hint_column_3d = Clique numa interseção do grid: o pilar sobe do pavimento de baixo até ela (no mais baixo, até o seguinte) · Esc conclui
+ui.place.hint_start_3d = Clique o primeiro ponto numa guia do grid ou na ponta de uma barra · Esc conclui
 ui.place.steel_beam = Viga metálica
 ui.place.steel_brace = Contraventamento metálico
 ui.place.concrete_column = Pilar de concreto
 ui.place.concrete_beam = Viga de concreto
-ui.place.hint_3d = Lançamento: abra uma planta ou elevação para clicar os pontos · Esc conclui
 ui.place.save = Salvar em “{ $preset }”
 ui.place.save_as = Salvar como…
 ui.place.delete = Excluir esta configuração
@@ -1027,7 +1028,6 @@ ui.place.pinned = Rótulas
 ui.place.both_ends = Nas duas extremidades
 ui.place.offset = Deslocamento
 ui.place.save_short = Salvar
-ui.place.open_plan_hint = Clicar no 3D chega com o grid como guia; por enquanto, lance numa planta:
 
 ## Seletores de perfil e material
 ui.pick.profile_title = Selecionar perfil

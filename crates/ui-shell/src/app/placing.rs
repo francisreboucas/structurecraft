@@ -278,6 +278,36 @@ impl Placing {
     }
 }
 
+/// Base and top heights of a column clicked on level `i` (levels sorted by elevation): from the
+/// level below up to that one (from the lowest to the next when it is the lowest), unless the
+/// settings tie it to named levels; plus the offsets. `Err` is the i18n key of the reason.
+fn column_span(
+    levels: &[app_api::core_bim::Level],
+    i: usize,
+    s: &PlaceSettings,
+) -> Result<(f64, f64), &'static str> {
+    let named = |n: &Option<String>| {
+        n.as_ref()
+            .and_then(|n| levels.iter().find(|l| &l.name == n))
+    };
+    let (auto_base, auto_top) = if i > 0 {
+        (levels.get(i - 1), levels.get(i))
+    } else {
+        (levels.first(), levels.get(1))
+    };
+    let (Some(base), Some(top)) = (
+        named(&s.base_level).or(auto_base),
+        named(&s.top_level).or(auto_top),
+    ) else {
+        return Err("ui.err.column_two_levels");
+    };
+    let (zb, zt) = (base.elevation + s.base_offset, top.elevation + s.top_offset);
+    if zt <= zb + 1e-3 {
+        return Err("ui.err.column_levels");
+    }
+    Ok((zb, zt))
+}
+
 impl StructureApp {
     /// Member buttons of the Steel and Concrete tabs: start the placement tool and show its
     /// settings in the side panel. The command carries the material.
@@ -315,25 +345,19 @@ impl StructureApp {
                 .cloned()
         };
         let (start, end) = match (kind, self.view_kind) {
-            (MemberKind::Column, ViewKind::Plan(lid)) => {
-                // a column clicked in a plan rises from the level below up to this level,
-                // unless its settings tie it to other levels
-                let i = levels.iter().position(|l| l.id == lid).unwrap_or(0);
-                let (auto_base, auto_top) = if i > 0 {
-                    (levels.get(i - 1), levels.get(i))
-                } else {
-                    (levels.first(), levels.get(1))
+            (MemberKind::Column, ViewKind::Plan(_) | ViewKind::ThreeD) => {
+                // a column clicked on a level (its plan, or a guide on it in 3D) rises from the
+                // level below up to that level, unless its settings tie it to other levels
+                let i = match self.view_kind {
+                    ViewKind::Plan(lid) => levels.iter().position(|l| l.id == lid),
+                    _ => levels
+                        .iter()
+                        .position(|l| (l.elevation - p[2]).abs() < 0.02),
                 };
-                let base = named(&s.base_level).or(auto_base.cloned());
-                let top = named(&s.top_level).or(auto_top.cloned());
-                let (Some(base), Some(top)) = (base, top) else {
-                    return self.error(tr(self.locale, "ui.err.column_two_levels"));
-                };
-                let (zb, zt) = (base.elevation + s.base_offset, top.elevation + s.top_offset);
-                if zt <= zb + 1e-3 {
-                    return self.error(tr(self.locale, "ui.err.column_levels"));
+                match column_span(&levels, i.unwrap_or(0), &s) {
+                    Ok((zb, zt)) => ([p[0], p[1], zb], [p[0], p[1], zt]),
+                    Err(key) => return self.error(tr(self.locale, key)),
                 }
-                ([p[0], p[1], zb], [p[0], p[1], zt])
             }
             (MemberKind::Brace, ViewKind::Plan(_)) => {
                 return self.error(tr(self.locale, "ui.err.brace_in_elevation"));
@@ -397,6 +421,29 @@ impl StructureApp {
             // beams chain: the end point starts the next one (Esc stops)
             self.pending = Some(end);
         }
+    }
+
+    /// Where a column clicked on each level goes, for the 3D preview: (level elevation, base z,
+    /// top z) for the levels where it can go.
+    pub(crate) fn column_spans(&mut self) -> Vec<(f64, f64, f64)> {
+        let ws = self.ws();
+        let family = self.place_family();
+        let Some(m) = self.session.as_ref().map(|s| s.model()) else {
+            return vec![];
+        };
+        let mut levels: Vec<_> = m.levels.values().cloned().collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let s = self
+            .placing
+            .settings(MemberKind::Column, family, ws)
+            .clone();
+        (0..levels.len())
+            .filter_map(|i| {
+                column_span(&levels, i, &s)
+                    .ok()
+                    .map(|(zb, zt)| (levels[i].elevation, zb, zt))
+            })
+            .collect()
     }
 
     /// The next mark the active tool would give.

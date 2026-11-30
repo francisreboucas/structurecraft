@@ -1005,11 +1005,12 @@ ui.section.illustrative = Illustrative values
 
 ## Placement (side panel)
 ui.place.steel_column = Steel column
+ui.place.hint_column_3d = Click a grid crossing: the column rises from the level below up to it (from the lowest, to the next) · Esc finishes
+ui.place.hint_start_3d = Click the first point on a grid guide or a member end · Esc finishes
 ui.place.steel_beam = Steel beam
 ui.place.steel_brace = Steel brace
 ui.place.concrete_column = Concrete column
 ui.place.concrete_beam = Concrete beam
-ui.place.hint_3d = Placing: open a plan or elevation to click the points · Esc finishes
 ui.place.save = Save to “{ $preset }”
 ui.place.save_as = Save as…
 ui.place.delete = Delete this preset
@@ -1028,7 +1029,6 @@ ui.place.pinned = Hinges
 ui.place.both_ends = At both ends
 ui.place.offset = Offset
 ui.place.save_short = Save
-ui.place.open_plan_hint = Clicking in 3D comes with the grid guides; for now, place in a plan:
 
 ## Profile and material pickers
 ui.pick.profile_title = Select profile

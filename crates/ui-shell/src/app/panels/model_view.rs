@@ -7,6 +7,19 @@ impl StructureApp {
             return;
         }
         self.refresh_visible_model();
+        // the placement tool, as the 3D view needs it (computed before the model is borrowed)
+        let place = match self.tool {
+            Tool::Place(kind) if self.view_kind == ViewKind::ThreeD => Some(viewport::PlaceTool {
+                kind,
+                pending: self.pending,
+                column_spans: if kind == MemberKind::Column {
+                    self.column_spans()
+                } else {
+                    vec![]
+                },
+            }),
+            _ => None,
+        };
         let fmt = self.fmt();
         let s = self.session.as_ref().expect("checked");
         let model = self.visible.as_ref().map_or(s.model(), |v| &v.2);
@@ -60,7 +73,6 @@ impl StructureApp {
             }
             return;
         }
-        self.hover = None;
         let scene = viewport::Scene {
             model,
             ghost: self.ghost_model.as_ref().map(|g| &g.2),
@@ -76,8 +88,14 @@ impl StructureApp {
                 shear: tr(self.locale, "ui.legend.shear"),
                 axial: tr(self.locale, "ui.legend.axial"),
             },
+            place,
         };
         let out = viewport::show(ui, &mut self.cam, &self.view, &scene, &mut self.grip3d);
+        // the snapped point shows in the status bar; a click places
+        self.hover = out.hover;
+        if let Some(p) = out.point {
+            self.place_point(p);
+        }
         if let Some(c) = out.clicked {
             let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             self.select(c, additive);

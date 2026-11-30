@@ -36,7 +36,8 @@ impl StructureApp {
             MemberKind::Brace => Icon::Brace,
         };
         let hint = match (kind, self.view_kind, self.pending.is_some()) {
-            (_, ViewKind::ThreeD, _) => "ui.place.hint_3d",
+            (MemberKind::Column, ViewKind::ThreeD, _) => "ui.place.hint_column_3d",
+            (_, ViewKind::ThreeD, false) => "ui.place.hint_start_3d",
             (MemberKind::Column, ViewKind::Plan(_), _) => "ui.tool.hint_column",
             (_, _, false) => "ui.tool.hint_start",
             (_, _, true) => "ui.tool.hint_end",
@@ -133,7 +134,6 @@ impl StructureApp {
         let profiles: Vec<String> = ws.profiles().iter().map(|p| p.to_string()).collect();
         let next_prefix = self.placing.settings(kind, family, ws).mark_prefix.clone();
         let next = self.next_place_mark(kind, &next_prefix);
-        let mut go_plan = None;
         let mut finish = false;
         let mut pick_profile: Option<String> = None;
         let mut pick_material: Option<String> = None;
@@ -337,18 +337,6 @@ impl StructureApp {
                 });
 
                 ui.add_space(8.0);
-                if self.view_kind == ViewKind::ThreeD {
-                    // clicking in 3D comes with the grid guides; until then, a plan or elevation
-                    ui.label(RichText::new(t("ui.place.open_plan_hint")).small().weak());
-                    ui.horizontal_wrapped(|ui| {
-                        for lv in levels.iter().rev() {
-                            if ui.button(&lv.name).clicked() {
-                                go_plan = Some(lv.id);
-                            }
-                        }
-                    });
-                    ui.add_space(4.0);
-                }
                 if ui.button(t("ui.tool.finish")).clicked() {
                     finish = true;
                 }
@@ -382,9 +370,6 @@ impl StructureApp {
                 family,
                 &g,
             );
-        }
-        if let Some(lid) = go_plan {
-            self.set_view(ViewKind::Plan(lid));
         }
         if finish {
             self.tool = Tool::Select;

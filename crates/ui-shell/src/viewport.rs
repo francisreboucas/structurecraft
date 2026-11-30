@@ -337,6 +337,23 @@ pub fn bounds(model: &Model) -> Option<(V3, V3)> {
     Some((min, max))
 }
 
+/// What "fit" frames: the members and, when there is a structural grid, the grid as drawn on
+/// every level (its lines run 2 m past the outer axes).
+pub fn view_bounds(model: &Model) -> Option<(V3, V3)> {
+    let members = bounds(model);
+    if model.grids.is_empty() {
+        return members;
+    }
+    let g = Guides::of(model, members);
+    let (z0, z1) = (g.zs[0], *g.zs.last().unwrap_or(&g.zs[0]));
+    let (mut min, mut max) = (V3::new(g.x.0, g.y.0, z0), V3::new(g.x.1, g.y.1, z1));
+    if let Some((a, b)) = members {
+        min = V3::new(min.x.min(a.x), min.y.min(a.y), min.z.min(a.z));
+        max = V3::new(max.x.max(b.x), max.y.max(b.y), max.z.max(b.z));
+    }
+    Some((min, max))
+}
+
 struct Face {
     pts: Vec<Pos2>,
     depth: f64,
@@ -628,10 +645,19 @@ pub fn show(
     let model = scene.model;
     let bb = bounds(scene.ghost.unwrap_or(model)).or_else(|| bounds(model));
 
+    let guides = Guides::of(model, bb);
     if opts.show_grid {
-        let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
-        let (x0, x1) = ((min.x - 3.0).floor(), (max.x + 3.0).ceil());
-        let (y0, y1) = ((min.y - 3.0).floor(), (max.y + 3.0).ceil());
+        // the ground mesh and the level outlines cover what the structural grid covers (its
+        // lines run 2 m past the outer axes), or the model with a margin when there is no grid
+        let ((x0, x1), (y0, y1)) = if model.grids.is_empty() {
+            let (min, max) = bb.unwrap_or((V3::new(-5.0, -5.0, 0.0), V3::new(5.0, 5.0, 0.0)));
+            (
+                ((min.x - 3.0).floor(), (max.x + 3.0).ceil()),
+                ((min.y - 3.0).floor(), (max.y + 3.0).ceil()),
+            )
+        } else {
+            (guides.x, guides.y)
+        };
         let line = |p: V3, q: V3, s: Stroke| {
             if let (Some((a, _)), Some((b, _))) = (pr.project(p), pr.project(q)) {
                 painter.line_segment([a, b], s);
@@ -678,7 +704,6 @@ pub fn show(
 
     // ---- structural grid as a guide on every level: bubbles on the lowest one, the grid
     // repeated on the others, and vertical guides at its crossings
-    let guides = Guides::of(model, bb);
     if opts.show_grid && !model.grids.is_empty() {
         let line = |a: V3, b: V3, s: Stroke, dash: f32, gap: f32| {
             if let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b)) {

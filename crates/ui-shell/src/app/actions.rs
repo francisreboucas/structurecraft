@@ -321,7 +321,7 @@ impl StructureApp {
         if let Some((min, max)) = self
             .session
             .as_ref()
-            .and_then(|s| viewport::bounds(s.model()))
+            .and_then(|s| viewport::view_bounds(s.model()))
         {
             self.cam.fit(min, max);
         }

@@ -656,6 +656,34 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                     (*b, *l, *plate_thickness)
                 }
+                T::AnchorPlate {
+                    plate_thickness,
+                    b,
+                    l,
+                    anchors,
+                    ..
+                } => {
+                    // anchor bars or studs are welded on, so the plate has no holes: mark them
+                    let r = anchors.bolt.diameter / 2.0;
+                    for i in 0..anchors.rows {
+                        for j in 0..anchors.cols {
+                            let x = b / 2.0
+                                + (j as f64 - (anchors.cols - 1) as f64 / 2.0) * anchors.gauge;
+                            let y = l / 2.0
+                                + (i as f64 - (anchors.rows - 1) as f64 / 2.0) * anchors.pitch;
+                            d.line("TEXT", [x - r, y], [x + r, y]);
+                            d.line("TEXT", [x, y - r], [x, y + r]);
+                        }
+                    }
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        "anchors welded to the back face",
+                        false,
+                    );
+                    (*b, *l, *plate_thickness)
+                }
             };
             d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
             d.text(

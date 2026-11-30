@@ -8,7 +8,8 @@
 //! columns `tf`, `r`, `t`, `j` and `iw`, the file-level `fabrication` and `shape_class`, and
 //! rows given by their dimensions alone (the properties are then computed, and checked against
 //! the dimensions when both are given). A format 2 file with `kind = "plate_series"` lists the
-//! commercial plate thicknesses of a region instead of shapes.
+//! commercial plate thicknesses of a region instead of shapes, and one with
+//! `kind = "bolt_series"` its bolts and anchor rods: standard, fub and commercial diameters.
 
 use std::sync::OnceLock;
 
@@ -24,6 +25,7 @@ pub enum CatalogKind {
     #[default]
     Shapes,
     PlateSeries,
+    BoltSeries,
 }
 
 /// A catalog file.
@@ -55,12 +57,90 @@ pub struct CatalogFile {
     /// Plate series: identifier the workspaces refer to ("br", "us").
     #[serde(default)]
     pub id: String,
-    /// Plate series: thicknesses in mm, ascending.
+    /// Plate series: thicknesses in mm, ascending (filled from the plates once parsed; older
+    /// files give only this list).
     #[serde(default)]
     pub thicknesses: Vec<f64>,
-    /// Plate series: optional display names, one per thickness (`1/2"`).
+    /// Plate series (older files): optional display names, one per thickness (`1/2"`).
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Plate series: how the region names a plate ("CH" in Brazil); "PL" when omitted.
+    #[serde(default)]
+    pub prefix: String,
+    /// Plate series: supplied widths and lengths (mm) and grades of every plate that does not
+    /// give its own.
+    #[serde(default)]
+    pub widths: Vec<f64>,
+    #[serde(default)]
+    pub lengths: Vec<f64>,
+    #[serde(default)]
+    pub grades: Vec<String>,
+    /// Plate series: the structural plates, thinnest first.
+    #[serde(default, rename = "plate")]
+    pub plates: Vec<Plate>,
+    /// Bolt series: the bolts and anchor rods of the region.
+    #[serde(default, rename = "bolt")]
+    pub bolts: Vec<BoltGrade>,
+    /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
+    #[serde(skip)]
+    pub user: bool,
+}
+
+/// A bolt or anchor rod of a bolt series: its standard (or property class), strength and
+/// commercial diameters.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct BoltGrade {
+    /// What the model stores in `bolt.standard`: "ASTM A325", "ISO 4014 8.8".
+    pub standard: String,
+    /// Shorter names found inside free-text standards ("A325", "8.8"), so files written before
+    /// the catalog keep their strength.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Ultimate tensile strength (MPa).
+    pub fub: f64,
+    /// An anchor rod (base plates) rather than a structural bolt.
+    #[serde(default)]
+    pub anchor: bool,
+    /// Nominal diameters in mm, ascending.
+    pub diameters: Vec<f64>,
+    /// Optional display names, one per diameter ("M20", `3/4"`).
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+/// Two bolt diameters closer than this (m) are the same diameter: inch sizes are often written
+/// in round mm (3/4" = 19.05 as 19).
+pub const BOLT_TOLERANCE: f64 = 0.1e-3;
+
+impl BoltGrade {
+    /// Ultimate tensile strength (Pa).
+    pub fn fub_pa(&self) -> f64 {
+        self.fub * 1e6
+    }
+    /// Diameters in m, ascending.
+    pub fn diameters(&self) -> Vec<f64> {
+        self.diameters.iter().map(|d| d * 1e-3).collect()
+    }
+    /// Whether `d` (m) is one of the commercial diameters.
+    pub fn contains(&self, d: f64) -> bool {
+        self.diameters()
+            .iter()
+            .any(|s| (s - d).abs() <= BOLT_TOLERANCE)
+    }
+    /// The commercial diameter closest to `d` (m).
+    pub fn nearest(&self, d: f64) -> Option<f64> {
+        self.diameters()
+            .into_iter()
+            .min_by(|a, b| (a - d).abs().total_cmp(&(b - d).abs()))
+    }
+    /// Display name of a diameter (m): the label when there is one ("M20"), else "Ø20 mm".
+    pub fn label(&self, d: f64) -> String {
+        self.diameters()
+            .iter()
+            .position(|s| (s - d).abs() <= BOLT_TOLERANCE)
+            .and_then(|i| self.labels.get(i).cloned())
+            .unwrap_or_else(|| format!("Ø{} mm", mm_text(d)))
+    }
 }
 
 /// A shape row in the usual table units (mm, cm², cm⁴, cm³, cm⁶).
@@ -219,7 +299,61 @@ impl Shape {
     }
 }
 
-/// A plate thickness series (RFC 0003).
+/// A structural plate of the region's catalog (chapa grossa), with its physical parameters.
+/// Plates are not shapes: a base plate or an anchor plate is cut from one to its own size.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Plate {
+    /// Commercial name: "CH 25", `PL 1/2"`.
+    pub designation: String,
+    /// Nominal thickness (mm).
+    pub t: f64,
+    /// Mass per area (kg/m²); 7.85·t when omitted, checked against it when given.
+    #[serde(default)]
+    pub mass: f64,
+    /// Thickness tolerance below and above the nominal (mm): [−0.6, 1.3].
+    #[serde(default)]
+    pub tolerance: Option<[f64; 2]>,
+    /// Supplied widths and lengths (mm); the series' when omitted.
+    #[serde(default)]
+    pub widths: Vec<f64>,
+    #[serde(default)]
+    pub lengths: Vec<f64>,
+    /// Steel grades it is supplied in; the series' when omitted.
+    #[serde(default)]
+    pub grades: Vec<String>,
+}
+
+impl Plate {
+    /// Nominal thickness (m).
+    pub fn thickness(&self) -> f64 {
+        self.t * 1e-3
+    }
+    /// Mass per area (kg/m²).
+    pub fn mass_per_m2(&self) -> f64 {
+        self.mass
+    }
+    /// Whether it is supplied in `grade` (spaces and case aside).
+    pub fn supplied_in(&self, grade: &str) -> bool {
+        let key = normalize(grade);
+        self.grades.iter().any(|g| normalize(g) == key)
+    }
+    /// The largest sheet it comes in (mm), width × length.
+    pub fn largest_sheet(&self) -> Option<(f64, f64)> {
+        let w = self
+            .widths
+            .iter()
+            .cloned()
+            .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))?;
+        let l = self
+            .lengths
+            .iter()
+            .cloned()
+            .fold(None, |m: Option<f64>, v| Some(m.map_or(v, |m| m.max(v))))?;
+        Some((w, l))
+    }
+}
+
+/// The structural plates of a region (RFC 0003).
 #[derive(Debug, Clone, Copy)]
 pub struct PlateSeries {
     file: &'static CatalogFile,
@@ -229,6 +363,36 @@ pub struct PlateSeries {
 pub const PLATE_TOLERANCE: f64 = 0.05e-3;
 
 impl PlateSeries {
+    /// The plates, thinnest first.
+    pub fn plates(&self) -> &'static [Plate] {
+        &self.file.plates
+    }
+    /// The plate of thickness `t` (m).
+    pub fn plate(&self, t: f64) -> Option<&'static Plate> {
+        self.plates()
+            .iter()
+            .find(|p| (p.thickness() - t).abs() <= PLATE_TOLERANCE)
+    }
+    /// A plate by its designation ("CH 25", "ch25", `1/2"` without the prefix).
+    pub fn find(&self, designation: &str) -> Option<&'static Plate> {
+        let key = normalize(designation);
+        let bare = |p: &Plate| {
+            normalize(
+                p.designation
+                    .strip_prefix(self.prefix())
+                    .unwrap_or(&p.designation),
+            )
+        };
+        self.plates()
+            .iter()
+            .find(|p| normalize(&p.designation) == key || bare(p) == key)
+    }
+    /// The name of a thickness (m): its plate's designation, else the prefix and the mm.
+    pub fn name_of(&self, t: f64) -> String {
+        self.plate(t)
+            .map(|p| p.designation.clone())
+            .unwrap_or_else(|| format!("{} {}", self.prefix(), mm_text(t)))
+    }
     pub fn id(&self) -> &'static str {
         &self.file.id
     }
@@ -243,7 +407,7 @@ impl PlateSeries {
     }
     /// Thicknesses in m, ascending.
     pub fn thicknesses(&self) -> Vec<f64> {
-        self.file.thicknesses.iter().map(|t| t * 1e-3).collect()
+        self.plates().iter().map(Plate::thickness).collect()
     }
     /// Whether `t` (m) is one of the series' thicknesses.
     pub fn contains(&self, t: f64) -> bool {
@@ -257,13 +421,50 @@ impl PlateSeries {
             .into_iter()
             .find(|s| *s >= t - PLATE_TOLERANCE)
     }
-    /// Display name of a thickness (m): the series' label when it has one ("1/2\""), else mm.
-    pub fn label(&self, t: f64) -> String {
-        self.thicknesses()
-            .iter()
-            .position(|s| (s - t).abs() <= PLATE_TOLERANCE)
-            .and_then(|i| self.file.labels.get(i).cloned())
-            .unwrap_or_else(|| mm_text(t))
+    /// How the region names plates: "CH" (chapa) in Brazil, "PL" elsewhere.
+    pub fn prefix(&self) -> &'static str {
+        if self.file.prefix.is_empty() {
+            "PL"
+        } else {
+            &self.file.prefix
+        }
+    }
+}
+
+/// The bolts and anchor rods of a region.
+#[derive(Debug, Clone, Copy)]
+pub struct BoltSeries {
+    file: &'static CatalogFile,
+}
+
+impl BoltSeries {
+    pub fn id(&self) -> &'static str {
+        &self.file.id
+    }
+    pub fn name(&self) -> &'static str {
+        &self.file.name
+    }
+    pub fn source(&self) -> &'static str {
+        &self.file.source
+    }
+    pub fn status(&self) -> &'static str {
+        &self.file.status
+    }
+    pub fn grades(&self) -> &'static [BoltGrade] {
+        &self.file.bolts
+    }
+    /// Structural bolts (not anchor rods).
+    pub fn bolts(&self) -> impl Iterator<Item = &'static BoltGrade> {
+        self.grades().iter().filter(|g| !g.anchor)
+    }
+    /// Anchor rods.
+    pub fn anchors(&self) -> impl Iterator<Item = &'static BoltGrade> {
+        self.grades().iter().filter(|g| g.anchor)
+    }
+    /// The series' entry for a standard, by its exact name (spaces and case aside).
+    pub fn grade(&self, standard: &str) -> Option<&'static BoltGrade> {
+        let key = normalize(standard);
+        self.grades().iter().find(|g| normalize(&g.standard) == key)
     }
 }
 
@@ -287,6 +488,10 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/plates-us.toml"),
     include_str!("../../../catalogs/plates-eu.toml"),
     include_str!("../../../catalogs/plates-in.toml"),
+    include_str!("../../../catalogs/bolts-br.toml"),
+    include_str!("../../../catalogs/bolts-us.toml"),
+    include_str!("../../../catalogs/bolts-eu.toml"),
+    include_str!("../../../catalogs/bolts-in.toml"),
 ];
 
 /// Parses a catalog file, checking every value and resolving every row.
@@ -310,19 +515,102 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
             }
         }
         CatalogKind::PlateSeries => {
-            if c.format < 2 || c.id.is_empty() || c.thicknesses.is_empty() {
-                return Err("a plate series needs format 2, an id and thicknesses".into());
+            if c.format < 2 || c.id.is_empty() {
+                return Err("a plate series needs format 2 and an id".into());
             }
-            if c.thicknesses.iter().any(|t| !t.is_finite() || *t <= 0.0)
-                || c.thicknesses.windows(2).any(|w| w[1] <= w[0])
-            {
-                return Err(format!(
-                    "{}: thicknesses must be positive and ascending",
-                    c.id
-                ));
+            let prefix = if c.prefix.is_empty() { "PL" } else { &c.prefix };
+            match (c.plates.is_empty(), c.thicknesses.is_empty()) {
+                (true, true) => {
+                    return Err(format!("{}: a plate series needs plates", c.id));
+                }
+                (false, false) => {
+                    return Err(format!(
+                        "{}: give the plates or a thickness list, not both",
+                        c.id
+                    ));
+                }
+                // an older file: one plate per listed thickness, named by its label
+                (true, false) => {
+                    if !c.labels.is_empty() && c.labels.len() != c.thicknesses.len() {
+                        return Err(format!("{}: one label per thickness", c.id));
+                    }
+                    c.plates = c
+                        .thicknesses
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| Plate {
+                            designation: format!(
+                                "{prefix} {}",
+                                c.labels
+                                    .get(i)
+                                    .cloned()
+                                    .unwrap_or_else(|| mm_text(t * 1e-3))
+                            ),
+                            t: *t,
+                            mass: 0.0,
+                            tolerance: None,
+                            widths: vec![],
+                            lengths: vec![],
+                            grades: vec![],
+                        })
+                        .collect();
+                }
+                (false, true) => {}
             }
-            if !c.labels.is_empty() && c.labels.len() != c.thicknesses.len() {
-                return Err(format!("{}: one label per thickness", c.id));
+            let (widths, lengths, grades) = (c.widths.clone(), c.lengths.clone(), c.grades.clone());
+            for p in &mut c.plates {
+                let who = format!("{} {}", c.id, p.designation);
+                if p.designation.trim().is_empty() || !p.t.is_finite() || p.t <= 0.0 {
+                    return Err(format!("{who}: needs a designation and a positive t (mm)"));
+                }
+                // steel at 7850 kg/m³: 7.85 kg/m² per mm
+                let nominal = 7.85 * p.t;
+                if p.mass == 0.0 {
+                    p.mass = nominal;
+                } else if !p.mass.is_finite() || (p.mass - nominal).abs() > 0.02 * nominal {
+                    return Err(format!(
+                        "{who}: mass {} kg/m² disagrees with t = {} mm ({nominal:.1})",
+                        p.mass, p.t
+                    ));
+                }
+                if p.tolerance.is_some_and(|[lo, hi]| lo > 0.0 || hi < 0.0) {
+                    return Err(format!("{who}: tolerance is [below ≤ 0, above ≥ 0] (mm)"));
+                }
+                for (own, default) in [(&mut p.widths, &widths), (&mut p.lengths, &lengths)] {
+                    if own.is_empty() {
+                        own.clone_from(default);
+                    }
+                    if own.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+                        return Err(format!("{who}: sizes must be positive (mm)"));
+                    }
+                }
+                if p.grades.is_empty() {
+                    p.grades.clone_from(&grades);
+                }
+            }
+            if c.plates.windows(2).any(|w| w[1].t <= w[0].t) {
+                return Err(format!("{}: plates must be thinnest first", c.id));
+            }
+            c.thicknesses = c.plates.iter().map(|p| p.t).collect();
+        }
+        CatalogKind::BoltSeries => {
+            if c.format < 2 || c.id.is_empty() || c.bolts.is_empty() {
+                return Err("a bolt series needs format 2, an id and bolts".into());
+            }
+            for b in &c.bolts {
+                let who = format!("{} {}", c.id, b.standard);
+                if b.standard.trim().is_empty() || !b.fub.is_finite() || b.fub <= 0.0 {
+                    return Err(format!("{who}: needs a standard and a positive fub (MPa)"));
+                }
+                if b.diameters.is_empty()
+                    || b.diameters.iter().any(|d| !d.is_finite() || *d <= 0.0)
+                    || b.diameters.windows(2).any(|w| w[1] <= w[0])
+                {
+                    return Err(format!("{who}: diameters must be positive and ascending"));
+                }
+                if !b.labels.is_empty() && b.labels.len() != b.diameters.len() {
+                    return Err(format!("{who}: one label per diameter"));
+                }
             }
         }
     }
@@ -351,7 +639,10 @@ pub fn catalogs() -> &'static [CatalogFile] {
                     .map_err(|e| e.to_string())
                     .and_then(|t| parse(&t))
                 {
-                    Ok(c) => out.push(c),
+                    Ok(mut c) => {
+                        c.user = true;
+                        out.push(c)
+                    }
                     Err(e) => eprintln!("catalog {}: {e}", f.display()),
                 }
             }
@@ -390,6 +681,35 @@ pub fn lookup(designation: &str) -> Option<SectionProperties> {
 /// Source and status of the table a shape comes from.
 pub fn provenance(designation: &str) -> Option<(&'static str, &'static str)> {
     find(designation).map(|(c, _)| (c.source.as_str(), c.status.as_str()))
+}
+
+/// Every shape of the loaded catalogs with the file it comes from, in load order; a designation
+/// given by several files appears once, from the last one (the one `lookup` uses).
+pub fn shapes() -> Vec<(&'static CatalogFile, &'static Shape)> {
+    let mut out: Vec<(&'static CatalogFile, &'static Shape)> = vec![];
+    for c in catalogs() {
+        for s in &c.shapes {
+            let key = normalize(&s.designation);
+            match out
+                .iter()
+                .position(|(_, o)| normalize(&o.designation) == key)
+            {
+                Some(i) => out[i] = (c, s),
+                None => out.push((c, s)),
+            }
+        }
+    }
+    out
+}
+
+/// The series a designation belongs to: its leading letters ("W", "HP", "CVS", "IPE").
+pub fn series_of(designation: &str) -> String {
+    designation
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect::<String>()
+        .to_ascii_uppercase()
 }
 
 pub fn designations() -> Vec<&'static str> {
@@ -438,6 +758,61 @@ pub fn plate_series_ids() -> Vec<&'static str> {
     v
 }
 
+/// The bolt series with this id (the last loaded wins).
+pub fn bolt_series(id: &str) -> Option<BoltSeries> {
+    catalogs()
+        .iter()
+        .rev()
+        .find(|c| c.kind == CatalogKind::BoltSeries && c.id == id)
+        .map(|file| BoltSeries { file })
+}
+
+/// Ids of every loaded bolt series, in load order.
+pub fn bolt_series_ids() -> Vec<&'static str> {
+    let mut v: Vec<&'static str> = vec![];
+    for c in catalogs() {
+        if c.kind == CatalogKind::BoltSeries && !v.contains(&c.id.as_str()) {
+            v.push(c.id.as_str());
+        }
+    }
+    v
+}
+
+/// The catalog entry of a bolt standard, from any series: the exact name first ("ASTM A325"),
+/// then the longest alias found inside it ("A325 bolts" → A325, "F1554 Gr55" → Gr55, not Gr36).
+/// The last loaded series wins, so a folder in `STCAD_CATALOGS` can correct a strength.
+pub fn bolt_grade(standard: &str) -> Option<&'static BoltGrade> {
+    let key = normalize(standard);
+    let all = || {
+        catalogs()
+            .iter()
+            .rev()
+            .filter(|c| c.kind == CatalogKind::BoltSeries)
+            .flat_map(|c| c.bolts.iter())
+    };
+    all().find(|g| normalize(&g.standard) == key).or_else(|| {
+        all()
+            .filter_map(|g| {
+                g.aliases
+                    .iter()
+                    .map(|a| normalize(a))
+                    .filter(|a| !a.is_empty() && key.contains(a.as_str()))
+                    .map(|a| a.len())
+                    .max()
+                    .map(|n| (n, g))
+            })
+            // longest alias wins; among equals, the first found (the last loaded)
+            .fold(
+                None,
+                |best: Option<(usize, &BoltGrade)>, (n, g)| match best {
+                    Some((m, _)) if m >= n => best,
+                    _ => Some((n, g)),
+                },
+            )
+            .map(|(_, g)| g)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use core_bim::Fabrication;
@@ -453,7 +828,7 @@ mod tests {
     fn catalogs_declare_their_source() {
         for c in super::catalogs() {
             assert!(!c.source.is_empty());
-            assert!(!c.shapes.is_empty() || !c.thicknesses.is_empty());
+            assert!(!c.shapes.is_empty() || !c.thicknesses.is_empty() || !c.bolts.is_empty());
             assert!(c.status == "illustrative" || c.status == "official");
         }
         let (src, status) = super::provenance("IPE300").unwrap();
@@ -536,6 +911,93 @@ tf = 8.28
         assert!(super::parse(&row(9000.0)).is_err());
     }
 
+    /// The profile tree lists every designation once, with the table it comes from, and
+    /// groups it by its series.
+    #[test]
+    fn shapes_are_listed_once_with_their_series() {
+        let all = super::shapes();
+        let mut seen = std::collections::HashSet::new();
+        for (_, s) in &all {
+            assert!(
+                seen.insert(super::normalize(&s.designation)),
+                "{}",
+                s.designation
+            );
+        }
+        let (c, _) = all
+            .iter()
+            .find(|(_, s)| s.designation == "HP310x79")
+            .unwrap();
+        assert!(c.status == "official" && !c.user);
+        assert_eq!(super::series_of("HP310x79"), "HP");
+        assert_eq!(super::series_of("cvs 300x47"), "CVS");
+        assert_eq!(super::series_of("IPE300"), "IPE");
+    }
+
+    /// Every plate of the catalogs has its physical parameters: mass from the thickness, the
+    /// series' sizes and grades unless its own, and grades that exist; plates are found by
+    /// designation or bare size.
+    #[test]
+    fn plates_carry_their_physical_parameters() {
+        for id in ["br", "us", "eu", "in"] {
+            let s = super::plate_series(id).unwrap();
+            assert!(!s.plates().is_empty(), "{id}");
+            for p in s.plates() {
+                assert!(
+                    (p.mass_per_m2() - 7.85 * p.t).abs() < 1e-9,
+                    "{}",
+                    p.designation
+                );
+                assert!(p.tolerance.is_some(), "{}", p.designation);
+                assert!(p.largest_sheet().is_some(), "{}", p.designation);
+                assert!(!p.grades.is_empty(), "{}", p.designation);
+                for g in &p.grades {
+                    assert!(crate::material::grade(g).is_some(), "{} {g}", p.designation);
+                }
+            }
+        }
+        let br = super::plate_series("br").unwrap();
+        let ch25 = br.find("ch25").unwrap();
+        assert_eq!(ch25.designation, "CH 25");
+        assert_eq!(br.find("25").unwrap().designation, "CH 25");
+        assert!(ch25.supplied_in("a572-50") && !ch25.supplied_in("S355"));
+        assert_eq!(ch25.largest_sheet(), Some((3000.0, 12000.0)));
+        let us = super::plate_series("us").unwrap();
+        assert_eq!(us.find("1/2\"").unwrap().designation, "PL 1/2\"");
+        assert_eq!(us.name_of(0.0127), "PL 1/2\"");
+        assert_eq!(us.name_of(0.013), "PL 13");
+        // a mass that disagrees with the thickness is refused
+        let bad = "format = 2\nkind = \"plate_series\"\nid = \"x\"\nname = \"x\"\nsource = \"y\"\n\
+                   status = \"official\"\n[[plate]]\ndesignation = \"CH 10\"\nt = 10\nmass = 90\n";
+        assert!(super::parse(bad).is_err());
+    }
+
+    /// Each region has bolts and anchor rods; diameters snap to the commercial ones and keep
+    /// their names; a malformed series is refused.
+    #[test]
+    fn bolt_series_list_the_regions_bolts() {
+        for id in ["br", "us", "eu", "in"] {
+            let s = super::bolt_series(id).unwrap_or_else(|| panic!("{id}"));
+            assert!(s.bolts().next().is_some(), "{id} has no bolts");
+            assert!(s.anchors().next().is_some(), "{id} has no anchor rods");
+        }
+        let br = super::bolt_series("br").unwrap();
+        let a325 = br.grade("astm  a325").unwrap();
+        assert!(a325.contains(0.020) && a325.contains(0.01905));
+        assert_eq!(a325.label(0.01905), "3/4\"");
+        assert_eq!(a325.label(0.018), "Ø18 mm");
+        let us = super::bolt_series("us")
+            .unwrap()
+            .grade("ASTM A325")
+            .unwrap();
+        assert!(!us.contains(0.020));
+        assert!((us.nearest(0.020).unwrap() - 0.01905).abs() < 1e-9);
+        let bad = "format = 2\nkind = \"bolt_series\"\nid = \"x\"\nname = \"x\"\nsource = \"y\"\n\
+                   status = \"official\"\n[[bolt]]\nstandard = \"A\"\nfub = 400\n\
+                   diameters = [20.0, 16.0]\n";
+        assert!(super::parse(bad).is_err());
+    }
+
     /// The VS rows are welded and their nominal mass (the number after the x, kg/m) matches
     /// the area at 7850 kg/m³ within 2 %.
     #[test]
@@ -557,9 +1019,9 @@ tf = 8.28
         let br = super::plate_series("br").unwrap();
         assert_eq!(br.at_least(0.0113), Some(0.0125));
         assert!(br.contains(0.0125) && !br.contains(0.0113));
-        assert_eq!(br.label(0.0125), "12.5");
+        assert_eq!(br.name_of(0.0125), "CH 12.5");
         let us = super::plate_series("us").unwrap();
-        assert_eq!(us.label(0.0127), "1/2\"");
+        assert_eq!(us.name_of(0.0127), "PL 1/2\"");
         let bad = "format = 2\nkind = \"plate_series\"\nid = \"x\"\nname = \"x\"\nsource = \"y\"\nstatus = \"official\"\nthicknesses = [8.0, 6.3]\n";
         assert!(super::parse(bad).is_err());
     }

@@ -3,11 +3,11 @@ use crate::app::dialog::{self, Choice, Footer, Spec};
 
 mod forms;
 mod levels;
+pub(crate) mod pickers;
 pub(crate) mod types;
 
 impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
-        self.member_window(ctx);
         self.level_window(ctx);
         self.load_window(ctx);
         self.new_window(ctx);
@@ -17,6 +17,8 @@ impl StructureApp {
         self.help_window(ctx);
         self.preferences_window(ctx);
         self.type_window(ctx);
+        self.profile_picker_window(ctx);
+        self.material_picker_window(ctx);
         if self.connect_open {
             self.connect_window(ctx);
         }
@@ -24,8 +26,7 @@ impl StructureApp {
 
     /// A dialog is open: Esc and single-key shortcuts belong to it.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.member_form.open
-            || self.level_form.open
+        self.level_form.open
             || self.load_form.open
             || self.new_form.open
             || self.grid_form.open

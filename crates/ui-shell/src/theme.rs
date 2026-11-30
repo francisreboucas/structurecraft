@@ -262,6 +262,9 @@ pub mod scene {
 
     pub const GROUND_GRID: Color32 = Color32::from_rgb(52, 60, 72);
     pub const GRID: Color32 = Color32::from_rgb(120, 150, 185);
+    /// The grid repeated on the upper levels and the vertical guides at its crossings.
+    pub const GRID_UPPER: Color32 = Color32::from_rgb(78, 98, 124);
+    pub const GRID_VERTICAL: Color32 = Color32::from_rgb(58, 72, 92);
     pub const LEVEL_OUTLINE: Color32 = Color32::from_rgb(90, 120, 150);
     pub const LEVEL_LABEL: Color32 = Color32::from_rgb(140, 170, 200);
     pub const LEVEL_2D: Color32 = Color32::from_rgb(110, 170, 150);

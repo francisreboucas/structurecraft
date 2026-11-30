@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-use app_api::core_bim::Id;
+use app_api::core_bim::{Id, MaterialFamily, MemberKind};
 use app_api::i18n::{Locale, UnitSystem};
 use egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
 
@@ -31,9 +31,8 @@ pub enum Action {
     Delete,
     Palette,
     Level,
-    Beam,
-    Column,
-    Brace,
+    /// Place a member of this kind and material (the Steel and Concrete tabs).
+    Member(MemberKind, MaterialFamily),
     Load,
     ShowAnalysis,
     /// Checks tab, filtered by design code (`None`: all codes).
@@ -175,6 +174,9 @@ impl Spec {
 const fn key(k: Key) -> KeyboardShortcut {
     KeyboardShortcut::new(Modifiers::NONE, k)
 }
+const fn shift(k: Key) -> KeyboardShortcut {
+    KeyboardShortcut::new(Modifiers::SHIFT, k)
+}
 const fn ctrl(k: Key) -> KeyboardShortcut {
     KeyboardShortcut::new(Modifiers::COMMAND, k)
 }
@@ -229,6 +231,8 @@ impl B {
 
 static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     use Action as A;
+    use MaterialFamily as MF;
+    use MemberKind as MK;
     [
         // project
         cmd(A::New, "ui.action.new")
@@ -275,18 +279,29 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Level)
             .model("create_level"),
         cmd(A::Grids, "ui.cmd.grids").icon(Icon::Axes),
-        cmd(A::Beam, "ui.action.beam")
+        cmd(A::Member(MK::Beam, MF::Steel), "ui.action.steel_beam")
             .icon(Icon::Beam)
             .keys(&[key(Key::B)])
             .model("create_member"),
-        cmd(A::Column, "ui.action.column")
+        cmd(A::Member(MK::Column, MF::Steel), "ui.action.steel_column")
             .icon(Icon::Column)
             .keys(&[key(Key::C)])
             .model("create_member"),
-        cmd(A::Brace, "ui.action.brace")
+        cmd(A::Member(MK::Brace, MF::Steel), "ui.action.steel_brace")
             .icon(Icon::Brace)
             .keys(&[key(Key::D)])
             .model("create_member"),
+        cmd(A::Member(MK::Beam, MF::Concrete), "ui.action.concrete_beam")
+            .icon(Icon::Beam)
+            .keys(&[shift(Key::B)])
+            .model("create_member"),
+        cmd(
+            A::Member(MK::Column, MF::Concrete),
+            "ui.action.concrete_column",
+        )
+        .icon(Icon::Column)
+        .keys(&[shift(Key::C)])
+        .model("create_member"),
         cmd(A::Load, "ui.action.load")
             .icon(Icon::Load)
             .keys(&[key(Key::L)])
@@ -444,6 +459,13 @@ fn toggle_label(p: Panel) -> &'static str {
 /// The registered command whose label key is `key` (quick access toolbar entries are saved
 /// by label key).
 pub fn by_label(key: &str) -> Option<&'static Spec> {
+    // entries saved before the Steel and Concrete tabs named the generic member commands
+    let key = match key.strip_prefix("ui.action.") {
+        Some("beam") => "ui.action.steel_beam",
+        Some("column") => "ui.action.steel_column",
+        Some("brace") => "ui.action.steel_brace",
+        _ => key,
+    };
     REGISTRY.iter().find(|s| s.label == key)
 }
 
@@ -555,7 +577,8 @@ mod tests {
         ] {
             let r = search(q, l, &c);
             assert!(
-                r.iter().any(|s| s.action == Action::Beam),
+                r.iter()
+                    .any(|s| s.action == Action::Member(MemberKind::Beam, MaterialFamily::Steel)),
                 "query {q} in {}",
                 l.tag()
             );

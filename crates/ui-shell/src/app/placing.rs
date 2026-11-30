@@ -330,6 +330,9 @@ impl StructureApp {
 
     /// A placement click at a snapped world point.
     pub(crate) fn place_point(&mut self, p: [f64; 3]) {
+        if self.comp_tool.is_some() {
+            return self.component_point(p);
+        }
         let ws = self.ws();
         let Tool::Place(kind) = self.tool else { return };
         let family = self.place_family();

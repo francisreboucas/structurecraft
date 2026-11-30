@@ -159,6 +159,10 @@ pub(crate) fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usiz
     index
 }
 
+/// Extension (`true`) on members the analysis leaves out: secondary steel such as stairs and
+/// guardrails, drawn and listed but not part of the frame.
+pub const NON_STRUCTURAL_EXT: &str = "analysis.non_structural";
+
 /// Derives the analytical model: merges coincident end points (within tolerance) into nodes.
 pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -> AnalyticalModel {
     let mut am = AnalyticalModel {
@@ -169,6 +173,9 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
         let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
             continue;
         };
+        if e.ext.get(NON_STRUCTURAL_EXT).and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
         let props = match resolver.resolve(e) {
             Ok(p) => p,
             Err(msg) => {

@@ -1,0 +1,120 @@
+# Cladding panels, Brazil: sandwich roof tiles and wall panels with steel faces, and single-skin
+# profiled sheets. The manufacturer is a field of each row, so products of several makers sit in
+# one series. Values are typical of the catalogues of the Brazilian market, transcribed for
+# illustration: check the manufacturer's current technical sheet (mass, cover width, spans)
+# before real use, or replace this file through STCAD_CATALOGS.
+# Units: t and width in mm, mass in kg/m², u in W/(m²·K).
+format = 2
+kind = "panel_series"
+id = "br"
+name = "Telhas e painéis de fechamento"
+source = "Typical values of sandwich roof tiles, wall panels and trapezoidal sheets sold in Brazil (Isoeste, Kingspan Isoeste and generic trapezoidal sheet), steel faces 0.43–0.50 mm; illustrative, not verified against the manufacturers' current sheets"
+status = "illustrative"
+
+[[panel]]
+designation = "TP40 0.50"
+manufacturer = "Genérico"
+product = "Telha trapezoidal TP40, aço galvalume 0,50 mm"
+use = "roof"
+core = "none"
+t = 40.0
+mass = 4.9
+width = 980.0
+
+[[panel]]
+designation = "TP40 0.65"
+manufacturer = "Genérico"
+product = "Telha trapezoidal TP40, aço galvalume 0,65 mm"
+use = "roof"
+core = "none"
+t = 40.0
+mass = 6.3
+width = 980.0
+
+[[panel]]
+designation = "ISOTELHA EPS 30"
+manufacturer = "Isoeste"
+product = "Telha termoacústica trapezoidal, núcleo EPS"
+use = "roof"
+core = "eps"
+t = 30.0
+mass = 9.6
+width = 1000.0
+u = 1.00
+
+[[panel]]
+designation = "ISOTELHA EPS 50"
+manufacturer = "Isoeste"
+product = "Telha termoacústica trapezoidal, núcleo EPS"
+use = "roof"
+core = "eps"
+t = 50.0
+mass = 9.9
+width = 1000.0
+u = 0.65
+
+[[panel]]
+designation = "ISOTELHA PIR 30"
+manufacturer = "Isoeste"
+product = "Telha termoacústica trapezoidal, núcleo PIR"
+use = "roof"
+core = "pir"
+t = 30.0
+mass = 10.2
+width = 1000.0
+u = 0.70
+
+[[panel]]
+designation = "ISOTELHA PIR 50"
+manufacturer = "Isoeste"
+product = "Telha termoacústica trapezoidal, núcleo PIR"
+use = "roof"
+core = "pir"
+t = 50.0
+mass = 10.8
+width = 1000.0
+u = 0.43
+
+[[panel]]
+designation = "ISOFACHADA EPS 50"
+manufacturer = "Isoeste"
+product = "Painel de fachada, núcleo EPS"
+use = "wall"
+core = "eps"
+t = 50.0
+mass = 9.8
+width = 1150.0
+u = 0.65
+
+[[panel]]
+designation = "KS TELHA PIR 40"
+manufacturer = "Kingspan"
+product = "Telha sanduíche trapezoidal, núcleo PIR"
+use = "roof"
+core = "pir"
+t = 40.0
+mass = 10.5
+width = 1000.0
+u = 0.52
+
+[[panel]]
+designation = "KS FACHADA PIR 50"
+manufacturer = "Kingspan"
+product = "Painel de fachada, núcleo PIR"
+use = "wall"
+core = "pir"
+t = 50.0
+mass = 10.9
+width = 1000.0
+u = 0.42
+
+[[panel]]
+designation = "KS FACHADA LR 100"
+manufacturer = "Kingspan"
+product = "Painel de fachada corta-fogo, núcleo de lã de rocha"
+use = "wall"
+core = "rock_wool"
+t = 100.0
+mass = 19.5
+width = 1000.0
+u = 0.40

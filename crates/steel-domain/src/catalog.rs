@@ -26,6 +26,8 @@ pub enum CatalogKind {
     Shapes,
     PlateSeries,
     BoltSeries,
+    /// Cladding panels: sandwich panels and profiled sheets for roofs and walls.
+    PanelSeries,
 }
 
 /// A catalog file.
@@ -81,6 +83,9 @@ pub struct CatalogFile {
     /// Bolt series: the bolts and anchor rods of the region.
     #[serde(default, rename = "bolt")]
     pub bolts: Vec<BoltGrade>,
+    /// Panel series: the cladding panels sold in the region.
+    #[serde(default, rename = "panel")]
+    pub panels: Vec<Panel>,
     /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
     #[serde(skip)]
     pub user: bool,
@@ -492,6 +497,8 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/bolts-us.toml"),
     include_str!("../../../catalogs/bolts-eu.toml"),
     include_str!("../../../catalogs/bolts-in.toml"),
+    include_str!("../../../catalogs/panels-br.toml"),
+    include_str!("../../../catalogs/panels-intl.toml"),
 ];
 
 /// Parses a catalog file, checking every value and resolving every row.
@@ -592,6 +599,27 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
                 return Err(format!("{}: plates must be thinnest first", c.id));
             }
             c.thicknesses = c.plates.iter().map(|p| p.t).collect();
+        }
+        CatalogKind::PanelSeries => {
+            if c.format < 2 || c.id.is_empty() || c.panels.is_empty() {
+                return Err("a panel series needs format 2, an id and panels".into());
+            }
+            for p in &c.panels {
+                let who = format!("{} {}", c.id, p.designation);
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                if p.designation.trim().is_empty() || p.manufacturer.trim().is_empty() {
+                    return Err(format!("{who}: needs a designation and a manufacturer"));
+                }
+                if !(pos(p.t) && pos(p.mass) && pos(p.width)) || p.u.is_some_and(|u| !pos(u)) {
+                    return Err(format!("{who}: t, mass, width (and u) must be positive"));
+                }
+            }
+            let mut names: Vec<String> =
+                c.panels.iter().map(|p| normalize(&p.designation)).collect();
+            names.sort();
+            if names.windows(2).any(|w| w[0] == w[1]) {
+                return Err(format!("{}: panel designations must be unique", c.id));
+            }
         }
         CatalogKind::BoltSeries => {
             if c.format < 2 || c.id.is_empty() || c.bolts.is_empty() {
@@ -758,6 +786,112 @@ pub fn plate_series_ids() -> Vec<&'static str> {
     v
 }
 
+/// Where a cladding panel goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelUse {
+    Roof,
+    Wall,
+}
+
+/// The insulating core of a sandwich panel (`none` for a single-skin profiled sheet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelCore {
+    None,
+    Eps,
+    Pir,
+    Pur,
+    RockWool,
+}
+
+/// A cladding panel of a panel series: a sandwich panel (two steel faces around an insulating
+/// core) or a single-skin profiled sheet, for a roof or a wall. The manufacturer is a field of
+/// the row, so a region's series lists the products of several of them.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Panel {
+    /// Unique name in the series: "TS-EPS-30".
+    pub designation: String,
+    pub manufacturer: String,
+    /// The manufacturer's product line.
+    #[serde(default)]
+    pub product: String,
+    #[serde(rename = "use")]
+    pub usage: PanelUse,
+    pub core: PanelCore,
+    /// Overall thickness (mm).
+    pub t: f64,
+    /// Mass per area (kg/m²).
+    pub mass: f64,
+    /// Cover width of one panel (mm).
+    pub width: f64,
+    /// Thermal transmittance (W/m²·K), when the table gives it.
+    #[serde(default)]
+    pub u: Option<f64>,
+}
+
+impl Panel {
+    /// Overall thickness (m).
+    pub fn thickness(&self) -> f64 {
+        self.t * 1e-3
+    }
+    /// Weight per area (Pa), at g = 9.80665 m/s².
+    pub fn weight(&self) -> f64 {
+        self.mass * 9.80665
+    }
+}
+
+/// The cladding panels of a region.
+#[derive(Debug, Clone, Copy)]
+pub struct PanelSeries {
+    file: &'static CatalogFile,
+}
+
+impl PanelSeries {
+    pub fn id(&self) -> &'static str {
+        &self.file.id
+    }
+    pub fn name(&self) -> &'static str {
+        &self.file.name
+    }
+    pub fn source(&self) -> &'static str {
+        &self.file.source
+    }
+    pub fn status(&self) -> &'static str {
+        &self.file.status
+    }
+    pub fn panels(&self) -> &'static [Panel] {
+        &self.file.panels
+    }
+    /// A panel by its designation (spaces and case aside).
+    pub fn find(&self, designation: &str) -> Option<&'static Panel> {
+        let key = normalize(designation);
+        self.panels()
+            .iter()
+            .find(|p| normalize(&p.designation) == key)
+    }
+}
+
+/// The panel series with this id (the last loaded wins).
+pub fn panel_series(id: &str) -> Option<PanelSeries> {
+    catalogs()
+        .iter()
+        .rev()
+        .find(|c| c.kind == CatalogKind::PanelSeries && c.id == id)
+        .map(|file| PanelSeries { file })
+}
+
+/// A panel by its designation, from any series (the last loaded wins).
+pub fn panel(designation: &str) -> Option<&'static Panel> {
+    let key = normalize(designation);
+    catalogs()
+        .iter()
+        .rev()
+        .filter(|c| c.kind == CatalogKind::PanelSeries)
+        .flat_map(|c| c.panels.iter())
+        .find(|p| normalize(&p.designation) == key)
+}
+
 /// The bolt series with this id (the last loaded wins).
 pub fn bolt_series(id: &str) -> Option<BoltSeries> {
     catalogs()
@@ -828,7 +962,12 @@ mod tests {
     fn catalogs_declare_their_source() {
         for c in super::catalogs() {
             assert!(!c.source.is_empty());
-            assert!(!c.shapes.is_empty() || !c.thicknesses.is_empty() || !c.bolts.is_empty());
+            assert!(
+                !c.shapes.is_empty()
+                    || !c.thicknesses.is_empty()
+                    || !c.bolts.is_empty()
+                    || !c.panels.is_empty()
+            );
             assert!(c.status == "illustrative" || c.status == "official");
         }
         let (src, status) = super::provenance("IPE300").unwrap();

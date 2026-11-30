@@ -33,6 +33,73 @@ pub enum Weld {
     FullPenetration { length: f64 },
 }
 
+/// How the anchor rods of a base plate hold in the concrete.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorShape {
+    /// Straight threaded rod: no mechanical anchorage, held by bond only.
+    #[default]
+    Straight,
+    /// Rod bent into a J (hook turned back up), the usual cast-in anchor of light frames.
+    JHook,
+    /// Rod bent at 90° (L).
+    LHook,
+    /// Rod with a nut or plate washer at its embedded end.
+    Headed,
+}
+
+impl AnchorShape {
+    fn is_straight(&self) -> bool {
+        *self == AnchorShape::Straight
+    }
+}
+
+/// Where the stiffeners of a base plate stand, all outside the column, welded to the base
+/// plate along their bottom edge and to the column along their inner edge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StiffenerLayout {
+    /// In the plane of the web, one outside each flange (2).
+    #[default]
+    Web,
+    /// In line with the flange tips, two outside each flange (4).
+    Flanges,
+    /// Both (6).
+    Both,
+}
+
+impl StiffenerLayout {
+    pub fn count(self) -> u32 {
+        match self {
+            StiffenerLayout::Web => 2,
+            StiffenerLayout::Flanges => 4,
+            StiffenerLayout::Both => 6,
+        }
+    }
+    /// How many stiffeners share each side's cantilever of the plate.
+    pub fn per_side(self) -> u32 {
+        self.count() / 2
+    }
+}
+
+/// The stiffener plates of a base plate (chapa de base enrijecida): vertical plates welded to
+/// the base plate and to the column flange, each `width` out from the flange (usually the
+/// plate's overhang) and `height` tall, with fillet welds `weld` on both faces (its `length`
+/// is the vertical weld to the column; the weld to the base plate runs the width).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stiffeners {
+    pub thickness: f64,
+    pub height: f64,
+    pub width: f64,
+    #[serde(default)]
+    pub layout: StiffenerLayout,
+    pub weld: Weld,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "template", rename_all = "snake_case")]
 pub enum ConnectionTemplate {
@@ -67,6 +134,16 @@ pub enum ConnectionTemplate {
         /// Characteristic (cylinder) strength of the foundation concrete (Pa); 25 MPa when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fc: Option<f64>,
+        /// How the anchor rods end in the concrete; straight when omitted.
+        #[serde(default, skip_serializing_if = "AnchorShape::is_straight")]
+        anchor_shape: AnchorShape,
+        /// Embedded length of the anchor rods (m); 12·d when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        embedment: Option<f64>,
+        /// Stiffener plates welded to the base plate and to the column (chapa de base
+        /// enrijecida); none when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stiffeners: Option<Stiffeners>,
     },
     /// Rigid anchor plate (embedded plate): a plate on the face of a concrete element, held by
     /// anchor bars or studs, that receives the end of a steel beam or brace. `b` runs across the
@@ -80,6 +157,88 @@ pub enum ConnectionTemplate {
         /// Characteristic (cylinder) strength of the concrete (Pa); 25 MPa when omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fc: Option<f64>,
+    },
+    /// Double web angles (clip angles, cantoneiras de alma): two equal-leg angles bolted to
+    /// both sides of the beam web and to the support, a simple shear connection. `bolts` is the
+    /// group through the web (in double shear); each outstanding leg takes one column of as
+    /// many rows into the support.
+    ClipAngle {
+        /// Leg of the equal-leg angles (m).
+        angle_leg: f64,
+        /// Thickness of the angles (m).
+        angle_thickness: f64,
+        /// Length of the angles along the beam depth (m).
+        angle_length: f64,
+        bolts: BoltGroup,
+        /// Distance from the support face to the bolt line on the web (m); 60 % of the leg
+        /// when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lever: Option<f64>,
+    },
+    /// Gusset plate at the end of a brace (chapa gusset de contraventamento): the brace is
+    /// bolted to a plate welded to the joint. `l` runs along the brace and `b` across it; the
+    /// bolts lie along the brace axis (`rows` along it, `cols` across).
+    GussetPlate {
+        plate_thickness: f64,
+        b: f64,
+        l: f64,
+        bolts: BoltGroup,
+        weld: Weld,
+    },
+    /// Seated connection (apoio em cantoneira): the beam end bears on an angle bolted to the
+    /// support under its bottom flange.
+    SeatAngle {
+        angle_leg: f64,
+        angle_thickness: f64,
+        /// Length of the seat across the beam flange (m).
+        angle_length: f64,
+        /// Bolts through the vertical leg into the support (`cols` across the seat).
+        bolts: BoltGroup,
+        /// Bearing length of the beam on the seat (m); the leg minus 20 mm when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bearing: Option<f64>,
+    },
+    /// End of a tension rod (apoio do tensor): the threaded rod ends in a clevis pinned to a
+    /// lug plate welded to the support. `bolts` is the pin (usually one bolt, in double shear
+    /// through the clevis); `b` × `l` is the lug. `turnbuckle` marks a rod tensioned by a
+    /// turnbuckle (esticador) along its length.
+    RodEnd {
+        plate_thickness: f64,
+        b: f64,
+        l: f64,
+        bolts: BoltGroup,
+        weld: Weld,
+        #[serde(default, skip_serializing_if = "is_false")]
+        turnbuckle: bool,
+    },
+    /// Bolted splice of two beams in line (emenda parafusada): a cover plate outside each
+    /// flange (and two inner plates beside the web when `inner_plates`, putting the flange bolts
+    /// in double shear) and a plate on each side of the web. The bolt groups are those on one
+    /// side of the joint: `flange_bolts` per flange (`rows` along the beam, `cols` across),
+    /// `web_bolts` on the web (`rows` up the web, `cols` along the beam). The splice sits at
+    /// the end `at` of the first member; the second is the beam it continues into.
+    BoltedSplice {
+        flange_plate_thickness: f64,
+        /// Length of the flange plates along the beam, both sides of the joint (m).
+        flange_plate_length: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        inner_plates: bool,
+        flange_bolts: BoltGroup,
+        web_plate_thickness: f64,
+        web_plate_height: f64,
+        /// Length of the web plates along the beam (m).
+        web_plate_length: f64,
+        web_bolts: BoltGroup,
+        /// Gap between the two beam ends (m); 10 mm when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gap: Option<f64>,
+    },
+    /// Welded splice of two beams in line (emenda soldada): complete joint penetration welds
+    /// through the flanges and the web, with matching filler metal. `stagger` moves the web
+    /// joint off the flange joints, the Z-shaped cut of shop splices; 0 for a straight cut.
+    WeldedSplice {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stagger: Option<f64>,
     },
 }
 
@@ -194,10 +353,127 @@ impl ConnectionSpec {
                 l,
                 anchors,
                 fc,
+                embedment,
+                stiffeners,
+                ..
             } => {
                 group(anchors)?;
-                if !(pos(*plate_thickness) && pos(*b) && pos(*l) && opt(*fc)) {
-                    return Err("base plate needs positive thickness, b, l and fc".into());
+                if let Some(s) = stiffeners
+                    && !(pos(s.thickness) && pos(s.height) && pos(s.width) && weld_ok(&s.weld))
+                {
+                    return Err("stiffeners need positive thickness, height, width and weld".into());
+                }
+                if !(pos(*plate_thickness) && pos(*b) && pos(*l) && opt(*fc) && opt(*embedment)) {
+                    return Err(
+                        "base plate needs positive thickness, b, l, fc and embedment".into(),
+                    );
+                }
+            }
+            ConnectionTemplate::ClipAngle {
+                angle_leg,
+                angle_thickness,
+                angle_length,
+                bolts,
+                lever,
+            } => {
+                group(bolts)?;
+                if !(pos(*angle_leg) && pos(*angle_thickness) && pos(*angle_length) && opt(*lever))
+                {
+                    return Err("clip angles need positive leg, thickness and length (m)".into());
+                }
+                if 2.0 * angle_thickness >= *angle_leg {
+                    return Err("the angle is thicker than half its leg".into());
+                }
+                if (bolts.rows - 1) as f64 * bolts.pitch >= *angle_length {
+                    return Err("the bolts do not fit in the angle length".into());
+                }
+            }
+            ConnectionTemplate::GussetPlate {
+                plate_thickness,
+                b,
+                l,
+                bolts,
+                weld,
+            } => {
+                group(bolts)?;
+                if !(pos(*plate_thickness) && pos(*b) && pos(*l) && weld_ok(weld)) {
+                    return Err("gusset needs positive thickness, b, l and weld sizes (m)".into());
+                }
+                if (bolts.rows - 1) as f64 * bolts.pitch >= *l
+                    || (bolts.cols - 1) as f64 * bolts.gauge >= *b
+                {
+                    return Err("the bolts do not fit in the gusset".into());
+                }
+            }
+            ConnectionTemplate::SeatAngle {
+                angle_leg,
+                angle_thickness,
+                angle_length,
+                bolts,
+                bearing,
+            } => {
+                group(bolts)?;
+                if !(pos(*angle_leg)
+                    && pos(*angle_thickness)
+                    && pos(*angle_length)
+                    && opt(*bearing))
+                {
+                    return Err("seat angle needs positive leg, thickness and length (m)".into());
+                }
+                if 2.0 * angle_thickness >= *angle_leg {
+                    return Err("the angle is thicker than half its leg".into());
+                }
+                if (bolts.cols - 1) as f64 * bolts.gauge >= *angle_length {
+                    return Err("the bolts do not fit in the seat length".into());
+                }
+            }
+            ConnectionTemplate::RodEnd {
+                plate_thickness,
+                b,
+                l,
+                bolts,
+                weld,
+                ..
+            } => {
+                group(bolts)?;
+                if !(pos(*plate_thickness) && pos(*b) && pos(*l) && weld_ok(weld)) {
+                    return Err("rod end needs positive lug and weld sizes (m)".into());
+                }
+            }
+            ConnectionTemplate::BoltedSplice {
+                flange_plate_thickness,
+                flange_plate_length,
+                flange_bolts,
+                web_plate_thickness,
+                web_plate_height,
+                web_plate_length,
+                web_bolts,
+                gap,
+                ..
+            } => {
+                group(flange_bolts)?;
+                group(web_bolts)?;
+                if !(pos(*flange_plate_thickness)
+                    && pos(*flange_plate_length)
+                    && pos(*web_plate_thickness)
+                    && pos(*web_plate_height)
+                    && pos(*web_plate_length)
+                    && gap.is_none_or(|g| g.is_finite() && g >= 0.0))
+                {
+                    return Err("splice needs positive plate sizes (m)".into());
+                }
+                let g = gap.unwrap_or(SPLICE_GAP);
+                if 2.0 * (flange_bolts.rows - 1) as f64 * flange_bolts.pitch + g
+                    >= *flange_plate_length
+                    || 2.0 * (web_bolts.cols - 1) as f64 * web_bolts.gauge + g >= *web_plate_length
+                    || (web_bolts.rows - 1) as f64 * web_bolts.pitch >= *web_plate_height
+                {
+                    return Err("the bolts do not fit in the splice plates".into());
+                }
+            }
+            ConnectionTemplate::WeldedSplice { stagger } => {
+                if stagger.is_some_and(|s| !s.is_finite() || s < 0.0) {
+                    return Err("the stagger of a welded splice is ≥ 0 (m)".into());
                 }
             }
             ConnectionTemplate::AnchorPlate {
@@ -267,8 +543,14 @@ pub fn bolt_fub(standard: &str) -> Option<f64> {
 /// Default bolt hole clearance used to size plates from their bolts (m).
 const HOLE_CLEARANCE: f64 = 0.002;
 
+/// Default gap between the beam ends of a bolted splice (m).
+pub const SPLICE_GAP: f64 = 0.01;
+
+/// Default embedment of anchor rods, in rod diameters.
+pub const EMBEDMENT_DIAMETERS: f64 = 12.0;
+
 impl ConnectionTemplate {
-    /// Thickness of the connection's plate (m).
+    /// Thickness of the connection's plate (m); the angles' thickness for clip and seat angles.
     pub fn plate_thickness(&self) -> f64 {
         match self {
             Self::ShearTab {
@@ -282,8 +564,108 @@ impl ConnectionTemplate {
             }
             | Self::AnchorPlate {
                 plate_thickness, ..
+            }
+            | Self::GussetPlate {
+                plate_thickness, ..
+            }
+            | Self::RodEnd {
+                plate_thickness, ..
             } => *plate_thickness,
+            Self::ClipAngle {
+                angle_thickness, ..
+            }
+            | Self::SeatAngle {
+                angle_thickness, ..
+            } => *angle_thickness,
+            Self::BoltedSplice {
+                flange_plate_thickness,
+                ..
+            } => *flange_plate_thickness,
+            // welded through: no plate
+            Self::WeldedSplice { .. } => 0.0,
         }
+    }
+
+    /// Every flat piece the connection is cut from, thickness × width × height (m): the plate,
+    /// and the stiffeners of a base plate; an angle counts as its developed strip
+    /// (2·leg − t wide).
+    pub fn pieces(&self) -> Vec<[f64; 3]> {
+        match self {
+            Self::BasePlate {
+                plate_thickness,
+                b,
+                l,
+                stiffeners: Some(s),
+                ..
+            } => {
+                let mut v = vec![[*plate_thickness, *b, *l]];
+                v.extend(std::iter::repeat_n(
+                    [s.thickness, s.width, s.height],
+                    s.layout.count() as usize,
+                ));
+                v
+            }
+            Self::ClipAngle {
+                angle_leg,
+                angle_thickness,
+                angle_length,
+                ..
+            } => {
+                let strip = [
+                    *angle_thickness,
+                    2.0 * angle_leg - angle_thickness,
+                    *angle_length,
+                ];
+                vec![strip, strip]
+            }
+            Self::BoltedSplice {
+                flange_plate_thickness: tf,
+                flange_plate_length,
+                inner_plates,
+                flange_bolts,
+                web_plate_thickness: tw,
+                web_plate_height,
+                web_plate_length,
+                ..
+            } => {
+                // flange plates as wide as their bolts and edges need
+                let d0 = flange_bolts.bolt.diameter + HOLE_CLEARANCE;
+                let wf = (flange_bolts.cols - 1) as f64 * flange_bolts.gauge + 3.0 * d0 * 1.5;
+                let mut v = vec![[*tf, wf, *flange_plate_length]; 2];
+                if *inner_plates {
+                    let wi = ((wf - 0.02) / 2.0).max(0.04);
+                    v.extend([[*tf, wi, *flange_plate_length]; 4]);
+                }
+                v.extend([[*tw, *web_plate_length, *web_plate_height]; 2]);
+                v
+            }
+            Self::WeldedSplice { .. } => vec![],
+            _ => vec![self.plate_size()],
+        }
+    }
+
+    /// The bolt groups and how many bolts of each the connection uses: the web bolts and the
+    /// support legs of clip angles, both sides of a splice.
+    pub fn bolt_lines(&self) -> Vec<(&BoltGroup, u32)> {
+        let n = |g: &BoltGroup| g.rows * g.cols;
+        match self {
+            Self::ClipAngle { bolts, .. } => vec![(bolts, n(bolts) + 2 * bolts.rows)],
+            Self::BoltedSplice {
+                flange_bolts,
+                web_bolts,
+                ..
+            } => vec![
+                (flange_bolts, 4 * n(flange_bolts)),
+                (web_bolts, 2 * n(web_bolts)),
+            ],
+            Self::WeldedSplice { .. } => vec![],
+            other => other.bolts().map(|g| vec![(g, n(g))]).unwrap_or_default(),
+        }
+    }
+
+    /// How many bolts (or anchor rods) the connection uses.
+    pub fn bolt_count(&self) -> u32 {
+        self.bolt_lines().iter().map(|(_, n)| n).sum()
     }
 
     /// The plate as cut, thickness × width × height (m): a fin plate is as wide as its lever,
@@ -327,16 +709,51 @@ impl ConnectionTemplate {
                 b,
                 l,
                 ..
+            }
+            | Self::GussetPlate {
+                plate_thickness,
+                b,
+                l,
+                ..
+            }
+            | Self::RodEnd {
+                plate_thickness,
+                b,
+                l,
+                ..
             } => [*plate_thickness, *b, *l],
+            Self::ClipAngle {
+                angle_leg,
+                angle_thickness,
+                angle_length,
+                ..
+            }
+            | Self::SeatAngle {
+                angle_leg,
+                angle_thickness,
+                angle_length,
+                ..
+            } => [*angle_thickness, *angle_leg, *angle_length],
+            Self::BoltedSplice { .. } | Self::WeldedSplice { .. } => {
+                self.pieces().first().copied().unwrap_or([0.0; 3])
+            }
         }
     }
 
-    /// The bolts, or the anchor rods of base and anchor plates.
-    pub fn bolts(&self) -> &BoltGroup {
-        match self {
-            Self::ShearTab { bolts, .. } | Self::EndPlate { bolts, .. } => bolts,
+    /// The bolts, or the anchor rods of base and anchor plates; the flange bolts of a bolted
+    /// splice; none for a welded splice.
+    pub fn bolts(&self) -> Option<&BoltGroup> {
+        Some(match self {
+            Self::BoltedSplice { flange_bolts, .. } => flange_bolts,
+            Self::WeldedSplice { .. } => return None,
+            Self::ShearTab { bolts, .. }
+            | Self::EndPlate { bolts, .. }
+            | Self::ClipAngle { bolts, .. }
+            | Self::GussetPlate { bolts, .. }
+            | Self::SeatAngle { bolts, .. }
+            | Self::RodEnd { bolts, .. } => bolts,
             Self::BasePlate { anchors, .. } | Self::AnchorPlate { anchors, .. } => anchors,
-        }
+        })
     }
 
     /// Whether its bolts are anchor rods (cast into concrete).
@@ -350,6 +767,12 @@ impl ConnectionTemplate {
             Self::EndPlate { .. } => "steel.end_plate",
             Self::BasePlate { .. } => "steel.base_plate",
             Self::AnchorPlate { .. } => "steel.anchor_plate",
+            Self::ClipAngle { .. } => "steel.clip_angle",
+            Self::GussetPlate { .. } => "steel.gusset_plate",
+            Self::SeatAngle { .. } => "steel.seat_angle",
+            Self::RodEnd { .. } => "steel.rod_end",
+            Self::BoltedSplice { .. } => "steel.bolted_splice",
+            Self::WeldedSplice { .. } => "steel.welded_splice",
         }
     }
 

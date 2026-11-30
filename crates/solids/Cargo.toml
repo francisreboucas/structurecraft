@@ -1,0 +1,19 @@
+[package]
+name = "solids"
+description = "Boundary-representation solids for the 3D view: faces, triangulation, outlines, ray casts and CSG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+core-bim.workspace = true
+glam.workspace = true
+earcutr.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+[lints]
+workspace = true

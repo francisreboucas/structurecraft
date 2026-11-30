@@ -1,0 +1,1225 @@
+//! Applications and components (Tekla's "Applications & components"): the catalog of ready-made
+//! steel details that the desktop app shows as a visual panel and that agents can list.
+//!
+//! An item is either a **connection** (one `create_connection` with a preset of a template,
+//! sized from the members it joins) or a **component**: an assembly that one
+//! `create_component` command builds out of ordinary parts — members, plates, connections and
+//! loads — such as X bracing, tension rods, a stair, a guardrail or roof and wall cladding.
+//! The parts are plain elements (analysed, listed and exported like any other), tagged with the
+//! extension [`EXT_KEY`] so that the component can be selected, edited (deleted and rebuilt
+//! with new parameters, in one transaction) and deleted as a whole.
+//!
+//! Secondary parts (stairs and guardrails) carry [`NON_STRUCTURAL`]: the frame analysis leaves
+//! them out, so that a stringer resting on a beam flange does not become a mechanism. Their
+//! weight is not carried into the structure; the component's note says so.
+
+use core_bim::{
+    ElementKind, LoadDirection, LoadNature, MemberKind, Model, ParametricSection, SectionRef,
+};
+use serde::{Deserialize, Serialize};
+use steel_domain::connection::{BoltSpec, MemberEnd};
+
+use crate::Command;
+use crate::workspace::Workspace;
+
+/// Extension on every part of a component: `{"id", "component", "name", "spec", "loads"}`.
+pub const EXT_KEY: &str = "component.part";
+/// Extension (`true`) on members that the frame analysis leaves out.
+pub const NON_STRUCTURAL: &str = analysis_engine::NON_STRUCTURAL_EXT;
+
+// ------------------------------------------------------------------ catalog
+
+/// The groups of the panel, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    BeamBeam,
+    BeamColumn,
+    Bases,
+    Bracing,
+    RoofWalls,
+    Access,
+}
+
+impl Category {
+    pub const ALL: [Category; 6] = [
+        Category::BeamBeam,
+        Category::BeamColumn,
+        Category::Bases,
+        Category::Bracing,
+        Category::RoofWalls,
+        Category::Access,
+    ];
+    /// i18n key of the group title.
+    pub fn label(self) -> &'static str {
+        match self {
+            Category::BeamBeam => "comp.cat.beam_beam",
+            Category::BeamColumn => "comp.cat.beam_column",
+            Category::Bases => "comp.cat.bases",
+            Category::Bracing => "comp.cat.bracing",
+            Category::RoofWalls => "comp.cat.roof_walls",
+            Category::Access => "comp.cat.access",
+        }
+    }
+}
+
+/// What the user picks to place an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pick {
+    /// A beam end, then the member it bears on (optional).
+    BeamEnd,
+    /// The end of a beam and the beam it continues into (splices).
+    TwoBeams,
+    /// A brace end, then its support (optional).
+    BraceEnd,
+    /// A column (base plates).
+    Column,
+    /// Two columns of a bay (bracing, tension rods).
+    TwoColumns,
+    /// Two points (stairs, guardrails).
+    TwoPoints,
+    /// Two or more parallel members (cladding over purlins or girts).
+    Supports,
+}
+
+/// One entry of the panel.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Item {
+    /// Stable id: "base_plate_j".
+    pub id: &'static str,
+    /// Number shown beside the name, as catalogs of detailing tools do.
+    pub number: u32,
+    pub categories: &'static [Category],
+    /// The connection template ("clip_angle") or the component ("stair") it creates.
+    pub creates: &'static str,
+    pub connection: bool,
+    pub pick: Pick,
+    /// Search words beyond the name (regional jargon, both languages).
+    pub aliases: &'static [&'static str],
+}
+
+impl Item {
+    /// i18n key of the name; the description is `<key>.desc`.
+    pub fn label(&self) -> String {
+        format!("comp.item.{}", self.id)
+    }
+}
+
+use Category as C;
+
+const fn conn(
+    id: &'static str,
+    number: u32,
+    categories: &'static [Category],
+    creates: &'static str,
+    pick: Pick,
+    aliases: &'static [&'static str],
+) -> Item {
+    Item {
+        id,
+        number,
+        categories,
+        creates,
+        connection: true,
+        pick,
+        aliases,
+    }
+}
+
+const fn comp(
+    id: &'static str,
+    number: u32,
+    categories: &'static [Category],
+    pick: Pick,
+    aliases: &'static [&'static str],
+) -> Item {
+    Item {
+        id,
+        number,
+        categories,
+        creates: id,
+        connection: false,
+        pick,
+        aliases,
+    }
+}
+
+/// Every item of the panel.
+pub const ITEMS: &[Item] = &[
+    conn(
+        "bolted_splice",
+        1001,
+        &[C::BeamBeam],
+        "bolted_splice",
+        Pick::TwoBeams,
+        &["emenda", "tala", "splice", "parafusada", "bolted"],
+    ),
+    conn(
+        "welded_splice",
+        1002,
+        &[C::BeamBeam],
+        "welded_splice",
+        Pick::TwoBeams,
+        &["emenda", "solda", "penetração", "splice", "welded", "cjp"],
+    ),
+    conn(
+        "shear_tab",
+        1003,
+        &[C::BeamBeam, C::BeamColumn],
+        "shear_tab",
+        Pick::BeamEnd,
+        &[
+            "aleta",
+            "chapa de cisalhamento",
+            "fin plate",
+            "shear tab",
+            "flexível",
+        ],
+    ),
+    conn(
+        "clip_angle",
+        1004,
+        &[C::BeamBeam, C::BeamColumn],
+        "clip_angle",
+        Pick::BeamEnd,
+        &[
+            "cantoneira",
+            "dupla cantoneira",
+            "clip angle",
+            "web angle",
+            "double angle",
+        ],
+    ),
+    conn(
+        "end_plate",
+        1005,
+        &[C::BeamColumn],
+        "end_plate",
+        Pick::BeamEnd,
+        &[
+            "chapa de topo",
+            "chapa de extremidade",
+            "end plate",
+            "header plate",
+        ],
+    ),
+    conn(
+        "seat_angle",
+        1006,
+        &[C::BeamColumn],
+        "seat_angle",
+        Pick::BeamEnd,
+        &["apoio", "consolo", "cantoneira de apoio", "seat", "seated"],
+    ),
+    conn(
+        "base_plate",
+        1010,
+        &[C::Bases],
+        "base_plate",
+        Pick::Column,
+        &[
+            "placa de base",
+            "chapa de base",
+            "chumbador",
+            "base plate",
+            "anchor rod",
+        ],
+    ),
+    conn(
+        "base_plate_j",
+        1011,
+        &[C::Bases],
+        "base_plate",
+        Pick::Column,
+        &["chumbador em j", "gancho", "j bolt", "hook", "ancoragem"],
+    ),
+    conn(
+        "base_plate_stiffened",
+        1012,
+        &[C::Bases],
+        "base_plate",
+        Pick::Column,
+        &[
+            "enrijecedor",
+            "enrijecida",
+            "nervura",
+            "stiffener",
+            "stiffened",
+        ],
+    ),
+    conn(
+        "base_plate_stiffened_j",
+        1013,
+        &[C::Bases],
+        "base_plate",
+        Pick::Column,
+        &["enrijecida", "chumbador em j", "stiffened", "hook"],
+    ),
+    conn(
+        "anchor_plate",
+        1014,
+        &[C::Bases],
+        "anchor_plate",
+        Pick::BeamEnd,
+        &[
+            "chapa embutida",
+            "inserto",
+            "chapa de ancoragem",
+            "embed plate",
+            "anchor plate",
+        ],
+    ),
+    comp(
+        "x_bracing",
+        1020,
+        &[C::Bracing],
+        Pick::TwoColumns,
+        &[
+            "contraventamento",
+            "x",
+            "diagonal",
+            "bracing",
+            "cross brace",
+        ],
+    ),
+    conn(
+        "gusset_plate",
+        1021,
+        &[C::Bracing],
+        "gusset_plate",
+        Pick::BraceEnd,
+        &["gusset", "chapa de ligação", "nó", "gusset plate"],
+    ),
+    comp(
+        "tension_rods",
+        1022,
+        &[C::Bracing, C::RoofWalls],
+        Pick::TwoColumns,
+        &[
+            "tirante",
+            "tensor",
+            "barra redonda",
+            "esticador",
+            "rod",
+            "turnbuckle",
+        ],
+    ),
+    conn(
+        "rod_end",
+        1023,
+        &[C::Bracing, C::RoofWalls],
+        "rod_end",
+        Pick::BraceEnd,
+        &["apoio do tensor", "garfo", "olhal", "clevis", "rod end"],
+    ),
+    comp(
+        "roof_cladding",
+        1030,
+        &[C::RoofWalls],
+        Pick::Supports,
+        &[
+            "telha",
+            "sanduíche",
+            "isoeste",
+            "kingspan",
+            "cobertura",
+            "roof",
+            "panel",
+        ],
+    ),
+    comp(
+        "wall_cladding",
+        1031,
+        &[C::RoofWalls],
+        Pick::Supports,
+        &[
+            "fechamento",
+            "fachada",
+            "painel",
+            "isoeste",
+            "kingspan",
+            "wall",
+            "cladding",
+        ],
+    ),
+    comp(
+        "stair",
+        1040,
+        &[C::Access],
+        Pick::TwoPoints,
+        &["escada", "degrau", "banzo", "stair", "stringer", "tread"],
+    ),
+    comp(
+        "guardrail",
+        1041,
+        &[C::Access],
+        Pick::TwoPoints,
+        &[
+            "guarda-corpo",
+            "corrimão",
+            "parapeito",
+            "guardrail",
+            "handrail",
+        ],
+    ),
+];
+
+pub fn item(id: &str) -> Option<&'static Item> {
+    ITEMS.iter().find(|i| i.id == id)
+}
+
+/// The catalog as JSON (MCP `list_catalog`, `stcad catalog`).
+pub fn catalog_json() -> serde_json::Value {
+    serde_json::to_value(ITEMS).unwrap_or_default()
+}
+
+// ------------------------------------------------------------------ sizes
+
+fn round_up(v: f64, step: f64) -> f64 {
+    (v / step).ceil() * step
+}
+
+/// The plate of the workspace's series closest above `t` (m).
+pub fn plate_at_least(ws: &Workspace, t: f64) -> f64 {
+    ws.plates().and_then(|s| s.at_least(t)).unwrap_or(t)
+}
+
+/// A bolt (or anchor rod) of the workspace's catalog close to `d` (m).
+pub fn default_bolt(ws: &Workspace, anchor: bool, d: f64) -> BoltSpec {
+    let grade = ws.bolts().and_then(|s| {
+        if anchor {
+            s.anchors().next()
+        } else {
+            // the high-strength bolt: A325, 8.8
+            s.bolts()
+                .find(|g| g.fub >= 800.0)
+                .or_else(|| s.bolts().next())
+        }
+    });
+    match grade {
+        Some(g) => BoltSpec {
+            standard: g.standard.clone(),
+            diameter: g.nearest(d).unwrap_or(d),
+        },
+        None => BoltSpec {
+            standard: if anchor { "F1554 Gr36" } else { "ASTM A325" }.into(),
+            diameter: d,
+        },
+    }
+}
+
+/// The section sizes a preset is drawn up from: depth, flange width, web and flange thickness.
+#[derive(Debug, Clone, Copy)]
+pub struct Sizes {
+    pub d: f64,
+    pub bf: f64,
+    pub tw: f64,
+    pub tf: f64,
+}
+
+impl Sizes {
+    pub fn of(p: &core_bim::SectionProperties) -> Self {
+        let tw = p.web_thickness.unwrap_or(p.depth / 40.0);
+        let tf = p
+            .flange_thickness
+            .unwrap_or_else(|| ((p.area - (p.depth * tw)) / (2.0 * p.width)).max(tw));
+        Sizes {
+            d: p.depth,
+            bf: p.width,
+            tw,
+            tf,
+        }
+    }
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Sizes {
+            d: 0.3,
+            bf: 0.15,
+            tw: 0.0065,
+            tf: 0.01,
+        }
+    }
+}
+
+fn group(bolt: &BoltSpec, rows: u32, cols: u32, pitch: f64, gauge: f64) -> serde_json::Value {
+    serde_json::json!({
+        "bolt": {"standard": bolt.standard, "diameter": bolt.diameter},
+        "rows": rows, "cols": cols, "pitch": pitch, "gauge": gauge,
+    })
+}
+
+/// The connection spec (`create_connection`'s `spec`) of a connection item, sized from the
+/// supported member's section and the workspace's catalogs: bolt diameter, pitch, plate
+/// thicknesses of the series. Every value can be edited afterwards.
+pub fn connection_preset(
+    ws: &Workspace,
+    item: &Item,
+    s: Sizes,
+    at: Option<MemberEnd>,
+) -> serde_json::Value {
+    let bolt = default_bolt(ws, false, if s.d > 0.35 { 0.022 } else { 0.019 });
+    let d0 = bolt.diameter + 0.002;
+    let pitch = round_up(3.0 * bolt.diameter, 0.005).max(0.06);
+    let edge = round_up(1.5 * d0, 0.005);
+    // bolt rows that fit in the web's flat part
+    let flat = (s.d - 2.0 * s.tf - 0.04).max(0.08);
+    let rows = (((flat * 0.85 - 2.0 * edge) / pitch).floor() as u32 + 1).clamp(2, 8);
+    let height = round_up((rows - 1) as f64 * pitch + 2.0 * edge, 0.01);
+    let t = |v: f64| plate_at_least(ws, v);
+    let weld =
+        |length: f64| serde_json::json!({"type": "fillet", "throat": 0.005, "length": length});
+    let mut v = match item.id {
+        "shear_tab" => serde_json::json!({"template": "shear_tab",
+            "plate_thickness": t(s.tw.max(0.008)), "plate_height": height,
+            "bolts": group(&bolt, rows, 1, pitch, 0.0), "weld": weld(height)}),
+        "end_plate" => serde_json::json!({"template": "end_plate",
+            "plate_thickness": t(0.0125),
+            "bolts": group(&bolt, rows, 2, pitch, round_up(s.bf * 0.6, 0.01).max(0.08)),
+            "weld": weld(height)}),
+        "clip_angle" => serde_json::json!({"template": "clip_angle",
+            "angle_leg": if s.d > 0.35 { 0.1016 } else { 0.0762 },
+            "angle_thickness": t(0.0063), "angle_length": height,
+            "bolts": group(&bolt, rows, 1, pitch, 0.0)}),
+        "seat_angle" => serde_json::json!({"template": "seat_angle",
+            "angle_leg": 0.1016, "angle_thickness": t(0.0125),
+            "angle_length": round_up(s.bf, 0.01).max(0.12),
+            "bolts": group(&bolt, 1, 2, pitch, round_up(s.bf * 0.6, 0.01).max(0.07))}),
+        "bolted_splice" => {
+            let fb = default_bolt(ws, false, 0.019);
+            let cols = if s.bf >= 0.15 { 2 } else { 1 };
+            let rows = if s.d > 0.4 { 3 } else { 2 };
+            let fl = round_up(2.0 * ((rows - 1) as f64 * pitch + 2.0 * edge) + 0.01, 0.01);
+            let wrows = ((rows as f64 * 0.8) as u32).max(2).min(rows + 1);
+            serde_json::json!({"template": "bolted_splice",
+                "flange_plate_thickness": t(s.tf.max(0.008)), "flange_plate_length": fl,
+                "inner_plates": s.bf >= 0.15,
+                "flange_bolts": group(&fb, rows, cols, pitch, round_up(s.bf * 0.55, 0.01)),
+                "web_plate_thickness": t((s.tw * 0.75).max(0.0063)),
+                "web_plate_height": height.min(flat),
+                "web_plate_length": round_up(2.0 * (2.0 * edge) + 0.01 + pitch, 0.01),
+                "web_bolts": group(&fb, wrows.min(rows), 1, pitch, pitch)})
+        }
+        "welded_splice" => serde_json::json!({"template": "welded_splice",
+            "stagger": round_up(s.bf * 0.5, 0.01)}),
+        "gusset_plate" => serde_json::json!({"template": "gusset_plate",
+            "plate_thickness": t(0.0095), "b": 0.2, "l": round_up(2.0 * pitch + 3.0 * edge, 0.01),
+            "bolts": group(&bolt, 3, 1, pitch, 0.0), "weld": weld(0.2)}),
+        "rod_end" => serde_json::json!({"template": "rod_end", "plate_thickness": t(0.0095),
+            "b": 0.08, "l": 0.12, "turnbuckle": true,
+            "bolts": group(&default_bolt(ws, false, 0.019), 1, 1, 0.0, 0.0), "weld": weld(0.12)}),
+        "anchor_plate" => {
+            let a = default_bolt(ws, true, 0.019);
+            serde_json::json!({"template": "anchor_plate", "plate_thickness": t(0.019),
+                "b": round_up(s.bf + 0.1, 0.01), "l": round_up(s.d + 0.1, 0.01),
+                "anchors": group(&a, 2, 2, round_up(s.d, 0.01), round_up(s.bf, 0.01))})
+        }
+        // base plates: the column's footprint plus 50 mm a side, four anchors between the
+        // flanges' tips; variants add J hooks and welded stiffeners (as in the figure of a
+        // stiffened base with J anchors and plate washers)
+        _ => {
+            let a = default_bolt(ws, true, if s.d > 0.35 { 0.025 } else { 0.019 });
+            let b = round_up(s.bf + 0.1, 0.01);
+            let l = round_up(s.d + 0.15, 0.01);
+            let mut bp = serde_json::json!({"template": "base_plate",
+                "plate_thickness": t(if s.d > 0.35 { 0.025 } else { 0.019 }), "b": b, "l": l,
+                "anchors": group(&a, 2, 2, round_up(s.d - 2.0 * s.tf - 0.04, 0.01).max(0.08),
+                    round_up(s.bf * 0.6, 0.01))});
+            if item.id.ends_with("_j") {
+                bp["anchor_shape"] = "j_hook".into();
+                bp["embedment"] = round_up(15.0 * a.diameter, 0.05).into();
+            }
+            if item.id.starts_with("base_plate_stiffened") {
+                let width = ((l - s.d) / 2.0).max(0.04);
+                let height = round_up((2.0 * width).max(0.1), 0.01);
+                bp["stiffeners"] = serde_json::json!({
+                    "thickness": t(0.0095), "height": height, "width": width, "layout": "web",
+                    "weld": weld(height)});
+            }
+            bp
+        }
+    };
+    if let Some(at) = at {
+        v["at"] = serde_json::to_value(at).unwrap_or_default();
+    }
+    v
+}
+
+// ------------------------------------------------------------------ components
+
+fn yes() -> bool {
+    true
+}
+
+/// A component: what `create_component` builds. Lengths in m; sections and materials default
+/// to the workspace's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "component", rename_all = "snake_case")]
+pub enum ComponentSpec {
+    /// Two crossing braces between two columns, from the foot of each to the top of the other,
+    /// with a bolted gusset plate at each end. `bottom` and `top` move the ends up from the
+    /// columns' feet and down from their tops.
+    XBracing {
+        columns: [String; 2],
+        #[serde(default)]
+        section: Option<SectionRef>,
+        #[serde(default)]
+        material: Option<String>,
+        #[serde(default = "yes")]
+        gussets: bool,
+        #[serde(default)]
+        bottom: f64,
+        #[serde(default)]
+        top: f64,
+    },
+    /// Two crossing round-bar tension rods between two columns, pinned through clevises to lug
+    /// plates, tensioned by turnbuckles.
+    TensionRods {
+        columns: [String; 2],
+        /// Rod diameter (m); 16 mm when omitted.
+        #[serde(default)]
+        diameter: Option<f64>,
+        #[serde(default)]
+        material: Option<String>,
+        #[serde(default = "yes")]
+        turnbuckle: bool,
+        #[serde(default)]
+        bottom: f64,
+        #[serde(default)]
+        top: f64,
+    },
+    /// A straight steel stair from `start` (foot, middle of the first riser line) to `end`
+    /// (top landing): two flat-bar stringers and checkered-plate treads, as many risers as it
+    /// takes to stay at or below `max_riser`.
+    Stair {
+        start: [f64; 3],
+        end: [f64; 3],
+        /// Clear width (m); 1.0 when omitted.
+        #[serde(default)]
+        width: Option<f64>,
+        #[serde(default)]
+        stringer: Option<SectionRef>,
+        /// Tread plate thickness (m); the series' plate closest to 4.75 mm when omitted.
+        #[serde(default)]
+        tread_thickness: Option<f64>,
+        /// Largest riser (m); 0.18 when omitted.
+        #[serde(default)]
+        max_riser: Option<f64>,
+        #[serde(default)]
+        material: Option<String>,
+    },
+    /// A guardrail along `start`→`end` (walking level): posts at most `spacing` apart, a top
+    /// rail at `height`, a mid rail and an optional toe board.
+    Guardrail {
+        start: [f64; 3],
+        end: [f64; 3],
+        /// Height of the top rail (m); 1.10 when omitted (NBR 9077, OSHA 1910.29 ≥ 1.07).
+        #[serde(default)]
+        height: Option<f64>,
+        /// Largest post spacing (m); 1.5 when omitted.
+        #[serde(default)]
+        spacing: Option<f64>,
+        #[serde(default)]
+        post: Option<SectionRef>,
+        #[serde(default)]
+        rail: Option<SectionRef>,
+        #[serde(default = "yes")]
+        mid_rail: bool,
+        #[serde(default)]
+        toe_board: bool,
+        #[serde(default)]
+        material: Option<String>,
+    },
+    /// Cladding panels (roof or wall) over two or more parallel supports (purlins, girts,
+    /// beams): one panel field spanning from the first to the last support, sitting on them,
+    /// and the panel's weight as a G load on each support by its tributary width. `panel` is a
+    /// designation of the workspace's panel series.
+    Cladding {
+        supports: Vec<String>,
+        panel: String,
+        /// How far the panels run past the outer supports (m); 0 when omitted.
+        #[serde(default)]
+        overhang: f64,
+    },
+}
+
+impl ComponentSpec {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ComponentSpec::XBracing { .. } => "x_bracing",
+            ComponentSpec::TensionRods { .. } => "tension_rods",
+            ComponentSpec::Stair { .. } => "stair",
+            ComponentSpec::Guardrail { .. } => "guardrail",
+            ComponentSpec::Cladding { .. } => "cladding",
+        }
+    }
+
+    /// The mark prefix of a component of this kind.
+    pub fn prefix(&self) -> &'static str {
+        match self {
+            ComponentSpec::XBracing { .. } => "CV",
+            ComponentSpec::TensionRods { .. } => "TR",
+            ComponentSpec::Stair { .. } => "ESC",
+            ComponentSpec::Guardrail { .. } => "GC",
+            ComponentSpec::Cladding { .. } => "PN",
+        }
+    }
+
+    /// A component of the panel's item: its spec with the picks filled in and the rest left to
+    /// the defaults.
+    pub fn for_item(
+        item: &str,
+        members: &[String],
+        points: &[[f64; 3]],
+        ws: &Workspace,
+    ) -> Option<Self> {
+        let two = |v: &[String]| (v.len() >= 2).then(|| [v[0].clone(), v[1].clone()]);
+        let pts = (points.len() >= 2).then(|| (points[0], points[1]));
+        Some(match item {
+            "x_bracing" => ComponentSpec::XBracing {
+                columns: two(members)?,
+                section: None,
+                material: None,
+                gussets: true,
+                bottom: 0.0,
+                top: 0.0,
+            },
+            "tension_rods" => ComponentSpec::TensionRods {
+                columns: two(members)?,
+                diameter: None,
+                material: None,
+                turnbuckle: true,
+                bottom: 0.0,
+                top: 0.0,
+            },
+            "stair" => {
+                let (start, end) = pts?;
+                ComponentSpec::Stair {
+                    start,
+                    end,
+                    width: None,
+                    stringer: None,
+                    tread_thickness: None,
+                    max_riser: None,
+                    material: None,
+                }
+            }
+            "guardrail" => {
+                let (start, end) = pts?;
+                ComponentSpec::Guardrail {
+                    start,
+                    end,
+                    height: None,
+                    spacing: None,
+                    post: None,
+                    rail: None,
+                    mid_rail: true,
+                    toe_board: false,
+                    material: None,
+                }
+            }
+            "roof_cladding" | "wall_cladding" => {
+                let usage = if item == "roof_cladding" {
+                    steel_domain::catalog::PanelUse::Roof
+                } else {
+                    steel_domain::catalog::PanelUse::Wall
+                };
+                let panel = ws
+                    .panels()?
+                    .panels()
+                    .iter()
+                    .find(|p| p.usage == usage && p.core != steel_domain::catalog::PanelCore::None)?
+                    .designation
+                    .clone();
+                (members.len() >= 2).then_some(())?;
+                ComponentSpec::Cladding {
+                    supports: members.to_vec(),
+                    panel,
+                    overhang: 0.0,
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// What a component expands to: the commands that build its parts, the names of the parts
+/// to tag, and whether they stay out of the analysis.
+pub struct Expansion {
+    pub commands: Vec<Command>,
+    pub parts: Vec<String>,
+    pub non_structural: Vec<String>,
+}
+
+type P = [f64; 3];
+/// A cladding support: mark, axis start and end, section depth.
+type Support = (String, P, P, f64);
+fn add(a: P, b: P) -> P {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn sub(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn mul(a: P, k: f64) -> P {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: P, b: P) -> P {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn len(a: P) -> f64 {
+    dot(a, a).sqrt()
+}
+fn unit(a: P) -> P {
+    let l = len(a);
+    if l < 1e-12 { a } else { mul(a, 1.0 / l) }
+}
+fn pt(p: core_bim::Point3) -> P {
+    [p.x, p.y, p.z]
+}
+
+fn chs(d: f64, t: f64) -> SectionRef {
+    SectionRef::Parametric(ParametricSection::Chs { d, t })
+}
+
+/// The steel grade parts are made of: the one given, or the workspace's first.
+fn grade(ws: &Workspace, given: &Option<String>) -> String {
+    given.clone().unwrap_or_else(|| {
+        ws.steel_grades
+            .first()
+            .copied()
+            .unwrap_or("A36")
+            .to_string()
+    })
+}
+
+fn member(
+    kind: MemberKind,
+    name: &str,
+    a: P,
+    b: P,
+    section: SectionRef,
+    material: &str,
+) -> Command {
+    Command::CreateMember {
+        kind,
+        start: a,
+        end: b,
+        material: material.to_string(),
+        section,
+        name: Some(name.to_string()),
+        level: None,
+        rotation: 0.0,
+        releases: Some(core_bim::Releases::PINNED),
+        member_type: None,
+    }
+}
+
+/// The commands that build a component named `name` in model `m`.
+pub fn expand(
+    m: &Model,
+    ws: &Workspace,
+    spec: &ComponentSpec,
+    name: &str,
+) -> Result<Expansion, String> {
+    let el = |r: &str| -> Result<&core_bim::Element, String> {
+        let id = m.resolve(r).map_err(|e| e.to_string())?;
+        Ok(&m.elements[&id])
+    };
+    let mut cmds = vec![];
+    let mut parts = vec![];
+    let mut non_structural = vec![];
+    match spec {
+        ComponentSpec::XBracing {
+            columns,
+            material,
+            bottom,
+            top,
+            ..
+        }
+        | ComponentSpec::TensionRods {
+            columns,
+            material,
+            bottom,
+            top,
+            ..
+        } => {
+            let rods = matches!(spec, ComponentSpec::TensionRods { .. });
+            let (section, gussets) = match spec {
+                ComponentSpec::XBracing {
+                    section, gussets, ..
+                } => (section.clone(), *gussets),
+                _ => (None, true),
+            };
+            let mut ends = vec![];
+            for c in columns {
+                let e = el(c)?;
+                if e.member_kind() != Some(MemberKind::Column) {
+                    return Err(format!("{} is not a column", e.label()));
+                }
+                let a = e.axis().ok_or("column without axis")?;
+                let (lo, hi) = (pt(a.lower()), pt(a.upper()));
+                if hi[2] - lo[2] <= bottom + top + 0.3 {
+                    return Err("the columns are too short for the bracing".into());
+                }
+                ends.push((
+                    e.label(),
+                    add(lo, [0.0, 0.0, *bottom]),
+                    sub(hi, [0.0, 0.0, *top]),
+                ));
+            }
+            if len(sub(ends[0].1, ends[1].1)) < 0.5 {
+                return Err("the two columns must stand apart".into());
+            }
+            let mat = grade(ws, material);
+            let (sec, rod_d) = match spec {
+                ComponentSpec::TensionRods { diameter, .. } => {
+                    let d = diameter.unwrap_or(0.016);
+                    (SectionRef::Parametric(ParametricSection::RoundBar { d }), d)
+                }
+                _ => (section.clone().unwrap_or_else(|| chs(0.0889, 0.004)), 0.0),
+            };
+            let item_id = if rods { "rod_end" } else { "gusset_plate" };
+            let it = item(item_id).expect("catalog item");
+            for (k, (from, to)) in [(0usize, 1usize), (1, 0)].into_iter().enumerate() {
+                let n = format!("{name}-{}", k + 1);
+                cmds.push(member(
+                    MemberKind::Brace,
+                    &n,
+                    ends[from].1,
+                    ends[to].2,
+                    sec.clone(),
+                    &mat,
+                ));
+                parts.push(n.clone());
+                if rods || gussets {
+                    for (at, support) in [
+                        (MemberEnd::Start, &ends[from].0),
+                        (MemberEnd::End, &ends[to].0),
+                    ] {
+                        let mut s = connection_preset(ws, it, Sizes::default(), Some(at));
+                        if rods {
+                            // a turnbuckle on each rod, drawn at its lower end
+                            s["turnbuckle"] = (matches!(
+                                spec,
+                                ComponentSpec::TensionRods {
+                                    turnbuckle: true,
+                                    ..
+                                }
+                            ) && at == MemberEnd::Start)
+                                .into();
+                            let _ = rod_d;
+                        }
+                        let cn = format!("{n}{}", if at == MemberEnd::Start { "A" } else { "B" });
+                        cmds.push(Command::CreateConnection {
+                            members: vec![n.clone(), support.clone()],
+                            material: mat.clone(),
+                            spec: s,
+                            name: Some(cn.clone()),
+                        });
+                        parts.push(cn);
+                    }
+                }
+            }
+        }
+        ComponentSpec::Stair {
+            start,
+            end,
+            width,
+            stringer,
+            tread_thickness,
+            max_riser,
+            material,
+        } => {
+            let w = width.unwrap_or(1.0);
+            let h_total = end[2] - start[2];
+            let run = [end[0] - start[0], end[1] - start[1], 0.0];
+            let r = len(run);
+            if h_total < 0.3 || r < 0.3 || w < 0.4 {
+                return Err(
+                    "a stair needs at least 0.3 m of rise and run and 0.4 m of width".into(),
+                );
+            }
+            let max_riser = max_riser.unwrap_or(0.18);
+            let n = (h_total / max_riser).ceil().max(2.0) as usize;
+            let riser = h_total / n as f64;
+            let going = r / n as f64;
+            if going < 0.22 {
+                return Err(format!(
+                    "the stair is too steep: {n} risers of {:.0} mm leave goings of {:.0} mm \
+                     (at least 220 mm); lengthen the run",
+                    riser * 1000.0,
+                    going * 1000.0
+                ));
+            }
+            let u = unit(run);
+            let side = unit(cross([0.0, 0.0, 1.0], u));
+            let mat = grade(ws, material);
+            let sec =
+                stringer
+                    .clone()
+                    .unwrap_or(SectionRef::Parametric(ParametricSection::FlatBar {
+                        b: 0.2,
+                        t: 0.0095,
+                    }));
+            for (k, sgn) in [(1, -1.0), (2, 1.0)] {
+                let n = format!("{name}-B{k}");
+                let off = mul(side, sgn * w / 2.0);
+                let mut c = member(
+                    MemberKind::Beam,
+                    &n,
+                    add(*start, off),
+                    add(*end, off),
+                    sec.clone(),
+                    &mat,
+                );
+                if let Command::CreateMember { releases, .. } = &mut c {
+                    *releases = Some(core_bim::Releases::PINNED);
+                }
+                cmds.push(c);
+                parts.push(n.clone());
+                non_structural.push(n);
+            }
+            let t = tread_thickness.unwrap_or_else(|| plate_at_least(ws, 0.00475));
+            let half = w / 2.0 - 0.01;
+            for k in 1..n {
+                let z = start[2] + k as f64 * riser;
+                let a = (k - 1) as f64 * going;
+                let b = k as f64 * going + 0.02; // 20 mm nosing over the next tread
+                let at = |along: f64, across: f64| {
+                    let p = add(add(*start, mul(u, along)), mul(side, across));
+                    [p[0], p[1], z - t]
+                };
+                let n = format!("{name}-D{k}");
+                cmds.push(Command::CreatePlate {
+                    outline: vec![at(a, -half), at(b, -half), at(b, half), at(a, half)],
+                    thickness: t,
+                    material: mat.clone(),
+                    name: Some(n.clone()),
+                    level: None,
+                });
+                parts.push(n);
+            }
+        }
+        ComponentSpec::Guardrail {
+            start,
+            end,
+            height,
+            spacing,
+            post,
+            rail,
+            mid_rail,
+            toe_board,
+            material,
+        } => {
+            let h = height.unwrap_or(1.10);
+            let span = sub(*end, *start);
+            let l = len(span);
+            if l < 0.3 || !(0.5..=2.0).contains(&h) {
+                return Err("a guardrail needs 0.3 m of length and a height of 0.5 to 2 m".into());
+            }
+            let s = spacing.unwrap_or(1.5).max(0.3);
+            let posts = (l / s).ceil() as usize + 1;
+            let mat = grade(ws, material);
+            let post_sec = post.clone().unwrap_or_else(|| chs(0.0483, 0.0032));
+            let rail_sec = rail.clone().unwrap_or_else(|| chs(0.0422, 0.0026));
+            let up = [0.0, 0.0, 1.0];
+            for i in 0..posts {
+                let p = add(*start, mul(span, i as f64 / (posts - 1) as f64));
+                let n = format!("{name}-M{}", i + 1);
+                cmds.push(member(
+                    MemberKind::Column,
+                    &n,
+                    p,
+                    add(p, mul(up, h)),
+                    post_sec.clone(),
+                    &mat,
+                ));
+                parts.push(n.clone());
+                non_structural.push(n);
+            }
+            let mut rails = vec![("C", h)];
+            if *mid_rail {
+                rails.push(("I", h / 2.0));
+            }
+            for (tag, z) in rails {
+                let n = format!("{name}-{tag}");
+                cmds.push(member(
+                    MemberKind::Beam,
+                    &n,
+                    add(*start, mul(up, z)),
+                    add(*end, mul(up, z)),
+                    rail_sec.clone(),
+                    &mat,
+                ));
+                parts.push(n.clone());
+                non_structural.push(n);
+            }
+            if *toe_board {
+                let n = format!("{name}-R");
+                let t = plate_at_least(ws, 0.00475);
+                cmds.push(Command::CreatePlate {
+                    outline: vec![
+                        *start,
+                        *end,
+                        add(*end, mul(up, 0.1)),
+                        add(*start, mul(up, 0.1)),
+                    ],
+                    thickness: t,
+                    material: mat,
+                    name: Some(n.clone()),
+                    level: None,
+                });
+                parts.push(n);
+            }
+        }
+        ComponentSpec::Cladding {
+            supports,
+            panel,
+            overhang,
+        } => {
+            let p = ws
+                .panels()
+                .and_then(|s| s.find(panel))
+                .or_else(|| steel_domain::catalog::panel(panel))
+                .ok_or_else(|| format!("'{panel}' is not a panel of the catalog"))?;
+            if supports.len() < 2 {
+                return Err("cladding needs at least two supports".into());
+            }
+            let mut sup = vec![];
+            for r in supports {
+                let e = el(r)?;
+                let a = e
+                    .axis()
+                    .ok_or_else(|| format!("{} is not a member", e.label()))?;
+                let depth =
+                    analysis_engine::PropertyResolver::resolve(&crate::resolver::DomainResolver, e)
+                        .map(|p| p.section.depth)
+                        .unwrap_or(0.0);
+                sup.push((e.label(), pt(a.start), pt(a.end), depth));
+            }
+            let d = unit(sub(sup[0].2, sup[0].1));
+            for s in &sup[1..] {
+                if len(cross(d, unit(sub(s.2, s.1)))) > 0.05 {
+                    return Err(format!("{} is not parallel to {}", s.0, sup[0].0));
+                }
+            }
+            // order across the supports, measured from the first
+            let mid = |s: &Support| mul(add(s.1, s.2), 0.5);
+            let m0 = mid(&sup[0]);
+            let far = sup
+                .iter()
+                .max_by(|a, b| len(sub(mid(a), m0)).total_cmp(&len(sub(mid(b), m0))))
+                .map(mid)
+                .unwrap_or(m0);
+            let across = sub(far, m0);
+            let across = sub(across, mul(d, dot(across, d)));
+            if len(across) < 0.2 {
+                return Err("the supports must stand apart".into());
+            }
+            let c = unit(across);
+            let mut pos: Vec<(f64, &Support)> =
+                sup.iter().map(|s| (dot(sub(mid(s), m0), c), s)).collect();
+            pos.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // the panel's plane: on top of the supports (normal pointing up, or out for walls)
+            let mut normal = unit(cross(d, c));
+            if normal[2] < -1e-6 || (normal[2].abs() < 1e-6 && dot(normal, [1.0, 1.0, 0.0]) < 0.0) {
+                normal = mul(normal, -1.0);
+            }
+            let (s0, s1) = (dot(sub(sup[0].1, m0), d), dot(sub(sup[0].2, m0), d));
+            let (lo, hi) = (s0.min(s1), s0.max(s1));
+            let (c0, c1) = (pos[0].0 - overhang, pos[pos.len() - 1].0 + overhang);
+            let lift = pos.iter().map(|x| x.1.3).fold(0.0, f64::max) / 2.0;
+            let corner =
+                |a: f64, b: f64| add(add(add(m0, mul(d, a)), mul(c, b)), mul(normal, lift));
+            let n = format!("{name}-P");
+            cmds.push(Command::CreatePlate {
+                outline: vec![
+                    corner(lo, c0),
+                    corner(hi, c0),
+                    corner(hi, c1),
+                    corner(lo, c1),
+                ],
+                thickness: p.thickness(),
+                material: grade(ws, &None),
+                name: Some(n.clone()),
+                level: None,
+            });
+            parts.push(n);
+            if !m.load_cases.contains_key("G") {
+                cmds.push(Command::CreateLoadCase {
+                    id: "G".into(),
+                    nature: LoadNature::Permanent,
+                    description: String::new(),
+                });
+            }
+            for (i, (t, s)) in pos.iter().enumerate() {
+                let before = if i == 0 {
+                    *t - c0
+                } else {
+                    (t - pos[i - 1].0) / 2.0
+                };
+                let after = if i + 1 == pos.len() {
+                    c1 - t
+                } else {
+                    (pos[i + 1].0 - t) / 2.0
+                };
+                let q = p.weight() * (before + after);
+                if q > 0.0 {
+                    cmds.push(Command::AddMemberLoad {
+                        element: s.0.clone(),
+                        case: "G".into(),
+                        q,
+                        direction: LoadDirection::Gravity,
+                    });
+                }
+            }
+        }
+    }
+    Ok(Expansion {
+        commands: cmds,
+        parts,
+        non_structural,
+    })
+}
+
+/// The component an element is a part of: (id, extension value).
+pub fn part_of(e: &core_bim::Element) -> Option<(&str, &serde_json::Value)> {
+    let v = e.ext.get(EXT_KEY)?;
+    Some((v.get("id")?.as_str()?, v))
+}
+
+/// Whether the element is a cladding panel (a plate of a cladding component): listed by area
+/// and mass of its panel, not as a steel plate.
+pub fn cladding_panel(e: &core_bim::Element) -> Option<&'static steel_domain::catalog::Panel> {
+    if !matches!(e.kind, ElementKind::Plate { .. }) {
+        return None;
+    }
+    let (_, v) = part_of(e)?;
+    let spec = v.get("spec")?;
+    (spec.get("component")?.as_str()? == "cladding")
+        .then(|| spec.get("panel")?.as_str())
+        .flatten()
+        .and_then(steel_domain::catalog::panel)
+}
+
+/// The parts of a component (by its id or name), in the model's order.
+pub fn parts(m: &Model, component: &str) -> Vec<core_bim::Id> {
+    m.elements
+        .values()
+        .filter(|e| {
+            part_of(e).is_some_and(|(id, v)| {
+                id == component || v.get("name").and_then(|n| n.as_str()) == Some(component)
+            })
+        })
+        .map(|e| e.id)
+        .collect()
+}

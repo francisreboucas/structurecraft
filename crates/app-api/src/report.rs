@@ -309,6 +309,24 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
         }
         h += "</table>";
     }
+    if !m.cladding.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>m²</th><th>kg</th></tr>",
+            t("bom.cladding"),
+            t("bom.panel"),
+            t("bom.manufacturer")
+        );
+        for l in &m.cladding {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td><td>{:.2}</td><td>{:.1}</td></tr>",
+                esc(&l.panel),
+                esc(&l.manufacturer),
+                l.area,
+                l.mass
+            );
+        }
+        h += "</table>";
+    }
     let tt = &m.totals;
     h += &format!(
         "<p><b>{}</b>: {:.1} kg · <b>{}</b>: {:.1} kg · <b>{}</b>: {:.3} m³ · <b>{}</b>: {:.1} kg ({:.1} kg/m³)</p><p class=\"muted\">{}</p>",

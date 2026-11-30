@@ -597,6 +597,10 @@ impl StructureApp {
     }
 
     pub(crate) fn properties(&mut self, ui: &mut Ui) {
+        // a component tool shows its picks and parameters
+        if self.comp_tool.is_some() && self.session.is_some() {
+            return self.component_settings(ui);
+        }
         // while a placement tool is active the panel shows its settings
         if let Tool::Place(kind) = self.tool
             && self.session.is_some()
@@ -649,6 +653,8 @@ impl StructureApp {
             .map(|x| (x.id, x.name.clone()));
         let subtitle = format!("{} · {}", tr(l, kind_key), level_name);
         self.props_header(ui, icon, &e.label(), &subtitle, &e.id.to_string());
+        // a connection or a component part: edit it in the component panel
+        self.edit_component_buttons(ui, &e);
         let filter = Filter(self.props_filter.trim().to_lowercase());
         let t = crate::theme::of(ui);
 
@@ -1213,7 +1219,6 @@ impl StructureApp {
                             use app_api::steel_domain::connection::ConnectionSpec;
                             if let Ok(spec) = ConnectionSpec::from_params(params) {
                                 let [t, w, h] = spec.template.plate_size();
-                                let g = spec.template.bolts();
                                 // the catalog plate it is cut from, and the piece's size
                                 label(ui, &tr(l, "ui.props.plate"));
                                 let r = ui.add(
@@ -1239,14 +1244,26 @@ impl StructureApp {
                                     "ui.props.bolts"
                                 };
                                 label(ui, &tr(l, key));
+                                let lines: Vec<String> = spec
+                                    .template
+                                    .bolt_lines()
+                                    .iter()
+                                    .map(|(g, n)| {
+                                        format!(
+                                            "{} × ϕ{:.0} {}",
+                                            n,
+                                            g.bolt.diameter * 1000.0,
+                                            g.bolt.standard
+                                        )
+                                    })
+                                    .collect();
                                 value(
                                     ui,
-                                    format!(
-                                        "{} × ϕ{:.0} {}",
-                                        g.rows * g.cols,
-                                        g.bolt.diameter * 1000.0,
-                                        g.bolt.standard
-                                    ),
+                                    if lines.is_empty() {
+                                        "—".to_string()
+                                    } else {
+                                        lines.join(" + ")
+                                    },
                                 );
                                 ui.end_row();
                             }

@@ -15,4 +15,5 @@ pub mod icons;
 pub mod ribbon;
 pub mod theme;
 pub mod view2d;
+pub mod view3d;
 pub mod viewport;

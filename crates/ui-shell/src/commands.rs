@@ -410,7 +410,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     .collect()
 });
 
-const PANEL_KEYS: [Key; 8] = [
+const PANEL_KEYS: [Key; 9] = [
     Key::Num1,
     Key::Num2,
     Key::Num3,
@@ -419,6 +419,7 @@ const PANEL_KEYS: [Key; 8] = [
     Key::Num6,
     Key::Num7,
     Key::Num8,
+    Key::Num9,
 ];
 
 /// Show/hide each panel (Ctrl+1…8), the named layouts and "Restore default layout".
@@ -452,6 +453,7 @@ fn toggle_label(p: Panel) -> &'static str {
         Panel::Issues => "ui.cmd.panel.issues",
         Panel::History => "ui.cmd.panel.history",
         Panel::Proposals => "ui.cmd.panel.proposals",
+        Panel::Components => "ui.cmd.panel.components",
         Panel::Viewport => "ui.panel.viewport",
     }
 }

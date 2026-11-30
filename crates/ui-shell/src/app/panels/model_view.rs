@@ -90,7 +90,41 @@ impl StructureApp {
             },
             place,
         };
-        let out = viewport::show(ui, &mut self.cam, &self.view, &scene, &mut self.grip3d);
+        // the solids, drawn by render3d once the viewport has moved the camera
+        let model_key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (model.revision, &self.hidden).hash(&mut h);
+            h.finish()
+        };
+        let ghost_key = self.ghost_model.as_ref().map(|g| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&g.0, g.1).hash(&mut h);
+            h.finish()
+        });
+        let mut live = crate::view3d::Live {
+            view: &mut self.view3d,
+            rs: self.render_state.as_ref(),
+            frame: crate::view3d::Frame {
+                model,
+                model_key,
+                ghost: self.ghost_model.as_ref().map(|g| &g.2).zip(ghost_key),
+                selection: &self.multi,
+                color: self.view.color,
+                utilization: &self.utilization,
+                errors: &self.errors,
+            },
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        };
+        let out = viewport::show(
+            ui,
+            &mut self.cam,
+            &self.view,
+            &scene,
+            &mut self.grip3d,
+            &mut live,
+        );
         // the snapped point shows in the status bar; a click places
         self.hover = out.hover;
         if let Some(p) = out.point {

@@ -72,6 +72,17 @@ pub struct PlateGroup {
     pub mass: f64,
 }
 
+/// Cladding panels of one product (from cladding components).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CladdingLine {
+    pub panel: String,
+    pub manufacturer: String,
+    /// m².
+    pub area: f64,
+    /// kg.
+    pub mass: f64,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BoltLine {
     pub standard: String,
@@ -97,6 +108,8 @@ pub struct MaterialList {
     pub plates: Vec<PlateLine>,
     pub plate_groups: Vec<PlateGroup>,
     pub bolts: Vec<BoltLine>,
+    /// Cladding panels by product.
+    pub cladding: Vec<CladdingLine>,
     pub totals: Totals,
 }
 
@@ -175,6 +188,7 @@ pub fn material_list(model: &Model) -> MaterialList {
     let mut concrete: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut plates = vec![];
     let mut bolts: BTreeMap<(String, u64), u32> = BTreeMap::new();
+    let mut cladding: Vec<CladdingLine> = vec![];
     for e in model.elements.values() {
         match &e.kind {
             ElementKind::Member {
@@ -235,25 +249,50 @@ pub fn material_list(model: &Model) -> MaterialList {
                 let Ok(spec) = ConnectionSpec::from_params(params) else {
                     continue;
                 };
-                let size = spec.template.plate_size();
-                let group = spec.template.bolts();
-                let area = size[1] * size[2];
-                plates.push(PlateLine {
-                    connection: e.label(),
-                    grade: e.material.grade.clone(),
-                    size,
-                    name: plate_name(model, size[0]),
-                    area,
-                    mass: area * plate_kg_per_m2(model, size[0]),
-                });
-                *bolts
-                    .entry((
-                        group.bolt.standard.clone(),
-                        (group.bolt.diameter * 1e6).round() as u64,
-                    ))
-                    .or_default() += group.rows * group.cols;
+                // the plate, and the stiffeners or the second angle when there are some
+                for size in spec.template.pieces() {
+                    let area = size[1] * size[2];
+                    plates.push(PlateLine {
+                        connection: e.label(),
+                        grade: e.material.grade.clone(),
+                        size,
+                        name: plate_name(model, size[0]),
+                        area,
+                        mass: area * plate_kg_per_m2(model, size[0]),
+                    });
+                }
+                for (group, count) in spec.template.bolt_lines() {
+                    *bolts
+                        .entry((
+                            group.bolt.standard.clone(),
+                            (group.bolt.diameter * 1e6).round() as u64,
+                        ))
+                        .or_default() += count;
+                }
             }
             ElementKind::Plate { outline, thickness } => {
+                if let Some(p) = crate::components::cladding_panel(e) {
+                    let (area, _, _) = plate_geometry(outline);
+                    let line = match cladding
+                        .iter_mut()
+                        .find(|l: &&mut CladdingLine| l.panel == p.designation)
+                    {
+                        Some(l) => l,
+                        None => {
+                            cladding.push(CladdingLine {
+                                panel: p.designation.clone(),
+                                manufacturer: p.manufacturer.clone(),
+                                area: 0.0,
+                                mass: 0.0,
+                            });
+                            cladding.last_mut().expect("just pushed")
+                        }
+                    };
+                    line.area += area;
+                    line.mass += area * p.mass;
+                    let _ = thickness;
+                    continue;
+                }
                 let (area, w, h) = plate_geometry(outline);
                 plates.push(PlateLine {
                     connection: e.label(),
@@ -337,6 +376,7 @@ pub fn material_list(model: &Model) -> MaterialList {
         plates,
         plate_groups,
         bolts,
+        cladding,
         totals,
     }
 }

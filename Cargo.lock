@@ -244,11 +244,13 @@ dependencies = [
  "concrete-domain",
  "core-bim",
  "design-codes",
+ "glam",
  "i18n",
  "schemars",
  "serde",
  "serde_json",
  "sha2",
+ "solids",
  "steel-domain",
  "thiserror 2.0.21",
  "toml",
@@ -998,6 +1000,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "earcutr"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "afc28d89ac6cb489f679fcf51aaa62b4667bb0fb73a30f1d4d23949069707c07"
+dependencies = [
+ "itertools 0.14.0",
+ "num-traits",
+]
+
+[[package]]
 name = "ecolor"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1056,7 +1068,7 @@ dependencies = [
  "bitflags 2.13.2",
  "emath",
  "epaint",
- "itertools",
+ "itertools 0.15.0",
  "log",
  "nohash-hasher",
  "profiling",
@@ -1483,6 +1495,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.34.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
+dependencies = [
+ "bytemuck",
+ "serde_core",
+]
+
+[[package]]
 name = "glifo"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1807,6 +1829,15 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
+
+[[package]]
+name = "itertools"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285"
+dependencies = [
+ "either",
+]
 
 [[package]]
 name = "itertools"
@@ -2940,6 +2971,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "render3d"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "core-bim",
+ "glam",
+ "naga",
+ "solids",
+ "uuid",
+ "wgpu",
+]
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3370,6 +3414,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "solids"
+version = "0.1.0"
+dependencies = [
+ "core-bim",
+ "earcutr",
+ "glam",
+ "uuid",
+]
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3705,11 +3759,14 @@ dependencies = [
  "eframe",
  "egui",
  "egui_dock",
+ "glam",
  "mcp-server",
+ "render3d",
  "resvg",
  "rfd",
  "serde",
  "serde_json",
+ "solids",
  "winresource",
 ]
 

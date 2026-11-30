@@ -325,6 +325,17 @@ impl StructureApp {
         {
             self.cam.fit(min, max);
         }
+        // a fixed view for screenshots and docs: STCAD_VIEW="x,y,z,distance,yaw°,pitch°"
+        if let Some(v) = std::env::var("STCAD_VIEW").ok().and_then(|s| {
+            let n: Vec<f64> = s.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+            (n.len() == 6).then_some(n)
+        }) {
+            self.cam.target = viewport::V3::new(v[0], v[1], v[2]);
+            self.cam.distance = v[3];
+            self.cam.yaw = v[4].to_radians();
+            self.cam.pitch = v[5].to_radians();
+            self.cam.anim = None;
+        }
     }
 
     pub(crate) fn open_load_form(&mut self) {

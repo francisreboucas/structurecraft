@@ -1223,9 +1223,24 @@ impl Session {
                     (ConnectionTemplate::BasePlate { .. }, _) => {
                         return Err("base plates go on columns".into());
                     }
+                    (ConnectionTemplate::RodEnd { .. }, MemberKind::Brace) => {}
+                    (ConnectionTemplate::RodEnd { .. }, _) => {
+                        return Err("rod ends go on braces (tension rods)".into());
+                    }
+                    (
+                        ConnectionTemplate::ClipAngle { .. } | ConnectionTemplate::SeatAngle { .. },
+                        MemberKind::Beam,
+                    ) => {}
+                    (
+                        ConnectionTemplate::ClipAngle { .. } | ConnectionTemplate::SeatAngle { .. },
+                        _,
+                    ) => {
+                        return Err("clip and seat angles go on beams".into());
+                    }
                     (_, MemberKind::Column) => {
                         return Err(
-                            "shear tabs, end plates and anchor plates go on beams or braces".into(),
+                            "shear tabs, end plates, gussets and anchor plates go on beams or braces"
+                                .into(),
                         );
                     }
                     _ => {}
@@ -1234,6 +1249,28 @@ impl Session {
                     && m.elements.values().any(|e| e.name.as_deref() == Some(n))
                 {
                     return Err(format!("an element named '{n}' already exists"));
+                }
+                // one connection per member end: a second base plate under a column, or a
+                // second fin plate on a beam end, is a mistake (edit the one there instead)
+                if let Some(axis) = supported.axis() {
+                    let here = spec.end(axis.start.z, axis.end.z);
+                    let taken = m.elements.values().find(|e| match &e.kind {
+                        ElementKind::Connection {
+                            members, params, ..
+                        } => {
+                            members.first() == Some(&supported.id)
+                                && ConnectionSpec::from_params(params)
+                                    .is_ok_and(|s| s.end(axis.start.z, axis.end.z) == here)
+                        }
+                        _ => false,
+                    });
+                    if let Some(other) = taken {
+                        return Err(format!(
+                            "{} already has a connection at that end ({}); edit or delete it first",
+                            supported.label(),
+                            other.label()
+                        ));
+                    }
                 }
                 let (template, params) = spec.to_params();
                 vec![Op::Insert {
@@ -1251,6 +1288,120 @@ impl Session {
                         ext: Default::default(),
                     }),
                 }]
+            }
+            Command::CreateComponent { spec, name } => {
+                use crate::components::{self, EXT_KEY, NON_STRUCTURAL};
+                let ws = crate::workspace::workspace(&m.info.workspace);
+                let taken = |n: &str| {
+                    let dash = format!("{n}-");
+                    !components::parts(m, n).is_empty()
+                        || m.elements.values().any(|e| {
+                            e.name
+                                .as_deref()
+                                .is_some_and(|x| x == n || x.starts_with(&dash))
+                        })
+                };
+                let name = match name {
+                    Some(n) if taken(n) => {
+                        return Err(format!("a component or element named '{n}' already exists"));
+                    }
+                    Some(n) => n.clone(),
+                    None => (1..)
+                        .map(|i| format!("{}{i}", spec.prefix()))
+                        .find(|n| !taken(n))
+                        .expect("a free mark"),
+                };
+                let exp = components::expand(m, ws, spec, &name)?;
+                let mut scratch = m.clone();
+                let mut ops = Vec::new();
+                let run =
+                    |c: &Command, scratch: &mut Model, ops: &mut Vec<Op>| -> Result<(), String> {
+                        let o = Self::plan_one(scratch, &c.normalized())?;
+                        for op in &o {
+                            scratch.apply_op(op).map_err(|e| e.to_string())?;
+                        }
+                        ops.extend(o);
+                        Ok(())
+                    };
+                for c in &exp.commands {
+                    run(c, &mut scratch, &mut ops)?;
+                }
+                // the loads it adds are remembered, so deleting it takes them away
+                let loads: Vec<String> = ops
+                    .iter()
+                    .filter_map(|o| match o {
+                        Op::Insert {
+                            after: Entity::MemberLoad(l),
+                        } => Some(l.id.to_string()),
+                        _ => None,
+                    })
+                    .collect();
+                let tag = serde_json::json!({
+                    "id": Id::new().to_string(),
+                    "component": spec.kind(),
+                    "name": name,
+                    "spec": spec,
+                    "loads": loads,
+                });
+                for p in &exp.parts {
+                    let c = Command::SetExtension {
+                        element: p.clone(),
+                        key: EXT_KEY.into(),
+                        value: tag.clone(),
+                    };
+                    run(&c, &mut scratch, &mut ops)?;
+                }
+                for p in &exp.non_structural {
+                    let c = Command::SetExtension {
+                        element: p.clone(),
+                        key: NON_STRUCTURAL.into(),
+                        value: true.into(),
+                    };
+                    run(&c, &mut scratch, &mut ops)?;
+                }
+                ops
+            }
+            Command::DeleteComponent { component } => {
+                use crate::components;
+                let ids: std::collections::BTreeSet<Id> =
+                    components::parts(m, component).into_iter().collect();
+                let Some(first) = ids.iter().next().map(|id| &m.elements[id]) else {
+                    return Err(format!("no component '{component}'"));
+                };
+                let recorded: Vec<String> = components::part_of(first)
+                    .and_then(|(_, v)| v.get("loads")?.as_array().cloned())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
+                let mut ops = Vec::new();
+                // connections on its parts first (its own and any added later), then loads,
+                // then the parts
+                for e in m.elements.values() {
+                    if let ElementKind::Connection { members, .. } = &e.kind
+                        && (ids.contains(&e.id) || members.iter().any(|x| ids.contains(x)))
+                    {
+                        ops.push(Op::Delete {
+                            before: Entity::Element(e.clone()),
+                        });
+                    }
+                }
+                for l in m.member_loads.values() {
+                    if ids.contains(&l.element) || recorded.contains(&l.id.to_string()) {
+                        ops.push(Op::Delete {
+                            before: Entity::MemberLoad(l.clone()),
+                        });
+                    }
+                }
+                for id in &ids {
+                    let e = &m.elements[id];
+                    if !matches!(e.kind, ElementKind::Connection { .. }) {
+                        ops.push(Op::Delete {
+                            before: Entity::Element(e.clone()),
+                        });
+                    }
+                }
+                ops
             }
             Command::SetRotation { element, degrees } => {
                 let before = el(element)?;
@@ -1997,7 +2148,11 @@ impl Session {
         };
         for e in self.doc.model.elements.values() {
             let t = match &e.kind {
-                ElementKind::Plate { thickness, .. } => Some(*thickness),
+                ElementKind::Plate { thickness, .. }
+                    if crate::components::cladding_panel(e).is_none() =>
+                {
+                    Some(*thickness)
+                }
                 ElementKind::Connection { params, .. } => {
                     steel_domain::connection::ConnectionSpec::from_params(params)
                         .ok()
@@ -2052,36 +2207,38 @@ impl Session {
             let Ok(spec) = ConnectionSpec::from_params(params) else {
                 continue;
             };
-            let bolt = &spec.template.bolts().bolt;
-            let d = steel_domain::catalog::mm_text(bolt.diameter);
-            let mut args = std::collections::BTreeMap::new();
-            args.insert("element".into(), e.label());
-            args.insert("standard".into(), bolt.standard.clone());
-            args.insert("series".into(), series.name().into());
-            let code = match series.grade(&bolt.standard) {
-                None => "issue.bolt_not_in_catalog",
-                Some(g) if !g.contains(bolt.diameter) => {
-                    args.insert("diameter".into(), d);
-                    let near = g.nearest(bolt.diameter).map(|n| g.label(n));
-                    args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
-                    "issue.nonstandard_bolt"
-                }
-                // anchor rods belong in concrete (base and anchor plates), bolts in steel
-                Some(g) if g.anchor != spec.template.anchored() => {
-                    if g.anchor {
-                        "issue.anchor_as_bolt"
-                    } else {
-                        "issue.bolt_as_anchor"
+            for (group, _) in spec.template.bolt_lines() {
+                let bolt = &group.bolt;
+                let d = steel_domain::catalog::mm_text(bolt.diameter);
+                let mut args = std::collections::BTreeMap::new();
+                args.insert("element".into(), e.label());
+                args.insert("standard".into(), bolt.standard.clone());
+                args.insert("series".into(), series.name().into());
+                let code = match series.grade(&bolt.standard) {
+                    None => "issue.bolt_not_in_catalog",
+                    Some(g) if !g.contains(bolt.diameter) => {
+                        args.insert("diameter".into(), d);
+                        let near = g.nearest(bolt.diameter).map(|n| g.label(n));
+                        args.insert("suggested".into(), near.unwrap_or_else(|| "—".into()));
+                        "issue.nonstandard_bolt"
                     }
-                }
-                Some(_) => continue,
-            };
-            out.push(Issue {
-                severity: core_bim::Severity::Warning,
-                code: code.into(),
-                entity: Some(e.id),
-                args,
-            });
+                    // anchor rods belong in concrete (base and anchor plates), bolts in steel
+                    Some(g) if g.anchor != spec.template.anchored() => {
+                        if g.anchor {
+                            "issue.anchor_as_bolt"
+                        } else {
+                            "issue.bolt_as_anchor"
+                        }
+                    }
+                    Some(_) => continue,
+                };
+                out.push(Issue {
+                    severity: core_bim::Severity::Warning,
+                    code: code.into(),
+                    entity: Some(e.id),
+                    args,
+                });
+            }
         }
         out
     }
@@ -3039,6 +3196,8 @@ mod tests {
             }))
             .unwrap()
         };
+        // the example's fin plates sit on SB1's ends: the anchor plate replaces them
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
         cmds.push(anchor("SB1", "AP1"));
         let mut s = Session::new("t", "en-US");
         let h = ExecContext::local_human(Origin::Cli, "t");
@@ -3061,13 +3220,339 @@ mod tests {
         if let Command::CreateConnection { material, .. } = &mut odd {
             *material = "S355".into();
         }
-        s.execute(&[odd], &h).unwrap();
+        // one connection per member end: AP1 goes first
+        let again = s.execute(std::slice::from_ref(&odd), &h);
+        assert!(again.is_err());
+        let del = Command::DeleteElement {
+            element: "AP1".into(),
+        };
+        s.execute(&[del, odd], &h).unwrap();
         let ap3 = s.model().resolve("AP3").unwrap();
         assert!(
             s.validate()
                 .iter()
                 .any(|i| i.entity == Some(ap3) && i.code == "issue.plate_grade_not_supplied")
         );
+    }
+
+    /// The connections of the Applications and Components panel: clip angles and a seat on the
+    /// beam, a gusset on a brace and a rod end on a tension rod are placed, checked in the four
+    /// steel codes, counted in the bill of materials (two angles, their bolts) and refused on
+    /// the wrong kind of member; a base plate with J anchors under uplift checks the pullout.
+    #[test]
+    fn component_connections_are_placed_and_checked() {
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
+        let bolts = |rows: u32, cols: u32| {
+            serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.019},
+                "rows": rows, "cols": cols, "pitch": 0.07, "gauge": 0.07})
+        };
+        let conn = |members: &[&str], name: &str, spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({
+                "op": "create_connection", "members": members, "material": "A36",
+                "name": name, "spec": spec
+            }))
+            .unwrap()
+        };
+        let member =
+            |kind: &str, name: &str, a: [f64; 3], b: [f64; 3], section: serde_json::Value| {
+                serde_json::from_value::<Command>(serde_json::json!({
+                    "op": "create_member", "kind": kind, "start": a, "end": b,
+                    "material": "A572-50", "section": section, "name": name
+                }))
+                .unwrap()
+            };
+        cmds.extend([
+            member(
+                "brace",
+                "BR1",
+                [0.0, 0.0, 0.0],
+                [6.0, 0.0, 3.0],
+                serde_json::json!({"type": "parametric", "family": "chs", "d": 0.0889, "t": 0.004}),
+            ),
+            member(
+                "brace",
+                "TR1",
+                [6.0, 0.0, 0.0],
+                [0.0, 0.0, 3.0],
+                serde_json::json!({"type": "parametric", "family": "round_bar", "d": 0.016}),
+            ),
+            conn(
+                &["SB1", "SC1"],
+                "CA1",
+                serde_json::json!({"template": "clip_angle", "at": "start", "angle_leg": 0.0762,
+                    "angle_thickness": 0.0063, "angle_length": 0.17, "bolts": bolts(3, 1)}),
+            ),
+            conn(
+                &["SB1", "SC2"],
+                "SA1",
+                serde_json::json!({"template": "seat_angle", "at": "end", "angle_leg": 0.1016,
+                    "angle_thickness": 0.0125, "angle_length": 0.15, "bolts": bolts(1, 2)}),
+            ),
+            conn(
+                &["BR1", "SC2"],
+                "GU1",
+                serde_json::json!({"template": "gusset_plate", "at": "end", "plate": "CH 9.5",
+                    "b": 0.2, "l": 0.3, "bolts": bolts(3, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.3}}),
+            ),
+            member(
+                "beam",
+                "SB2",
+                [6.0, 0.0, 3.0],
+                [10.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W250x25.3"}),
+            ),
+            member(
+                "beam",
+                "SB3",
+                [10.0, 0.0, 3.0],
+                [13.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W250x25.3"}),
+            ),
+            member(
+                "column",
+                "SC3",
+                [10.0, 0.0, 0.0],
+                [10.0, 0.0, 3.0],
+                serde_json::json!({"type": "catalog", "designation": "W200x46.1"}),
+            ),
+            conn(
+                &["SB2", "SB3"],
+                "EM1",
+                serde_json::json!({"template": "bolted_splice", "at": "end",
+                    "flange_plate_thickness": 0.0095, "flange_plate_length": 0.4,
+                    "inner_plates": true, "flange_bolts": bolts(2, 2),
+                    "web_plate_thickness": 0.0063, "web_plate_height": 0.17,
+                    "web_plate_length": 0.25, "web_bolts": bolts(2, 1)}),
+            ),
+            conn(
+                &["SB3", "SB2"],
+                "EM2",
+                serde_json::json!({"template": "welded_splice", "at": "start", "stagger": 0.1}),
+            ),
+            conn(
+                &["SC3"],
+                "BP3",
+                serde_json::json!({"template": "base_plate", "plate": "CH 19", "b": 0.3,
+                    "l": 0.35, "anchor_shape": "j_hook",
+                    "anchors": {"bolt": {"standard": "F1554 Gr36", "diameter": 0.019},
+                        "rows": 2, "cols": 2, "pitch": 0.25, "gauge": 0.1},
+                    "stiffeners": {"thickness": 0.0095, "height": 0.15, "width": 0.07,
+                        "layout": "web",
+                        "weld": {"type": "fillet", "throat": 0.005, "length": 0.15}}}),
+            ),
+            conn(
+                &["TR1", "SC1"],
+                "RE1",
+                serde_json::json!({"template": "rod_end", "at": "end", "plate": "CH 9.5",
+                    "b": 0.08, "l": 0.12, "turnbuckle": true, "bolts": bolts(1, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.12}}),
+            ),
+        ]);
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        for code in ["nbr8800", "aisc360"] {
+            let checks = s.check(code).unwrap_or_default();
+            let of = |name: &str| {
+                let id = s.model().resolve(name).unwrap();
+                checks
+                    .iter()
+                    .filter(|c| c.element == id)
+                    .map(|c| c.check.as_str())
+                    .collect::<Vec<_>>()
+            };
+            if code != "nbr8800" {
+                // another region's code is refused for the Brazilian project
+                assert!(checks.is_empty());
+                continue;
+            }
+            let ca = of("CA1");
+            for k in [
+                "check.bolt_shear",
+                "check.bolt_bearing_web",
+                "check.support_bolt_shear",
+                "check.plate_shear_rupture",
+            ] {
+                assert!(ca.contains(&k), "{k} in {ca:?}");
+            }
+            assert!(of("SA1").contains(&"check.seat_bending"));
+            assert!(of("GU1").contains(&"check.gusset_whitmore"));
+            let re = of("RE1");
+            assert!(re.contains(&"check.rod_tension"), "{re:?}");
+            let em = of("EM1");
+            for k in [
+                "check.splice_flange_bolts",
+                "check.splice_plate_rupture",
+                "check.splice_web_bolts",
+            ] {
+                assert!(em.contains(&k), "{k} in {em:?}");
+            }
+            assert!(of("EM2").contains(&"check.splice_flange_weld"));
+            let bp = of("BP3");
+            assert!(bp.contains(&"check.stiffener_weld"), "{bp:?}");
+        }
+        let bom = crate::bom::material_list(s.model());
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "CA1").count(),
+            2
+        );
+        // outer, inner and web plates; both stiffeners welded to the base plate
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "EM1").count(),
+            8
+        );
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "BP3").count(),
+            3
+        );
+        assert!(bom.plates.iter().all(|p| p.connection != "EM2"));
+        // a clip angle on a column, a rod end on a beam and a seat on a brace are refused
+        let wrong = [
+            conn(
+                &["SC1"],
+                "X1",
+                serde_json::json!({"template": "clip_angle", "angle_leg": 0.0762,
+                    "angle_thickness": 0.0063, "angle_length": 0.17, "bolts": bolts(3, 1)}),
+            ),
+            conn(
+                &["SB1"],
+                "X2",
+                serde_json::json!({"template": "rod_end", "plate_thickness": 0.0095, "b": 0.08,
+                    "l": 0.12, "bolts": bolts(1, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.12}}),
+            ),
+        ];
+        for c in wrong {
+            assert!(s.execute(&[c], &h).is_err());
+        }
+    }
+
+    /// Components build ordinary parts tagged with their component: X bracing and tension rods
+    /// (with their gussets and rod ends), a stair and a guardrail (left out of the analysis), and
+    /// cladding over two beams (a panel listed by area and mass, its weight on the beams).
+    /// The frame still analyses; deleting a component removes its parts, connections and
+    /// loads, and delete + create in one batch edits it under the same mark.
+    #[test]
+    fn components_build_tagged_parts() {
+        use crate::components::{self, ComponentSpec};
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.push(
+            serde_json::from_value(serde_json::json!({"op": "create_member", "kind": "beam",
+                "start": [0, 3, 3], "end": [6, 3, 3], "material": "A572-50",
+                "section": {"type": "catalog", "designation": "W250x25.3"}, "name": "SB9"}))
+            .unwrap(),
+        );
+        for (n, x) in [("SC8", 0.0), ("SC9", 6.0)] {
+            cmds.push(
+                serde_json::from_value(serde_json::json!({"op": "create_member", "kind": "column",
+                    "start": [x, 3.0, 0.0], "end": [x, 3.0, 3.0], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W200x46.1"}, "name": n}))
+                .unwrap(),
+            );
+        }
+        let create = |spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({"op": "create_component",
+                "spec": spec}))
+            .unwrap()
+        };
+        cmds.extend([
+            create(serde_json::json!({"component": "x_bracing", "columns": ["SC1", "SC2"]})),
+            create(
+                serde_json::json!({"component": "tension_rods", "columns": ["SC1", "SC2"],
+                "bottom": 0.2}),
+            ),
+            create(
+                serde_json::json!({"component": "stair", "start": [1, -2, 0],
+                "end": [5, -2, 3]}),
+            ),
+            create(
+                serde_json::json!({"component": "guardrail", "start": [0, 0, 3],
+                "end": [6, 0, 3], "toe_board": true}),
+            ),
+            create(
+                serde_json::json!({"component": "cladding", "supports": ["SB1", "SB9"],
+                "panel": "ISOTELHA PIR 30"}),
+            ),
+        ]);
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        let m = s.model();
+        // 2 braces + 4 gussets; 2 rods + 4 rod ends
+        assert_eq!(components::parts(m, "CV1").len(), 6);
+        assert_eq!(components::parts(m, "TR1").len(), 6);
+        let esc = components::parts(m, "ESC1");
+        // 17 risers of 176 mm: 2 stringers + 16 treads
+        assert_eq!(esc.len(), 18, "{esc:?}");
+        let gc = components::parts(m, "GC1");
+        // 5 posts (1.5 m apart), top and mid rails, toe board
+        assert_eq!(gc.len(), 8);
+        assert!(
+            gc.iter()
+                .chain(&esc)
+                .any(|id| m.elements[id].ext.contains_key(components::NON_STRUCTURAL))
+        );
+        // the panel's weight on both beams: 10.2 kg/m² over half the 3 m bay each
+        let sb9 = m.resolve("SB9").unwrap();
+        let q = m
+            .member_loads
+            .values()
+            .find(|l| l.element == sb9)
+            .map(|l| l.q)
+            .unwrap();
+        assert!((q - 10.2 * 9.80665 * 1.5).abs() < 1e-6, "{q}");
+        let bom = crate::bom::material_list(m);
+        assert_eq!(bom.cladding.len(), 1);
+        assert!((bom.cladding[0].area - 18.0).abs() < 1e-6);
+        assert!(bom.plates.iter().all(|p| p.connection != "PN1-P"));
+        let r = s.analyze();
+        assert!(!r.members.is_empty(), "{:?}", r.warnings);
+        // stringers and rails are not analysed
+        let stringer = s.model().resolve("ESC1-B1").unwrap();
+        assert!(s.analyze().members.iter().all(|r| r.element != stringer));
+        // edit: delete and create again under the same mark, then delete
+        let loads = s.model().member_loads.len();
+        let spec: ComponentSpec =
+            serde_json::from_value(serde_json::json!({"component": "cladding",
+            "supports": ["SB1", "SB9"], "panel": "TP40 0.50"}))
+            .unwrap();
+        s.execute(
+            &[
+                Command::DeleteComponent {
+                    component: "PN1".into(),
+                },
+                Command::CreateComponent {
+                    spec,
+                    name: Some("PN1".into()),
+                },
+            ],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().member_loads.len(), loads);
+        assert_eq!(
+            crate::bom::material_list(s.model()).cladding[0].panel,
+            "TP40 0.50"
+        );
+        for c in ["CV1", "TR1", "ESC1", "GC1", "PN1"] {
+            s.execute(
+                &[Command::DeleteComponent {
+                    component: c.into(),
+                }],
+                &h,
+            )
+            .unwrap();
+            assert!(components::parts(s.model(), c).is_empty());
+        }
+        assert_eq!(s.model().member_loads.len(), loads - 2);
+        // a stair too steep for its run is refused
+        let steep = create(serde_json::json!({"component": "stair", "start": [0, 0, 0],
+            "end": [0.5, 0, 3]}));
+        assert!(s.execute(&[steep], &h).is_err());
     }
 
     /// The example's bolts and anchor rods are in the Brazilian catalog; another region's bolt

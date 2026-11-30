@@ -34,6 +34,12 @@ cargo run -p ui-shell --release -- demo.stcad
 
 Use `--lang pt-BR` na CLI ou no aplicativo (`structurecraft --lang pt-BR demo.stcad`) para a interface e os relatórios em português.
 
+O painel **Aplicações e componentes** (ao lado de Propriedades) é um catálogo visual de detalhes metálicos: emendas de viga (parafusada, soldada), ligações viga-pilar, chapas de base com chumbadores em J e enrijecedores soldados, contraventamentos, tirantes, telhas e painéis de fechamento (Isoeste, Kingspan…), escadas e guarda-corpos. Selecione as barras, clique no item, ajuste e aplique; os mesmos detalhes são comandos para a CLI e para agentes:
+
+```bash
+stcad apply demo.stcad examples/components.json   # contraventamento, tirantes, escada, guarda-corpo, telhas
+```
+
 ### Agente de IA via MCP (Claude Code, por exemplo)
 ```bash
 claude mcp add structurecraft -- stcad mcp /caminho/demo.stcad --mode propose

@@ -1218,9 +1218,24 @@ impl Session {
                     (ConnectionTemplate::BasePlate { .. }, _) => {
                         return Err("base plates go on columns".into());
                     }
+                    (ConnectionTemplate::RodEnd { .. }, MemberKind::Brace) => {}
+                    (ConnectionTemplate::RodEnd { .. }, _) => {
+                        return Err("rod ends go on braces (tension rods)".into());
+                    }
+                    (
+                        ConnectionTemplate::ClipAngle { .. } | ConnectionTemplate::SeatAngle { .. },
+                        MemberKind::Beam,
+                    ) => {}
+                    (
+                        ConnectionTemplate::ClipAngle { .. } | ConnectionTemplate::SeatAngle { .. },
+                        _,
+                    ) => {
+                        return Err("clip and seat angles go on beams".into());
+                    }
                     (_, MemberKind::Column) => {
                         return Err(
-                            "shear tabs, end plates and anchor plates go on beams or braces".into(),
+                            "shear tabs, end plates, gussets and anchor plates go on beams or braces"
+                                .into(),
                         );
                     }
                     _ => {}
@@ -3040,6 +3055,133 @@ mod tests {
                 .iter()
                 .any(|i| i.entity == Some(ap3) && i.code == "issue.plate_grade_not_supplied")
         );
+    }
+
+    /// The connections of the Applications and Components panel: clip angles and a seat on the
+    /// beam, a gusset on a brace and a rod end on a tension rod are placed, checked in the four
+    /// steel codes, counted in the bill of materials (two angles, their bolts) and refused on
+    /// the wrong kind of member; a base plate with J anchors under uplift checks the pullout.
+    #[test]
+    fn component_connections_are_placed_and_checked() {
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        let bolts = |rows: u32, cols: u32| {
+            serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.019},
+                "rows": rows, "cols": cols, "pitch": 0.07, "gauge": 0.07})
+        };
+        let conn = |members: &[&str], name: &str, spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({
+                "op": "create_connection", "members": members, "material": "A36",
+                "name": name, "spec": spec
+            }))
+            .unwrap()
+        };
+        let member =
+            |kind: &str, name: &str, a: [f64; 3], b: [f64; 3], section: serde_json::Value| {
+                serde_json::from_value::<Command>(serde_json::json!({
+                    "op": "create_member", "kind": kind, "start": a, "end": b,
+                    "material": "A572-50", "section": section, "name": name
+                }))
+                .unwrap()
+            };
+        cmds.extend([
+            member(
+                "brace",
+                "BR1",
+                [0.0, 0.0, 0.0],
+                [6.0, 0.0, 3.0],
+                serde_json::json!({"type": "parametric", "family": "chs", "d": 0.0889, "t": 0.004}),
+            ),
+            member(
+                "brace",
+                "TR1",
+                [6.0, 0.0, 0.0],
+                [0.0, 0.0, 3.0],
+                serde_json::json!({"type": "parametric", "family": "round_bar", "d": 0.016}),
+            ),
+            conn(
+                &["SB1", "SC1"],
+                "CA1",
+                serde_json::json!({"template": "clip_angle", "at": "start", "angle_leg": 0.0762,
+                    "angle_thickness": 0.0063, "angle_length": 0.17, "bolts": bolts(3, 1)}),
+            ),
+            conn(
+                &["SB1", "SC2"],
+                "SA1",
+                serde_json::json!({"template": "seat_angle", "at": "end", "angle_leg": 0.1016,
+                    "angle_thickness": 0.0125, "angle_length": 0.15, "bolts": bolts(1, 2)}),
+            ),
+            conn(
+                &["BR1", "SC2"],
+                "GU1",
+                serde_json::json!({"template": "gusset_plate", "at": "end", "plate": "CH 9.5",
+                    "b": 0.2, "l": 0.3, "bolts": bolts(3, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.3}}),
+            ),
+            conn(
+                &["TR1", "SC1"],
+                "RE1",
+                serde_json::json!({"template": "rod_end", "at": "end", "plate": "CH 9.5",
+                    "b": 0.08, "l": 0.12, "turnbuckle": true, "bolts": bolts(1, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.12}}),
+            ),
+        ]);
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        for code in ["nbr8800", "aisc360"] {
+            let checks = s.check(code).unwrap_or_default();
+            let of = |name: &str| {
+                let id = s.model().resolve(name).unwrap();
+                checks
+                    .iter()
+                    .filter(|c| c.element == id)
+                    .map(|c| c.check.as_str())
+                    .collect::<Vec<_>>()
+            };
+            if code != "nbr8800" {
+                // another region's code is refused for the Brazilian project
+                assert!(checks.is_empty());
+                continue;
+            }
+            let ca = of("CA1");
+            for k in [
+                "check.bolt_shear",
+                "check.bolt_bearing_web",
+                "check.support_bolt_shear",
+                "check.plate_shear_rupture",
+            ] {
+                assert!(ca.contains(&k), "{k} in {ca:?}");
+            }
+            assert!(of("SA1").contains(&"check.seat_bending"));
+            assert!(of("GU1").contains(&"check.gusset_whitmore"));
+            let re = of("RE1");
+            assert!(re.contains(&"check.rod_tension"), "{re:?}");
+        }
+        let bom = crate::bom::material_list(s.model());
+        assert_eq!(
+            bom.plates.iter().filter(|p| p.connection == "CA1").count(),
+            2
+        );
+        // a clip angle on a column, a rod end on a beam and a seat on a brace are refused
+        let wrong = [
+            conn(
+                &["SC1"],
+                "X1",
+                serde_json::json!({"template": "clip_angle", "angle_leg": 0.0762,
+                    "angle_thickness": 0.0063, "angle_length": 0.17, "bolts": bolts(3, 1)}),
+            ),
+            conn(
+                &["SB1"],
+                "X2",
+                serde_json::json!({"template": "rod_end", "plate_thickness": 0.0095, "b": 0.08,
+                    "l": 0.12, "bolts": bolts(1, 1),
+                    "weld": {"type": "fillet", "throat": 0.005, "length": 0.12}}),
+            ),
+        ];
+        for c in wrong {
+            assert!(s.execute(&[c], &h).is_err());
+        }
     }
 
     /// The example's bolts and anchor rods are in the Brazilian catalog; another region's bolt

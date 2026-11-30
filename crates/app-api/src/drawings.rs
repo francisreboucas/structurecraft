@@ -684,6 +684,92 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     );
                     (*b, *l, *plate_thickness)
                 }
+                // an angle drawn flat, as the developed strip: the web leg's bolt rows on the
+                // left half, the outstanding leg's on the right
+                T::ClipAngle {
+                    angle_leg,
+                    angle_thickness,
+                    angle_length,
+                    bolts,
+                    ..
+                }
+                | T::SeatAngle {
+                    angle_leg,
+                    angle_thickness,
+                    angle_length,
+                    bolts,
+                    ..
+                } => {
+                    let d0 = bolts.bolt.diameter + 0.002;
+                    let w = 2.0 * angle_leg - angle_thickness;
+                    let clip = matches!(spec.template, T::ClipAngle { .. });
+                    for i in 0..bolts.rows {
+                        if clip {
+                            let y = angle_length / 2.0
+                                + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
+                            hole(&mut d, angle_leg * 0.6, y, d0);
+                            hole(&mut d, w - angle_leg * 0.5, y, d0);
+                        } else {
+                            // the vertical leg: columns across the seat, rows down the leg
+                            let x = w - angle_leg * 0.5 - i as f64 * bolts.pitch;
+                            for j in 0..bolts.cols {
+                                let y = angle_length / 2.0
+                                    + (j as f64 - (bolts.cols - 1) as f64 / 2.0) * bolts.gauge;
+                                hole(&mut d, x, y, d0);
+                            }
+                        }
+                    }
+                    d.line("TEXT", [*angle_leg, 0.0], [*angle_leg, *angle_length]);
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        if clip {
+                            "2 angles, bend on the line"
+                        } else {
+                            "seat angle, bend on the line"
+                        },
+                        false,
+                    );
+                    (w, *angle_length, *angle_thickness)
+                }
+                T::GussetPlate {
+                    plate_thickness,
+                    b,
+                    l,
+                    bolts,
+                    ..
+                } => {
+                    // bolts along the brace, from the free end of the plate
+                    let d0 = bolts.bolt.diameter + 0.002;
+                    for i in 0..bolts.rows {
+                        for j in 0..bolts.cols {
+                            let x =
+                                b / 2.0 + (j as f64 - (bolts.cols - 1) as f64 / 2.0) * bolts.gauge;
+                            let y = l - 1.5 * d0 - i as f64 * bolts.pitch;
+                            hole(&mut d, x, y, d0);
+                        }
+                    }
+                    d.text(
+                        "TEXT",
+                        [0.0, -0.08],
+                        th,
+                        "weld to the joint along this edge",
+                        false,
+                    );
+                    (*b, *l, *plate_thickness)
+                }
+                T::RodEnd {
+                    plate_thickness,
+                    b,
+                    l,
+                    bolts,
+                    ..
+                } => {
+                    let d0 = bolts.bolt.diameter + 0.002;
+                    hole(&mut d, b / 2.0, l / 2.0, d0);
+                    (*b, *l, *plate_thickness)
+                }
             };
             d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
             d.text(

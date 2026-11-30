@@ -235,23 +235,25 @@ pub fn material_list(model: &Model) -> MaterialList {
                 let Ok(spec) = ConnectionSpec::from_params(params) else {
                     continue;
                 };
-                let size = spec.template.plate_size();
                 let group = spec.template.bolts();
-                let area = size[1] * size[2];
-                plates.push(PlateLine {
-                    connection: e.label(),
-                    grade: e.material.grade.clone(),
-                    size,
-                    name: plate_name(model, size[0]),
-                    area,
-                    mass: area * plate_kg_per_m2(model, size[0]),
-                });
+                // the plate, and the stiffeners or the second angle when there are some
+                for size in spec.template.pieces() {
+                    let area = size[1] * size[2];
+                    plates.push(PlateLine {
+                        connection: e.label(),
+                        grade: e.material.grade.clone(),
+                        size,
+                        name: plate_name(model, size[0]),
+                        area,
+                        mass: area * plate_kg_per_m2(model, size[0]),
+                    });
+                }
                 *bolts
                     .entry((
                         group.bolt.standard.clone(),
                         (group.bolt.diameter * 1e6).round() as u64,
                     ))
-                    .or_default() += group.rows * group.cols;
+                    .or_default() += spec.template.bolt_count();
             }
             ElementKind::Plate { outline, thickness } => {
                 let (area, w, h) = plate_geometry(outline);

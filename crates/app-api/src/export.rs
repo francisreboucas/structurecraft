@@ -7,8 +7,10 @@
 //! (round bars) or `IfcRectangleProfileDef` (concrete, flat bars), placed along their axis with
 //! the section rotation; slabs as `IfcSlab` with their outline extruded by the thickness; steel
 //! plates as `IfcPlate` with their outline extruded along their normal;
-//! a material per grade and a `StructureCraft` property set (mark, section, rotation). Grid lines
-//! go in an `IfcGrid`. Units are SI (metre).
+//! a material per grade and a `StructureCraft` property set (mark, section, rotation). The bars
+//! of reinforced concrete beams and columns are `IfcReinforcingBar`s, one per bar of the bar
+//! schedule with its mark in `Tag`, swept disks placed in their host and aggregated to it. Grid
+//! lines go in an `IfcGrid`. Units are SI (metre).
 //!
 //! DXF: the same drawing as the app's 2D views — grid lines with bubbles and names, members at
 //! their true width, columns as sections, level lines in elevations — on separate layers.
@@ -154,6 +156,169 @@ fn guid() -> String {
     step_str(&ifc_guid(uuid::Uuid::new_v4()))
 }
 
+/// The centreline of a bar as an `IfcIndexedPolyCurve`: its points and its segments, each a
+/// line (two 1-based point indices) or an arc (start, a point on it, end).
+struct Centreline {
+    points: Vec<V3>,
+    segments: Vec<Vec<usize>>,
+}
+
+/// The bars of one mark of the schedule, placed in their host member: the centreline of one bar
+/// relative to its own origin, and the origin of every bar, both in the member's local frame
+/// (x across the width, y up the depth, z along the axis from the start, the frame of its
+/// extrusion). A mark has `mark.count` origins.
+struct BarRun {
+    mark: crate::drawings::BarMark,
+    centreline: Centreline,
+    origins: Vec<V3>,
+}
+
+/// The bars of a reinforced concrete beam or column, mark by mark as in the bar schedule.
+/// Longitudinal bars run the full axis length (the schedule's net length), evenly spread between
+/// the stirrup legs; stirrups and ties are closed rectangles through their centreline, bent round
+/// a centreline radius of 2.5 ϕ (a 4 ϕ mandrel; hooks are in `BarLength` but not drawn), centred
+/// along the member at their spacing.
+fn member_bar_runs(e: &Element) -> Vec<BarRun> {
+    let core_bim::ElementKind::Member {
+        axis,
+        section: SectionRef::Rectangular { b, h },
+        kind,
+        ..
+    } = &e.kind
+    else {
+        return vec![];
+    };
+    let (b, h, l) = (*b, *h, axis.length());
+    let marks = crate::drawings::element_bars(e);
+    let find = |role: &str| marks.iter().find(|m| m.role == role).cloned();
+    // `n` bars across the width at height `y`, their centres `inset` from the side faces
+    let row = |n: u32, inset: f64, y: f64| -> Vec<V3> {
+        let half = (b / 2.0 - inset).max(0.0);
+        (0..n)
+            .map(|i| {
+                let x = if n == 1 {
+                    0.0
+                } else {
+                    -half + 2.0 * half * f64::from(i) / f64::from(n - 1)
+                };
+                [x, y, 0.0]
+            })
+            .collect()
+    };
+    let straight = || Centreline {
+        points: vec![[0.0; 3], [0.0, 0.0, l]],
+        segments: vec![vec![1, 2]],
+    };
+    // a closed hoop of diameter `d` whose centreline is `offset` from the faces, the corners
+    // bent round radius `rb`: four straight legs and four quarter circles
+    let hoop = |offset: f64, d: f64| -> Centreline {
+        let (x, y) = ((b / 2.0 - offset).max(1e-3), (h / 2.0 - offset).max(1e-3));
+        let r = (2.5 * d).min(0.9 * x.min(y));
+        // the middle of each arc, `k` in from the sharp corner along both legs
+        let k = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        let p = |x: f64, y: f64| [x, y, 0.0];
+        // counter-clockwise from the start of the bottom leg: leg, arc, leg, arc…
+        let points = vec![
+            p(-x + r, -y),
+            p(x - r, -y),
+            p(x - k, -y + k),
+            p(x, -y + r),
+            p(x, y - r),
+            p(x - k, y - k),
+            p(x - r, y),
+            p(-x + r, y),
+            p(-x + k, y - k),
+            p(-x, y - r),
+            p(-x, -y + r),
+            p(-x + k, -y + k),
+        ];
+        let segments = vec![
+            vec![1, 2],
+            vec![2, 3, 4],
+            vec![4, 5],
+            vec![5, 6, 7],
+            vec![7, 8],
+            vec![8, 9, 10],
+            vec![10, 11],
+            vec![11, 12, 1],
+        ];
+        Centreline { points, segments }
+    };
+    // `n` hoops of diameter `d` at `spacing`, the group centred on the member; when the
+    // schedule's count (both ends included, issue #4) does not fit within the length, the
+    // spacing closes up so that every hoop stays inside the concrete
+    let along = |n: u32, spacing: f64, d: f64| -> Vec<V3> {
+        let gaps = f64::from(n.saturating_sub(1));
+        let room = (l - d).max(0.0);
+        let step = if gaps * spacing > room {
+            room / gaps.max(1.0)
+        } else {
+            spacing
+        };
+        let start = (l - gaps * step) / 2.0;
+        (0..n)
+            .map(|i| [0.0, 0.0, start + f64::from(i) * step])
+            .collect()
+    };
+    let mut out = vec![];
+    match kind {
+        MemberKind::Beam => {
+            let Some(r) = concrete_domain::reinforcement::get(e) else {
+                return out;
+            };
+            let st = r.stirrup_diameter;
+            if let Some(m) = find("bottom") {
+                let inset = r.cover + st + r.bottom.diameter / 2.0;
+                out.push(BarRun {
+                    origins: row(m.count, inset, -h / 2.0 + inset),
+                    centreline: straight(),
+                    mark: m,
+                });
+            }
+            if let (Some(m), Some(t)) = (find("top"), r.top) {
+                let inset = r.cover + st + t.diameter / 2.0;
+                out.push(BarRun {
+                    origins: row(m.count, inset, h / 2.0 - inset),
+                    centreline: straight(),
+                    mark: m,
+                });
+            }
+            if let Some(m) = find("stirrups") {
+                out.push(BarRun {
+                    origins: along(m.count, r.stirrup_spacing, st),
+                    centreline: hoop(r.cover + st / 2.0, st),
+                    mark: m,
+                });
+            }
+        }
+        MemberKind::Column => {
+            let Some(c) = concrete_domain::reinforcement::column(e) else {
+                return out;
+            };
+            if let Some(m) = find("longitudinal") {
+                // half the bars on each face along the width, the odd one on the first
+                let inset = c.d_prime();
+                let mut origins = row(m.count.div_ceil(2), inset, -h / 2.0 + inset);
+                origins.extend(row(m.count / 2, inset, h / 2.0 - inset));
+                out.push(BarRun {
+                    origins,
+                    centreline: straight(),
+                    mark: m,
+                });
+            }
+            if let Some(m) = find("ties") {
+                out.push(BarRun {
+                    origins: along(m.count, c.tie_spacing, c.tie_diameter),
+                    centreline: hoop(c.cover + c.tie_diameter / 2.0, c.tie_diameter),
+                    mark: m,
+                });
+            }
+        }
+        MemberKind::Brace => {}
+    }
+    out
+}
+
 /// The model as an IFC4 file.
 pub fn ifc(model: &Model, generator: &str) -> String {
     let mut st = Step { lines: vec![] };
@@ -241,6 +406,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
     let mut contained: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut by_material: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
     let mut psets = vec![];
+    let mut hosts: Vec<(usize, usize, &Element)> = vec![];
     for e in model.elements.values() {
         let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
             continue;
@@ -384,7 +550,87 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .entry((e.material.grade.clone(), family))
             .or_default()
             .push(id);
+        if e.material.family == MaterialFamily::Concrete {
+            hosts.push((id, placement, e));
+        }
         psets.push((id, e.label(), section, e.rotation()));
+    }
+    // reinforcement of concrete members: one IfcReinforcingBar per bar, placed in its host and
+    // aggregated to it, with the schedule's mark in Tag
+    let rebar_grade = crate::workspace::workspace(&model.info.workspace).rebar_grade;
+    for (host, host_plc, e) in &hosts {
+        let mut parts = vec![];
+        for run in member_bar_runs(e) {
+            let m = &run.mark;
+            let c = &run.centreline;
+            let pts: Vec<String> = c
+                .points
+                .iter()
+                .map(|p| format!("({},{},{})", real(p[0]), real(p[1]), real(p[2])))
+                .collect();
+            let list = st.add(format!("IFCCARTESIANPOINTLIST3D(({}))", pts.join(",")));
+            let segs: Vec<String> = c
+                .segments
+                .iter()
+                .map(|s| {
+                    let ix: Vec<String> = s.iter().map(|i| i.to_string()).collect();
+                    let kind = if s.len() == 3 { "ARC" } else { "LINE" };
+                    format!("IFC{kind}INDEX(({}))", ix.join(","))
+                })
+                .collect();
+            let curve = st.add(format!(
+                "IFCINDEXEDPOLYCURVE(#{list},({}),.F.)",
+                segs.join(",")
+            ));
+            let solid = st.add(format!(
+                "IFCSWEPTDISKSOLID(#{curve},{},$,$,$)",
+                real(m.diameter / 2.0)
+            ));
+            let ptype = match m.shape.as_str() {
+                "stirrup" => ".SHEAR.",
+                "tie" => ".LIGATURE.",
+                _ => ".MAIN.",
+            };
+            let name = step_str(&format!("{} {}", e.label(), m.mark));
+            // 6 significant digits whatever the diameter (ϕ5 is 1.96350E-5 m²)
+            let area = format!(
+                "{:.5E}",
+                std::f64::consts::PI * m.diameter * m.diameter / 4.0
+            );
+            for o in &run.origins {
+                let loc = st.point(*o);
+                let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)"));
+                let plc = st.add(format!("IFCLOCALPLACEMENT(#{host_plc},#{a3})"));
+                let rep = st.add(format!(
+                    "IFCSHAPEREPRESENTATION(#{body},'Body','AdvancedSweptSolid',(#{solid}))"
+                ));
+                let shape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
+                parts.push(st.add(format!(
+                    "IFCREINFORCINGBAR({},$,{},$,{},#{plc},#{shape},{},{},{},{},{},{ptype},.TEXTURED.)",
+                    guid(),
+                    name,
+                    step_str(&m.role),
+                    step_str(&m.mark),
+                    step_str(rebar_grade),
+                    real(m.diameter),
+                    area,
+                    real(m.length),
+                )));
+            }
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        let list: Vec<String> = parts.iter().map(|i| format!("#{i}")).collect();
+        st.add(format!(
+            "IFCRELAGGREGATES({},$,$,$,#{host},({}))",
+            guid(),
+            list.join(",")
+        ));
+        by_material
+            .entry((rebar_grade.to_string(), "steel"))
+            .or_default()
+            .extend(parts);
     }
     // footings: a B × L rectangle extruded upwards by H, top at the column base
     for e in model.elements.values() {
@@ -1089,6 +1335,104 @@ mod tests {
                 assert!(n >= 1 && n <= defined, "#{n} undefined");
             }
         }
+    }
+
+    /// The slab floor's beams and columns carry bars: the IFC has one IfcReinforcingBar per bar
+    /// of their schedule rows, tagged with the mark, aggregated to the host, in the grade.
+    #[test]
+    fn ifc_reinforcing_bars_match_the_bar_schedule() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(core_bim::Origin::Cli, "t"))
+            .unwrap();
+        let m = s.model();
+        let rows: Vec<_> = crate::drawings::bar_schedule(m)
+            .into_iter()
+            .filter(|r| {
+                m.elements
+                    .values()
+                    .any(|e| e.label() == r.element && e.member_kind().is_some())
+            })
+            .collect();
+        assert!(rows.iter().any(|r| r.role == "stirrups"), "{rows:?}");
+        assert!(rows.iter().any(|r| r.role == "ties"), "{rows:?}");
+        let text = ifc(m, "test");
+        let bars: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("=IFCREINFORCINGBAR("))
+            .collect();
+        let expected: u32 = rows.iter().map(|r| r.count).sum();
+        assert_eq!(bars.len(), expected as usize);
+        for r in &rows {
+            let name = format!("'{} {}'", r.element, r.mark);
+            let these: Vec<_> = bars.iter().filter(|l| l.contains(&name)).collect();
+            assert_eq!(these.len(), r.count as usize, "{name}");
+            let line = these[0];
+            assert!(line.contains(&format!(",'{}','CA-50',", r.mark)), "{line}");
+            assert!(line.contains(&format!(",{},", real(r.length))), "{line}");
+            let ptype = match r.shape.as_str() {
+                "stirrup" => ".SHEAR.",
+                "tie" => ".LIGATURE.",
+                _ => ".MAIN.",
+            };
+            assert!(line.ends_with(&format!("{ptype},.TEXTURED.);")), "{line}");
+        }
+        // aggregated to their hosts and given the rebar grade
+        let parts: usize = text
+            .lines()
+            .filter(|l| l.contains("=IFCRELAGGREGATES("))
+            .map(|l| l.matches('#').count() - 2)
+            .sum();
+        assert!(parts >= bars.len());
+        assert!(text.contains("IFCMATERIAL('CA-50',$,'steel')"));
+    }
+
+    /// Bars sit inside their host: across the section within the cover, along it within the
+    /// length; the hoops are centred on the member at their spacing.
+    #[test]
+    fn bars_lie_within_the_section() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(core_bim::Origin::Cli, "t"))
+            .unwrap();
+        let mut seen = 0;
+        for e in s.model().elements.values() {
+            let core_bim::ElementKind::Member {
+                axis,
+                section: SectionRef::Rectangular { b, h },
+                ..
+            } = &e.kind
+            else {
+                continue;
+            };
+            let l = axis.length();
+            for run in member_bar_runs(e) {
+                assert_eq!(run.origins.len(), run.mark.count as usize);
+                let r = run.mark.diameter / 2.0;
+                for o in &run.origins {
+                    for p in &run.centreline.points {
+                        let q = [o[0] + p[0], o[1] + p[1], o[2] + p[2]];
+                        assert!(q[0].abs() + r <= b / 2.0 - 0.02, "{} {q:?}", e.label());
+                        assert!(q[1].abs() + r <= h / 2.0 - 0.02, "{} {q:?}", e.label());
+                        // a hoop's thickness lies along the axis too
+                        let rz = if run.mark.shape == "straight" { 0.0 } else { r };
+                        assert!(
+                            q[2] - rz >= -1e-9 && q[2] + rz <= l + 1e-9,
+                            "{} {q:?}",
+                            e.label()
+                        );
+                    }
+                }
+                if run.mark.shape != "straight" {
+                    let (first, last) = (run.origins[0][2], run.origins.last().unwrap()[2]);
+                    assert!((first - (l - last)).abs() < 1e-9, "not centred");
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen >= 4, "{seen}");
     }
 
     #[test]

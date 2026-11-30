@@ -1002,6 +1002,26 @@ ui.section.tapered = I shape with tapered flanges (tf is the mean thickness)
 ui.section.hollow = Hollow section
 ui.section.official = Manufacturer's table
 ui.section.illustrative = Illustrative values
+check.shear_stirrups = Shear (stirrups VRd3)
+check.shear_min_ratio = Minimum stirrup ratio
+check.stirrup_spacing = Maximum stirrup spacing
+note.stirrups_required_reported = Stirrups not defined: the required Asw/s is reported.
+step.fctm = Mean tensile strength of concrete
+step.fctd = Design tensile strength of concrete
+step.vc0 = Concrete contribution
+step.fywd = Design strength of the stirrups
+step.asw = Stirrup area (all legs)
+step.stirrup_spacing = Stirrup spacing
+step.vsw = Stirrup contribution
+step.vrd3 = Shear resistance with stirrups
+step.rho_sw_min = Minimum stirrup ratio
+step.rho_sw = Stirrup ratio
+step.s_max = Maximum stirrup spacing
+step.asw_s_calc = Stirrups required by the shear force
+step.asw_s_min = Minimum stirrups
+step.asw_s_req = Required stirrups
+note.per_metre = Values per metre of member length (cm²/m).
+step.asw_s = Stirrups provided
 
 ## Placement (side panel)
 ui.place.steel_column = Steel column

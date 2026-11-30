@@ -228,6 +228,64 @@ fn weld(out: &mut Vec<Piece>, f: &Frame, a: P, b: P, size: f64) {
     out.push(g.block(PieceKind::Weld, (l / 2.0, 0.0, 0.0), (l, size, size)));
 }
 
+/// Clearance between a beam end and the face it frames into (m).
+const END_CLEARANCE: f64 = 0.012;
+
+/// How much of a member to leave out of its drawing at its start and end (m): a member with a
+/// connection stops at the face of its support (plus the clearance, or behind its end plate),
+/// at half the gap of a splice, as the steel is cut, while its analytical axis runs on to the
+/// support's axis. Members without connections are drawn whole.
+pub fn trims(model: &Model, e: &Element) -> (f64, f64) {
+    let Some(axis) = e.axis() else {
+        return (0.0, 0.0);
+    };
+    let mut out = (0.0f64, 0.0f64);
+    for c in model.elements.values() {
+        let ElementKind::Connection {
+            members, params, ..
+        } = &c.kind
+        else {
+            continue;
+        };
+        if members.first() != Some(&e.id) {
+            continue;
+        }
+        let Ok(spec) = ConnectionSpec::from_params(params) else {
+            continue;
+        };
+        let end = spec.end(axis.start.z, axis.end.z);
+        let Some(f) = member_frame(e, end) else {
+            continue;
+        };
+        let support = members.get(1).and_then(|id| model.elements.get(id));
+        let s0 = face_offset(support, &f);
+        let cut = match &spec.template {
+            T::BasePlate { .. } | T::AnchorPlate { .. } => 0.0,
+            T::EndPlate {
+                plate_thickness, ..
+            } => s0 + plate_thickness,
+            T::BoltedSplice { gap, .. } => {
+                gap.unwrap_or(steel_domain::connection::SPLICE_GAP) / 2.0
+            }
+            T::WeldedSplice { .. } => 0.0,
+            // a brace stops short of the support, lapping its gusset or lug
+            T::GussetPlate { .. } | T::RodEnd { .. } => s0 + 0.03,
+            T::ShearTab { .. } | T::ClipAngle { .. } | T::SeatAngle { .. } => s0 + END_CLEARANCE,
+        };
+        let slot = match end {
+            MemberEnd::Start => &mut out.0,
+            MemberEnd::End => &mut out.1,
+        };
+        *slot = slot.max(cut);
+    }
+    // never more than the member is long
+    let l = axis.length();
+    if out.0 + out.1 > 0.9 * l {
+        return (0.0, 0.0);
+    }
+    out
+}
+
 /// The pieces of one connection element.
 pub fn connection_pieces(model: &Model, conn: &Element) -> Vec<Piece> {
     let ElementKind::Connection {
@@ -686,4 +744,57 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Command, ExecContext, Session};
+    use core_bim::Origin;
+
+    /// Every piece of every connection of the examples lies within a few centimetres of the
+    /// members it joins (a wrong frame would throw a bolt or a weld across the model).
+    #[test]
+    fn pieces_stay_at_their_joint() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        for text in [
+            include_str!("../../../examples/mixed-frame.json"),
+            include_str!("../../../examples/components.json"),
+        ] {
+            let cmds: Vec<Command> = serde_json::from_str(text).unwrap();
+            s.execute(&cmds, &h).unwrap();
+        }
+        let m = s.model();
+        for c in m.elements.values() {
+            let ElementKind::Connection { members, .. } = &c.kind else {
+                continue;
+            };
+            let near: Vec<P> = members
+                .iter()
+                .filter_map(|id| m.elements.get(id)?.axis())
+                .flat_map(|a| {
+                    [
+                        [a.start.x, a.start.y, a.start.z],
+                        [a.end.x, a.end.y, a.end.z],
+                    ]
+                })
+                .collect();
+            let lo = (0..3).map(|i| near.iter().map(|p| p[i]).fold(f64::MAX, f64::min) - 1.0);
+            let hi = (0..3).map(|i| near.iter().map(|p| p[i]).fold(f64::MIN, f64::max) + 1.0);
+            let (lo, hi): (Vec<f64>, Vec<f64>) = (lo.collect(), hi.collect());
+            for (k, p) in connection_pieces(m, c).iter().enumerate() {
+                for q in p.corners {
+                    for i in 0..3 {
+                        assert!(
+                            q[i] >= lo[i] && q[i] <= hi[i],
+                            "{} piece {k} {:?}: {q:?} outside {lo:?}..{hi:?}",
+                            c.label(),
+                            p.kind
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -382,12 +382,71 @@ fn seams(f: [usize; 4], cut: (bool, bool)) -> (bool, u8) {
 
 /// Paints a face: filled, outlined except along its seams.
 fn paint_face(painter: &egui::Painter, pts: Vec<Pos2>, fill: Color32, stroke: Stroke, hide: u8) {
-    if hide == 0 {
-        painter.add(Shape::convex_polygon(pts, fill, stroke));
+    // a face with a collapsed edge (the centre of a round bar's slice) would make the
+    // outline's join at that edge shoot across the view: drop repeated corners first
+    let mut q: Vec<Pos2> = Vec::with_capacity(pts.len());
+    let mut kept: Vec<usize> = vec![];
+    for (i, p) in pts.iter().enumerate() {
+        if q.last().is_none_or(|l: &Pos2| l.distance(*p) > 0.01) {
+            q.push(*p);
+            kept.push(i);
+        }
+    }
+    while q.len() > 1 && q[0].distance(q[q.len() - 1]) <= 0.01 {
+        q.pop();
+        kept.pop();
+    }
+    if q.len() < 3 {
         return;
     }
-    painter.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
-    for j in 0..pts.len() {
+    let collapsed = q.len() != pts.len();
+    let pts = q;
+    // which outline edges survive (an edge i → i + 1 of the kept corners was hidden when the
+    // original edge from that corner was)
+    let hide = if collapsed {
+        kept.iter().enumerate().fold(0u8, |m, (j, &i)| {
+            if hide & (1 << i) != 0 {
+                m | (1 << j)
+            } else {
+                m
+            }
+        })
+    } else {
+        hide
+    };
+    // a sliver (a thin rod's face seen edge-on, under a pixel wide) is not filled: the
+    // anti-aliasing fringe of a needle-sharp corner reaches far past it. Outlines are separate
+    // segments, which have no corner joins to overshoot.
+    let n = pts.len();
+    let area = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f32>()
+        .abs()
+        / 2.0;
+    let longest = (0..n)
+        .map(|i| pts[i].distance(pts[(i + 1) % n]))
+        .fold(0.0f32, f32::max);
+    if area >= longest.max(1.0) {
+        painter.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
+    } else if stroke.width > 0.0 {
+        // keep the sliver visible as a line in its own colour
+        painter.line_segment(
+            [
+                pts[0],
+                pts[(0..n)
+                    .max_by(|&i, &j| pts[0].distance(pts[i]).total_cmp(&pts[0].distance(pts[j])))
+                    .unwrap_or(0)],
+            ],
+            Stroke::new(1.0, fill),
+        );
+    }
+    if stroke.width <= 0.0 {
+        return;
+    }
+    for j in 0..n {
         if hide & (1 << j) == 0 {
             painter.line_segment([pts[j], pts[(j + 1) % pts.len()]], stroke);
         }
@@ -881,9 +940,12 @@ pub fn show(
             let boxes = connection_boxes(model, e, (!plain).then_some(fill));
             push_boxes(&mut faces, &pr, boxes, stroke);
         } else if connected.contains(&e.id) {
-            // members with connections are cut short so their pieces sort right
+            // members with connections stop at their supports' faces, as the steel is cut,
+            // and are drawn in short pieces so their connections sort in front
+            let (ts, te) = app_api::parts3d::trims(model, e);
             let boxes = member_boxes(e)
                 .into_iter()
+                .map(|b| trim_box(b, ts, te))
                 .flat_map(|b| split_box(b, 0.25, 48))
                 .map(|(b, cut)| (b, fill, cut));
             push_boxes(&mut faces, &pr, boxes, stroke);
@@ -1961,8 +2023,10 @@ pub fn thumbnail(model: &Model, yaw: f64, pitch: f64, focus_connections: bool) -
                     MaterialFamily::Concrete => CONCRETE,
                 }
             };
+            let (ts, te) = app_api::parts3d::trims(model, e);
             member_boxes(e)
                 .into_iter()
+                .map(|b| trim_box(b, ts, te))
                 .flat_map(|b| split_box(b, 0.08, 40))
                 .map(|(b, cut)| (b, fill, cut))
                 .collect()
@@ -2019,6 +2083,25 @@ pub fn thumbnail(model: &Model, yaw: f64, pitch: f64, focus_connections: bool) -
     }
 }
 
+/// Shortens a box extruded from its first face (corners 0–3) to its second (4–7) by `ts` at
+/// the first and `te` at the second (m).
+fn trim_box(mut b: [V3; 8], ts: f64, te: f64) -> [V3; 8] {
+    if ts <= 0.0 && te <= 0.0 {
+        return b;
+    }
+    let along = b[4].sub(b[0]);
+    let len = along.len();
+    if len <= ts + te + 1e-6 {
+        return b;
+    }
+    let u = along.mul(1.0 / len);
+    for i in 0..4 {
+        b[i] = b[i].add(u.mul(ts));
+        b[i + 4] = b[i + 4].sub(u.mul(te));
+    }
+    b
+}
+
 /// Cuts a box extruded from its first face (corners 0–3) to its second (4–7) into pieces no
 /// longer than `seg`, so that the painter's sort sees short faces: a long web no longer hides
 /// the plate bolted to it.
@@ -2051,6 +2134,45 @@ fn split_box(b: [V3; 8], seg: f64, max: usize) -> Vec<([V3; 8], (bool, bool))> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The solids of the example models stay within their elements' extent: a wrong section
+    /// frame or outline would draw a band across the view.
+    #[test]
+    fn solids_stay_at_their_elements() {
+        let mut s = app_api::Session::new("t", "en-US");
+        let h = app_api::ExecContext::local_human(app_api::core_bim::Origin::Cli, "t");
+        for text in [
+            include_str!("../../../examples/mixed-frame.json"),
+            include_str!("../../../examples/components.json"),
+        ] {
+            let cmds: Vec<app_api::Command> = serde_json::from_str(text).unwrap();
+            s.execute(&cmds, &h).unwrap();
+        }
+        let m = s.model();
+        let (lo, hi) = bounds(m).unwrap();
+        for e in m.elements.values() {
+            let (ts, te) = app_api::parts3d::trims(m, e);
+            let cut = member_boxes(e)
+                .into_iter()
+                .map(|b| trim_box(b, ts, te))
+                .flat_map(|b| split_box(b, 0.25, 48))
+                .map(|(b, _)| b);
+            for b in member_boxes(e).into_iter().chain(cut) {
+                for p in b {
+                    assert!(
+                        p.x > lo.x - 1.0
+                            && p.x < hi.x + 1.0
+                            && p.y > lo.y - 1.0
+                            && p.y < hi.y + 1.0
+                            && p.z > lo.z - 1.0
+                            && p.z < hi.z + 1.0,
+                        "{}: {p:?} outside {lo:?}..{hi:?}",
+                        e.label()
+                    );
+                }
+            }
+        }
+    }
 
     /// The pointer snaps to a grid crossing on any level, else along a grid line of a level
     /// (to 5 cm), and to nothing away from the guides.

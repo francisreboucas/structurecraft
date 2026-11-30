@@ -1080,7 +1080,7 @@ pub fn show(
 pub(crate) fn governing(res: &AnalysisResults, id: Id, d: Diagram) -> Option<f64> {
     let pick = |r: &app_api::MemberResult| match d {
         Diagram::Moment => r.m_max,
-        Diagram::Shear => r.v_max,
+        Diagram::Shear => r.shear(),
         Diagram::Axial => r.n,
         Diagram::None => 0.0,
     };
@@ -1102,7 +1102,7 @@ pub(crate) fn profile(
 ) -> Option<(Vec<(f64, f64)>, usize)> {
     let val = |r: &app_api::MemberResult| match d {
         Diagram::Moment => r.m_max,
-        Diagram::Shear => r.v_max,
+        Diagram::Shear => r.shear(),
         Diagram::Axial => r.n,
         Diagram::None => 0.0,
     };
@@ -1112,19 +1112,24 @@ pub(crate) fn profile(
         .max_by(|a, b| val(a).abs().total_cmp(&val(b).abs()))?;
     let pts: Vec<(f64, f64)> = if r.stations.len() >= 2 {
         let l = r.length.max(1e-9);
-        // columns and braces: draw the bending axis with the larger moment
-        let minor = !beam && d == Diagram::Moment && {
-            let mx = |f: fn(&app_api::Station) -> f64| {
-                r.stations.iter().map(|s| f(s).abs()).fold(0.0, f64::max)
-            };
-            mx(|s| s.my) > mx(|s| s.mz)
+        // columns and braces: draw the bending axis with the larger moment or shear (a
+        // column bending about its weak axis carries them in my and vz)
+        let mx = |f: fn(&app_api::Station) -> f64| {
+            r.stations.iter().map(|s| f(s).abs()).fold(0.0, f64::max)
         };
+        let minor = !beam
+            && match d {
+                Diagram::Moment => mx(|s| s.my) > mx(|s| s.mz),
+                Diagram::Shear => mx(|s| s.vz) > mx(|s| s.vy),
+                _ => false,
+            };
         r.stations
             .iter()
             .map(|s| {
                 let v = match d {
                     Diagram::Moment if minor => s.my,
                     Diagram::Moment => s.mz,
+                    Diagram::Shear if minor => s.vz,
                     Diagram::Shear => s.vy,
                     _ => s.n,
                 };
@@ -1552,6 +1557,49 @@ mod tests {
         }
         assert!(cam.anim.is_none());
         assert!((cam.yaw - target).abs() < 1e-9);
+    }
+
+    #[test]
+    fn weak_axis_column_shear_is_drawn() {
+        // a column bending about its weak axis: its shear is all in vz, v_max is zero
+        let id = Id::new();
+        let st = |x: f64| app_api::Station {
+            x,
+            n: 0.0,
+            vy: 0.0,
+            vz: 5_000.0,
+            my: 5_000.0 * x,
+            mz: 0.0,
+            t: 0.0,
+            dy: 0.0,
+            dz: 0.0,
+        };
+        let res = AnalysisResults {
+            model_revision: 0,
+            solver: String::new(),
+            combinations: vec![],
+            members: vec![app_api::MemberResult {
+                element: id,
+                combination: "ULS".into(),
+                limit_state: LimitState::Uls,
+                n: 0.0,
+                v_max: 0.0,
+                m_max: 0.0,
+                deflection: 0.0,
+                length: 3.0,
+                m_pos: 0.0,
+                m_neg: 0.0,
+                m_minor: 15_000.0,
+                v_minor: 5_000.0,
+                stations: vec![st(0.0), st(3.0)],
+                strip: None,
+            }],
+            warnings: vec![],
+            nodes: vec![],
+        };
+        assert_eq!(governing(&res, id, Diagram::Shear), Some(5_000.0));
+        let (pts, _) = profile(&res, id, Diagram::Shear, false).expect("a diagram");
+        assert!(pts.iter().all(|p| (p.1 - 5_000.0).abs() < 1e-9), "{pts:?}");
     }
 
     #[test]

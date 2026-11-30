@@ -41,6 +41,8 @@ pub struct Workspace {
     pub plate_series: &'static str,
     /// Id of the series of bolts and anchor rods (`catalogs/bolts-*.toml`).
     pub bolt_series: &'static str,
+    /// Id of the panel series (cladding) of the region.
+    pub panel_series: &'static str,
     /// Reinforcing steel the region's concrete code assumes (the bars' grade in exports).
     pub rebar_grade: &'static str,
 }
@@ -72,6 +74,7 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["V", "P", "CV"],
         plate_series: "br",
         bolt_series: "br",
+        panel_series: "br",
         rebar_grade: "CA-50",
     },
     Workspace {
@@ -90,6 +93,7 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "us",
         bolt_series: "us",
+        panel_series: "intl",
         rebar_grade: "Grade 60",
     },
     Workspace {
@@ -110,6 +114,7 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "eu",
         bolt_series: "eu",
+        panel_series: "intl",
         rebar_grade: "B500",
     },
     Workspace {
@@ -128,6 +133,7 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "in",
         bolt_series: "in",
+        panel_series: "intl",
         rebar_grade: "Fe 500",
     },
 ];
@@ -234,6 +240,11 @@ impl Workspace {
     /// The workspace's bolts and anchor rods.
     pub fn bolts(&self) -> Option<steel_domain::catalog::BoltSeries> {
         steel_domain::catalog::bolt_series(self.bolt_series)
+    }
+
+    /// The workspace's cladding panels.
+    pub fn panels(&self) -> Option<steel_domain::catalog::PanelSeries> {
+        steel_domain::catalog::panel_series(self.panel_series)
     }
 }
 

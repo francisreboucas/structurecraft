@@ -1262,6 +1262,120 @@ impl Session {
                     }),
                 }]
             }
+            Command::CreateComponent { spec, name } => {
+                use crate::components::{self, EXT_KEY, NON_STRUCTURAL};
+                let ws = crate::workspace::workspace(&m.info.workspace);
+                let taken = |n: &str| {
+                    let dash = format!("{n}-");
+                    !components::parts(m, n).is_empty()
+                        || m.elements.values().any(|e| {
+                            e.name
+                                .as_deref()
+                                .is_some_and(|x| x == n || x.starts_with(&dash))
+                        })
+                };
+                let name = match name {
+                    Some(n) if taken(n) => {
+                        return Err(format!("a component or element named '{n}' already exists"));
+                    }
+                    Some(n) => n.clone(),
+                    None => (1..)
+                        .map(|i| format!("{}{i}", spec.prefix()))
+                        .find(|n| !taken(n))
+                        .expect("a free mark"),
+                };
+                let exp = components::expand(m, ws, spec, &name)?;
+                let mut scratch = m.clone();
+                let mut ops = Vec::new();
+                let run =
+                    |c: &Command, scratch: &mut Model, ops: &mut Vec<Op>| -> Result<(), String> {
+                        let o = Self::plan_one(scratch, &c.normalized())?;
+                        for op in &o {
+                            scratch.apply_op(op).map_err(|e| e.to_string())?;
+                        }
+                        ops.extend(o);
+                        Ok(())
+                    };
+                for c in &exp.commands {
+                    run(c, &mut scratch, &mut ops)?;
+                }
+                // the loads it adds are remembered, so deleting it takes them away
+                let loads: Vec<String> = ops
+                    .iter()
+                    .filter_map(|o| match o {
+                        Op::Insert {
+                            after: Entity::MemberLoad(l),
+                        } => Some(l.id.to_string()),
+                        _ => None,
+                    })
+                    .collect();
+                let tag = serde_json::json!({
+                    "id": Id::new().to_string(),
+                    "component": spec.kind(),
+                    "name": name,
+                    "spec": spec,
+                    "loads": loads,
+                });
+                for p in &exp.parts {
+                    let c = Command::SetExtension {
+                        element: p.clone(),
+                        key: EXT_KEY.into(),
+                        value: tag.clone(),
+                    };
+                    run(&c, &mut scratch, &mut ops)?;
+                }
+                for p in &exp.non_structural {
+                    let c = Command::SetExtension {
+                        element: p.clone(),
+                        key: NON_STRUCTURAL.into(),
+                        value: true.into(),
+                    };
+                    run(&c, &mut scratch, &mut ops)?;
+                }
+                ops
+            }
+            Command::DeleteComponent { component } => {
+                use crate::components;
+                let ids: std::collections::BTreeSet<Id> =
+                    components::parts(m, component).into_iter().collect();
+                let Some(first) = ids.iter().next().map(|id| &m.elements[id]) else {
+                    return Err(format!("no component '{component}'"));
+                };
+                let recorded: Vec<String> = components::part_of(first)
+                    .and_then(|(_, v)| v.get("loads")?.as_array().cloned())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect();
+                let mut ops = Vec::new();
+                // connections on its parts first (its own and any added later), then loads,
+                // then the parts
+                for e in m.elements.values() {
+                    if let ElementKind::Connection { members, .. } = &e.kind
+                        && (ids.contains(&e.id) || members.iter().any(|x| ids.contains(x)))
+                    {
+                        ops.push(Op::Delete {
+                            before: Entity::Element(e.clone()),
+                        });
+                    }
+                }
+                for l in m.member_loads.values() {
+                    if ids.contains(&l.element) || recorded.contains(&l.id.to_string()) {
+                        ops.push(Op::Delete {
+                            before: Entity::MemberLoad(l.clone()),
+                        });
+                    }
+                }
+                for id in &ids {
+                    let e = &m.elements[id];
+                    if !matches!(e.kind, ElementKind::Connection { .. }) {
+                        ops.push(Op::Delete {
+                            before: Entity::Element(e.clone()),
+                        });
+                    }
+                }
+                ops
+            }
             Command::SetRotation { element, degrees } => {
                 let before = el(element)?;
                 if !degrees.is_finite() {
@@ -2003,7 +2117,11 @@ impl Session {
         };
         for e in self.doc.model.elements.values() {
             let t = match &e.kind {
-                ElementKind::Plate { thickness, .. } => Some(*thickness),
+                ElementKind::Plate { thickness, .. }
+                    if crate::components::cladding_panel(e).is_none() =>
+                {
+                    Some(*thickness)
+                }
                 ElementKind::Connection { params, .. } => {
                     steel_domain::connection::ConnectionSpec::from_params(params)
                         .ok()
@@ -3251,6 +3369,131 @@ mod tests {
         for c in wrong {
             assert!(s.execute(&[c], &h).is_err());
         }
+    }
+
+    /// Components build ordinary parts tagged with their component: X bracing and tension rods
+    /// (with their gussets and rod ends), a stair and a guardrail (left out of the analysis), and
+    /// cladding over two beams (a panel listed by area and mass, its weight on the beams).
+    /// The frame still analyses; deleting a component removes its parts, connections and
+    /// loads, and delete + create in one batch edits it under the same mark.
+    #[test]
+    fn components_build_tagged_parts() {
+        use crate::components::{self, ComponentSpec};
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.push(
+            serde_json::from_value(serde_json::json!({"op": "create_member", "kind": "beam",
+                "start": [0, 3, 3], "end": [6, 3, 3], "material": "A572-50",
+                "section": {"type": "catalog", "designation": "W250x25.3"}, "name": "SB9"}))
+            .unwrap(),
+        );
+        for (n, x) in [("SC8", 0.0), ("SC9", 6.0)] {
+            cmds.push(
+                serde_json::from_value(serde_json::json!({"op": "create_member", "kind": "column",
+                    "start": [x, 3.0, 0.0], "end": [x, 3.0, 3.0], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W200x46.1"}, "name": n}))
+                .unwrap(),
+            );
+        }
+        let create = |spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({"op": "create_component",
+                "spec": spec}))
+            .unwrap()
+        };
+        cmds.extend([
+            create(serde_json::json!({"component": "x_bracing", "columns": ["SC1", "SC2"]})),
+            create(
+                serde_json::json!({"component": "tension_rods", "columns": ["SC1", "SC2"],
+                "bottom": 0.2}),
+            ),
+            create(
+                serde_json::json!({"component": "stair", "start": [1, -2, 0],
+                "end": [5, -2, 3]}),
+            ),
+            create(
+                serde_json::json!({"component": "guardrail", "start": [0, 0, 3],
+                "end": [6, 0, 3], "toe_board": true}),
+            ),
+            create(
+                serde_json::json!({"component": "cladding", "supports": ["SB1", "SB9"],
+                "panel": "ISOTELHA PIR 30"}),
+            ),
+        ]);
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        let m = s.model();
+        // 2 braces + 4 gussets; 2 rods + 4 rod ends
+        assert_eq!(components::parts(m, "CV1").len(), 6);
+        assert_eq!(components::parts(m, "TR1").len(), 6);
+        let esc = components::parts(m, "ESC1");
+        // 17 risers of 176 mm: 2 stringers + 16 treads
+        assert_eq!(esc.len(), 18, "{esc:?}");
+        let gc = components::parts(m, "GC1");
+        // 5 posts (1.5 m apart), top and mid rails, toe board
+        assert_eq!(gc.len(), 8);
+        assert!(
+            gc.iter()
+                .chain(&esc)
+                .any(|id| m.elements[id].ext.contains_key(components::NON_STRUCTURAL))
+        );
+        // the panel's weight on both beams: 10.2 kg/m² over half the 3 m bay each
+        let sb9 = m.resolve("SB9").unwrap();
+        let q = m
+            .member_loads
+            .values()
+            .find(|l| l.element == sb9)
+            .map(|l| l.q)
+            .unwrap();
+        assert!((q - 10.2 * 9.80665 * 1.5).abs() < 1e-6, "{q}");
+        let bom = crate::bom::material_list(m);
+        assert_eq!(bom.cladding.len(), 1);
+        assert!((bom.cladding[0].area - 18.0).abs() < 1e-6);
+        assert!(bom.plates.iter().all(|p| p.connection != "PN1-P"));
+        let r = s.analyze();
+        assert!(!r.members.is_empty(), "{:?}", r.warnings);
+        // stringers and rails are not analysed
+        let stringer = s.model().resolve("ESC1-B1").unwrap();
+        assert!(s.analyze().members.iter().all(|r| r.element != stringer));
+        // edit: delete and create again under the same mark, then delete
+        let loads = s.model().member_loads.len();
+        let spec: ComponentSpec =
+            serde_json::from_value(serde_json::json!({"component": "cladding",
+            "supports": ["SB1", "SB9"], "panel": "TP40 0.50"}))
+            .unwrap();
+        s.execute(
+            &[
+                Command::DeleteComponent {
+                    component: "PN1".into(),
+                },
+                Command::CreateComponent {
+                    spec,
+                    name: Some("PN1".into()),
+                },
+            ],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().member_loads.len(), loads);
+        assert_eq!(
+            crate::bom::material_list(s.model()).cladding[0].panel,
+            "TP40 0.50"
+        );
+        for c in ["CV1", "TR1", "ESC1", "GC1", "PN1"] {
+            s.execute(
+                &[Command::DeleteComponent {
+                    component: c.into(),
+                }],
+                &h,
+            )
+            .unwrap();
+            assert!(components::parts(s.model(), c).is_empty());
+        }
+        assert_eq!(s.model().member_loads.len(), loads - 2);
+        // a stair too steep for its run is refused
+        let steep = create(serde_json::json!({"component": "stair", "start": [0, 0, 0],
+            "end": [0.5, 0, 3]}));
+        assert!(s.execute(&[steep], &h).is_err());
     }
 
     /// The example's bolts and anchor rods are in the Brazilian catalog; another region's bolt

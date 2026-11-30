@@ -223,6 +223,22 @@ pub enum Command {
         element: String,
         thickness: f64,
     },
+    /// An assembled component (Applications and components): X bracing, tension rods, a
+    /// stair, a guardrail or cladding panels, built of ordinary parts (members, plates,
+    /// connections, loads) tagged `component.part`, e.g.
+    /// `{"op": "create_component", "spec": {"component": "stair", "start": [0, 0, 0],
+    /// "end": [4, 0, 3]}}`. `name` is the component's mark (its parts are `<name>-…`); the
+    /// next free one of its kind (CV1, TR1, ESC1, GC1, PN1) when omitted.
+    CreateComponent {
+        spec: crate::components::ComponentSpec,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Deletes a component (by its mark or id) with all its parts, the connections on them
+    /// and the loads it added. To edit one, delete it and create it again in one batch.
+    DeleteComponent {
+        component: String,
+    },
 }
 
 impl Command {
@@ -256,6 +272,8 @@ impl Command {
             Command::CreateFooting { .. } => "create_footing",
             Command::CreatePlate { .. } => "create_plate",
             Command::SetPlateThickness { .. } => "set_plate_thickness",
+            Command::CreateComponent { .. } => "create_component",
+            Command::DeleteComponent { .. } => "delete_component",
         }
     }
 
@@ -412,6 +430,36 @@ pub const COMMANDS: &[CommandSpec] = &[
             "shear tab",
             "end plate",
             "base plate",
+        ],
+    },
+    CommandSpec {
+        id: "create_component",
+        title_key: "cmd.create_component",
+        mutating: true,
+        aliases: &[
+            "componente",
+            "aplicação",
+            "escada",
+            "guarda-corpo",
+            "contraventamento",
+            "tirante",
+            "telha",
+            "painel",
+            "component",
+            "stair",
+            "guardrail",
+            "bracing",
+            "cladding",
+        ],
+    },
+    CommandSpec {
+        id: "delete_component",
+        title_key: "cmd.delete_component",
+        mutating: true,
+        aliases: &[
+            "apagar componente",
+            "excluir componente",
+            "delete component",
         ],
     },
     CommandSpec {

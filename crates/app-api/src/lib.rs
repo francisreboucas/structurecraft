@@ -8,6 +8,7 @@
 pub mod bench;
 pub mod bom;
 pub mod command;
+pub mod components;
 pub mod detailing;
 pub mod drawings;
 pub mod error;

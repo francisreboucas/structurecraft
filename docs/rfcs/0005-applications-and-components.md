@@ -24,7 +24,7 @@ The panel has two levels: the **discipline**, then its **groups**.
 | Discipline | Groups | Numbers |
 |---|---|---|
 | Steel structure | beam to beam, beam to column, bases and anchorage, bracing | 1000–1999 |
-| Concrete structure | (none yet: precast corbels, inserts, footings…) | 2000–2999 |
+| Concrete structure | (none yet) | 2000–2999 |
 | Building extras | roof and walls (cladding), stairs and guardrails | 3000–3999 |
 
 A group belongs to one discipline and an item to one discipline (it may sit in several of its
@@ -32,6 +32,11 @@ groups, like a shear tab under beam to beam and beam to column). Building extras
 building needs whatever its structure: they are not part of the frame being designed, and
 new ones that belong to no construction system (finishes, equipment supports) go there.
 The numbers are reserved by discipline so that adding an item never renumbers its neighbours.
+
+The panel holds details and assemblies, never the elements of a system: a beam, a column, a
+slab, a footing, a strip footing, a structural wall or a pile is an element, placed from the
+ribbon like the steel members. Concrete components come after the concrete elements they
+build on.
 A discipline with no items is not shown. `list_catalog` gives each item its `discipline`.
 
 ## Connections

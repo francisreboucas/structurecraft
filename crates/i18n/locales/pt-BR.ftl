@@ -32,7 +32,7 @@ note.k_equal_one = Coeficiente de flambagem K = 1,0.
 note.single_reinforcement = Armadura simples.
 note.as_required_reported = Armadura não definida: informada a As necessária.
 note.elastic_uncracked = Flecha elástica sem fissuração e sem fluência — preliminar.
-note.crack_corner_bar = Abertura calculada para a barra de canto da camada externa (menor área de envolvimento), estádio II com αe = 15, uma camada de barras.
+note.crack_corner_bar = Abertura calculada para a barra da camada externa com a maior área de envolvimento (de canto ou intermediária), estádio II com αe = 15, uma camada de barras.
 note.exposure_default = Classe de agressividade não informada: adotada a classe II (informe "exposure_class" na extensão "concrete.design").
 note.no_slenderness = Excentricidade mínima e efeitos de 2ª ordem não considerados.
 note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
@@ -377,6 +377,8 @@ step.alpha_e = Relação entre módulos αe
 step.x_stage2 = Profundidade da linha neutra (estádio II)
 step.m_frequent = Momento (combinação frequente)
 step.acr = Área de envolvimento da barra
+step.acr_corner = Área de envolvimento de uma barra de canto
+step.acr_inner = Área de envolvimento de uma barra intermediária
 step.rho_r = Taxa de armadura na área de envolvimento
 step.wk1 = Abertura de fissura (expressão 1)
 step.wk2 = Abertura de fissura (expressão 2)

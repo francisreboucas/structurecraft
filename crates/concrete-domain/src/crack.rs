@@ -2,7 +2,8 @@
 //!
 //! The steel stress σs comes from the cracked (stage II) rectangular section with αe = 15 under
 //! the frequent combination; the crack width is the smaller of the two expressions of 17.3.3.2,
-//! computed for a corner bar (the bar with the smallest envelope area Acr) and compared with the
+//! computed for the outer-layer bar with the largest envelope area Acr (the smallest ρr, hence the
+//! largest wk2): a corner bar or, with three or more bars, an interior one. It is compared with the
 //! limit of Table 13.4 for the environmental aggressiveness class.
 
 use design_codes::CheckStep as S;
@@ -78,22 +79,24 @@ pub fn width(s: Section, bars: TensionBars, m: f64) -> (f64, Vec<S>) {
     let i2 = s.b * x.powi(3) / 3.0 + ALPHA_E * as_ * (s.d - x).powi(2);
     let sigma = ALPHA_E * m * (s.d - x) / i2;
     let fctm = 0.3 * (s.fck / 1e6).powf(2.0 / 3.0) * 1e6;
-    // envelope of a corner bar: up to 7.5ϕ from its centre, inside the section and the
-    // tension zone; half the spacing towards the next bar
+    // envelopes up to 7.5ϕ from the bar centre, inside the section and the tension zone, and
+    // half the spacing towards the next bar: a corner bar and, with 3+ bars, an interior one
     let spacing = if bars.count > 1 {
         (s.b - 2.0 * bars.edge) / (bars.count - 1) as f64
     } else {
         f64::INFINITY
     };
-    let wide = (bars.edge + (7.5 * phi).min(spacing / 2.0)).min(s.b);
+    let reach = (7.5 * phi).min(spacing / 2.0);
     let tall = (bars.edge + 7.5 * phi).min(s.h - x);
-    let acr = wide * tall;
+    let acr_corner = (bars.edge + reach).min(s.b) * tall;
+    let acr_inner = (bars.count >= 3).then_some(2.0 * reach * tall);
+    let acr = acr_inner.map_or(acr_corner, |i| i.max(acr_corner));
     let rho_r = a_bar / acr;
     let base = phi / (12.5 * ETA1) * sigma / ES;
     let w1 = base * 3.0 * sigma / fctm;
     let w2 = base * (4.0 / rho_r + 45.0);
     let wk = w1.min(w2);
-    let steps = vec![
+    let mut steps = vec![
         S::q("As", "step.as_tension", "", as_, Quantity::Area),
         S::number("αe", "step.alpha_e", "Es/Ec (17.3.3.2)", ALPHA_E, 0),
         S::q(
@@ -113,9 +116,27 @@ pub fn width(s: Section, bars: TensionBars, m: f64) -> (f64, Vec<S>) {
         ),
         S::q("fctm", "step.fctm", "0.3·fck^(2/3)", fctm, Quantity::Stress),
         S::q(
+            "Acr,corner",
+            "step.acr_corner",
+            "(a + min(7.5ϕ, s/2)) · min(a + 7.5ϕ, h − xII)",
+            acr_corner,
+            Quantity::Area,
+        ),
+    ];
+    if let Some(inner) = acr_inner {
+        steps.push(S::q(
+            "Acr,inner",
+            "step.acr_inner",
+            "2 · min(7.5ϕ, s/2) · min(a + 7.5ϕ, h − xII)",
+            inner,
+            Quantity::Area,
+        ));
+    }
+    steps.extend([
+        S::q(
             "Acr",
             "step.acr",
-            "(a + min(7.5ϕ, s/2)) · min(a + 7.5ϕ, h − xII), corner bar",
+            "largest envelope (smallest ρr)",
             acr,
             Quantity::Area,
         ),
@@ -135,7 +156,7 @@ pub fn width(s: Section, bars: TensionBars, m: f64) -> (f64, Vec<S>) {
             Quantity::CrackWidth,
         ),
         S::q("wk", "step.wk", "min(wk1, wk2)", wk, Quantity::CrackWidth),
-    ];
+    ]);
     (wk, steps)
 }
 
@@ -171,5 +192,42 @@ mod tests {
         assert_eq!(wk_lim(2), 0.3e-3);
         assert_eq!(wk_lim(1), 0.4e-3);
         assert_eq!(wk_lim(4), 0.2e-3);
+    }
+    /// Review case of #19: b = 40 cm, 3ϕ12.5, cover 25 mm, stirrups ϕ5 (a = 36.25 mm),
+    /// s = 16.375 cm. Corner Acr = (3.625 + 8.1875)·13.0 = 153.6 cm², interior
+    /// Acr = 2·8.1875·13.0 = 212.9 cm², so the interior bar governs. wk2 only governs at a high
+    /// steel stress (here M = 150 kN·m, σs = 774 MPa, a numerical case): wk1 = 1.48 mm,
+    /// interior wk2 = 1.21 mm, corner wk2 = 0.89 mm.
+    #[test]
+    fn widely_spaced_bars_are_governed_by_the_interior_bar() {
+        let s = Section {
+            b: 0.40,
+            h: 0.60,
+            d: 0.60 - 0.03625,
+            fck: 25e6,
+        };
+        let bars = TensionBars {
+            count: 3,
+            diameter: 0.0125,
+            edge: 0.03625,
+        };
+        let (wk, steps) = width(s, bars, 150e3);
+        let acr = |key: &str| steps.iter().find(|st| st.label == key).unwrap().value;
+        assert!((acr("step.acr_corner") - 0.118_125 * 0.13).abs() < 1e-9);
+        assert!((acr("step.acr_inner") - 0.163_75 * 0.13).abs() < 1e-9);
+        assert_eq!(acr("step.acr"), acr("step.acr_inner"));
+        let w = |key: &str| steps.iter().find(|st| st.label == key).unwrap().value;
+        assert!(
+            w("step.wk2") < w("step.wk1"),
+            "the case must be governed by wk2"
+        );
+        assert_eq!(wk, w("step.wk2"));
+        // the corner bar alone would give a smaller (unsafe) width
+        let phi = 0.0125;
+        let a_bar = std::f64::consts::PI * phi * phi / 4.0;
+        let sigma = w("step.sigma_s");
+        let corner =
+            phi / (12.5 * ETA1) * sigma / 210e9 * (4.0 * acr("step.acr_corner") / a_bar + 45.0);
+        assert!(corner < wk);
     }
 }

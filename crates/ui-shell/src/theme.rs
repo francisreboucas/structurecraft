@@ -253,6 +253,13 @@ pub mod scene {
     pub const NOT_CHECKED: Color32 = Color32::from_gray(120);
     pub const NODE_FILL: Color32 = Color32::from_gray(30);
     pub const CONNECTION: Color32 = Color32::from_rgb(240, 150, 40);
+    /// Connection pieces: plates and angles, bolts and nuts, welds, anchor rods, and
+    /// cladding panels.
+    pub const PLATE: Color32 = Color32::from_rgb(176, 184, 196);
+    pub const BOLT: Color32 = Color32::from_rgb(214, 140, 40);
+    pub const WELD: Color32 = Color32::from_rgb(150, 70, 50);
+    pub const ANCHOR: Color32 = Color32::from_rgb(95, 100, 110);
+    pub const PANEL: Color32 = Color32::from_rgb(208, 214, 220);
 
     /// Agent proposal preview: elements added or changed, and elements removed.
     pub const GHOST_NEW: Color32 = Color32::from_rgba_premultiplied(200, 110, 20, 150);

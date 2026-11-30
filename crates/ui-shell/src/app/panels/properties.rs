@@ -597,6 +597,10 @@ impl StructureApp {
     }
 
     pub(crate) fn properties(&mut self, ui: &mut Ui) {
+        // a component tool shows its picks and parameters
+        if self.comp_tool.is_some() && self.session.is_some() {
+            return self.component_settings(ui);
+        }
         // while a placement tool is active the panel shows its settings
         if let Tool::Place(kind) = self.tool
             && self.session.is_some()
@@ -649,6 +653,8 @@ impl StructureApp {
             .map(|x| (x.id, x.name.clone()));
         let subtitle = format!("{} · {}", tr(l, kind_key), level_name);
         self.props_header(ui, icon, &e.label(), &subtitle, &e.id.to_string());
+        // a connection or a component part: edit it in the component panel
+        self.edit_component_buttons(ui, &e);
         let filter = Filter(self.props_filter.trim().to_lowercase());
         let t = crate::theme::of(ui);
 

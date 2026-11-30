@@ -26,6 +26,8 @@ pub enum Panel {
     Issues,
     History,
     Proposals,
+    /// Applications and components: the visual catalog of connections and assemblies.
+    Components,
 }
 
 /// Where a panel lives by default.
@@ -38,7 +40,7 @@ enum Home {
 
 impl Panel {
     /// The panels people can show and hide, in the order of the ribbon and of Ctrl+1…8.
-    pub const TOGGLABLE: [Panel; 8] = [
+    pub const TOGGLABLE: [Panel; 9] = [
         Panel::Navigator,
         Panel::Views,
         Panel::Properties,
@@ -47,6 +49,7 @@ impl Panel {
         Panel::Issues,
         Panel::History,
         Panel::Proposals,
+        Panel::Components,
     ];
 
     /// i18n key of the tab title.
@@ -61,6 +64,7 @@ impl Panel {
             Panel::Issues => "ui.panel.issues",
             Panel::History => "ui.panel.history",
             Panel::Proposals => "ui.panel.proposals",
+            Panel::Components => "ui.panel.components",
         }
     }
 
@@ -75,13 +79,14 @@ impl Panel {
             Panel::Issues => Icon::Validate,
             Panel::History => Icon::History,
             Panel::Proposals => Icon::Agent,
+            Panel::Components => Icon::Connect,
         }
     }
 
     fn home(self) -> Home {
         match self {
             Panel::Navigator | Panel::Views | Panel::Viewport => Home::Left,
-            Panel::Properties | Panel::Proposals => Home::Right,
+            Panel::Properties | Panel::Proposals | Panel::Components => Home::Right,
             _ => Home::Bottom,
         }
     }
@@ -116,7 +121,8 @@ impl Layout {
         match self {
             Layout::Modeling => {
                 let [view, _] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
-                let [view, _] = t.split_right(view, 0.78, vec![P::Properties, P::Proposals]);
+                let [view, _] =
+                    t.split_right(view, 0.78, vec![P::Properties, P::Proposals, P::Components]);
                 t.split_below(
                     view,
                     0.72,
@@ -125,13 +131,14 @@ impl Layout {
             }
             Layout::Analysis => {
                 let [view, _] = t.split_left(NodeIndex::root(), 0.16, vec![P::Navigator, P::Views]);
-                let [view, _] = t.split_right(view, 0.8, vec![P::Properties]);
+                let [view, _] = t.split_right(view, 0.8, vec![P::Properties, P::Components]);
                 let [_, bottom] = t.split_below(view, 0.55, vec![P::Checks, P::Issues]);
                 t.split_right(bottom, 0.5, vec![P::Analysis, P::History]);
             }
             Layout::Review => {
                 let [view, _] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
-                let [view, _] = t.split_right(view, 0.68, vec![P::Proposals, P::Properties]);
+                let [view, _] =
+                    t.split_right(view, 0.68, vec![P::Proposals, P::Properties, P::Components]);
                 t.split_below(
                     view,
                     0.7,
@@ -371,6 +378,7 @@ impl TabViewer for Tabs<'_> {
                 Panel::Issues => app.issues_tab(ui),
                 Panel::History => app.history_tab(ui),
                 Panel::Proposals => app.proposals_tab(ui),
+                Panel::Components => app.components_panel(ui),
             });
     }
 
@@ -397,7 +405,9 @@ impl TabViewer for Tabs<'_> {
 
     fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
         match tab {
-            Panel::Viewport | Panel::Navigator | Panel::Properties => [false, false],
+            Panel::Viewport | Panel::Navigator | Panel::Properties | Panel::Components => {
+                [false, false]
+            }
             Panel::Views | Panel::Proposals => [false, true],
             _ => [true, true],
         }

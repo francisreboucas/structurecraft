@@ -63,6 +63,10 @@ struct Status {
 /// Where the user's parametric profiles are remembered.
 const USER_PROFILES_KEY: &str = "user_profiles.v1";
 
+/// Set once the layout has met the Applications and components panel: a layout saved before
+/// it existed gets the panel beside Properties once; closing it afterwards is remembered.
+const COMPONENTS_SEEN_KEY: &str = "panels.components.v1";
+
 /// How many status messages the log under the status bar keeps.
 const LOG_MAX: usize = 50;
 
@@ -186,6 +190,10 @@ pub struct StructureApp {
     status: Option<Status>,
     /// Placement tools: their settings and presets (side panel).
     placing: placing::Placing,
+    /// The Applications and components panel.
+    comps: panels::ComponentsState,
+    /// The active component tool (its settings replace the properties panel).
+    comp_tool: Option<panels::ComponentTool>,
     /// The open profile and material pickers.
     profile_picker: Option<windows::pickers::ProfilePicker>,
     material_picker: Option<windows::pickers::MaterialPicker>,
@@ -344,6 +352,8 @@ impl StructureApp {
             checks_rev: None,
             status: None,
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
+            comps: Default::default(),
+            comp_tool: None,
             profile_picker: None,
             material_picker: None,
             user_profiles: get(USER_PROFILES_KEY)
@@ -389,6 +399,9 @@ impl StructureApp {
         };
         if let Some(f) = args.file {
             app.open_path(&f);
+        }
+        if get(workspace::STORAGE_KEY).is_some() && get(COMPONENTS_SEEN_KEY).is_none() {
+            app.panel_ops.push(PanelOp::Show(Panel::Components));
         }
         app
     }
@@ -779,6 +792,7 @@ impl eframe::App for StructureApp {
         {
             storage.set_string(workspace::STORAGE_KEY, json);
         }
+        storage.set_string(COMPONENTS_SEEN_KEY, "1".into());
         storage.set_string("workspace", self.new_workspace.clone());
         storage.set_string(placing::STORAGE_KEY, self.placing.to_json());
         storage.set_string(

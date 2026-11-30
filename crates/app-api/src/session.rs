@@ -1245,6 +1245,28 @@ impl Session {
                 {
                     return Err(format!("an element named '{n}' already exists"));
                 }
+                // one connection per member end: a second base plate under a column, or a
+                // second fin plate on a beam end, is a mistake (edit the one there instead)
+                if let Some(axis) = supported.axis() {
+                    let here = spec.end(axis.start.z, axis.end.z);
+                    let taken = m.elements.values().find(|e| match &e.kind {
+                        ElementKind::Connection {
+                            members, params, ..
+                        } => {
+                            members.first() == Some(&supported.id)
+                                && ConnectionSpec::from_params(params)
+                                    .is_ok_and(|s| s.end(axis.start.z, axis.end.z) == here)
+                        }
+                        _ => false,
+                    });
+                    if let Some(other) = taken {
+                        return Err(format!(
+                            "{} already has a connection at that end ({}); edit or delete it first",
+                            supported.label(),
+                            other.label()
+                        ));
+                    }
+                }
                 let (template, params) = spec.to_params();
                 vec![Op::Insert {
                     after: Entity::Element(Element {
@@ -3146,6 +3168,8 @@ mod tests {
             }))
             .unwrap()
         };
+        // the example's fin plates sit on SB1's ends: the anchor plate replaces them
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
         cmds.push(anchor("SB1", "AP1"));
         let mut s = Session::new("t", "en-US");
         let h = ExecContext::local_human(Origin::Cli, "t");
@@ -3168,7 +3192,13 @@ mod tests {
         if let Command::CreateConnection { material, .. } = &mut odd {
             *material = "S355".into();
         }
-        s.execute(&[odd], &h).unwrap();
+        // one connection per member end: AP1 goes first
+        let again = s.execute(std::slice::from_ref(&odd), &h);
+        assert!(again.is_err());
+        let del = Command::DeleteElement {
+            element: "AP1".into(),
+        };
+        s.execute(&[del, odd], &h).unwrap();
         let ap3 = s.model().resolve("AP3").unwrap();
         assert!(
             s.validate()
@@ -3185,6 +3215,7 @@ mod tests {
     fn component_connections_are_placed_and_checked() {
         let mut cmds: Vec<Command> =
             serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
         let bolts = |rows: u32, cols: u32| {
             serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.019},
                 "rows": rows, "cols": cols, "pitch": 0.07, "gauge": 0.07})

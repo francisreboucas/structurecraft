@@ -1,0 +1,22 @@
+[package]
+name = "render3d"
+description = "Offscreen wgpu 3D renderer: scene meshes, visual styles, selection highlight, sun and shadows, picking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+solids.workspace = true
+core-bim.workspace = true
+glam.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+naga = { version = "30.0.1", features = ["wgsl-in"] }
+
+[lints]
+workspace = true

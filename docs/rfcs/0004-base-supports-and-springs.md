@@ -62,13 +62,13 @@ switch, then fixed.
 `PropertyResolver` gains a method that returns the base condition of a column,
 
 ```rust
-fn base_support(&self, column: &Element) -> BaseSupport { BaseSupport::Fixed }
+fn base_support(&self, column: &Element, model: &Model) -> Option<BaseSupport> { None }
 ```
 
-(default implementation: today's behaviour), and `derive` stores the result in the base node.
-`app-api`'s resolver implements it: it reads `analysis.support` and, failing that, looks for the
-footing under the column (it is built with the model's footings) and turns its
-`subgrade_modulus` into springs.
+(default implementation: `None`, the solver's model-wide setting, i.e. today's behaviour), and
+`derive` stores the result in the base node. `app-api`'s resolver implements it: it reads
+`analysis.support` and, failing that, looks in `model` for the footing under the column and
+turns its `subgrade_modulus` into springs.
 
 ### Validation
 

@@ -603,6 +603,14 @@ fn applies(m: &Model, sel: &[Id], item: &Item) -> bool {
 // ------------------------------------------------------------------ the panel
 
 /// A small toggle button painted with a glyph drawn by hand (crisp at any scale).
+/// Opens or closes a collapsing section whose title was clicked (not only its arrow).
+fn toggle(ui: &Ui, id: egui::Id) {
+    if let Some(mut st) = egui::collapsing_header::CollapsingState::load(ui.ctx(), id) {
+        st.toggle(ui);
+        st.store(ui.ctx());
+    }
+}
+
 fn glyph_button(
     ui: &mut Ui,
     on: bool,
@@ -754,116 +762,159 @@ impl StructureApp {
                     if !q.is_empty() {
                         st.set_open(true);
                     }
-                    st.show_header(ui, |ui| {
-                        ui.label(
-                            RichText::new(tr(l, disc.label()).to_uppercase())
-                                .small()
-                                .strong()
-                                .color(tok.text_weak),
-                        );
-                        ui.label(
-                            RichText::new(format!("{count}"))
-                                .small()
-                                .color(tok.text_weak),
-                        );
-                    })
-                    .body(|ui| {
-                        for (cat, items) in groups {
-                            let id = ui.make_persistent_id(("comp-cat", cat.label()));
-                            let mut st =
+                    let (_, head, _) = st
+                        .show_header(ui, |ui| {
+                            let a = ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr(l, disc.label()).to_uppercase())
+                                        .small()
+                                        .strong()
+                                        .color(tok.text_weak),
+                                )
+                                .sense(egui::Sense::click()),
+                            );
+                            let b = ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!("{count}"))
+                                        .small()
+                                        .color(tok.text_weak),
+                                )
+                                .sense(egui::Sense::click()),
+                            );
+                            a.clicked() || b.clicked()
+                        })
+                        .body(|ui| {
+                            for (cat, items) in groups {
+                                let id = ui.make_persistent_id(("comp-cat", cat.label()));
+                                let mut st =
                                 egui::collapsing_header::CollapsingState::load_with_default_open(
                                     ui.ctx(),
                                     id,
                                     true,
                                 );
-                            if let Some(open) = fold {
-                                st.set_open(open);
-                            }
-                            if !q.is_empty() {
-                                st.set_open(true);
-                            }
-                            st.show_header(ui, |ui| {
-                                ui.label(
-                                    RichText::new(tr(l, cat.label())).strong().color(tok.text),
-                                );
-                                ui.label(
-                                    RichText::new(format!("{}", items.len()))
-                                        .small()
-                                        .color(tok.text_weak),
-                                );
-                            })
-                            .body(|ui| {
-                                let avail = ui.available_width();
-                                let (cols, thumb_h) = if self.comps.compact {
-                                    (((avail + 6.0) / 96.0).floor().max(2.0) as usize, 64.0)
-                                } else {
-                                    (((avail + 8.0) / 190.0).floor().max(1.0) as usize, 118.0)
-                                };
-                                let gap = 6.0;
-                                let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).floor();
-                                for row in items.chunks(cols) {
-                                    ui.horizontal_top(|ui| {
-                                        ui.spacing_mut().item_spacing.x = gap;
-                                        for it in row {
-                                            let name = tr(l, &it.label());
-                                            let text_h =
-                                                if self.comps.compact { 30.0 } else { 36.0 };
-                                            let (rect, resp) = ui.allocate_exact_size(
-                                                egui::vec2(w, thumb_h + text_h),
-                                                egui::Sense::click(),
-                                            );
-                                            let on = active == Some(it.id);
-                                            if on || resp.hovered() {
-                                                ui.painter().rect_filled(
-                                                    rect.expand(2.0),
-                                                    crate::theme::space::RADIUS as f32 + 1.0,
-                                                    if on {
-                                                        tok.accent.gamma_multiply(0.30)
+                                if let Some(open) = fold {
+                                    st.set_open(open);
+                                }
+                                if !q.is_empty() {
+                                    st.set_open(true);
+                                }
+                                let (_, head, _) = st
+                                    .show_header(ui, |ui| {
+                                        let a = ui.add(
+                                            egui::Label::new(
+                                                RichText::new(tr(l, cat.label()))
+                                                    .strong()
+                                                    .color(tok.text),
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        );
+                                        let b = ui.add(
+                                            egui::Label::new(
+                                                RichText::new(format!("{}", items.len()))
+                                                    .small()
+                                                    .color(tok.text_weak),
+                                            )
+                                            .sense(egui::Sense::click()),
+                                        );
+                                        a.clicked() || b.clicked()
+                                    })
+                                    .body(|ui| {
+                                        let avail = ui.available_width();
+                                        let (cols, thumb_h) = if self.comps.compact {
+                                            (((avail + 6.0) / 96.0).floor().max(2.0) as usize, 64.0)
+                                        } else {
+                                            (
+                                                ((avail + 8.0) / 190.0).floor().max(1.0) as usize,
+                                                118.0,
+                                            )
+                                        };
+                                        let gap = 6.0;
+                                        let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32)
+                                            .floor();
+                                        for row in items.chunks(cols) {
+                                            ui.horizontal_top(|ui| {
+                                                ui.spacing_mut().item_spacing.x = gap;
+                                                for it in row {
+                                                    let name = tr(l, &it.label());
+                                                    let text_h = if self.comps.compact {
+                                                        30.0
                                                     } else {
-                                                        tok.bg_faint
-                                                    },
-                                                );
-                                            }
-                                            let th = egui::Rect::from_min_size(
-                                                rect.min,
-                                                egui::vec2(w, thumb_h),
-                                            );
-                                            paint_thumb(ui, &mut self.comps, rs.as_ref(), it, th);
-                                            let caption = format!("{name} ({})", it.number);
-                                            let galley = ui.painter().layout(
-                                                caption,
-                                                egui::FontId::proportional(if self.comps.compact {
-                                                    10.5
-                                                } else {
-                                                    12.0
-                                                }),
-                                                tok.text,
-                                                w - 4.0,
-                                            );
-                                            let pos = egui::pos2(
-                                                rect.center().x - galley.size().x / 2.0,
-                                                th.bottom() + 3.0,
-                                            );
-                                            ui.painter()
-                                                .with_clip_rect(rect)
-                                                .galley(pos, galley, tok.text);
-                                            let resp = resp.on_hover_ui(|ui| {
-                                                ui.set_max_width(260.0);
-                                                ui.label(RichText::new(&name).strong());
-                                                ui.label(tr(l, &format!("{}.desc", it.label())));
+                                                        36.0
+                                                    };
+                                                    let (rect, resp) = ui.allocate_exact_size(
+                                                        egui::vec2(w, thumb_h + text_h),
+                                                        egui::Sense::click(),
+                                                    );
+                                                    let on = active == Some(it.id);
+                                                    if on || resp.hovered() {
+                                                        ui.painter().rect_filled(
+                                                            rect.expand(2.0),
+                                                            crate::theme::space::RADIUS as f32
+                                                                + 1.0,
+                                                            if on {
+                                                                tok.accent.gamma_multiply(0.30)
+                                                            } else {
+                                                                tok.bg_faint
+                                                            },
+                                                        );
+                                                    }
+                                                    let th = egui::Rect::from_min_size(
+                                                        rect.min,
+                                                        egui::vec2(w, thumb_h),
+                                                    );
+                                                    paint_thumb(
+                                                        ui,
+                                                        &mut self.comps,
+                                                        rs.as_ref(),
+                                                        it,
+                                                        th,
+                                                    );
+                                                    let caption = format!("{name} ({})", it.number);
+                                                    let galley = ui.painter().layout(
+                                                        caption,
+                                                        egui::FontId::proportional(
+                                                            if self.comps.compact {
+                                                                10.5
+                                                            } else {
+                                                                12.0
+                                                            },
+                                                        ),
+                                                        tok.text,
+                                                        w - 4.0,
+                                                    );
+                                                    let pos = egui::pos2(
+                                                        rect.center().x - galley.size().x / 2.0,
+                                                        th.bottom() + 3.0,
+                                                    );
+                                                    ui.painter()
+                                                        .with_clip_rect(rect)
+                                                        .galley(pos, galley, tok.text);
+                                                    let resp = resp.on_hover_ui(|ui| {
+                                                        ui.set_max_width(260.0);
+                                                        ui.label(RichText::new(&name).strong());
+                                                        ui.label(tr(
+                                                            l,
+                                                            &format!("{}.desc", it.label()),
+                                                        ));
+                                                    });
+                                                    if resp.double_clicked() {
+                                                        chosen = Some((it, true));
+                                                    } else if resp.clicked() {
+                                                        chosen = Some((it, false));
+                                                    }
+                                                }
                                             });
-                                            if resp.double_clicked() {
-                                                chosen = Some((it, true));
-                                            } else if resp.clicked() {
-                                                chosen = Some((it, false));
-                                            }
+                                            ui.add_space(gap);
                                         }
                                     });
-                                    ui.add_space(gap);
+                                if head.inner {
+                                    toggle(ui, id);
                                 }
-                            });
-                        }
-                    });
+                            }
+                        });
+                    if head.inner {
+                        toggle(ui, id);
+                    }
                 }
                 if !shown_any {
                     ui.add_space(12.0);

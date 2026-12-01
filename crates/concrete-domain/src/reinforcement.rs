@@ -55,6 +55,19 @@ pub struct ColumnReinforcement {
     pub tie_diameter: f64,
     pub tie_spacing: f64,
     pub cover: f64,
+    /// The ties go on through the depth of the beams framing into the column's ends (the
+    /// joint); false stops them at the beams' faces and leaves the joint to the beams (#4).
+    #[serde(default = "through_joint", skip_serializing_if = "is_through_joint")]
+    pub ties_through_joint: bool,
+}
+
+const fn through_joint() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if passes a reference
+const fn is_through_joint(v: &bool) -> bool {
+    *v
 }
 
 impl ColumnReinforcement {

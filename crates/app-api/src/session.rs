@@ -1979,7 +1979,8 @@ impl Session {
                     let c: concrete_domain::reinforcement::ColumnReinforcement =
                         serde_json::from_value(value.clone()).map_err(|_| {
                             "value does not match concrete.column_reinforcement: {\"bars\": \
-                             {\"count\", \"diameter\"}, \"tie_diameter\", \"tie_spacing\", \"cover\"}"
+                             {\"count\", \"diameter\"}, \"tie_diameter\", \"tie_spacing\", \"cover\", \"ties_through_joint\" (optional, \
+                             default true)}"
                                 .to_string()
                         })?;
                     let pos = |v: f64| v.is_finite() && v > 0.0;

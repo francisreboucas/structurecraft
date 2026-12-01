@@ -171,11 +171,7 @@ mod tests {
     use super::*;
 
     fn case(id: &str, nature: LoadNature) -> LoadCase {
-        LoadCase {
-            id: id.into(),
-            nature,
-            description: String::new(),
-        }
+        LoadCase::new(id, nature, "")
     }
 
     /// NBR 8681 Table 1: γg = 1.4 unfavourable, 1.0 favourable; γq = 1.4; wind ψ0 = 0.6.

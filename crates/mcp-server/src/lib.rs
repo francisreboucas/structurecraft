@@ -490,7 +490,7 @@ fn tool_defs(s: &Session) -> Value {
     let command = app_api::command_schema();
     json!([
         { "name": "get_model_summary", "title": "Model summary",
-          "description": "Project name, revision, levels, element counts, load cases, pending proposals, last change and authorship.",
+          "description": "Project name, revision, levels, element counts, load cases (with their nature, NBR 8681 category and factor overrides in load_case_details), load combination settings, pending proposals, last change and authorship.",
           "inputSchema": empty, "annotations": ro },
         { "name": "list_elements", "title": "List elements",
           "description": "Physical elements with id, mark (name), category, material, section, length and level.",
@@ -503,7 +503,7 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Geometric/referential consistency issues of the current model.",
           "inputSchema": empty, "annotations": ro },
         { "name": "propose_changes", "title": "Propose changes (dry-run)",
-          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}.",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}; a load case with its NBR 8681 category (the row of the tables, which must fit the nature): {\"op\":\"create_load_case\",\"id\":\"G1\",\"nature\":\"permanent\",\"category\":\"self_weight_cast\"}, edited with {\"op\":\"update_load_case\",\"id\":\"Q\",\"category\":\"residential\",\"psi2\":0.3} (\"clear\":[\"psi2\"] goes back to the table value); combination settings: {\"op\":\"set_combination_settings\",\"nbr8681\":{\"approach\":\"separated\"}}.",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": command } } },
@@ -703,5 +703,75 @@ mod tests {
             json!({ "name": "nope", "arguments": {} }),
         );
         assert_eq!(unknown["error"]["code"], -32602);
+    }
+
+    /// Load case categories and combination settings (RFC 0007) go through propose_changes and
+    /// show in the model summary.
+    #[test]
+    fn load_categories_and_combination_settings() {
+        let mut s = server();
+        let p = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "propose_changes", "arguments": {
+            "intent": "categories",
+            "commands": [
+                { "op": "create_load_case", "id": "G1", "nature": "permanent", "category": "self_weight_cast" },
+                { "op": "update_load_case", "id": "Q", "category": "residential", "psi2": 0.25 },
+                { "op": "set_combination_settings", "nbr8681": { "approach": "separated" } }] } }),
+        );
+        assert_eq!(p["result"]["isError"], false, "{p}");
+        let diff = p["result"]["structuredContent"]["diff"].to_string();
+        assert!(diff.contains("load case G1 (self_weight_cast)"), "{diff}");
+        assert!(
+            diff.contains("combination settings (NBR 8681: separated"),
+            "{diff}"
+        );
+        // a proposal changes nothing; apply it as the human would
+        let cmds: Vec<Command> = serde_json::from_value(json!([
+            { "op": "update_load_case", "id": "Q", "category": "residential", "psi2": 0.25 },
+            { "op": "set_combination_settings", "nbr8681": { "approach": "separated" } }
+        ]))
+        .unwrap();
+        s.session
+            .execute(&cmds, &ExecContext::local_human(Origin::Gui, "apply"))
+            .unwrap();
+        let sum = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "get_model_summary", "arguments": {} }),
+        );
+        let sc = &sum["result"]["structuredContent"];
+        assert_eq!(
+            sc["combination_settings"]["nbr8681"]["approach"],
+            "separated"
+        );
+        assert_eq!(sc["combination_settings"]["nbr8681"]["structure"], "type2");
+        let q = sc["load_case_details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "Q")
+            .unwrap();
+        assert_eq!(q["category"], "residential");
+        assert_eq!(q["psi2"], 0.25);
+        // a category that does not fit the nature is a tool error the agent can fix
+        let bad = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "propose_changes", "arguments": {
+            "intent": "bad", "commands": [
+                { "op": "create_load_case", "id": "W2", "nature": "wind", "category": "storage" }] } }),
+        );
+        assert_eq!(bad["result"]["isError"], true, "{bad}");
+        // the schema offers the new commands
+        let tools = call(&mut s, "tools/list", json!({})).to_string();
+        for op in [
+            "update_load_case",
+            "set_combination_settings",
+            "self_weight_cast",
+        ] {
+            assert!(tools.contains(op), "{op}");
+        }
     }
 }

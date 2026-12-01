@@ -243,11 +243,7 @@ impl StructureApp {
             let intent = tra(l, "ui.intent.load_case", &[("case", &id)]);
             if self.run(
                 &intent,
-                vec![Command::CreateLoadCase {
-                    id: id.clone(),
-                    nature,
-                    description: String::new(),
-                }],
+                vec![Command::create_load_case(id.clone(), nature, String::new())],
             ) {
                 self.load_form.case = id;
                 self.load_form.new_case.clear();

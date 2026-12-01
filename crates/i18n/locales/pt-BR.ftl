@@ -58,6 +58,8 @@ report.summary = { $total } verificações, { $fail } reprovadas.
 ## Comandos (command palette)
 cmd.add_nodal_load = Carga nodal
 cmd.create_load_case = Criar caso de carga
+cmd.update_load_case = Editar caso de carga
+cmd.set_combination_settings = Configurar combinações de ações
 cmd.delete_load = Excluir carga
 cmd.set_rotation = Girar seção da barra
 cmd.set_releases = Definir rótulas da barra

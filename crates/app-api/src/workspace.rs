@@ -8,7 +8,7 @@
 //! its `ui.ws.<id>.*` strings to every locale. Codes that are not implemented yet are listed in
 //! `planned`, so the app says so instead of checking against the wrong standard.
 
-use core_bim::{Combination, LoadCase};
+use core_bim::{Combination, CombinationSettings, LoadCase};
 use design_codes::{combinations, nbr8681};
 use i18n::UnitSystem;
 use serde::Serialize;
@@ -29,8 +29,9 @@ pub struct Workspace {
     pub planned: &'static [&'static str],
     /// Load combination standard, for display.
     pub combinations_name: &'static str,
+    /// The load combinations of the cases under the project's settings (RFC 0007).
     #[serde(skip)]
-    pub combine: fn(&[LoadCase]) -> Vec<Combination>,
+    pub combine: fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>,
     pub steel_grades: &'static [&'static str],
     pub concrete_classes: &'static [&'static str],
     /// Prefixes of the section catalog shown ("W", "IPE", "HE").
@@ -47,13 +48,18 @@ pub struct Workspace {
     pub rebar_grade: &'static str,
 }
 
-fn asce7(c: &[LoadCase]) -> Vec<Combination> {
+// The settings are NBR 8681 settings: the other rule sets ignore them. The NBR 8681 generator
+// does not read them yet either (RFC 0007, phase 2).
+fn nbr(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
+    nbr8681::normal_combinations(c)
+}
+fn asce7(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::ASCE7_LRFD)
 }
-fn en1990(c: &[LoadCase]) -> Vec<Combination> {
+fn en1990(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::EN1990)
 }
-fn is875(c: &[LoadCase]) -> Vec<Combination> {
+fn is875(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::IS875)
 }
 
@@ -67,7 +73,7 @@ pub const WORKSPACES: &[Workspace] = &[
         codes: &["nbr8800:2008", "nbr6118:2023"],
         planned: &["NBR 14762", "NBR 7190", "NBR 6122"],
         combinations_name: "ABNT NBR 8681",
-        combine: nbr8681::normal_combinations,
+        combine: nbr,
         steel_grades: &["A572-50", "A36", "AR350"],
         concrete_classes: &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
         profile_prefixes: &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
@@ -276,7 +282,7 @@ mod tests {
                 .load_cases
                 .into_values()
                 .collect::<Vec<_>>();
-            assert!((w.combine)(&cases).len() >= 2);
+            assert!((w.combine)(&cases, &CombinationSettings::default()).len() >= 2);
             for k in [w.name_key, w.description_key] {
                 for l in i18n::Locale::ALL {
                     assert_ne!(i18n::tr(l, k, &[]), k, "missing {k}");

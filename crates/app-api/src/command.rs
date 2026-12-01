@@ -7,7 +7,7 @@
 
 use core_bim::{
     Approach, ExceptionalPsi2, GridDirection, LoadCategory, LoadDirection, LoadNature, MemberKind,
-    Releases, SectionRef, StructureType, TwinRule,
+    MemberLoadKind, Releases, SectionRef, StructureType, TwinRule,
 };
 use serde::{Deserialize, Serialize};
 
@@ -123,14 +123,43 @@ pub enum Command {
     DeleteElement {
         element: String,
     },
-    /// Line load in the direction of gravity (N/m).
+    /// A load on a member (RFC 0008). `kind`: `uniform` (default; `q` N/m over the whole
+    /// member), `point` (`q` N at `a`), `moment` (`q` N·m at `a`, about `direction`) or
+    /// `trapezoidal` (`q` N/m at `a`, default 0, to `q2`, default `q`, at `b`, default the
+    /// length). `a` and `b` are metres from the member's i end (the start of beams and braces,
+    /// the lower end of columns and walls). `direction`: `gravity` (default; positive
+    /// downward), `x`, `y`, `z` (global, positive along the axis) or `local_x`, `local_y`,
+    /// `local_z` (the member's axes: x from the i end, y the section's depth direction, z = x × y);
+    /// a moment's axis cannot be `gravity`. `projected`: a global distributed load given per unit
+    /// length of the member's projection (per horizontal length for gravity), e.g. snow on a
+    /// rafter. Examples: `{"op": "add_member_load", "element": "V1", "case": "Q", "kind":
+    /// "point", "q": 20000, "a": 2.5}`, `{"op": "add_member_load", "element": "V1", "case": "G",
+    /// "kind": "trapezoidal", "q": 5000, "a": 1, "b": 4}`.
     AddMemberLoad {
         element: String,
         case: String,
-        q: f64,
-        /// gravity (default; q positive downward), x or y (q positive towards +X/+Y).
+        /// N/m, N or N·m by kind.
+        #[serde(default)]
+        q: Option<f64>,
         #[serde(default)]
         direction: LoadDirection,
+        #[serde(default)]
+        kind: MemberLoadKind,
+        #[serde(default)]
+        a: Option<f64>,
+        #[serde(default)]
+        b: Option<f64>,
+        #[serde(default)]
+        q2: Option<f64>,
+        #[serde(default)]
+        projected: bool,
+        /// Temperature loads (K): refused until RFC 0008 phase 2.
+        #[serde(default)]
+        dt: Option<f64>,
+        #[serde(default)]
+        dt_y: Option<f64>,
+        #[serde(default)]
+        dt_z: Option<f64>,
     },
     /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
     AddNodalLoad {
@@ -202,7 +231,9 @@ pub enum Command {
         #[serde(default)]
         nbr8681: Nbr8681Patch,
     },
-    /// Deletes a member or nodal load (UUID or prefix).
+    /// Deletes a load of any family — member, nodal, imposed displacement or panel — by its id
+    /// (UUID or a prefix of at least 4 characters; `stcad load ls` and MCP `list_loads` list
+    /// them).
     DeleteLoad {
         load: String,
     },
@@ -366,6 +397,35 @@ pub enum Command {
 }
 
 impl Command {
+    /// A uniform load over a whole member (N/m), today's `add_member_load`.
+    pub fn uniform_load(element: &str, case: &str, q: f64, direction: LoadDirection) -> Command {
+        Command::member_load(element, case, MemberLoadKind::Uniform, q, direction)
+    }
+
+    /// A member load of any kind with its value; positions and the other fields unset.
+    pub fn member_load(
+        element: &str,
+        case: &str,
+        kind: MemberLoadKind,
+        q: f64,
+        direction: LoadDirection,
+    ) -> Command {
+        Command::AddMemberLoad {
+            element: element.to_string(),
+            case: case.to_string(),
+            q: Some(q),
+            direction,
+            kind,
+            a: None,
+            b: None,
+            q2: None,
+            projected: false,
+            dt: None,
+            dt_y: None,
+            dt_z: None,
+        }
+    }
+
     /// `create_load_case` without a category or overrides.
     pub fn create_load_case(
         id: impl Into<String>,
@@ -639,7 +699,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         id: "add_member_load",
         title_key: "cmd.add_member_load",
         mutating: true,
-        aliases: &["carga", "carregamento", "load"],
+        aliases: &[
+            "carga",
+            "carregamento",
+            "carga pontual na barra",
+            "carga trapezoidal",
+            "carga triangular",
+            "carga parcial",
+            "momento na barra",
+            "load",
+            "member point load",
+            "trapezoidal load",
+            "partial load",
+            "member moment",
+        ],
     },
     CommandSpec {
         id: "create_footing",

@@ -125,6 +125,12 @@ impl StructureApp {
 
     pub(crate) fn analysis_tab(&mut self, ui: &mut Ui) {
         let f = self.fmt();
+        // the simplifications behind the combinations (NBR 8681 categories and settings)
+        let notes = self
+            .session
+            .as_ref()
+            .map(|s| s.combination_notes())
+            .unwrap_or_default();
         let Some(s) = self.session.as_mut() else {
             return;
         };
@@ -146,6 +152,7 @@ impl StructureApp {
         for w in &res.warnings {
             ui.colored_label(crate::theme::of(ui).warn, w.to_string());
         }
+        crate::app::windows::cases::notes_ui(ui, &notes, self.locale);
         let mut clicked = None;
         egui::Grid::new("analysis")
             .striped(true)

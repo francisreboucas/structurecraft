@@ -1237,12 +1237,7 @@ pub fn expand(
                 };
                 let q = p.weight() * (before + after);
                 if q > 0.0 {
-                    cmds.push(Command::AddMemberLoad {
-                        element: s.0.clone(),
-                        case: "G".into(),
-                        q,
-                        direction: LoadDirection::Gravity,
-                    });
+                    cmds.push(Command::uniform_load(&s.0, "G", q, LoadDirection::Gravity));
                 }
             }
         }

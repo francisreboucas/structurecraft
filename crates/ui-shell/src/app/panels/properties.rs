@@ -632,12 +632,20 @@ impl StructureApp {
             .and_then(|lid| m.levels.get(&lid))
             .map(|lv| lv.name.clone())
             .unwrap_or_else(|| "—".into());
-        let loads: Vec<(String, f64)> = m
+        // one row per load, in words: "point 20.00 kN at 2.500 m · local z" under its case
+        let length = e.axis().map(|a| a.length());
+        let mut loads: Vec<(String, String)> = m
             .member_loads
             .values()
             .filter(|ld| ld.element == id)
-            .map(|ld| (ld.case.clone(), ld.q))
+            .map(|ld| {
+                (
+                    ld.case.clone(),
+                    app_api::report::member_load_text(ld, length, &f),
+                )
+            })
             .collect();
+        loads.sort();
         let cases: Vec<String> = m.load_cases.keys().cloned().collect();
         let connects: Vec<String> = match &e.kind {
             ElementKind::Connection { members, .. } => members
@@ -1346,9 +1354,9 @@ impl StructureApp {
                             ui.label(RichText::new(tr(l, "ui.props.no_loads")).small().weak());
                             ui.end_row();
                         }
-                        for (case, q) in &loads {
+                        for (case, text) in &loads {
                             label(ui, case);
-                            value(ui, f.quantity(Quantity::LinearLoad, *q));
+                            value(ui, text.clone());
                             ui.end_row();
                         }
                         if e.member_kind() == Some(MemberKind::Beam) {
@@ -1375,12 +1383,12 @@ impl StructureApp {
                                     let q = self.load_buf.1 / k;
                                     cmds.push((
                                         tra(l, "ui.intent.load", &[("element", &e.label())]),
-                                        Command::AddMemberLoad {
-                                            element: id.to_string(),
-                                            case: self.load_buf.0.clone(),
+                                        Command::uniform_load(
+                                            &id.to_string(),
+                                            &self.load_buf.0,
                                             q,
-                                            direction: Default::default(),
-                                        },
+                                            Default::default(),
+                                        ),
                                     ));
                                 }
                             });

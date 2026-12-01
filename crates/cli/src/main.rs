@@ -556,20 +556,49 @@ enum MemberCmd {
 
 #[derive(Subcommand)]
 enum LoadCmd {
-    /// Distributed load on a member (kN/m): gravity by default, or along X/Y.
+    /// Load on a member (RFC 0008): uniform (kN/m, the default), point (kN at --a), moment
+    /// (kN·m at --a, about --dir) or trapezoidal (kN/m from --q at --a to --q2 at --b). Positions
+    /// in m from the member's i end (the start of beams, the base of columns).
     Add {
         file: PathBuf,
         #[arg(long)]
         element: String,
         #[arg(long, default_value = "Q")]
         case: String,
-        #[arg(long)]
+        /// uniform | point | moment | trapezoidal
+        #[arg(long, default_value = "uniform")]
+        kind: String,
+        /// kN/m (uniform, trapezoidal at a), kN (point) or kN·m (moment).
+        #[arg(long, allow_hyphen_values = true)]
         q: f64,
-        /// gravity | x | y
+        #[arg(long)]
+        a: Option<f64>,
+        #[arg(long)]
+        b: Option<f64>,
+        /// Trapezoidal: the value at b (default --q).
+        #[arg(long, allow_hyphen_values = true)]
+        q2: Option<f64>,
+        /// gravity | x | y | z | local-x | local-y | local-z. For forces `z` still means gravity
+        /// (deprecated: use `gravity`, or `gravity` with a negative value for an upward load);
+        /// for moments it is the +Z axis.
         #[arg(long, default_value = "gravity")]
         dir: String,
+        /// Global distributed load per unit length of the member's projection (per horizontal
+        /// length for gravity), e.g. snow on a rafter.
+        #[arg(long)]
+        projected: bool,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Lists the loads of every family with their ids (for `load rm`).
+    Ls {
+        file: PathBuf,
+        /// Only the loads on this member, slab or wall (mark, UUID or prefix).
+        #[arg(long)]
+        element: Option<String>,
+        /// Only the loads of this case.
+        #[arg(long)]
+        case: Option<String>,
     },
     /// Concentrated load at a joint: force components in kN (and moments in kN·m).
     Node {
@@ -632,7 +661,7 @@ enum LoadCmd {
         #[arg(long, value_delimiter = ',', requires = "update")]
         clear: Vec<String>,
     },
-    /// Deletes a member or nodal load by id (at least 4 characters).
+    /// Deletes a load of any family by id (at least 4 characters; see `load ls`).
     Rm { file: PathBuf, load: String },
 }
 
@@ -1084,10 +1113,17 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     t += &format!("  {k}: {v}\n");
                 }
                 t += &format!(
-                    "  load cases: {} · member loads: {}\n",
+                    "  load cases: {} · member loads: {} · nodal loads: {}\n",
                     sum.load_cases.join(", "),
-                    sum.member_loads
+                    sum.member_loads,
+                    sum.nodal_loads
                 );
+                if sum.imposed_displacements + sum.panel_loads > 0 {
+                    t += &format!(
+                        "  imposed displacements: {} · panel loads: {}\n",
+                        sum.imposed_displacements, sum.panel_loads
+                    );
+                }
                 t += &format!("  design codes: {}\n", sum.design_codes.join(", "));
                 for (c, b) in &sum.base_supports {
                     t += &format!("  base of {c}: {b}\n");
@@ -1564,34 +1600,89 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             file,
             element,
             case,
+            kind,
             q,
+            a,
+            b,
+            q2,
             dir,
+            projected,
             dry_run,
         }) => {
+            use app_api::core_bim::{LoadDirection, MemberLoadKind};
             let (mut s, out) = open(cli, file)?;
-            let direction = match dir.to_ascii_lowercase().as_str() {
-                "gravity" | "g" | "z" => app_api::core_bim::LoadDirection::Gravity,
-                "x" => app_api::core_bim::LoadDirection::X,
-                "y" => app_api::core_bim::LoadDirection::Y,
+            let kind = match kind.to_ascii_lowercase().as_str() {
+                "uniform" | "u" => MemberLoadKind::Uniform,
+                "point" | "p" => MemberLoadKind::Point,
+                "moment" | "m" => MemberLoadKind::Moment,
+                "trapezoidal" | "trapezoid" | "t" => MemberLoadKind::Trapezoidal,
                 other => {
                     return Err(ApiError::Other(format!(
-                        "unknown direction '{other}' (gravity, x, y)"
+                        "unknown kind '{other}' (uniform, point, moment, trapezoidal)"
                     )));
                 }
+            };
+            let direction = match dir.to_ascii_lowercase().replace('_', "-").as_str() {
+                "gravity" | "g" => LoadDirection::Gravity,
+                // `z` meant gravity before RFC 0008: kept for forces for one minor release
+                "z" if kind != MemberLoadKind::Moment => {
+                    eprintln!(
+                        "warning: --dir z means gravity here for compatibility and will mean +Z (as in JSON) in a later release; use --dir gravity (negative values for upward loads)"
+                    );
+                    LoadDirection::Gravity
+                }
+                "x" => LoadDirection::X,
+                "y" => LoadDirection::Y,
+                "z" => LoadDirection::Z,
+                "local-x" | "lx" => LoadDirection::LocalX,
+                "local-y" | "ly" => LoadDirection::LocalY,
+                "local-z" | "lz" => LoadDirection::LocalZ,
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "unknown direction '{other}' (gravity, x, y, z, local-x, local-y, local-z)"
+                    )));
+                }
+            };
+            let unit = match kind {
+                MemberLoadKind::Point => "kN",
+                MemberLoadKind::Moment => "kN·m",
+                _ => "kN/m",
             };
             let cmd = Command::AddMemberLoad {
                 element: element.clone(),
                 case: case.clone(),
-                q: q * 1000.0,
+                q: Some(q * 1000.0),
                 direction,
+                kind,
+                a: *a,
+                b: *b,
+                q2: q2.map(|v| v * 1000.0),
+                projected: *projected,
+                dt: None,
+                dt_y: None,
+                dt_z: None,
             };
             run_commands(
                 &mut s,
                 &out,
                 vec![cmd],
-                &format!("load {case} {q} kN/m on {element}"),
+                &format!("load {case} {} {q} {unit} on {element}", kind.name()),
                 *dry_run,
             )?;
+        }
+        Cmd::Load(LoadCmd::Ls {
+            file,
+            element,
+            case,
+        }) => {
+            let (s, out) = open(cli, file)?;
+            let id = element
+                .as_deref()
+                .map(|e| s.model().resolve(e))
+                .transpose()
+                .map_err(|e| ApiError::Other(e.to_string()))?;
+            let views = report::load_views(s.model(), id, case.as_deref(), &out.fmt);
+            out.print(&views, || report::loads_table(&views, &out.fmt));
         }
         Cmd::Load(LoadCmd::Node {
             file,
@@ -1721,12 +1812,18 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let settings = s.model().combination_settings;
             let cases: Vec<_> = s.model().load_cases.values().cloned().collect();
             let combinations = s.combinations();
+            let notes: Vec<serde_json::Value> = s
+                .combination_notes()
+                .into_iter()
+                .map(|k| serde_json::json!({"key": k, "text": out.fmt.tr(k, &[])}))
+                .collect();
             let value = serde_json::json!({
                 "change": change,
                 "rule_set": s.workspace().combinations_name,
                 "settings": settings,
                 "load_cases": cases,
                 "combinations": combinations,
+                "notes": notes,
             });
             out.print(&value, || {
                 let mut t = String::new();
@@ -1769,6 +1866,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 }
                 for c in &combinations {
                     t += &format!("  {:<15} {}\n", format!("{:?}", c.limit_state), c.name);
+                }
+                for n in &notes {
+                    t += &format!("  • {}\n", n["text"].as_str().unwrap_or_default());
                 }
                 t
             });
@@ -2062,14 +2162,24 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::from(1)
-        }
-    }
+    // The derived parser of the whole command tree and `run` need more stack than the 1 MB of
+    // the Windows main thread in debug builds, so the CLI runs on a thread with a larger one.
+    std::thread::Builder::new()
+        .name("stcad".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let cli = Cli::parse();
+            match run(&cli) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        })
+        .expect("cannot start the CLI thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]

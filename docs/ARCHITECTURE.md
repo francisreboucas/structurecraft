@@ -107,10 +107,10 @@ Planned: `export ifc|dxf`, `import ifc`, `bench run`, `script run pipeline.toml`
 ### MCP
 | Type | Name | Notes |
 |---|---|---|
-| Tool (RO) | `get_model_summary`, `list_elements`, `list_catalog`, `validate_model`, `list_proposals`, `run_analysis`, `run_design_checks` | `readOnlyHint` |
+| Tool (RO) | `get_model_summary`, `list_elements`, `list_loads`, `list_catalog`, `validate_model`, `list_proposals`, `run_analysis`, `run_design_checks` | `readOnlyHint` |
 | Tool | `propose_changes {intent, commands[]}` | dry-run + diff + `new_errors` + token; never mutates |
 | Tool | `commit_proposal {token}` | only in `autonomous`, only the agent's own proposal, no new errors |
-| Resource | `structurecraft://model/summary`, `model/elements`, `proposals`, `audit/journal`, `catalog`, `results/analysis`, `results/checks/{code}` | JSON |
+| Resource | `structurecraft://model/summary`, `model/elements`, `model/loads`, `proposals`, `audit/journal`, `catalog`, `results/analysis`, `results/checks/{code}` | JSON |
 | Prompt | `review_structure`, `size_members`, `audit_agent_changes` | guided flows that tell the agent to *propose*, never to claim a commit |
 
 Planned: `export_ifc`, `explain_check` (step-by-step calculation report), `compare_revisions`, `resources/updated`

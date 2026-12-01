@@ -30,6 +30,19 @@ for ws in br-abnt us eu in; do
   "$STCAD" load case "$f" W1 --nature wind
   "$STCAD" load add "$f" --element SC1 --case W1 --q 1.5 --dir x
   "$STCAD" load node "$f" --at 0,0,3 --case W1 --fx 5
+  # member loads of RFC 0008: a point load, a partial load and a moment, listed by id
+  "$STCAD" load add "$f" --element SB1 --case Q --kind point --q 10 --a 2
+  "$STCAD" load add "$f" --element SB1 --case G --kind trapezoidal --q 0 --q2 4 --a 1 --b 5
+  "$STCAD" load add "$f" --element SB1 --case Q --kind moment --q 5 --a 3 --dir local-z
+  "$STCAD" load ls "$f" --element SB1 > "$OUT/$ws-loads.txt"
+  test "$(grep -cE ' (point|moment|trapezoidal) ' "$OUT/$ws-loads.txt")" -eq 3
+  "$STCAD" analyze "$f" > "$OUT/$ws-analysis-member-loads.txt"
+  "$STCAD" --solver simple analyze "$f" > "$OUT/$ws-analysis-member-loads-simple.txt"
+  # the example's checks must still pass: take them away again by their ids
+  for id in $(awk '/ (point|moment|trapezoidal) / {print $1}' "$OUT/$ws-loads.txt"); do
+    "$STCAD" load rm "$f" "$id"
+  done
+  test "$("$STCAD" load ls "$f" --element SB1 | grep -cE ' (point|moment|trapezoidal) ')" -eq 0
   "$STCAD" validate "$f"
   "$STCAD" connection ls "$f" | grep -q "steel.base_plate"
   for solver in frame frame-pinned simple; do
@@ -129,11 +142,13 @@ grep -q "1 transaction" "$OUT/merge.txt"
 "$STCAD" info "$f" | grep -q "Roof"
 "$STCAD" merge "$f" "$OUT/copy.stcad" | grep -q "0 transaction"
 
-# Load case categories and combination settings (RFC 0007): stored, edited and listed; the
-# combinations themselves do not change yet.
+# Load case categories and combination settings (RFC 0007): stored, edited and listed, and the
+# NBR 8681 combinations use them (steel self-weight 1.25 with the separated approach); cases
+# without a category get a note.
 cf="$OUT/combinations.stcad"
 cp "$f" "$cf"
 "$STCAD" combinations "$cf" > "$OUT/combinations-before.txt"
+"$STCAD" --json combinations "$cf" | grep -q '"key": "note.nbr8681_uncategorized"'
 "$STCAD" load case "$cf" G --update --category self_weight_steel
 "$STCAD" load case "$cf" E1 --category storage --psi2 0.8 --reverses-permanent
 "$STCAD" load case "$cf" E1 --update --category commercial --clear psi2
@@ -144,6 +159,7 @@ fi
 "$STCAD" combinations "$cf" --approach separated --structure type1 | tee "$OUT/combinations.txt"
 grep -q "approach separated · structure type1" "$OUT/combinations.txt"
 grep -q "case E1: variable, commercial, reverses permanent" "$OUT/combinations.txt"
+grep -q "ELU1: 1.25G" "$OUT/combinations.txt"
 "$STCAD" --json combinations "$cf" > "$OUT/combinations.json"
 grep -q '"approach": "separated"' "$OUT/combinations.json"
 "$STCAD" --json info "$cf" | grep -q '"category": "self_weight_steel"'

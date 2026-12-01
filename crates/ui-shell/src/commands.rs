@@ -44,6 +44,8 @@ pub enum Action {
     /// Show a foundation tool (the Concrete tab); it acts on the selection.
     Foundation(Foundation),
     Load,
+    /// Open the load combination settings (NBR 8681 workspace).
+    CombinationSettings,
     ShowAnalysis,
     /// Checks tab, filtered by design code (`None`: all codes).
     ShowChecks(Option<&'static str>),
@@ -332,6 +334,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Load)
             .keys(&[key(Key::L)])
             .model("add_member_load"),
+        cmd(A::CombinationSettings, "ui.action.combination_settings")
+            .icon(Icon::Settings)
+            .model("set_combination_settings"),
         // selection
         cmd(A::SelectSimilar, "ui.cmd.select_similar")
             .icon(Icon::SelectSimilar)

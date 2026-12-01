@@ -105,19 +105,32 @@ struct LoadForm {
     open: bool,
     element: Option<Id>,
     case: String,
-    /// In user units.
+    /// What the member load is (RFC 0008).
+    kind: app_api::core_bim::MemberLoadKind,
+    /// In user units: q (uniform), P (point), M (moment) or q1 at a (trapezoidal).
     q: f64,
+    /// Trapezoidal: the value at b (user units).
+    q2: f64,
+    /// Positions along the member from its i end, as typed (user length units; empty: the
+    /// member's start or end).
+    a: String,
+    b: String,
     direction: app_api::core_bim::LoadDirection,
+    /// Per unit length of the member's projection (distributed loads in global directions).
+    projected: bool,
     /// Concentrated load at a joint instead of a member load.
     nodal: bool,
-    /// Joint position (m) and force components (user force units).
+    /// Joint position (m), force and moment components (user force and moment units).
     position: [f64; 3],
     force: [f64; 3],
+    moment: [f64; 3],
     /// New load case being created from the window.
     new_case: String,
     new_nature: Option<app_api::core_bim::LoadNature>,
     /// The new-case row is shown.
     adding_case: bool,
+    /// NBR 8681 category and overrides of the new case.
+    new_fields: windows::cases::CaseFields,
     /// Stay open after applying, for loads in sequence.
     keep_open: bool,
 }
@@ -208,6 +221,10 @@ pub struct StructureApp {
     user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
+    /// The Edit load case dialog.
+    case_form: windows::cases::CaseEditForm,
+    /// The combination settings dialog (NBR 8681).
+    combo_form: windows::cases::ComboForm,
     new_form: NewProjectForm,
     palette: Palette,
     /// Proposal being previewed in the viewport.
@@ -372,6 +389,8 @@ impl StructureApp {
                 .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
+            case_form: Default::default(),
+            combo_form: Default::default(),
             new_form: NewProjectForm::default(),
             palette: Palette::default(),
             ghost: None,
@@ -924,6 +943,7 @@ mod tests {
         include_str!("panels/tree.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/forms.rs"),
+        include_str!("windows/cases.rs"),
         include_str!("workspace.rs"),
         include_str!("menus.rs"),
         include_str!("backstage.rs"),

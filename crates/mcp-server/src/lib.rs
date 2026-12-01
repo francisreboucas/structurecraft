@@ -228,6 +228,21 @@ impl<S: BorrowMut<Session>> McpServer<S> {
                 let v = catalog_json(self.session.borrow());
                 Ok(text_result(v.to_string(), v))
             }
+            "list_loads" => {
+                let s = self.session.borrow();
+                let element = args
+                    .get("element")
+                    .and_then(Value::as_str)
+                    .map(|e| s.model().resolve(e))
+                    .transpose()
+                    .map_err(|e| ToolError::Exec(e.to_string()))?;
+                let case = args.get("case").and_then(Value::as_str);
+                let items = report::load_views(s.model(), element, case, &f);
+                Ok(text_result(
+                    report::loads_table(&items, &f),
+                    json!({ "items": items }),
+                ))
+            }
             "validate_model" => {
                 let issues = self.session.borrow().validate();
                 Ok(text_result(
@@ -360,6 +375,12 @@ not resolved:
         let body: Value = match uri {
             "structurecraft://model/summary" => json!(self.session.borrow().summary()),
             "structurecraft://model/elements" => json!(self.session.borrow().elements()),
+            "structurecraft://model/loads" => json!(report::load_views(
+                self.session.borrow().model(),
+                None,
+                None,
+                &self.fmt
+            )),
             "structurecraft://proposals" => json!(self.session.borrow().proposals()),
             "structurecraft://catalog" => catalog_json(self.session.borrow()),
             "structurecraft://audit/journal" => {
@@ -490,11 +511,17 @@ fn tool_defs(s: &Session) -> Value {
     let command = app_api::command_schema();
     json!([
         { "name": "get_model_summary", "title": "Model summary",
-          "description": "Project name, revision, levels, element counts, load cases (with their nature, NBR 8681 category and factor overrides in load_case_details), load combination settings, pending proposals, last change and authorship.",
+          "description": "Project name, revision, levels, element counts, load cases (with their nature, NBR 8681 category and factor overrides in load_case_details), load combination settings and the notes on them (combination_notes, i18n keys), pending proposals, last change and authorship.",
           "inputSchema": empty, "annotations": ro },
         { "name": "list_elements", "title": "List elements",
           "description": "Physical elements with id, mark (name), category, material, section, length and level.",
           "inputSchema": { "type": "object", "properties": { "category": { "type": "string", "description": "beam | column | brace | wall | slab | footing | strip_footing | pile_cap | pile | plate | connection:<template>" } } },
+          "annotations": ro },
+        { "name": "list_loads", "title": "List loads",
+          "description": "Loads of every family (member, nodal, imposed displacement, panel) with their id, case, target, a description in words and the stored record in SI units. Use the id with delete_load; optionally only those on one element or of one case.",
+          "inputSchema": { "type": "object", "properties": {
+              "element": { "type": "string", "description": "Mark (e.g. 'B101'), UUID or UUID prefix of a member, slab or wall" },
+              "case": { "type": "string", "description": "Load case id, e.g. 'Q'" } } },
           "annotations": ro },
         { "name": "list_catalog", "title": "Catalogs",
           "description": "Valid steel profiles, steel grades and concrete classes. Call before proposing members.",
@@ -503,7 +530,7 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Geometric/referential consistency issues of the current model.",
           "inputSchema": empty, "annotations": ro },
         { "name": "propose_changes", "title": "Propose changes (dry-run)",
-          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}; a load case with its NBR 8681 category (the row of the tables, which must fit the nature): {\"op\":\"create_load_case\",\"id\":\"G1\",\"nature\":\"permanent\",\"category\":\"self_weight_cast\"}, edited with {\"op\":\"update_load_case\",\"id\":\"Q\",\"category\":\"residential\",\"psi2\":0.3} (\"clear\":[\"psi2\"] goes back to the table value); combination settings: {\"op\":\"set_combination_settings\",\"nbr8681\":{\"approach\":\"separated\"}}.",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; member loads (positions a, b in m from the member's i end: the start of beams, the base of columns): point {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"point\",\"q\":20000,\"a\":2.5}, partial or triangular {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"G\",\"kind\":\"trapezoidal\",\"q\":0,\"q2\":8000,\"b\":3}, moment about an axis {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"moment\",\"q\":15000,\"a\":2,\"direction\":\"local_z\"}, snow per horizontal length on a rafter {\"op\":\"add_member_load\",\"element\":\"R1\",\"case\":\"Q\",\"q\":1200,\"projected\":true} (directions: gravity, x, y, z, local_x, local_y, local_z); delete with {\"op\":\"delete_load\",\"load\":\"<id from list_loads>\"}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}; a load case with its NBR 8681 category (the row of the tables, which must fit the nature): {\"op\":\"create_load_case\",\"id\":\"G1\",\"nature\":\"permanent\",\"category\":\"self_weight_cast\"}, edited with {\"op\":\"update_load_case\",\"id\":\"Q\",\"category\":\"residential\",\"psi2\":0.3} (\"clear\":[\"psi2\"] goes back to the table value); combination settings: {\"op\":\"set_combination_settings\",\"nbr8681\":{\"approach\":\"separated\"}}.",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": command } } },
@@ -546,6 +573,7 @@ fn resource_defs(s: &Session) -> Value {
     let mut v = vec![
         json!({ "uri": "structurecraft://model/summary", "name": "model-summary", "mimeType": "application/json" }),
         json!({ "uri": "structurecraft://model/elements", "name": "model-elements", "mimeType": "application/json" }),
+        json!({ "uri": "structurecraft://model/loads", "name": "model-loads", "description": "Loads of every family with id, case, target and description", "mimeType": "application/json" }),
         json!({ "uri": "structurecraft://proposals", "name": "pending-proposals", "mimeType": "application/json" }),
         json!({ "uri": "structurecraft://audit/journal", "name": "audit-journal", "description": "Last 100 transactions with author, origin, intent", "mimeType": "application/json" }),
         json!({ "uri": "structurecraft://catalog", "name": "catalog", "mimeType": "application/json" }),
@@ -703,6 +731,58 @@ mod tests {
             json!({ "name": "nope", "arguments": {} }),
         );
         assert_eq!(unknown["error"]["code"], -32602);
+    }
+
+    /// Agents find loads (to delete them) with `list_loads` and the loads resource.
+    #[test]
+    fn loads_are_listed_for_agents() {
+        let mut s = server();
+        let ctx = ExecContext::local_human(Origin::Cli, "frame");
+        let cmds: Vec<Command> = serde_json::from_value(json!([
+            { "op": "create_member", "kind": "beam", "start": [0,0,3], "end": [6,0,3],
+              "material": "A572-50", "section": { "type": "catalog", "designation": "W250x25.3" }, "name": "B1" },
+            { "op": "add_member_load", "element": "B1", "case": "Q", "kind": "point", "q": 20000, "a": 2.5 },
+            { "op": "add_member_load", "element": "B1", "case": "G", "q": 5000 },
+            { "op": "add_nodal_load", "position": [6,0,3], "case": "Q", "force": [1000, 0, 0] }
+        ]))
+        .unwrap();
+        s.session.execute(&cmds, &ctx).unwrap();
+        let r = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "list_loads", "arguments": { "element": "B1", "case": "Q" } }),
+        );
+        let items = r["result"]["structuredContent"]["items"]
+            .as_array()
+            .unwrap();
+        assert_eq!(items.len(), 1, "{r}");
+        assert_eq!(items[0]["family"], "member");
+        assert_eq!(items[0]["record"]["kind"], "point");
+        assert_eq!(items[0]["record"]["a"], 2.5);
+        assert!(
+            items[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("point 20.00 kN at 2.500 m"),
+            "{}",
+            items[0]["text"]
+        );
+        let all = call(
+            &mut s,
+            "resources/read",
+            json!({ "uri": "structurecraft://model/loads" }),
+        );
+        let text = all["result"]["contents"][0]["text"].as_str().unwrap();
+        let v: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 3);
+        let tools = call(&mut s, "tools/list", json!({}));
+        assert!(
+            tools["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "list_loads" && t["annotations"]["readOnlyHint"] == true)
+        );
     }
 
     /// Load case categories and combination settings (RFC 0007) go through propose_changes and

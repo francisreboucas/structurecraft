@@ -57,6 +57,39 @@ impl V3 {
 const Z: V3 = V3::new(0.0, 0.0, 1.0);
 const X: V3 = V3::new(1.0, 0.0, 0.0);
 
+/// A concentrated moment: a curved arrow of 270° around `axis` (unit, right-hand rule) at `c`,
+/// with its head at the end. Returns a point on the arc for its label.
+fn moment_arc(
+    painter: &egui::Painter,
+    pr: &Projector,
+    c: V3,
+    axis: V3,
+    col: Color32,
+) -> Option<Pos2> {
+    let helper = if axis.cross(Z).len() > 0.1 { Z } else { X };
+    let e1 = axis.cross(helper).norm();
+    let e2 = axis.cross(e1).norm();
+    let r = 0.35;
+    let n = 24;
+    let end = 1.5 * std::f64::consts::PI;
+    let pts: Vec<Pos2> = (0..=n)
+        .map(|k| {
+            let th = end * k as f64 / n as f64;
+            c.add(e1.mul(r * th.cos())).add(e2.mul(r * th.sin()))
+        })
+        .filter_map(|p| pr.project(p))
+        .map(|(p, _)| p)
+        .collect();
+    if pts.len() != n + 1 {
+        return None;
+    }
+    painter.add(Shape::line(pts.clone(), Stroke::new(2.0, col)));
+    let tip = pts[n];
+    let v = (tip - pts[n - 2]).normalized() * 28.0;
+    painter.arrow(tip - v, v, Stroke::new(2.0, col));
+    Some(pts[n / 3])
+}
+
 // ------------------------------------------------------------------ camera
 
 /// Orbit camera (Z up), perspective.
@@ -728,49 +761,123 @@ pub fn show(
             _ => LOAD_OTHER,
         };
         for l in shown.member_loads.values() {
+            use app_api::core_bim::MemberLoadKind;
             let Some(e) = shown.elements.get(&l.element) else {
                 continue;
             };
-            let Some(axis) = e.axis() else { continue };
+            // positions run from the member's i end; local directions use its analysis axes
+            let (Some((i, j)), Some(axes)) = (app_api::member_ends(e), app_api::element_axes(e))
+            else {
+                continue;
+            };
             let col = case_color(&l.case);
-            let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
-            let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
-            // arrows point along the load; their tails sit on a line offset against it
-            let v = l.direction.vector(l.q.signum());
-            let dir = V3::new(v[0], v[1], v[2]);
-            let lift = if l.case == "G" { 0.45 } else { 0.85 };
-            let tail = |t: f64| a.add(b.sub(a).mul(t)).sub(dir.mul(lift));
-            let head = |t: f64| a.add(b.sub(a).mul(t)).sub(dir.mul(0.18));
+            let a = V3::new(i.x, i.y, i.z);
+            let b = V3::new(j.x, j.y, j.z);
+            let length = b.sub(a).len();
+            let at = |x: f64| a.add(b.sub(a).mul(x / length.max(1e-12)));
+            let u = l.direction.unit(&axes);
+            let unit = V3::new(u[0], u[1], u[2]);
             let s = Stroke::new(1.2, col);
-            for i in 0..=6 {
-                let t = i as f64 / 6.0;
-                if let (Some((p, _)), Some((q, _))) = (pr.project(tail(t)), pr.project(head(t))) {
-                    painter.arrow(p, q - p, s);
-                }
-            }
-            if let (Some((p, _)), Some((q, _))) = (pr.project(tail(0.0)), pr.project(tail(1.0))) {
-                painter.line_segment([p, q], s);
+            let text = |p: Pos2, label: String| {
                 painter.text(
-                    p.lerp(q, 0.5) + Vec2::new(0.0, -3.0),
+                    p + Vec2::new(0.0, -3.0),
+                    Align2::CENTER_BOTTOM,
+                    format!("{} {label}", l.case),
+                    FontId::proportional(11.0),
+                    col,
+                );
+            };
+            match l.kind {
+                MemberLoadKind::Point => {
+                    // one arrow at a, like a concentrated load at a joint
+                    let dir = unit.mul(l.q.signum());
+                    let p = at(l.a.unwrap_or(0.0).clamp(0.0, length));
+                    if let (Some((t, _)), Some((h, _))) =
+                        (pr.project(p.sub(dir.mul(1.2))), pr.project(p))
+                    {
+                        painter.arrow(t, h - t, Stroke::new(2.2, col));
+                        text(t, scene.fmt.quantity(Quantity::Force, l.q.abs()));
+                    }
+                }
+                MemberLoadKind::Moment => {
+                    let c = at(l.a.unwrap_or(0.0).clamp(0.0, length));
+                    if let Some(p) = moment_arc(&painter, &pr, c, unit.mul(l.q.signum()), col) {
+                        text(p, scene.fmt.quantity(Quantity::Moment, l.q.abs()));
+                    }
+                }
+                MemberLoadKind::Uniform | MemberLoadKind::Trapezoidal => {
+                    // a row of arrows along the load, as long as its intensity, their tails
+                    // joined by a line
+                    let (x0, x1) = l.span(length).unwrap_or((0.0, length));
+                    let (x0, x1) = (x0.clamp(0.0, length), x1.clamp(0.0, length));
+                    let (q1, q2) = l.values();
+                    let qmax = q1.abs().max(q2.abs());
+                    if x1 <= x0 || qmax <= 0.0 {
+                        continue;
+                    }
+                    let lift = if l.case == "G" { 0.45 } else { 0.85 };
+                    let n = ((6.0 * (x1 - x0) / length.max(1e-12)).round() as usize).max(2);
+                    let mut tails = vec![];
+                    for k in 0..=n {
+                        let x = x0 + (x1 - x0) * k as f64 / n as f64;
+                        let q = q1 + (q2 - q1) * (x - x0) / (x1 - x0);
+                        let dir = unit.mul(q.signum());
+                        // the arrow of the largest intensity spans `lift`, as uniform loads do
+                        let len = (lift - 0.18) * q.abs() / qmax;
+                        let p = at(x);
+                        let tail = p.sub(dir.mul(0.18 + len));
+                        if let Some((tp, _)) = pr.project(tail) {
+                            tails.push(tp);
+                        }
+                        if len > 0.05
+                            && let (Some((tp, _)), Some((hp, _))) =
+                                (pr.project(tail), pr.project(p.sub(dir.mul(0.18))))
+                        {
+                            painter.arrow(tp, hp - tp, s);
+                        }
+                    }
+                    if tails.len() == n + 1 {
+                        painter.add(Shape::line(tails.clone(), s));
+                        let label = if l.kind == MemberLoadKind::Uniform || q1 == q2 {
+                            scene.fmt.quantity(Quantity::LinearLoad, q1)
+                        } else {
+                            format!(
+                                "{} → {}",
+                                scene.fmt.quantity(Quantity::LinearLoad, q1),
+                                scene.fmt.quantity(Quantity::LinearLoad, q2)
+                            )
+                        };
+                        text(tails[n / 2], label);
+                    }
+                }
+                MemberLoadKind::Temperature => {}
+            }
+        }
+        // concentrated loads: one arrow of fixed length per load, pointing along the force,
+        // and a curved arrow around the axis of a moment
+        for l in shown.nodal_loads.values() {
+            let f = V3::new(l.force[0], l.force[1], l.force[2]);
+            let at = V3::new(l.position.x, l.position.y, l.position.z);
+            let col = case_color(&l.case);
+            let m = V3::new(l.moment[0], l.moment[1], l.moment[2]);
+            if m.len() > 0.0
+                && let Some(p) = moment_arc(&painter, &pr, at, m.norm(), col)
+            {
+                painter.text(
+                    p + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
                     format!(
                         "{} {}",
                         l.case,
-                        scene.fmt.quantity(Quantity::LinearLoad, l.q)
+                        scene.fmt.quantity(Quantity::Moment, m.len())
                     ),
                     FontId::proportional(11.0),
                     col,
                 );
             }
-        }
-        // concentrated loads: one arrow of fixed length per load, pointing along the force
-        for l in shown.nodal_loads.values() {
-            let f = V3::new(l.force[0], l.force[1], l.force[2]);
             if f.len() <= 0.0 {
                 continue;
             }
-            let at = V3::new(l.position.x, l.position.y, l.position.z);
-            let col = case_color(&l.case);
             if let (Some((p, _)), Some((q, _))) =
                 (pr.project(at.sub(f.norm().mul(1.2))), pr.project(at))
             {

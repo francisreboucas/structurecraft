@@ -170,7 +170,14 @@ pub struct ModelSummary {
     pub load_case_details: Vec<LoadCase>,
     /// Load combination settings (RFC 0007).
     pub combination_settings: core_bim::CombinationSettings,
+    /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
+    /// without an NBR 8681 category combined with the simplified factors).
+    pub combination_notes: Vec<&'static str>,
     pub member_loads: usize,
+    /// Loads of the other families (RFC 0008).
+    pub nodal_loads: usize,
+    pub imposed_displacements: usize,
+    pub panel_loads: usize,
     pub journal_len: usize,
     pub last_change: Option<String>,
     pub pending_proposals: Vec<ProposalInfo>,
@@ -653,6 +660,16 @@ impl Session {
                 ops.push(Op::Update {
                     before: Entity::NodalLoad(n.clone()),
                     after: Entity::NodalLoad(after),
+                });
+            }
+        }
+        for d in m.imposed_displacements.values() {
+            let mut after = d.clone();
+            after.position = map_p(&d.position);
+            if &after != d {
+                ops.push(Op::Update {
+                    before: Entity::ImposedDisplacement(d.clone()),
+                    after: Entity::ImposedDisplacement(after),
                 });
             }
         }
@@ -1817,7 +1834,7 @@ impl Session {
                         "referenced by connections {referencing:?}; delete them first"
                     ));
                 }
-                // cascade: loads applied to the member
+                // cascade: loads applied to the member, slab or wall
                 let mut ops: Vec<Op> = m
                     .member_loads
                     .values()
@@ -1826,6 +1843,14 @@ impl Session {
                         before: Entity::MemberLoad(l.clone()),
                     })
                     .collect();
+                ops.extend(
+                    m.panel_loads
+                        .values()
+                        .filter(|l| l.element == e.id)
+                        .map(|l| Op::Delete {
+                            before: Entity::PanelLoad(l.clone()),
+                        }),
+                );
                 ops.push(Op::Delete {
                     before: Entity::Element(e),
                 });
@@ -1836,21 +1861,42 @@ impl Session {
                 case,
                 q,
                 direction,
+                kind,
+                a,
+                b,
+                q2,
+                projected,
+                dt,
+                dt_y,
+                dt_z,
             } => {
                 let e = el(element)?;
+                let Some(axis) = e.axis().filter(|_| e.member_kind().is_some()) else {
+                    return Err(format!(
+                        "{} is not a member: member loads go on beams, columns, braces and walls (slab loads go in slab.loads)",
+                        e.label()
+                    ));
+                };
                 if !m.load_cases.contains_key(case) {
                     return Err(format!("unknown load case '{case}'"));
                 }
-                if !q.is_finite() {
-                    return Err("q must be finite".into());
-                }
+                let q = check_member_load(
+                    *kind,
+                    *q,
+                    *direction,
+                    (*a, *b, *q2),
+                    *projected,
+                    (*dt, *dt_y, *dt_z),
+                    axis.length(),
+                )?;
                 vec![Op::Insert {
                     after: Entity::MemberLoad(MemberLoad {
-                        id: Id::new(),
-                        element: e.id,
-                        case: case.clone(),
-                        q: *q,
-                        direction: *direction,
+                        kind: *kind,
+                        a: *a,
+                        b: *b,
+                        q2: *q2,
+                        projected: *projected,
+                        ..MemberLoad::uniform(e.id, case, q, *direction)
                     }),
                 }]
             }
@@ -2024,16 +2070,35 @@ impl Session {
                 if load.len() < 4 {
                     return Err("give at least 4 characters of the load id".into());
                 }
-                if let Some(id) = find(m.member_loads.keys().copied().collect())? {
-                    vec![Op::Delete {
-                        before: Entity::MemberLoad(m.member_loads[&id].clone()),
-                    }]
-                } else if let Some(id) = find(m.nodal_loads.keys().copied().collect())? {
-                    vec![Op::Delete {
-                        before: Entity::NodalLoad(m.nodal_loads[&id].clone()),
-                    }]
-                } else {
-                    return Err(format!("no load matches '{load}'"));
+                let all: Vec<(Id, Entity)> = m
+                    .member_loads
+                    .values()
+                    .map(|l| (l.id, Entity::MemberLoad(l.clone())))
+                    .chain(
+                        m.nodal_loads
+                            .values()
+                            .map(|l| (l.id, Entity::NodalLoad(l.clone()))),
+                    )
+                    .chain(
+                        m.imposed_displacements
+                            .values()
+                            .map(|l| (l.id, Entity::ImposedDisplacement(l.clone()))),
+                    )
+                    .chain(
+                        m.panel_loads
+                            .values()
+                            .map(|l| (l.id, Entity::PanelLoad(l.clone()))),
+                    )
+                    .collect();
+                match find(all.iter().map(|x| x.0).collect())? {
+                    Some(id) => vec![Op::Delete {
+                        before: all
+                            .into_iter()
+                            .find(|x| x.0 == id)
+                            .map(|x| x.1)
+                            .expect("found"),
+                    }],
+                    None => return Err(format!("no load matches '{load}'")),
                 }
             }
             Command::CreateGridLine {
@@ -2352,34 +2417,14 @@ impl Session {
                     enum_id(&n.exceptional_psi2)
                 )
             }
-            Entity::MemberLoad(l) => {
-                let target = m
-                    .elements
-                    .get(&l.element)
-                    .map(|e| e.label())
-                    .unwrap_or_else(|| l.element.short());
-                let dir = match l.direction {
-                    core_bim::LoadDirection::Gravity => "",
-                    core_bim::LoadDirection::X => " along X",
-                    core_bim::LoadDirection::Y => " along Y",
-                };
-                format!(
-                    "load {} q={:.2} kN/m{dir} on {}",
-                    l.case,
-                    l.q / 1000.0,
-                    target
-                )
+            Entity::MemberLoad(_)
+            | Entity::NodalLoad(_)
+            | Entity::ImposedDisplacement(_)
+            | Entity::PanelLoad(_) => {
+                let f = i18n::Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn);
+                let (case, target, text) = crate::report::load_parts(m, e, &f).unwrap_or_default();
+                format!("load {case} · {target} · {text}")
             }
-            Entity::NodalLoad(l) => format!(
-                "nodal load {} F=({:.2}, {:.2}, {:.2}) kN at ({:.3}, {:.3}, {:.3})",
-                l.case,
-                l.force[0] / 1000.0,
-                l.force[1] / 1000.0,
-                l.force[2] / 1000.0,
-                l.position.x,
-                l.position.y,
-                l.position.z
-            ),
         }
     }
 
@@ -2785,7 +2830,11 @@ impl Session {
             load_cases: m.load_cases.keys().cloned().collect(),
             load_case_details: m.load_cases.values().cloned().collect(),
             combination_settings: m.combination_settings,
+            combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
+            nodal_loads: m.nodal_loads.len(),
+            imposed_displacements: m.imposed_displacements.len(),
+            panel_loads: m.panel_loads.len(),
             journal_len: self.doc.journal.len(),
             last_change: self.doc.journal.last().map(|t| {
                 let by = t
@@ -2879,6 +2928,13 @@ impl Session {
         let m = &self.doc.model;
         let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
         (self.workspace().combine)(&cases, &m.combination_settings)
+    }
+
+    /// i18n keys (`note.*`) of the simplifications behind [`Session::combinations`].
+    pub fn combination_notes(&self) -> Vec<&'static str> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combination_notes)(&cases, &m.combination_settings)
     }
 
     /// Checks of every registered design code.
@@ -3158,6 +3214,109 @@ fn enum_id<T: Serialize>(v: &T) -> String {
 }
 
 /// A plate thickness must be positive and below 0.5 m (a larger number is a units mistake).
+/// The expected shape of a member load of `kind`, for planning errors.
+fn member_load_shape(kind: core_bim::MemberLoadKind) -> &'static str {
+    use core_bim::MemberLoadKind::*;
+    match kind {
+        Uniform => {
+            r#"uniform takes q (N/m) over the whole member, e.g. {"kind": "uniform", "q": 5000}; for part of it use trapezoidal with a and b"#
+        }
+        Point => {
+            r#"point takes q (N) and a (m from the member's i end), e.g. {"kind": "point", "q": 20000, "a": 2.5}"#
+        }
+        Moment => {
+            r#"moment takes q (N·m), a (m from the member's i end) and its axis as direction (x, y, z, local_x, local_y or local_z), e.g. {"kind": "moment", "q": 15000, "a": 2, "direction": "local_z"}"#
+        }
+        Trapezoidal => {
+            r#"trapezoidal takes q (N/m) at a (m from the member's i end, default 0) and q2 (default q) at b (default the length), e.g. {"kind": "trapezoidal", "q": 0, "q2": 8000, "b": 3}"#
+        }
+        Temperature => r#"temperature takes dt, dt_y and dt_z (K)"#,
+    }
+}
+
+/// Checks the fields of an `add_member_load` against its kind (RFC 0008) on a member of
+/// `length`; returns the value `q`.
+fn check_member_load(
+    kind: core_bim::MemberLoadKind,
+    q: Option<f64>,
+    direction: core_bim::LoadDirection,
+    (a, b, q2): (Option<f64>, Option<f64>, Option<f64>),
+    projected: bool,
+    (dt, dt_y, dt_z): (Option<f64>, Option<f64>, Option<f64>),
+    length: f64,
+) -> Result<f64, String> {
+    use core_bim::{LoadDirection, MemberLoadKind::*};
+    let shape = member_load_shape(kind);
+    if kind == Temperature {
+        return Err(
+            "temperature loads are not supported by this version yet (RFC 0008, phase 2)".into(),
+        );
+    }
+    if dt.is_some() || dt_y.is_some() || dt_z.is_some() {
+        return Err(format!(
+            "dt, dt_y and dt_z belong to temperature loads; {shape}"
+        ));
+    }
+    let Some(q) = q else {
+        return Err(format!("q is required: {shape}"));
+    };
+    if [Some(q), a, b, q2].iter().flatten().any(|v| !v.is_finite()) {
+        return Err("values must be finite".into());
+    }
+    let extra: Vec<&str> = match kind {
+        Uniform => [("a", a), ("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .collect(),
+        Point | Moment => [("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .collect(),
+        _ => vec![],
+    };
+    if !extra.is_empty() {
+        return Err(format!(
+            "{} do(es) not belong to a {} load: {shape}",
+            extra.join(", "),
+            kind.name()
+        ));
+    }
+    if matches!(kind, Point | Moment) && a.is_none() {
+        return Err(format!("a is required: {shape}"));
+    }
+    if kind == Moment && direction == LoadDirection::Gravity {
+        return Err(format!(
+            "gravity is not a moment axis: give direction x, y, z, local_x, local_y or local_z; {shape}"
+        ));
+    }
+    if projected && (!kind.is_distributed() || direction.is_local()) {
+        return Err(
+            "projected applies to uniform and trapezoidal loads in a global direction (gravity, x, y or z)"
+                .into(),
+        );
+    }
+    let tol = Tolerance::default().length;
+    for (name, v) in [("a", a), ("b", b)] {
+        if let Some(v) = v
+            && !(-tol..=length + tol).contains(&v)
+        {
+            return Err(format!(
+                "{name} = {v} m is off the member: positions go from 0 to its length, {length:.3} m, measured from its i end"
+            ));
+        }
+    }
+    if kind == Trapezoidal && a.unwrap_or(0.0) >= b.unwrap_or(length) - tol {
+        return Err(format!(
+            "a must be less than b (a = {:.3} m, b = {:.3} m): {shape}",
+            a.unwrap_or(0.0),
+            b.unwrap_or(length)
+        ));
+    }
+    Ok(q)
+}
+
 fn check_plate_thickness(t: f64) -> Result<(), String> {
     if t.is_finite() && t > 0.0 && t < 0.5 {
         Ok(())
@@ -3547,12 +3706,7 @@ mod tests {
         s.execute(
             &[
                 beam_cmd("B1"),
-                Command::AddMemberLoad {
-                    element: "B1".into(),
-                    case: "Q".into(),
-                    q: 10_000.0,
-                    direction: Default::default(),
-                },
+                Command::uniform_load("B1", "Q", 10_000.0, Default::default()),
             ],
             &h,
         )
@@ -3616,18 +3770,8 @@ mod tests {
                 beam("V1", parametric("PS 500x250x8x16")),
                 beam("V2", off),
                 beam("V3", parametric("RHS 200x100x8")),
-                Command::AddMemberLoad {
-                    element: "V1".into(),
-                    case: "Q".into(),
-                    q: 10_000.0,
-                    direction: Default::default(),
-                },
-                Command::AddMemberLoad {
-                    element: "V3".into(),
-                    case: "Q".into(),
-                    q: 1_000.0,
-                    direction: Default::default(),
-                },
+                Command::uniform_load("V1", "Q", 10_000.0, Default::default()),
+                Command::uniform_load("V3", "Q", 1_000.0, Default::default()),
             ],
             &h,
         )
@@ -4384,6 +4528,338 @@ mod tests {
         );
     }
 
+    fn load_cmd(v: serde_json::Value) -> Command {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// RFC 0008 planning: the fields of each kind, positions on the member, moment axes and
+    /// `projected` are checked with the expected shape in the message; valid loads are stored
+    /// as given.
+    #[test]
+    fn member_loads_are_checked_at_planning() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(&[beam_cmd("B1")], &h).unwrap();
+        let refused = |s: &mut Session, v: serde_json::Value, needle: &str| {
+            let err = s.execute(&[load_cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        };
+        let base = |extra: serde_json::Value| {
+            let mut v = serde_json::json!({"op": "add_member_load", "element": "B1", "case": "Q"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        use serde_json::json;
+        refused(&mut s, base(json!({"q": 1000, "a": 1})), "uniform takes q");
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000})),
+            "a is required",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 1, "b": 2})),
+            "b do(es) not belong",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "a": 1})),
+            "q is required",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 6.5})),
+            "off the member",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "moment", "q": 1000, "a": 2})),
+            "not a moment axis",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "trapezoidal", "q": 1000, "a": 4, "b": 2})),
+            "a must be less than b",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 1, "projected": true})),
+            "projected applies",
+        );
+        refused(
+            &mut s,
+            base(json!({"q": 1000, "direction": "local_y", "projected": true})),
+            "projected applies",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "dt": 15})),
+            "phase 2",
+        );
+        refused(
+            &mut s,
+            base(json!({"q": 1000, "dt": 15})),
+            "belong to temperature",
+        );
+        refused(
+            &mut s,
+            base(json!({"case": "X9", "q": 1000})),
+            "unknown load case",
+        );
+        // a slab is not a member
+        s.execute(
+            &[
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(
+                    json!({"op": "create_slab", "level": "L1", "outline": [[0,0],[6,0],[6,5],[0,5]],
+                              "thickness": 0.12, "material": "C30", "name": "L1A"}),
+                ),
+            ],
+            &h,
+        )
+        .unwrap();
+        refused(
+            &mut s,
+            json!({"op": "add_member_load", "element": "L1A", "case": "Q", "q": 1000}),
+            "not a member",
+        );
+
+        // the RFC's examples are accepted and kept as given
+        s.execute(
+            &[
+                load_cmd(base(json!({"kind": "point", "q": 20000, "a": 2.5}))),
+                load_cmd(base(
+                    json!({"case": "G", "kind": "trapezoidal", "q": 0, "q2": 8000, "b": 3}),
+                )),
+                load_cmd(base(
+                    json!({"kind": "moment", "q": 15000, "a": 2, "direction": "local_z"}),
+                )),
+                load_cmd(base(json!({"q": 1200, "projected": true}))),
+                load_cmd(base(
+                    json!({"kind": "trapezoidal", "q": 5000, "a": 1, "b": 4}),
+                )),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        assert_eq!(m.member_loads.len(), 5);
+        let p = m
+            .member_loads
+            .values()
+            .find(|l| l.kind == core_bim::MemberLoadKind::Point)
+            .unwrap();
+        assert_eq!((p.q, p.a, p.b), (20_000.0, Some(2.5), None));
+        let t = m.member_loads.values().find(|l| l.case == "G").unwrap();
+        assert_eq!((t.q, t.q2, t.a, t.b), (0.0, Some(8000.0), None, Some(3.0)));
+        assert!(m.member_loads.values().any(|l| l.projected));
+        let sum = s.summary();
+        assert_eq!((sum.member_loads, sum.nodal_loads), (5, 0));
+    }
+
+    /// `delete_load` takes any family by id; deleting a member, slab or wall deletes its loads;
+    /// imposed displacements move with their level.
+    #[test]
+    fn loads_of_every_family_are_deleted() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("B1"),
+                load_cmd(json!({"op": "add_member_load", "element": "B1", "case": "Q", "kind": "point", "q": 1000, "a": 1})),
+                load_cmd(json!({"op": "add_nodal_load", "position": [0, 0, 3], "case": "Q", "force": [0, 0, -1000]})),
+            ],
+            &h,
+        )
+        .unwrap();
+        // records of the later phases, as a file written by a later build would hold them
+        let slab = Id::new();
+        let mut m = s.model().clone();
+        let d = core_bim::ImposedDisplacement {
+            id: Id::new(),
+            position: Point3::new(0.0, 0.0, 0.0),
+            case: "G".into(),
+            translation: [0.0, 0.0, -0.01],
+            rotation: [0.0; 3],
+        };
+        let p = core_bim::PanelLoad {
+            id: Id::new(),
+            element: slab,
+            case: "Q".into(),
+            kind: core_bim::PanelLoadKind::Pressure,
+            direction: Default::default(),
+            q: 2000.0,
+            q2: None,
+            points: vec![],
+            gamma: None,
+            z0: None,
+            dt: 0.0,
+            dt_t: 0.0,
+        };
+        m.imposed_displacements.insert(d.id, d.clone());
+        m.panel_loads.insert(p.id, p.clone());
+        let mut s = Session::from_document(core_bim::Document::new(m));
+        let views = crate::report::load_views(
+            s.model(),
+            None,
+            None,
+            &i18n::Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn),
+        );
+        let families: Vec<&str> = views.iter().map(|v| v.family).collect();
+        assert_eq!(
+            families,
+            ["member", "nodal", "imposed_displacement", "panel"]
+        );
+        assert_eq!(s.summary().imposed_displacements, 1);
+        for v in &views {
+            s.execute(
+                &[Command::DeleteLoad {
+                    load: v.id[..8].to_string(),
+                }],
+                &h,
+            )
+            .unwrap();
+        }
+        let m = s.model();
+        assert!(m.member_loads.is_empty() && m.nodal_loads.is_empty());
+        assert!(m.imposed_displacements.is_empty() && m.panel_loads.is_empty());
+        // deleting the member takes its loads; undo brings them back
+        s.execute(
+            &[load_cmd(
+                json!({"op": "add_member_load", "element": "B1", "case": "Q", "q": 1000}),
+            )],
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &[Command::DeleteElement {
+                element: "B1".into(),
+            }],
+            &h,
+        )
+        .unwrap();
+        assert!(s.model().member_loads.is_empty());
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().member_loads.len(), 1);
+    }
+
+    /// RFC 0008 benchmark 7 through the whole pipeline: a beam split at midspan by a beam
+    /// framing into it; a point load at the split node gives the results of a nodal load there.
+    #[test]
+    fn point_load_at_a_split_node_matches_a_nodal_load() {
+        use serde_json::json;
+        let frame = || {
+            let mut cmds: Vec<Command> = vec![
+                load_cmd(json!({"op": "create_level", "name": "L0", "elevation": 0.0})),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+            ];
+            for (name, x, y) in [("C1", 0.0, 0.0), ("C2", 6.0, 0.0), ("C3", 3.0, 5.0)] {
+                cmds.push(load_cmd(json!({"op": "create_member", "kind": "column",
+                    "start": [x, y, 0.0], "end": [x, y, 3.0], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W200x46.1"}, "name": name, "level": "L0"})));
+            }
+            for (name, a, b) in [
+                ("V1", [0.0, 0.0, 3.0], [6.0, 0.0, 3.0]),
+                ("V2", [3.0, 0.0, 3.0], [3.0, 5.0, 3.0]),
+            ] {
+                cmds.push(load_cmd(json!({"op": "create_member", "kind": "beam", "start": a, "end": b,
+                    "material": "A572-50", "section": {"type": "catalog", "designation": "W250x25.3"},
+                    "name": name, "level": "L1"})));
+            }
+            cmds
+        };
+        let run = |load: Command| {
+            let mut s = Session::new("t", "en-US");
+            s.set_self_weight(false);
+            let h = ExecContext::local_human(Origin::Cli, "frame");
+            let mut cmds = frame();
+            cmds.push(load);
+            s.execute(&cmds, &h).unwrap();
+            let r = s.analyze().clone();
+            // results by member mark and joint position (ids differ between the two models)
+            let mut members: Vec<(String, String, [f64; 4])> = r
+                .members
+                .iter()
+                .map(|x| {
+                    (
+                        s.model().elements[&x.element].label(),
+                        x.combination.clone(),
+                        [x.m_pos, x.m_neg, x.n, x.v_max],
+                    )
+                })
+                .collect();
+            members.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+            let mut nodes: Vec<([f64; 3], String, [f64; 6])> = r
+                .nodes
+                .iter()
+                .map(|n| {
+                    (
+                        [n.position.x, n.position.y, n.position.z],
+                        n.combination.clone(),
+                        n.u,
+                    )
+                })
+                .collect();
+            nodes.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+            (members, nodes)
+        };
+        let (ma, na) = run(load_cmd(
+            json!({"op": "add_member_load", "element": "V1", "case": "Q",
+            "kind": "point", "q": 20000, "a": 3.0}),
+        ));
+        let (mb, nb) = run(load_cmd(
+            json!({"op": "add_nodal_load", "position": [3.0, 0.0, 3.0], "case": "Q",
+            "force": [0.0, 0.0, -20000.0]}),
+        ));
+        assert!(!ma.is_empty());
+        assert_eq!((ma.len(), na.len()), (mb.len(), nb.len()));
+        for (x, y) in na.iter().zip(&nb) {
+            assert_eq!((x.0, &x.1), (y.0, &y.1));
+            for d in 0..6 {
+                assert!((x.2[d] - y.2[d]).abs() < 1e-12, "{x:?} {y:?}");
+            }
+        }
+        for (x, y) in ma.iter().zip(&mb) {
+            assert_eq!((&x.0, &x.1), (&y.0, &y.1));
+            for (u, v) in x.2.iter().zip(&y.2) {
+                assert!((u - v).abs() <= 1e-6 * v.abs().max(1.0), "{x:?} vs {y:?}");
+            }
+        }
+    }
+
+    /// The report lists the loads per case in words, with the slabs' area loads.
+    #[test]
+    fn the_report_lists_loads_per_case() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("V1"),
+                load_cmd(json!({"op": "add_member_load", "element": "V1", "case": "Q", "kind": "point", "q": 20000, "a": 2.5})),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(json!({"op": "create_slab", "level": "L1", "outline": [[0,0],[6,0],[6,5],[0,5]],
+                                "thickness": 0.12, "material": "C30", "name": "L1A"})),
+                load_cmd(json!({"op": "set_extension", "element": "L1A", "key": "slab.loads", "value": {"Q": 1500}})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let f = i18n::Formatter::new(i18n::Locale::PtBr, i18n::UnitSystem::SiKn);
+        let html =
+            crate::report::html_report(s.model(), &[], &f, &crate::report::trace(&s, "test"));
+        assert!(html.contains("<h2>Cargas e combinações</h2>"), "{html}");
+        assert!(html.contains("Q — variável"), "{html}");
+        assert!(
+            html.contains("pontual 20,00 kN em 2,500 m · gravidade"),
+            "{html}"
+        );
+        assert!(html.contains("pressão 1,50 kPa em toda a laje"), "{html}");
+    }
+
     fn json_cmds(text: &str) -> Vec<Command> {
         serde_json::from_str(text).unwrap()
     }
@@ -4595,10 +5071,10 @@ mod tests {
         );
     }
 
-    /// Phase 1 of RFC 0007 only stores the data: every workspace generates the same
-    /// combinations, names included, whatever the categories, overrides and settings.
+    /// The NBR 8681 rule set reads the categories, overrides and settings (RFC 0007, phase 2);
+    /// the other workspaces generate the same combinations, names included, whatever they are.
     #[test]
-    fn categories_and_settings_do_not_change_the_combinations_yet() {
+    fn categories_and_settings_change_only_the_nbr8681_combinations() {
         let h = ExecContext::local_human(Origin::Cli, "cases");
         for ws in ["br-abnt", "us", "eu", "in"] {
             let mut s = Session::new_in("t", "en-US", ws);
@@ -4608,6 +5084,7 @@ mod tests {
             )
             .unwrap();
             let plain = s.combinations();
+            let plain_notes = s.combination_notes();
             s.execute(
                 &json_cmds(
                     r#"[{"op": "update_load_case", "id": "G", "category": "self_weight_steel", "gamma": 1.1},
@@ -4620,7 +5097,30 @@ mod tests {
                 &h,
             )
             .unwrap();
-            assert_eq!(s.combinations(), plain, "{ws}");
+            if ws != "br-abnt" {
+                assert_eq!(s.combinations(), plain, "{ws}");
+                assert!(plain_notes.is_empty() && s.combination_notes().is_empty());
+                continue;
+            }
+            assert_eq!(plain_notes, ["note.nbr8681_uncategorized"]);
+            assert_eq!(s.summary().combination_notes, ["note.nbr8681_special_psi0"]);
+            let names: Vec<String> = s.combinations().into_iter().map(|c| c.name).collect();
+            // G: override 1.1 (normal) and Table 1 steel 1.15 (special); Q storage: 1.5 and
+            // 1.3, ψ0 override 0.9; wind 1.4 and 1.2, ψ0 0.6; favourable twins for all
+            assert_eq!(
+                names[..8],
+                [
+                    "ELU1: 1.10G*+1.50Q+0.84W1",
+                    "ELU2: 1.10G*+1.35Q*+1.40W1",
+                    "ELU3: 1.00G+1.50Q",
+                    "ELU4: 1.00G+1.40W1",
+                    "ELU-ESP5: 1.15G+1.30Q+0.72W1",
+                    "ELU-ESP6: 1.15G+1.17Q*+1.20W1",
+                    "ELU-ESP7: 1.00G+1.30Q",
+                    "ELU-ESP8: 1.00G+1.20W1",
+                ]
+            );
+            assert!(names[8].starts_with("ELS-QP"), "{names:?}");
         }
     }
 }

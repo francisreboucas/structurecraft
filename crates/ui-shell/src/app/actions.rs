@@ -476,6 +476,7 @@ impl StructureApp {
             recent: &self.recent,
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
+            nbr8681: self.session.is_some() && self.nbr8681(),
             codes: self
                 .session
                 .as_ref()
@@ -556,6 +557,7 @@ impl StructureApp {
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
             Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),
             Action::Load => self.open_load_form(),
+            Action::CombinationSettings => self.open_combo_settings(),
             Action::ShowAnalysis => self.request_panel(PanelOp::Show(Panel::Analysis)),
             Action::ShowChecks(code) => {
                 self.request_panel(PanelOp::Show(Panel::Checks));

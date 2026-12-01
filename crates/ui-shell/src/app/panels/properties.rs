@@ -632,12 +632,56 @@ impl StructureApp {
             .and_then(|lid| m.levels.get(&lid))
             .map(|lv| lv.name.clone())
             .unwrap_or_else(|| "—".into());
-        let loads: Vec<(String, f64)> = m
+        // one row per load, in words: "point 20.00 kN at 2.500 m · local z" under its case
+        let length = e.axis().map(|a| a.length());
+        let mut loads: Vec<(String, String)> = m
             .member_loads
             .values()
             .filter(|ld| ld.element == id)
-            .map(|ld| (ld.case.clone(), ld.q))
+            .map(|ld| {
+                (
+                    ld.case.clone(),
+                    app_api::report::member_load_text(ld, length, &f),
+                )
+            })
             .collect();
+        // a column's base: its settlements and rotations (RFC 0008)
+        if e.member_kind().is_some_and(|k| k.is_vertical())
+            && let Some(base) = e.axis().map(|a| a.lower())
+        {
+            let tol = app_api::core_bim::Tolerance::default();
+            for d in m
+                .imposed_displacements
+                .values()
+                .filter(|d| d.position.approx_eq(&base, &tol))
+            {
+                let entity = app_api::core_bim::Entity::ImposedDisplacement(d.clone());
+                if let Some((case, target, text)) = app_api::report::load_parts(m, &entity, &f) {
+                    loads.push((case, format!("{target} · {text}")));
+                }
+            }
+        }
+        // a slab's or a wall's panel loads (RFC 0008), and a slab's whole-slab pressures
+        for ld in m.panel_loads.values().filter(|ld| ld.element == id) {
+            loads.push((ld.case.clone(), app_api::report::panel_load_text(ld, &f)));
+        }
+        if let Some(o) = e
+            .ext
+            .get(app_api::SLAB_LOADS_EXT)
+            .and_then(|v| v.as_object())
+        {
+            for (case, q) in o.iter().filter_map(|(c, v)| v.as_f64().map(|q| (c, q))) {
+                loads.push((
+                    case.clone(),
+                    tra(
+                        l,
+                        "report.slab_pressure",
+                        &[("q", &f.quantity(Quantity::Pressure, q))],
+                    ),
+                ));
+            }
+        }
+        loads.sort();
         let cases: Vec<String> = m.load_cases.keys().cloned().collect();
         let connects: Vec<String> = match &e.kind {
             ElementKind::Connection { members, .. } => members
@@ -1339,16 +1383,18 @@ impl StructureApp {
 
                 // ---- loads
                 let cat = tr(l, "ui.props.loads");
-                if e.axis().is_some() && filter.shows(&cat, &[]) {
+                if (e.axis().is_some() || matches!(e.kind, ElementKind::Slab { .. }))
+                    && filter.shows(&cat, &[])
+                {
                     category(ui, "loads", &cat, false, filter.active(), |ui| {
                         if loads.is_empty() {
                             label(ui, "");
                             ui.label(RichText::new(tr(l, "ui.props.no_loads")).small().weak());
                             ui.end_row();
                         }
-                        for (case, q) in &loads {
+                        for (case, text) in &loads {
                             label(ui, case);
-                            value(ui, f.quantity(Quantity::LinearLoad, *q));
+                            value(ui, text.clone());
                             ui.end_row();
                         }
                         if e.member_kind() == Some(MemberKind::Beam) {
@@ -1375,12 +1421,12 @@ impl StructureApp {
                                     let q = self.load_buf.1 / k;
                                     cmds.push((
                                         tra(l, "ui.intent.load", &[("element", &e.label())]),
-                                        Command::AddMemberLoad {
-                                            element: id.to_string(),
-                                            case: self.load_buf.0.clone(),
+                                        Command::uniform_load(
+                                            &id.to_string(),
+                                            &self.load_buf.0,
                                             q,
-                                            direction: Default::default(),
-                                        },
+                                            Default::default(),
+                                        ),
                                     ));
                                 }
                             });

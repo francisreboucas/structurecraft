@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "name": "Simply supported beam with a triangular load",
+  "source": "Beam theory, simply supported beam with a load increasing uniformly to one end (e.g. AISC Steel Construction Manual, Table 3-23): 0 → q = 10 kN/m over L = 6 m; reactions qL/6 = 10 kN and qL/3 = 20 kN, Mmax = qL²/(9√3) = 23.094 kN·m at L/√3 from the zero end. RFC 0008 benchmark 4. Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "kind": "trapezoidal",
+      "q": 0,
+      "q2": 10000.0
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 23094.0108,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "result": "v_max",
+      "combination": "ELS-QP",
+      "value": 20000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 10000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C2",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 20000.0,
+      "tol": 1e-06
+    }
+  ]
+}

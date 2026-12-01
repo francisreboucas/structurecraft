@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "name": "Point and triangular member loads on a portal with very stiff columns (fixed-fixed limit)",
+  "source": "Fixed-end moments of a beam with both ends fixed (Roark's Formulas for Stress and Strain, Table 8.1; fixed-end moment tables of structural analysis textbooks, e.g. Hibbeler, Structural Analysis): B1, P = 20 kN at a = 2 m on L = 6 m: P·a·b²/L² = 17.778 kN·m at the near end and 2·P·a²·b²/L³ = 11.852 kN·m under the load; B2, triangle 0 → q = 10 kN/m: qL²/20 = 18 kN·m at the heavy end. The columns are 3 × 3 m C50 (benchmark 02), so 1 % tolerance. RFC 0008 benchmark 5 (both ends' moments, the trapezoid and the couple are checked exactly in analysis-engine's unit tests). Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0.0,
+        3
+      ],
+      "end": [
+        6,
+        0.0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        10.0,
+        0
+      ],
+      "end": [
+        0,
+        10.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C3",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        10.0,
+        0
+      ],
+      "end": [
+        6,
+        10.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C4",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        10.0,
+        3
+      ],
+      "end": [
+        6,
+        10.0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B2",
+      "level": "L1"
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "kind": "point",
+      "q": 20000.0,
+      "a": 2.0
+    },
+    {
+      "op": "add_member_load",
+      "element": "B2",
+      "case": "G",
+      "kind": "trapezoidal",
+      "q": 0,
+      "q2": 10000.0
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -17777.7778,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 11851.8519,
+      "tol": 0.01
+    },
+    {
+      "element": "B2",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -18000.0,
+      "tol": 0.01
+    }
+  ]
+}

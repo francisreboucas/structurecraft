@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "name": "Ground settlement under a column base on a vertical spring",
+  "source": "Springs in series (RFC 0004 base springs, RFC 0008 moving ground end): benchmark 02's portal with the base of C2 on a vertical spring kz = 500000 N/m (the other degrees of freedom rigid) whose ground settles by δ = 10 mm. The beam resists the movement of its end with 12EI/L³ = 385888.9 N/m, so the base moves by δ·kz/(kz + 12EI/L³) = 5.6440 mm and the end moments are 6EI/L² times that, 6533.9 N·m. W250x25.3, I = 3473 cm⁴, L = 6 m. RFC 0008 benchmark 15. The analysis has supports only at column bases, so the fixed-fixed beam is benchmark 02's portal with 3 × 3 m C50 columns (1 % tolerance); the exact fixed-fixed beam is checked in analysis-engine's unit tests. Case R (permanent, NBR 8681 category indirect, Table 3) alone, read in ELS-QP where it has factor 1.0 (no self-weight, nothing in the other cases).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "R",
+      "nature": "permanent",
+      "category": "indirect"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6.0,
+        0.0,
+        0
+      ],
+      "end": [
+        6.0,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0.0,
+        3
+      ],
+      "end": [
+        6.0,
+        0.0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1"
+    },
+    {
+      "op": "set_extension",
+      "element": "C2",
+      "key": "analysis.support",
+      "value": {
+        "condition": "springs",
+        "k": [
+          null,
+          null,
+          500000.0,
+          null,
+          null,
+          null
+        ]
+      }
+    },
+    {
+      "op": "add_imposed_displacement",
+      "position": [
+        6.0,
+        0,
+        0
+      ],
+      "case": "R",
+      "translation": [
+        0,
+        0,
+        -0.01
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "node": [
+        6.0,
+        0,
+        0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.0056440486642418165,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 6533.927003637276,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -6533.927003637276,
+      "tol": 0.01
+    }
+  ]
+}

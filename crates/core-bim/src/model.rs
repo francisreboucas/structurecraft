@@ -5,8 +5,8 @@ use geom_kernel::Tolerance;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BimError, CombinationSettings, Element, ElementKind, Id, LoadCase, LoadNature, MaterialRef,
-    MemberKind, MemberLoad, NodalLoad, SectionRef,
+    BimError, CombinationSettings, Element, ElementKind, Id, ImposedDisplacement, LoadCase,
+    LoadNature, MaterialRef, MemberKind, MemberLoad, NodalLoad, PanelLoad, Point3, SectionRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +55,14 @@ pub struct Model {
     /// Member types. Older files have none (their members are untyped).
     #[serde(default)]
     pub member_types: BTreeMap<Id, MemberType>,
+    /// Support movements per load case (RFC 0008). Older files have none, and models without
+    /// any are written as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub imposed_displacements: BTreeMap<Id, ImposedDisplacement>,
+    /// Loads on slabs and walls (RFC 0008). Older files have none, and models without any are
+    /// written as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub panel_loads: BTreeMap<Id, PanelLoad>,
     /// Load combination settings (RFC 0007). Older files have the defaults.
     #[serde(default)]
     pub combination_settings: CombinationSettings,
@@ -106,6 +114,8 @@ pub enum Entity {
     NodalLoad(NodalLoad),
     Grid(GridLine),
     MemberType(MemberType),
+    ImposedDisplacement(ImposedDisplacement),
+    PanelLoad(PanelLoad),
     /// The project's load combination settings (a singleton: only updated).
     CombinationSettings(CombinationSettings),
 }
@@ -120,6 +130,8 @@ pub enum EntityKey {
     NodalLoad(Id),
     Grid(Id),
     MemberType(Id),
+    ImposedDisplacement(Id),
+    PanelLoad(Id),
     CombinationSettings,
 }
 
@@ -133,6 +145,10 @@ impl fmt::Display for EntityKey {
             EntityKey::NodalLoad(id) => write!(f, "nodal_load:{}", id.short()),
             EntityKey::Grid(id) => write!(f, "grid:{}", id.short()),
             EntityKey::MemberType(id) => write!(f, "member_type:{}", id.short()),
+            EntityKey::ImposedDisplacement(id) => {
+                write!(f, "imposed_displacement:{}", id.short())
+            }
+            EntityKey::PanelLoad(id) => write!(f, "panel_load:{}", id.short()),
             EntityKey::CombinationSettings => write!(f, "combination_settings"),
         }
     }
@@ -148,6 +164,8 @@ impl Entity {
             Entity::NodalLoad(l) => EntityKey::NodalLoad(l.id),
             Entity::Grid(g) => EntityKey::Grid(g.id),
             Entity::MemberType(t) => EntityKey::MemberType(t.id),
+            Entity::ImposedDisplacement(d) => EntityKey::ImposedDisplacement(d.id),
+            Entity::PanelLoad(l) => EntityKey::PanelLoad(l.id),
             Entity::CombinationSettings(_) => EntityKey::CombinationSettings,
         }
     }
@@ -243,6 +261,8 @@ impl Model {
             nodal_loads: BTreeMap::new(),
             grids: BTreeMap::new(),
             member_types: BTreeMap::new(),
+            imposed_displacements: BTreeMap::new(),
+            panel_loads: BTreeMap::new(),
             combination_settings: CombinationSettings::default(),
         }
     }
@@ -256,6 +276,12 @@ impl Model {
             EntityKey::NodalLoad(id) => self.nodal_loads.get(id).cloned().map(Entity::NodalLoad),
             EntityKey::Grid(id) => self.grids.get(id).cloned().map(Entity::Grid),
             EntityKey::MemberType(id) => self.member_types.get(id).cloned().map(Entity::MemberType),
+            EntityKey::ImposedDisplacement(id) => self
+                .imposed_displacements
+                .get(id)
+                .cloned()
+                .map(Entity::ImposedDisplacement),
+            EntityKey::PanelLoad(id) => self.panel_loads.get(id).cloned().map(Entity::PanelLoad),
             EntityKey::CombinationSettings => {
                 Some(Entity::CombinationSettings(self.combination_settings))
             }
@@ -285,6 +311,12 @@ impl Model {
             Entity::MemberType(t) => {
                 self.member_types.insert(t.id, t);
             }
+            Entity::ImposedDisplacement(d) => {
+                self.imposed_displacements.insert(d.id, d);
+            }
+            Entity::PanelLoad(l) => {
+                self.panel_loads.insert(l.id, l);
+            }
             Entity::CombinationSettings(c) => self.combination_settings = c,
         }
     }
@@ -311,6 +343,12 @@ impl Model {
             }
             EntityKey::MemberType(id) => {
                 self.member_types.remove(id);
+            }
+            EntityKey::ImposedDisplacement(id) => {
+                self.imposed_displacements.remove(id);
+            }
+            EntityKey::PanelLoad(id) => {
+                self.panel_loads.remove(id);
             }
             // a singleton: deleting it restores the defaults
             EntityKey::CombinationSettings => {
@@ -605,6 +643,79 @@ impl Model {
                     &[("case", l.case.clone())],
                 ));
             }
+            // positions beyond a member shortened after the load was added
+            if let Some(e) = self.elements.get(&l.element)
+                && let Some(axis) = e.axis()
+                && let Some((a, b)) = l.span(axis.length())
+                && (a < -tol.length || b > axis.length() + tol.length)
+            {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.load_outside_member",
+                    Some(l.id),
+                    &[
+                        ("load", l.id.short()),
+                        ("element", e.label()),
+                        ("length", format!("{:.3}", axis.length())),
+                    ],
+                ));
+            }
+        }
+        // supports of the analysis: column and wall bases at the lowest of them (RFC 0004)
+        let lower: Vec<crate::Point3> = self
+            .elements
+            .values()
+            .filter(|e| e.member_kind().is_some_and(MemberKind::is_vertical))
+            .filter_map(|e| e.axis().map(|a| a.lower()))
+            .collect();
+        let base_z = lower.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        for d in self.imposed_displacements.values() {
+            if !self.load_cases.contains_key(&d.case) {
+                out.push(Issue::new(
+                    Error,
+                    "issue.unknown_case",
+                    Some(d.id),
+                    &[("case", d.case.clone())],
+                ));
+            }
+            let at_base = lower
+                .iter()
+                .any(|p| p.z <= base_z + tol.length && p.approx_eq(&d.position, tol));
+            if !at_base {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.imposed_off_support",
+                    Some(d.id),
+                    &[("load", d.id.short())],
+                ));
+            }
+        }
+        for l in self.panel_loads.values() {
+            let Some(e) = self.elements.get(&l.element) else {
+                out.push(Issue::new(
+                    Error,
+                    "issue.dangling_ref",
+                    Some(l.id),
+                    &[("element", l.id.short()), ("target", l.element.short())],
+                ));
+                continue;
+            };
+            if !self.load_cases.contains_key(&l.case) {
+                out.push(Issue::new(
+                    Error,
+                    "issue.unknown_case",
+                    Some(l.id),
+                    &[("case", l.case.clone())],
+                ));
+            }
+            if !l.points.iter().all(|p| on_panel(e, *p, tol)) {
+                out.push(Issue::new(
+                    Warning,
+                    "issue.panel_load_outside",
+                    Some(l.id),
+                    &[("load", l.id.short()), ("element", e.label())],
+                ));
+            }
         }
         let ends: Vec<crate::Point3> = self
             .elements
@@ -642,5 +753,272 @@ impl Model {
             .filter(|i| i.severity == Severity::Error && !old.contains(i))
             .cloned()
             .collect()
+    }
+}
+
+/// Whether panel coordinates `p` lie on the panel (within the tolerance): `[x, y]` inside a
+/// slab's outline in plan, `[s, z]` on a wall (`s` along its base line, `z` between its base
+/// and top). Other elements have no panel.
+pub fn on_panel(e: &Element, p: [f64; 2], tol: &Tolerance) -> bool {
+    match &e.kind {
+        ElementKind::Slab { outline, .. } => {
+            let pts: Vec<(f64, f64)> = outline.iter().map(|q| (q.x, q.y)).collect();
+            in_polygon(&pts, p, tol.length)
+        }
+        ElementKind::Member {
+            kind: MemberKind::Wall,
+            axis,
+            section,
+            ..
+        } => {
+            let length = match section {
+                SectionRef::Rectangular { h, .. } => *h,
+                _ => 0.0,
+            };
+            p[0] >= -tol.length
+                && p[0] <= length + tol.length
+                && p[1] >= axis.lower().z - tol.length
+                && p[1] <= axis.upper().z + tol.length
+        }
+        _ => false,
+    }
+}
+
+/// The panel frame of a wall (RFC 0008): its base line in plan from `start` along the unit
+/// vector `dir` (the wall's local y), its `length`, and the elevations of its `base` and `top`.
+/// Panel coordinates `[s, z]` are `s` along the base line from its start and the elevation
+/// `z`; the wall is analysed as a column at `s = length / 2`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallFrame {
+    pub start: [f64; 2],
+    pub dir: [f64; 2],
+    pub length: f64,
+    pub base: f64,
+    pub top: f64,
+}
+
+impl WallFrame {
+    /// The frame of a wall element (a vertical member of kind wall with a rectangular section
+    /// whose `h` is its length, turned by its rotation); `None` for other elements.
+    pub fn of(e: &Element) -> Option<Self> {
+        let ElementKind::Member {
+            kind: MemberKind::Wall,
+            axis,
+            section: SectionRef::Rectangular { h, .. },
+            rotation,
+            ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let (s, c) = rotation.to_radians().sin_cos();
+        let dir = [-s, c];
+        let base = axis.lower();
+        Some(WallFrame {
+            start: [base.x - dir[0] * h / 2.0, base.y - dir[1] * h / 2.0],
+            dir,
+            length: *h,
+            base: base.z,
+            top: axis.upper().z,
+        })
+    }
+
+    /// The global point of panel coordinates `[s, z]` (on the wall's centre plane).
+    pub fn point(&self, p: [f64; 2]) -> Point3 {
+        Point3::new(
+            self.start[0] + self.dir[0] * p[0],
+            self.start[1] + self.dir[1] * p[0],
+            p[1],
+        )
+    }
+
+    /// The wall's normal, its local z: horizontal, to the left of the base line looking from
+    /// its start to its end.
+    pub fn normal(&self) -> [f64; 3] {
+        [-self.dir[1], self.dir[0], 0.0]
+    }
+}
+
+/// The outline of a panel in panel coordinates: a slab's plan polygon `[x, y]`, a wall's
+/// rectangle `[s, z]` (RFC 0008); `None` for other elements.
+pub fn panel_outline(e: &Element) -> Option<Vec<[f64; 2]>> {
+    match &e.kind {
+        ElementKind::Slab { outline, .. } => Some(outline.iter().map(|p| [p.x, p.y]).collect()),
+        _ => WallFrame::of(e).map(|w| {
+            vec![
+                [0.0, w.base],
+                [w.length, w.base],
+                [w.length, w.top],
+                [0.0, w.top],
+            ]
+        }),
+    }
+}
+
+/// Point in a plan polygon, its edges included (within `tol`).
+fn in_polygon(poly: &[(f64, f64)], p: [f64; 2], tol: f64) -> bool {
+    let (x, y) = (p[0], p[1]);
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        // on the edge
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 > 0.0 {
+            (((x - a.0) * dx + (y - a.1) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+        if ((x - cx).powi(2) + (y - cy).powi(2)).sqrt() <= tol {
+            return true;
+        }
+        if (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * dx / dy {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        ImposedDisplacement, Line3, LoadDirection, MaterialFamily, MemberLoadKind, PanelLoad,
+        PanelLoadDirection, PanelLoadKind, Point3,
+    };
+
+    fn member(kind: MemberKind, a: Point3, b: Point3, section: SectionRef) -> Element {
+        Element {
+            id: Id::new(),
+            name: None,
+            level: None,
+            material: MaterialRef {
+                family: MaterialFamily::Concrete,
+                grade: "C30".into(),
+            },
+            kind: ElementKind::Member {
+                kind,
+                axis: Line3::new(a, b),
+                section,
+                rotation: 0.0,
+                releases: Default::default(),
+            },
+            member_type: None,
+            ext: Default::default(),
+        }
+    }
+
+    fn codes(m: &Model) -> Vec<String> {
+        m.validate(&Tolerance::default())
+            .into_iter()
+            .map(|i| i.code)
+            .collect()
+    }
+
+    /// RFC 0008 warnings: a load beyond a shortened member, a settlement away from the column
+    /// bases and a panel load outside its slab or wall.
+    #[test]
+    fn general_load_warnings() {
+        let mut m = Model::new("t", "en-US");
+        let rect = SectionRef::Rectangular { b: 0.2, h: 0.5 };
+        let beam = member(
+            MemberKind::Beam,
+            Point3::new(0.0, 0.0, 3.0),
+            Point3::new(6.0, 0.0, 3.0),
+            rect.clone(),
+        );
+        let col = member(
+            MemberKind::Column,
+            Point3::new(0.0, 0.0, 3.0),
+            Point3::new(0.0, 0.0, 0.0),
+            rect,
+        );
+        // a wall 4 m long from z = 0 to 3
+        let wall = member(
+            MemberKind::Wall,
+            Point3::new(10.0, 0.0, 0.0),
+            Point3::new(10.0, 0.0, 3.0),
+            SectionRef::Rectangular { b: 0.2, h: 4.0 },
+        );
+        let slab = Element {
+            kind: ElementKind::Slab {
+                outline: [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)]
+                    .map(|(x, y)| Point3::new(x, y, 3.0))
+                    .to_vec(),
+                thickness: 0.12,
+            },
+            ..member(
+                MemberKind::Beam,
+                Point3::default(),
+                Point3::default(),
+                SectionRef::Rectangular { b: 0.1, h: 0.1 },
+            )
+        };
+        let mut inside = MemberLoad::uniform(beam.id, "Q", 20_000.0, LoadDirection::Gravity);
+        inside.kind = MemberLoadKind::Point;
+        inside.a = Some(6.0);
+        let mut beyond = inside.clone();
+        beyond.id = Id::new();
+        beyond.a = Some(6.5);
+        let panel = |element: Id, points: Vec<[f64; 2]>| PanelLoad {
+            id: Id::new(),
+            element,
+            case: "Q".into(),
+            kind: PanelLoadKind::Point,
+            direction: PanelLoadDirection::Normal,
+            q: 1000.0,
+            q2: None,
+            points,
+            gamma: None,
+            z0: None,
+            dt: 0.0,
+            dt_t: 0.0,
+        };
+        let settle = |p: Point3| ImposedDisplacement {
+            id: Id::new(),
+            position: p,
+            case: "G".into(),
+            translation: [0.0, 0.0, -0.01],
+            rotation: [0.0; 3],
+        };
+        let ok = [
+            panel(slab.id, vec![[6.0, 2.5]]),
+            panel(slab.id, vec![[3.0, 2.5]]),
+            panel(wall.id, vec![[4.0, 3.0]]),
+        ];
+        let (base, beam_id) = (settle(Point3::new(0.0, 0.0, 0.0)), beam.id);
+        for e in [beam, col, wall.clone(), slab.clone()] {
+            m.elements.insert(e.id, e);
+        }
+        m.member_loads.insert(inside.id, inside);
+        for p in ok {
+            m.panel_loads.insert(p.id, p);
+        }
+        m.imposed_displacements.insert(base.id, base);
+        assert!(codes(&m).is_empty(), "{:?}", codes(&m));
+
+        m.member_loads.insert(beyond.id, beyond);
+        let top = settle(Point3::new(0.0, 0.0, 3.0));
+        m.imposed_displacements.insert(top.id, top);
+        for p in [
+            panel(slab.id, vec![[7.0, 2.5]]),
+            panel(wall.id, vec![[4.5, 1.0]]),
+        ] {
+            m.panel_loads.insert(p.id, p);
+        }
+        let mut lost = panel(beam_id, vec![]);
+        lost.element = Id::new();
+        m.panel_loads.insert(lost.id, lost);
+        let c = codes(&m);
+        let n = |code: &str| c.iter().filter(|x| *x == code).count();
+        assert_eq!(n("issue.load_outside_member"), 1, "{c:?}");
+        assert_eq!(n("issue.imposed_off_support"), 1, "{c:?}");
+        assert_eq!(n("issue.panel_load_outside"), 2, "{c:?}");
+        assert_eq!(n("issue.dangling_ref"), 1, "{c:?}");
     }
 }

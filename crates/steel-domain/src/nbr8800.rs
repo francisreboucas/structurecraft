@@ -580,6 +580,7 @@ mod tests {
             section: crate::catalog::lookup("W250x25.3").unwrap(),
             e_modulus: material::E_STEEL,
             unit_weight: crate::UNIT_WEIGHT,
+            thermal_expansion: crate::THERMAL_EXPANSION,
         };
         let r = MemberResult {
             element: e.id,

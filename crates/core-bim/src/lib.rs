@@ -28,13 +28,14 @@ pub use element::{
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};
 pub use loads::{
-    Approach, Combination, CombinationSettings, ExceptionalCompanions, LimitState, LoadCase,
-    LoadCategory, LoadDirection, LoadNature, MemberLoad, Nbr8681Settings, NodalLoad,
-    SpecialCompanions, TwinRule,
+    Approach, Combination, CombinationSettings, ExceptionalCompanions, ImposedDisplacement,
+    LimitState, LoadCase, LoadCategory, LoadDirection, LoadNature, MemberLoad, MemberLoadKind,
+    Nbr8681Settings, NodalLoad, PanelLoad, PanelLoadDirection, PanelLoadKind, SpecialCompanions,
+    TwinRule,
 };
 pub use model::{
     DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, MemberType, Model,
-    Op, ProjectInfo, Severity,
+    Op, ProjectInfo, Severity, WallFrame, on_panel, panel_outline,
 };
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};

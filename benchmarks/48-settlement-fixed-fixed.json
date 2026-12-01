@@ -1,0 +1,238 @@
+{
+  "version": 1,
+  "name": "Settlement of one end of a fixed-fixed beam",
+  "source": "Slope-deflection equations (e.g. Hibbeler, Structural Analysis, ch. 11): a fixed-fixed beam whose end settles by δ = 10 mm has end moments 6EIδ/L² = 11576.7 N·m (hogging at the higher end, sagging at the settled one) and shear 12EIδ/L³ = 3858.9 N; with the far end released (B2), 3EIδ/L² = 5788.3 N·m at the fixed end. W250x25.3, I = 3473 cm⁴, L = 6 m. The settled base moves by δ. RFC 0008 benchmark 12 (the rotation of benchmark 13 is checked in analysis-engine's unit tests). The analysis has supports only at column bases, so the fixed-fixed beam is benchmark 02's portal with 3 × 3 m C50 columns (1 % tolerance); the exact fixed-fixed beam is checked in analysis-engine's unit tests. Case R (permanent, NBR 8681 category indirect, Table 3) alone, read in ELS-QP where it has factor 1.0 (no self-weight, nothing in the other cases).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "R",
+      "nature": "permanent",
+      "category": "indirect"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6.0,
+        0.0,
+        0
+      ],
+      "end": [
+        6.0,
+        0.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0.0,
+        3
+      ],
+      "end": [
+        6.0,
+        0.0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        10.0,
+        0
+      ],
+      "end": [
+        0,
+        10.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C3",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6.0,
+        10.0,
+        0
+      ],
+      "end": [
+        6.0,
+        10.0,
+        3.0
+      ],
+      "material": "C50",
+      "section": {
+        "type": "rectangular",
+        "b": 3.0,
+        "h": 3.0
+      },
+      "name": "C4",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        10.0,
+        3
+      ],
+      "end": [
+        6.0,
+        10.0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B2",
+      "level": "L1"
+    },
+    {
+      "op": "set_releases",
+      "element": "B2",
+      "releases": {
+        "start": {
+          "major": false,
+          "minor": false
+        },
+        "end": {
+          "major": true,
+          "minor": false
+        }
+      }
+    },
+    {
+      "op": "add_imposed_displacement",
+      "position": [
+        6.0,
+        0,
+        0
+      ],
+      "case": "R",
+      "translation": [
+        0,
+        0,
+        -0.01
+      ]
+    },
+    {
+      "op": "add_imposed_displacement",
+      "position": [
+        6.0,
+        10,
+        0
+      ],
+      "case": "R",
+      "translation": [
+        0,
+        0,
+        -0.01
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -11576.666666666666,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 11576.666666666666,
+      "tol": 0.01
+    },
+    {
+      "element": "B1",
+      "result": "v_max",
+      "combination": "ELS-QP",
+      "value": 3858.8888888888887,
+      "tol": 0.01
+    },
+    {
+      "element": "B2",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -5788.333333333333,
+      "tol": 0.01
+    },
+    {
+      "node": [
+        6.0,
+        0,
+        0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.01,
+      "tol": 1e-09
+    }
+  ]
+}

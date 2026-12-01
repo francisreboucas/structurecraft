@@ -34,7 +34,12 @@ pub use session::{
 };
 
 // Re-exports so adapters don't depend on internal crates directly.
-pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver, Station};
+/// The slab extension with its whole-slab pressures per case (`{"G": Pa, "Q": Pa}`).
+pub use analysis_engine::grillage::LOADS_EXT as SLAB_LOADS_EXT;
+pub use analysis_engine::{
+    AnalysisResults, MemberResult, PropertyResolver, Station, element_axes, member_axes,
+    member_ends,
+};
 pub use concrete_domain;
 pub use core_bim;
 pub use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};

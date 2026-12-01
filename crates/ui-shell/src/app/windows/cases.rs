@@ -6,10 +6,12 @@
 use super::*;
 use crate::app::dialog::{self, Choice, Footer, Spec};
 use app_api::core_bim::{
-    Approach, ExceptionalPsi2, LoadCase, LoadCategory, LoadNature, Nbr8681Settings, StructureType,
-    TwinRule,
+    Approach, ExceptionalCompanions, LoadCase, LoadCategory, LoadNature, Nbr8681Settings,
+    SpecialCompanions, TwinRule,
 };
-use app_api::report::{approach_key, category_key, psi2_key, structure_key, twins_key};
+use app_api::report::{
+    approach_key, category_key, exceptional_companions_key, special_companions_key, twins_key,
+};
 use app_api::{LoadCaseField, Nbr8681Patch};
 
 /// The override fields, in the order they are shown.
@@ -225,12 +227,13 @@ pub(crate) struct ComboForm {
 pub(crate) fn settings_patch(before: Nbr8681Settings, after: Nbr8681Settings) -> Nbr8681Patch {
     Nbr8681Patch {
         approach: (after.approach != before.approach).then_some(after.approach),
-        structure: (after.structure != before.structure).then_some(after.structure),
         favourable_twins: (after.favourable_twins != before.favourable_twins)
             .then_some(after.favourable_twins),
         special: (after.special != before.special).then_some(after.special),
-        exceptional_psi2: (after.exceptional_psi2 != before.exceptional_psi2)
-            .then_some(after.exceptional_psi2),
+        special_companions: (after.special_companions != before.special_companions)
+            .then_some(after.special_companions),
+        exceptional_companions: (after.exceptional_companions != before.exceptional_companions)
+            .then_some(after.exceptional_companions),
     }
 }
 
@@ -245,22 +248,6 @@ pub(crate) fn settings_ui(ui: &mut Ui, s: &mut Nbr8681Settings, notes: &[&str], 
             }
         });
     });
-    if s.approach == Approach::Grouped {
-        dialog::field(ui, &t("combo.structure"), None, |ui| {
-            egui::ComboBox::from_id_salt("combo-structure")
-                .width(280.0)
-                .selected_text(t(structure_key(s.structure)))
-                .show_ui(ui, |ui| {
-                    for v in [
-                        StructureType::LargeBridge,
-                        StructureType::Type1,
-                        StructureType::Type2,
-                    ] {
-                        ui.selectable_value(&mut s.structure, v, t(structure_key(v)));
-                    }
-                });
-        });
-    }
     dialog::field(ui, &t("combo.twins"), None, |ui| {
         egui::ComboBox::from_id_salt("combo-twins")
             .width(280.0)
@@ -274,17 +261,31 @@ pub(crate) fn settings_ui(ui: &mut Ui, s: &mut Nbr8681Settings, notes: &[&str], 
     dialog::field(ui, "", None, |ui| {
         ui.checkbox(&mut s.special, t("combo.special"));
     });
-    dialog::field(ui, &t("combo.exc_psi2"), None, |ui| {
-        egui::ComboBox::from_id_salt("combo-psi2")
+    dialog::field(ui, &t("combo.special_companions"), None, |ui| {
+        egui::ComboBox::from_id_salt("combo-special-companions")
             .width(280.0)
-            .selected_text(t(psi2_key(s.exceptional_psi2)))
+            .selected_text(t(special_companions_key(s.special_companions)))
+            .show_ui(ui, |ui| {
+                for v in [SpecialCompanions::Psi0, SpecialCompanions::Psi2] {
+                    ui.selectable_value(&mut s.special_companions, v, t(special_companions_key(v)));
+                }
+            });
+    });
+    dialog::field(ui, &t("combo.exc_companions"), None, |ui| {
+        egui::ComboBox::from_id_salt("combo-exc-companions")
+            .width(280.0)
+            .selected_text(t(exceptional_companions_key(s.exceptional_companions)))
             .show_ui(ui, |ui| {
                 for v in [
-                    ExceptionalPsi2::Table,
-                    ExceptionalPsi2::Earthquake,
-                    ExceptionalPsi2::Fire,
+                    ExceptionalCompanions::Psi2,
+                    ExceptionalCompanions::Psi0,
+                    ExceptionalCompanions::Fire,
                 ] {
-                    ui.selectable_value(&mut s.exceptional_psi2, v, t(psi2_key(v)));
+                    ui.selectable_value(
+                        &mut s.exceptional_companions,
+                        v,
+                        t(exceptional_companions_key(v)),
+                    );
                 }
             });
     });
@@ -531,19 +532,18 @@ mod tests {
             [
                 approach_key(Approach::Separated),
                 approach_key(Approach::Grouped),
-                structure_key(StructureType::LargeBridge),
-                structure_key(StructureType::Type1),
-                structure_key(StructureType::Type2),
                 twins_key(TwinRule::Auto),
                 twins_key(TwinRule::All),
-                psi2_key(ExceptionalPsi2::Table),
-                psi2_key(ExceptionalPsi2::Earthquake),
-                psi2_key(ExceptionalPsi2::Fire),
+                special_companions_key(SpecialCompanions::Psi0),
+                special_companions_key(SpecialCompanions::Psi2),
+                exceptional_companions_key(ExceptionalCompanions::Psi2),
+                exceptional_companions_key(ExceptionalCompanions::Psi0),
+                exceptional_companions_key(ExceptionalCompanions::Fire),
                 "combo.approach",
-                "combo.structure",
                 "combo.twins",
                 "combo.special",
-                "combo.exc_psi2",
+                "combo.special_companions",
+                "combo.exc_companions",
                 "load_category.reverses",
             ]
             .map(String::from),
@@ -660,15 +660,19 @@ mod tests {
         let before = Nbr8681Settings::default();
         assert!(settings_patch(before, before).is_empty());
         let after = Nbr8681Settings {
-            approach: Approach::Separated,
+            approach: Approach::Grouped,
             special: true,
             ..before
         };
         let p = settings_patch(before, after);
-        assert_eq!(p.approach, Some(Approach::Separated));
+        assert_eq!(p.approach, Some(Approach::Grouped));
         assert_eq!(p.special, Some(true));
         assert_eq!(
-            (p.structure, p.favourable_twins, p.exceptional_psi2),
+            (
+                p.favourable_twins,
+                p.special_companions,
+                p.exceptional_companions
+            ),
             (None, None, None)
         );
         assert_eq!(p.apply(before), after);

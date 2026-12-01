@@ -85,7 +85,7 @@ fn combination(name: String, limit_state: LimitState, t: Terms) -> Combination {
     }
 }
 
-/// Combinations of `cases` under the default settings (grouped actions, type 2 building).
+/// Combinations of `cases` under the default settings (actions considered separately).
 pub fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
     combinations(cases, &Nbr8681Settings::default())
 }

@@ -897,11 +897,11 @@ mod tests {
     /// The combination settings a format-10 build writes for a project that never set them.
     const DEFAULT_SETTINGS: &str = "      combination_settings: (
         nbr8681: (
-          approach: grouped,
-          structure: type2,
+          approach: separated,
           favourable_twins: auto,
           special: false,
-          exceptional_psi2: table,
+          special_companions: psi0,
+          exceptional_companions: psi2,
         ),
       ),
 ";
@@ -931,7 +931,7 @@ mod tests {
                 &format!(
                     "{MEMBER_TYPES_END}{}",
                     DEFAULT_SETTINGS
-                        .replace("approach: grouped", "approach: separated")
+                        .replace("approach: separated", "approach: grouped")
                         .replace("special: false", "special: true")
                 ),
             )
@@ -945,7 +945,7 @@ mod tests {
         use crate::{Approach, LoadCategory, LoadDirection, MemberLoadKind};
         let text = format_10();
         assert!(text.contains("category: Some(residential)"), "{text}");
-        assert!(text.contains("approach: separated"), "{text}");
+        assert!(text.contains("approach: grouped"), "{text}");
         let doc = Document::from_ron(&text).unwrap();
         let m = &doc.model;
         assert_eq!(
@@ -954,7 +954,7 @@ mod tests {
         );
         assert_eq!(m.load_cases["Q"].category, Some(LoadCategory::Residential));
         assert_eq!(m.load_cases["Q"].psi2, Some(0.25));
-        assert_eq!(m.combination_settings.nbr8681.approach, Approach::Separated);
+        assert_eq!(m.combination_settings.nbr8681.approach, Approach::Grouped);
         assert!(m.combination_settings.nbr8681.special);
         assert_eq!(m.member_loads.len(), 2);
         assert!(m.imposed_displacements.is_empty() && m.panel_loads.is_empty());

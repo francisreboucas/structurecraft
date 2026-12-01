@@ -5,8 +5,8 @@ use geom_kernel::Tolerance;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BimError, Element, ElementKind, Id, ImposedDisplacement, LoadCase, LoadNature, MaterialRef,
-    MemberKind, MemberLoad, NodalLoad, PanelLoad, SectionRef,
+    BimError, CombinationSettings, Element, ElementKind, Id, ImposedDisplacement, LoadCase,
+    LoadNature, MaterialRef, MemberKind, MemberLoad, NodalLoad, PanelLoad, SectionRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -63,6 +63,9 @@ pub struct Model {
     /// written as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub panel_loads: BTreeMap<Id, PanelLoad>,
+    /// Load combination settings (RFC 0007). Older files have the defaults.
+    #[serde(default)]
+    pub combination_settings: CombinationSettings,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -113,6 +116,8 @@ pub enum Entity {
     MemberType(MemberType),
     ImposedDisplacement(ImposedDisplacement),
     PanelLoad(PanelLoad),
+    /// The project's load combination settings (a singleton: only updated).
+    CombinationSettings(CombinationSettings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -127,6 +132,7 @@ pub enum EntityKey {
     MemberType(Id),
     ImposedDisplacement(Id),
     PanelLoad(Id),
+    CombinationSettings,
 }
 
 impl fmt::Display for EntityKey {
@@ -143,6 +149,7 @@ impl fmt::Display for EntityKey {
                 write!(f, "imposed_displacement:{}", id.short())
             }
             EntityKey::PanelLoad(id) => write!(f, "panel_load:{}", id.short()),
+            EntityKey::CombinationSettings => write!(f, "combination_settings"),
         }
     }
 }
@@ -159,6 +166,7 @@ impl Entity {
             Entity::MemberType(t) => EntityKey::MemberType(t.id),
             Entity::ImposedDisplacement(d) => EntityKey::ImposedDisplacement(d.id),
             Entity::PanelLoad(l) => EntityKey::PanelLoad(l.id),
+            Entity::CombinationSettings(_) => EntityKey::CombinationSettings,
         }
     }
 }
@@ -237,14 +245,7 @@ impl Model {
             ("G", LoadNature::Permanent, "Permanent (incl. self-weight)"),
             ("Q", LoadNature::Variable, "Live load"),
         ] {
-            load_cases.insert(
-                id.to_string(),
-                LoadCase {
-                    id: id.to_string(),
-                    nature,
-                    description: desc.to_string(),
-                },
-            );
+            load_cases.insert(id.to_string(), LoadCase::new(id, nature, desc));
         }
         Model {
             info: ProjectInfo {
@@ -262,6 +263,7 @@ impl Model {
             member_types: BTreeMap::new(),
             imposed_displacements: BTreeMap::new(),
             panel_loads: BTreeMap::new(),
+            combination_settings: CombinationSettings::default(),
         }
     }
 
@@ -280,6 +282,9 @@ impl Model {
                 .cloned()
                 .map(Entity::ImposedDisplacement),
             EntityKey::PanelLoad(id) => self.panel_loads.get(id).cloned().map(Entity::PanelLoad),
+            EntityKey::CombinationSettings => {
+                Some(Entity::CombinationSettings(self.combination_settings))
+            }
         }
     }
 
@@ -312,6 +317,7 @@ impl Model {
             Entity::PanelLoad(l) => {
                 self.panel_loads.insert(l.id, l);
             }
+            Entity::CombinationSettings(c) => self.combination_settings = c,
         }
     }
 
@@ -343,6 +349,10 @@ impl Model {
             }
             EntityKey::PanelLoad(id) => {
                 self.panel_loads.remove(id);
+            }
+            // a singleton: deleting it restores the defaults
+            EntityKey::CombinationSettings => {
+                self.combination_settings = CombinationSettings::default();
             }
         }
     }

@@ -6,7 +6,8 @@
 //! elements created earlier **in the same batch**.
 
 use core_bim::{
-    GridDirection, LoadDirection, LoadNature, MemberKind, MemberLoadKind, Releases, SectionRef,
+    Approach, ExceptionalPsi2, GridDirection, LoadCategory, LoadDirection, LoadNature, MemberKind,
+    MemberLoadKind, Releases, SectionRef, StructureType, TwinRule,
 };
 use serde::{Deserialize, Serialize};
 
@@ -168,12 +169,67 @@ pub enum Command {
         #[serde(default)]
         moment: [f64; 3],
     },
-    /// Creates a load case ("W1" wind, "Q2" another live load…).
+    /// Creates a load case ("W1" wind, "Q2" another live load…). `category` is its row of the
+    /// NBR 8681 tables (RFC 0007), which must fit the nature: permanent `self_weight_steel`,
+    /// `self_weight_precast`, `self_weight_cast`, `industrialized`, `industrialized_in_situ`,
+    /// `general`, `indirect`; variable `residential`, `commercial`, `storage`, `temperature`,
+    /// `truncated`, `construction`, `footbridge`, `road_bridge`, `rail_bridge`,
+    /// `rail_bridge_specialized`, `crane_runway`; none for wind and accidental cases. The
+    /// overrides replace the table values: `gamma` (unfavourable γ, ≥ 0), `gamma_fav`
+    /// (favourable γ, ≥ 0), `psi0`, `psi1`, `psi2` (0 to 1). `reverses_permanent` marks a
+    /// variable action that can reverse the permanent ones (earth or liquid pressure).
     CreateLoadCase {
         id: String,
         nature: LoadNature,
         #[serde(default)]
         description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<LoadCategory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma_fav: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi0: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi1: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi2: Option<f64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reverses_permanent: bool,
+    },
+    /// Edits a load case (its nature cannot change): the fields given are set, the fields
+    /// listed in `clear` go back to none (the table values), e.g.
+    /// `{"op": "update_load_case", "id": "Q2", "category": "storage", "psi2": 0.8}` or
+    /// `{"op": "update_load_case", "id": "Q2", "clear": ["psi2"]}`.
+    UpdateLoadCase {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<LoadCategory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma_fav: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi0: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi1: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi2: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverses_permanent: Option<bool>,
+        /// Fields to clear.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clear: Vec<LoadCaseField>,
+    },
+    /// Changes the project's load combination settings (RFC 0007); the fields left out keep
+    /// their value, e.g. `{"op": "set_combination_settings", "nbr8681": {"approach":
+    /// "separated"}}`.
+    SetCombinationSettings {
+        #[serde(default)]
+        nbr8681: Nbr8681Patch,
     },
     /// Deletes a load of any family — member, nodal, imposed displacement or panel — by its id
     /// (UUID or a prefix of at least 4 characters; `stcad load ls` and MCP `list_loads` list
@@ -370,6 +426,26 @@ impl Command {
         }
     }
 
+    /// `create_load_case` without a category or overrides.
+    pub fn create_load_case(
+        id: impl Into<String>,
+        nature: LoadNature,
+        description: impl Into<String>,
+    ) -> Command {
+        Command::CreateLoadCase {
+            id: id.into(),
+            nature,
+            description: description.into(),
+            category: None,
+            gamma: None,
+            gamma_fav: None,
+            psi0: None,
+            psi1: None,
+            psi2: None,
+            reverses_permanent: false,
+        }
+    }
+
     pub fn op_name(&self) -> &'static str {
         match self {
             Command::CreateLevel { .. } => "create_level",
@@ -391,6 +467,8 @@ impl Command {
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::AddNodalLoad { .. } => "add_nodal_load",
             Command::CreateLoadCase { .. } => "create_load_case",
+            Command::UpdateLoadCase { .. } => "update_load_case",
+            Command::SetCombinationSettings { .. } => "set_combination_settings",
             Command::DeleteLoad { .. } => "delete_load",
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
@@ -428,6 +506,110 @@ impl Command {
             _ => {}
         }
         c
+    }
+}
+
+/// A load case field that `update_load_case` can clear.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadCaseField {
+    Category,
+    Gamma,
+    GammaFav,
+    Psi0,
+    Psi1,
+    Psi2,
+}
+
+impl LoadCaseField {
+    pub const ALL: [LoadCaseField; 6] = [
+        LoadCaseField::Category,
+        LoadCaseField::Gamma,
+        LoadCaseField::GammaFav,
+        LoadCaseField::Psi0,
+        LoadCaseField::Psi1,
+        LoadCaseField::Psi2,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            LoadCaseField::Category => "category",
+            LoadCaseField::Gamma => "gamma",
+            LoadCaseField::GammaFav => "gamma_fav",
+            LoadCaseField::Psi0 => "psi0",
+            LoadCaseField::Psi1 => "psi1",
+            LoadCaseField::Psi2 => "psi2",
+        }
+    }
+}
+
+impl std::str::FromStr for LoadCaseField {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        let key = s.trim().to_ascii_lowercase().replace('-', "_");
+        Self::ALL
+            .into_iter()
+            .find(|f| f.id() == key)
+            .ok_or_else(|| {
+                format!(
+                    "unknown load case field '{s}' (one of: {})",
+                    Self::ALL.map(LoadCaseField::id).join(", ")
+                )
+            })
+    }
+}
+
+/// The NBR 8681 settings that `set_combination_settings` changes; those left out keep their
+/// value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Nbr8681Patch {
+    /// `separated` (γ per category, Tables 1 and 4) or `grouped` (one γ per structure type,
+    /// Tables 2 and 5; the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<Approach>,
+    /// Structure type of the grouped approach: `large_bridge`, `type1` or `type2` (default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure: Option<StructureType>,
+    /// Twins with favourable permanent actions: `auto` (when a reversing action leads; the
+    /// default) or `all`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favourable_twins: Option<TwinRule>,
+    /// Special (ELU-ESP) combinations even without a `construction` case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special: Option<bool>,
+    /// ψ2 of the exceptional combinations: `table` (default), `earthquake` (0) or `fire`
+    /// (0.7·ψ2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptional_psi2: Option<ExceptionalPsi2>,
+}
+
+impl Nbr8681Patch {
+    pub fn is_empty(&self) -> bool {
+        *self == Nbr8681Patch::default()
+    }
+
+    /// `s` with the given fields changed.
+    pub fn apply(&self, mut s: core_bim::Nbr8681Settings) -> core_bim::Nbr8681Settings {
+        if let Some(v) = self.approach {
+            s.approach = v;
+        }
+        if let Some(v) = self.structure {
+            s.structure = v;
+        }
+        if let Some(v) = self.favourable_twins {
+            s.favourable_twins = v;
+        }
+        if let Some(v) = self.special {
+            s.special = v;
+        }
+        if let Some(v) = self.exceptional_psi2 {
+            s.exceptional_psi2 = v;
+        }
+        s
     }
 }
 
@@ -691,6 +873,35 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.create_load_case",
         mutating: true,
         aliases: &["caso de carga", "vento", "load case", "wind"],
+    },
+    CommandSpec {
+        id: "update_load_case",
+        title_key: "cmd.update_load_case",
+        mutating: true,
+        aliases: &[
+            "editar caso de carga",
+            "categoria da ação",
+            "coeficiente de ponderação",
+            "fator de combinação",
+            "edit load case",
+            "load category",
+            "partial factor",
+            "combination factor",
+        ],
+    },
+    CommandSpec {
+        id: "set_combination_settings",
+        title_key: "cmd.set_combination_settings",
+        mutating: true,
+        aliases: &[
+            "combinações",
+            "ações agrupadas",
+            "ações separadas",
+            "nbr 8681",
+            "combinations",
+            "load combinations",
+            "combination settings",
+        ],
     },
     CommandSpec {
         id: "delete_load",

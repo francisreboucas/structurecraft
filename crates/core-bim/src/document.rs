@@ -23,9 +23,11 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///    drop.
 /// 8: parametric steel sections (`SectionRef::Parametric`), which older builds cannot read.
 /// 9: walls, strip footings, pile caps and piles (RFC 0006), which older builds cannot read.
-/// 10: general loads (RFC 0008): member load kinds, imposed displacements and panel loads,
+/// 10: load case categories and overrides, combination settings (RFC 0007), which older
+///     builds would drop.
+/// 11: general loads (RFC 0008): member load kinds, imposed displacements and panel loads,
 ///     which older builds would drop or cannot read.
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -540,7 +542,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 10,
+  format_version: 11,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -600,12 +602,160 @@ mod tests {
         assert_eq!(back.to_ron().unwrap(), text);
     }
 
+    /// A version 9 file (before RFC 0007) opens with every case uncategorized, no overrides
+    /// and the default combination settings, and is saved as version 11.
+    #[test]
+    fn version_9_files_load_with_default_categories_and_settings() {
+        let v9 = r#"(
+  format_version: 9,
+  generator: "StructureCraft 0.1.0",
+  project: (
+    model: (
+      info: (
+        name: "t",
+        locale: "en-US",
+        workspace: "br-abnt",
+      ),
+      revision: 0,
+      levels: {},
+      elements: {},
+      load_cases: {
+        "G": (
+          id: "G",
+          nature: permanent,
+          description: "Permanent (incl. self-weight)",
+        ),
+        "W1": (
+          id: "W1",
+          nature: wind,
+          description: "",
+        ),
+      },
+      member_loads: {},
+      nodal_loads: {},
+      grids: {},
+      member_types: {},
+    ),
+    journal: [],
+    undo_stack: [],
+    redo_stack: [],
+  ),
+)"#;
+        let doc = Document::from_ron(v9).unwrap();
+        let m = &doc.model;
+        assert_eq!(m.load_cases.len(), 2);
+        assert_eq!(
+            m.load_cases["W1"],
+            crate::LoadCase::new("W1", crate::LoadNature::Wind, "")
+        );
+        assert_eq!(
+            m.combination_settings,
+            crate::CombinationSettings::default()
+        );
+        let text = doc.to_ron().unwrap();
+        assert!(text.contains("format_version: 11,"));
+        assert!(
+            !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0"),
+            "uncategorized cases are written as before"
+        );
+        assert_eq!(Document::from_ron(&text).unwrap().model, doc.model);
+    }
+
+    /// Categories, overrides and combination settings survive saving, opening and the JSON
+    /// journal; changing the settings is journaled and undone like any entity.
+    #[test]
+    fn load_case_categories_and_combination_settings_round_trip_and_undo() {
+        use crate::{
+            Approach, CombinationSettings, ExceptionalPsi2, LoadCase, LoadCategory, LoadNature,
+            Nbr8681Settings, StructureType, TwinRule,
+        };
+        let mut doc = Document::new(Model::new("t", "en-US"));
+        let mut q2 = LoadCase::new("Q2", LoadNature::Variable, "storage");
+        q2.category = Some(LoadCategory::Storage);
+        q2.gamma = Some(1.6);
+        q2.gamma_fav = Some(0.0);
+        q2.psi0 = Some(0.8);
+        q2.psi1 = Some(0.7);
+        q2.psi2 = Some(0.6);
+        q2.reverses_permanent = true;
+        let settings = CombinationSettings {
+            nbr8681: Nbr8681Settings {
+                approach: Approach::Separated,
+                structure: StructureType::LargeBridge,
+                favourable_twins: TwinRule::All,
+                special: true,
+                exceptional_psi2: ExceptionalPsi2::Fire,
+            },
+        };
+        let m = meta(&doc);
+        doc.commit(
+            m,
+            vec![
+                Op::Insert {
+                    after: Entity::LoadCase(q2.clone()),
+                },
+                Op::Update {
+                    before: Entity::CombinationSettings(CombinationSettings::default()),
+                    after: Entity::CombinationSettings(settings),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(doc.model.combination_settings, settings);
+        let text = doc.to_ron().unwrap();
+        for word in [
+            "category: Some(storage)",
+            "reverses_permanent: true",
+            "approach: separated",
+            "structure: large_bridge",
+            "favourable_twins: all",
+            "exceptional_psi2: fire",
+        ] {
+            assert!(
+                text.contains(word),
+                "{word} missing in
+{text}"
+            );
+        }
+        let back = Document::from_ron(&text).unwrap();
+        assert_eq!(back.model, doc.model);
+        assert_eq!(back.journal, doc.journal);
+        assert_eq!(back.to_ron().unwrap(), text, "stable");
+        // the sidecar journal is JSON
+        let line = serde_json::to_string(&doc.journal[0]).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Transaction>(&line).unwrap(),
+            doc.journal[0]
+        );
+        doc.undo(human(), Origin::Cli).unwrap();
+        assert_eq!(
+            doc.model.combination_settings,
+            CombinationSettings::default()
+        );
+        assert!(!doc.model.load_cases.contains_key("Q2"));
+        doc.redo(human(), Origin::Cli).unwrap();
+        assert_eq!(doc.model.combination_settings, settings);
+        assert_eq!(doc.model.load_cases["Q2"], q2);
+        // a stale `before` is refused like for any entity
+        let m = meta(&doc);
+        assert!(matches!(
+            doc.commit(
+                m,
+                vec![Op::Update {
+                    before: Entity::CombinationSettings(CombinationSettings::default()),
+                    after: Entity::CombinationSettings(settings),
+                }],
+            ),
+            Err(BimError::Conflict(_))
+        ));
+    }
+
     #[test]
     fn newer_format_versions_are_refused() {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 10,", "format_version: 99,");
+            .replace("format_version: 11,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))
@@ -614,7 +764,8 @@ mod tests {
 
     /// A project written by a format-9 build (RFC 0006): uniform gravity and X member loads and a
     /// nodal load. It opens unchanged, its loads read as uniform loads over the whole member, and
-    /// saving it again writes the same records (only the version changes).
+    /// saving it again writes the same records (the version changes and the default combination
+    /// settings of format 10 follow them).
     const FORMAT_9: &str = r#"(
   format_version: 9,
   generator: "StructureCraft 0.1.0",
@@ -723,9 +874,99 @@ mod tests {
         assert_eq!((x.q, x.direction), (1500.0, LoadDirection::X));
         assert_eq!(m.nodal_loads.len(), 1);
         assert_eq!(
+            m.combination_settings,
+            crate::CombinationSettings::default()
+        );
+        // saved again: the same records, the default combination settings (RFC 0007) after them
+        assert_eq!(
             doc.to_ron().unwrap(),
             FORMAT_9
-                .replace("format_version: 9,", "format_version: 10,")
+                .replace("format_version: 9,", "format_version: 11,")
+                .replace(
+                    MEMBER_TYPES_END,
+                    &format!("{MEMBER_TYPES_END}{DEFAULT_SETTINGS}")
+                )
+                .trim_end()
+        );
+    }
+
+    /// End of the model's records in `FORMAT_9`, where later formats append their own.
+    const MEMBER_TYPES_END: &str = "      member_types: {},
+";
+
+    /// The combination settings a format-10 build writes for a project that never set them.
+    const DEFAULT_SETTINGS: &str = "      combination_settings: (
+        nbr8681: (
+          approach: grouped,
+          structure: type2,
+          favourable_twins: auto,
+          special: false,
+          exceptional_psi2: table,
+        ),
+      ),
+";
+
+    /// The project of `FORMAT_9` as a format-10 build (RFC 0007) writes it once given a load case
+    /// category, a ψ override and combination settings, but no general loads.
+    fn format_10() -> String {
+        FORMAT_9
+            .replace("format_version: 9,", "format_version: 10,")
+            .replace(
+                "          description: \"Permanent (incl. self-weight)\",
+",
+                "          description: \"Permanent (incl. self-weight)\",
+          category: Some(self_weight_steel),
+",
+            )
+            .replace(
+                "          description: \"Live load\",
+",
+                "          description: \"Live load\",
+          category: Some(residential),
+          psi2: Some(0.25),
+",
+            )
+            .replace(
+                MEMBER_TYPES_END,
+                &format!(
+                    "{MEMBER_TYPES_END}{}",
+                    DEFAULT_SETTINGS
+                        .replace("approach: grouped", "approach: separated")
+                        .replace("special: false", "special: true")
+                ),
+            )
+    }
+
+    /// A format-10 file (categories and combination settings, no general loads) opens with its
+    /// cases, settings and uniform member loads, and saving it again writes the same records
+    /// (only the version changes).
+    #[test]
+    fn format_10_files_open_unchanged() {
+        use crate::{Approach, LoadCategory, LoadDirection, MemberLoadKind};
+        let text = format_10();
+        assert!(text.contains("category: Some(residential)"), "{text}");
+        assert!(text.contains("approach: separated"), "{text}");
+        let doc = Document::from_ron(&text).unwrap();
+        let m = &doc.model;
+        assert_eq!(
+            m.load_cases["G"].category,
+            Some(LoadCategory::SelfWeightSteel)
+        );
+        assert_eq!(m.load_cases["Q"].category, Some(LoadCategory::Residential));
+        assert_eq!(m.load_cases["Q"].psi2, Some(0.25));
+        assert_eq!(m.combination_settings.nbr8681.approach, Approach::Separated);
+        assert!(m.combination_settings.nbr8681.special);
+        assert_eq!(m.member_loads.len(), 2);
+        assert!(m.imposed_displacements.is_empty() && m.panel_loads.is_empty());
+        for l in m.member_loads.values() {
+            assert_eq!(l.kind, MemberLoadKind::Uniform);
+            assert_eq!((l.a, l.b, l.q2, l.projected), (None, None, None, false));
+        }
+        let x = m.member_loads.values().find(|l| l.case == "Q").unwrap();
+        assert_eq!((x.q, x.direction), (1500.0, LoadDirection::X));
+        assert_eq!(
+            doc.to_ron().unwrap(),
+            text.replace("format_version: 10,", "format_version: 11,")
                 .trim_end()
         );
     }

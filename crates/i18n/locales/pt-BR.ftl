@@ -37,6 +37,9 @@ note.exposure_default = Classe de agressividade não informada: adotada a classe
 note.no_slenderness = Excentricidade mínima e efeitos de 2ª ordem não considerados.
 note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
 note.as_min_assumed = Adotada armadura longitudinal mínima (0,4% Ac).
+note.nbr8681_uncategorized = Casos de carga sem categoria da NBR 8681 usam os coeficientes simplificados: γ = 1,4 (1,0 para ações permanentes favoráveis; os valores de edificação tipo 2 nas combinações especiais e excepcionais), ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (vento 0,6 / 0,3 / 0). Defina a categoria de cada caso para usar a sua linha das tabelas.
+note.nbr8681_psi_not_tabulated = Ações truncadas e de construção não têm linha na Tabela 6 da NBR 8681: adotados ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (defina psi0, psi1 e psi2 no caso de carga).
+note.nbr8681_special_psi0 = Combinações especiais e de construção usam ψ0,ef = ψ0 (NBR 8681 5.1.3.2: ψ2 apenas quando a ação especial tem duração muito curta).
 
 ## Status
 status.pass = OK
@@ -58,6 +61,8 @@ report.summary = { $total } verificações, { $fail } reprovadas.
 ## Comandos (command palette)
 cmd.add_nodal_load = Carga nodal
 cmd.create_load_case = Criar caso de carga
+cmd.update_load_case = Editar caso de carga
+cmd.set_combination_settings = Configurar combinações de ações
 cmd.delete_load = Excluir carga
 cmd.set_rotation = Girar seção da barra
 cmd.set_releases = Definir rótulas da barra

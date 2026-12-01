@@ -166,6 +166,13 @@ pub struct ModelSummary {
     pub grids: Vec<(String, String, f64)>,
     pub element_counts: BTreeMap<String, usize>,
     pub load_cases: Vec<String>,
+    /// Each load case with its nature, NBR 8681 category and overrides (RFC 0007).
+    pub load_case_details: Vec<LoadCase>,
+    /// Load combination settings (RFC 0007).
+    pub combination_settings: core_bim::CombinationSettings,
+    /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
+    /// without an NBR 8681 category combined with the simplified factors).
+    pub combination_notes: Vec<&'static str>,
     pub member_loads: usize,
     /// Loads of the other families (RFC 0008).
     pub nodal_loads: usize,
@@ -1924,6 +1931,13 @@ impl Session {
                 id,
                 nature,
                 description,
+                category,
+                gamma,
+                gamma_fav,
+                psi0,
+                psi1,
+                psi2,
+                reverses_permanent,
             } => {
                 let id = id.trim();
                 if id.is_empty() || id.contains(char::is_whitespace) {
@@ -1932,13 +1946,110 @@ impl Session {
                 if m.load_cases.contains_key(id) {
                     return Err(format!("load case '{id}' already exists"));
                 }
+                let case = LoadCase {
+                    category: *category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: *reverses_permanent,
+                    ..LoadCase::new(id, *nature, description.clone())
+                };
+                case.validate()?;
                 vec![Op::Insert {
-                    after: Entity::LoadCase(LoadCase {
-                        id: id.to_string(),
-                        nature: *nature,
-                        description: description.clone(),
-                    }),
+                    after: Entity::LoadCase(case),
                 }]
+            }
+            Command::UpdateLoadCase {
+                id,
+                description,
+                category,
+                gamma,
+                gamma_fav,
+                psi0,
+                psi1,
+                psi2,
+                reverses_permanent,
+                clear,
+            } => {
+                use crate::LoadCaseField as F;
+                let before = m.load_cases.get(id.trim()).ok_or_else(|| {
+                    format!(
+                        "unknown load case '{id}' (the cases are: {})",
+                        m.load_cases.keys().cloned().collect::<Vec<_>>().join(", ")
+                    )
+                })?;
+                let given = [
+                    (F::Category, category.is_some()),
+                    (F::Gamma, gamma.is_some()),
+                    (F::GammaFav, gamma_fav.is_some()),
+                    (F::Psi0, psi0.is_some()),
+                    (F::Psi1, psi1.is_some()),
+                    (F::Psi2, psi2.is_some()),
+                ];
+                if let Some((f, _)) = given.iter().find(|(f, set)| *set && clear.contains(f)) {
+                    return Err(format!(
+                        "'{}' is both set and cleared: give one or the other",
+                        f.id()
+                    ));
+                }
+                if clear.is_empty()
+                    && description.is_none()
+                    && reverses_permanent.is_none()
+                    && given.iter().all(|(_, set)| !set)
+                {
+                    return Err("nothing to change: give the fields to set or to clear".into());
+                }
+                let mut after = before.clone();
+                for f in clear {
+                    match f {
+                        F::Category => after.category = None,
+                        F::Gamma => after.gamma = None,
+                        F::GammaFav => after.gamma_fav = None,
+                        F::Psi0 => after.psi0 = None,
+                        F::Psi1 => after.psi1 = None,
+                        F::Psi2 => after.psi2 = None,
+                    }
+                }
+                if let Some(d) = description {
+                    after.description = d.clone();
+                }
+                after.category = category.or(after.category);
+                after.gamma = gamma.or(after.gamma);
+                after.gamma_fav = gamma_fav.or(after.gamma_fav);
+                after.psi0 = psi0.or(after.psi0);
+                after.psi1 = psi1.or(after.psi1);
+                after.psi2 = psi2.or(after.psi2);
+                after.reverses_permanent = reverses_permanent.unwrap_or(after.reverses_permanent);
+                after.validate()?;
+                if &after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::LoadCase(before.clone()),
+                        after: Entity::LoadCase(after),
+                    }]
+                }
+            }
+            Command::SetCombinationSettings { nbr8681 } => {
+                if nbr8681.is_empty() {
+                    return Err("nothing to change: give the settings to change, e.g. \
+                         {\"nbr8681\": {\"approach\": \"separated\"}}"
+                        .into());
+                }
+                let before = m.combination_settings;
+                let after = core_bim::CombinationSettings {
+                    nbr8681: nbr8681.apply(before.nbr8681),
+                };
+                if after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::CombinationSettings(before),
+                        after: Entity::CombinationSettings(after),
+                    }]
+                }
             }
             Command::DeleteLoad { load } => {
                 let find = |ids: Vec<Id>| -> Result<Option<Id>, String> {
@@ -2269,7 +2380,43 @@ impl Session {
                     x.label()
                 ),
             },
-            Entity::LoadCase(c) => format!("load case {}", c.id),
+            Entity::LoadCase(c) => {
+                let mut extra: Vec<String> = vec![];
+                if let Some(cat) = c.category {
+                    extra.push(cat.id().to_string());
+                }
+                for (name, v) in [
+                    ("γ", c.gamma),
+                    ("γfav", c.gamma_fav),
+                    ("ψ0", c.psi0),
+                    ("ψ1", c.psi1),
+                    ("ψ2", c.psi2),
+                ] {
+                    if let Some(v) = v {
+                        extra.push(format!("{name}={v}"));
+                    }
+                }
+                if c.reverses_permanent {
+                    extra.push("reverses permanent".into());
+                }
+                if extra.is_empty() {
+                    format!("load case {}", c.id)
+                } else {
+                    format!("load case {} ({})", c.id, extra.join(", "))
+                }
+            }
+            Entity::CombinationSettings(c) => {
+                let n = &c.nbr8681;
+                format!(
+                    "combination settings (NBR 8681: {}, {}, favourable twins {}, special {}, \
+                     exceptional ψ2 {})",
+                    enum_id(&n.approach),
+                    enum_id(&n.structure),
+                    enum_id(&n.favourable_twins),
+                    if n.special { "on" } else { "off" },
+                    enum_id(&n.exceptional_psi2)
+                )
+            }
             Entity::MemberLoad(_)
             | Entity::NodalLoad(_)
             | Entity::ImposedDisplacement(_)
@@ -2681,6 +2828,9 @@ impl Session {
                 .collect(),
             element_counts,
             load_cases: m.load_cases.keys().cloned().collect(),
+            load_case_details: m.load_cases.values().cloned().collect(),
+            combination_settings: m.combination_settings,
+            combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
             nodal_loads: m.nodal_loads.len(),
             imposed_displacements: m.imposed_displacements.len(),
@@ -2755,8 +2905,7 @@ impl Session {
             let m = &self.doc.model;
             let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
             let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
-            let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
-            let combos = (self.workspace().combine)(&cases);
+            let combos = self.combinations();
             let r = match self.solver {
                 SolverKind::Frame => FrameSolver {
                     pinned_bases: false,
@@ -2771,6 +2920,21 @@ impl Session {
             self.emit(Event::AnalysisCompleted { revision: rev });
         }
         self.analysis.as_ref().expect("just computed")
+    }
+
+    /// The load combinations of the model's cases under its combination settings, by the
+    /// workspace's rule set (what `analyze` solves).
+    pub fn combinations(&self) -> Vec<core_bim::Combination> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combine)(&cases, &m.combination_settings)
+    }
+
+    /// i18n keys (`note.*`) of the simplifications behind [`Session::combinations`].
+    pub fn combination_notes(&self) -> Vec<&'static str> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combination_notes)(&cases, &m.combination_settings)
     }
 
     /// Checks of every registered design code.
@@ -3039,6 +3203,14 @@ pub(crate) fn strip_members<'a>(
             (p.x - qx).hypot(p.y - qy) <= tol.length
         })
         .collect()
+}
+
+/// The serde id of a unit enum variant ("separated", "type2").
+fn enum_id<T: Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
 }
 
 /// A plate thickness must be positive and below 0.5 m (a larger number is a units mistake).
@@ -4686,5 +4858,269 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("pressão 1,50 kPa em toda a laje"), "{html}");
+    }
+
+    fn json_cmds(text: &str) -> Vec<Command> {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// RFC 0007 phase 1: categories and overrides on load cases, validated against the nature.
+    #[test]
+    fn load_cases_take_categories_and_overrides() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        // scripts written before RFC 0007 still apply
+        s.execute(
+            &json_cmds(r#"[{"op": "create_load_case", "id": "W1", "nature": "wind"}]"#),
+            &h,
+        )
+        .unwrap();
+        assert_eq!(
+            s.model().load_cases["W1"],
+            LoadCase::new("W1", core_bim::LoadNature::Wind, "")
+        );
+        let out = s
+            .execute(
+                &json_cmds(
+                    r#"[{"op": "create_load_case", "id": "G1", "nature": "permanent",
+                         "category": "self_weight_cast", "gamma": 1.3, "gamma_fav": 0.9},
+                        {"op": "create_load_case", "id": "E", "nature": "variable",
+                         "category": "storage", "psi0": 0.9, "psi1": 0.8, "psi2": 0.7,
+                         "reverses_permanent": true}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+        assert!(
+            out.diff
+                .contains(&"+ load case G1 (self_weight_cast, γ=1.3, γfav=0.9)".to_string()),
+            "{:?}",
+            out.diff
+        );
+        let e = &s.model().load_cases["E"];
+        assert_eq!(e.category, Some(core_bim::LoadCategory::Storage));
+        assert_eq!((e.psi0, e.psi1, e.psi2), (Some(0.9), Some(0.8), Some(0.7)));
+        assert!(e.reverses_permanent);
+
+        let refused = |text: &str, msg: &str| {
+            let mut s = Session::new("t", "en-US");
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{err}");
+        };
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "permanent", "category": "residential"}]"#,
+            "category 'residential' is for variable load cases, not permanent ones",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "W2", "nature": "wind", "category": "general"}]"#,
+            "wind load cases take no category",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "gamma": -1}]"#,
+            "gamma must be a number ≥ 0",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "psi1": 1.5}]"#,
+            "psi1 must be between 0 and 1",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "G2", "nature": "permanent", "reverses_permanent": true}]"#,
+            "reverses_permanent applies only to variable load cases",
+        );
+        // an unknown category is a parse error
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "category": "office"}]"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn update_load_case_sets_and_clears_fields_in_one_undo() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        let before = s.model().load_cases["Q"].clone();
+        let out = s
+            .execute(
+                &json_cmds(
+                    r#"[{"op": "update_load_case", "id": "Q", "category": "commercial",
+                         "psi2": 0.8, "description": "Offices"}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+        assert_eq!(
+            out.diff,
+            vec!["~ load case Q  →  load case Q (commercial, ψ2=0.8)"]
+        );
+        let q = &s.model().load_cases["Q"];
+        assert_eq!(q.category, Some(core_bim::LoadCategory::Commercial));
+        assert_eq!(q.psi2, Some(0.8));
+        assert_eq!(q.description, "Offices");
+        assert_eq!(q.nature, core_bim::LoadNature::Variable);
+        s.execute(
+            &json_cmds(r#"[{"op": "update_load_case", "id": "Q", "clear": ["psi2"]}]"#),
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().load_cases["Q"].psi2, None);
+        assert_eq!(
+            s.model().load_cases["Q"].category,
+            Some(core_bim::LoadCategory::Commercial)
+        );
+        s.undo(&h).unwrap();
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().load_cases["Q"], before);
+        s.redo(&h).unwrap();
+        assert_eq!(s.model().load_cases["Q"].psi2, Some(0.8));
+
+        for (text, msg) in [
+            (
+                r#"[{"op": "update_load_case", "id": "Nope", "psi2": 0.5}]"#,
+                "unknown load case 'Nope'",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q"}]"#,
+                "nothing to change",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q", "psi2": 0.5, "clear": ["psi2"]}]"#,
+                "'psi2' is both set and cleared",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "G", "category": "residential"}]"#,
+                "is for variable load cases, not permanent ones",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q", "psi0": 2}]"#,
+                "psi0 must be between 0 and 1",
+            ),
+        ] {
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{text}: {err}");
+        }
+        // the nature is not a field of the command
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "update_load_case", "id": "Q", "clear": ["nature"]}]"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn combination_settings_change_only_the_given_fields_and_undo() {
+        use core_bim::{Approach, CombinationSettings, ExceptionalPsi2, StructureType, TwinRule};
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "settings");
+        assert_eq!(
+            s.model().combination_settings,
+            CombinationSettings::default()
+        );
+        assert_eq!(
+            s.summary().combination_settings,
+            CombinationSettings::default()
+        );
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"approach": "separated", "special": true}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"structure": "type1", "favourable_twins": "all", "exceptional_psi2": "earthquake"}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let n = s.model().combination_settings.nbr8681;
+        assert_eq!(n.approach, Approach::Separated, "kept");
+        assert!(n.special, "kept");
+        assert_eq!(n.structure, StructureType::Type1);
+        assert_eq!(n.favourable_twins, TwinRule::All);
+        assert_eq!(n.exceptional_psi2, ExceptionalPsi2::Earthquake);
+        assert_eq!(s.summary().combination_settings.nbr8681, n);
+        s.undo(&h).unwrap();
+        let n = s.model().combination_settings.nbr8681;
+        assert_eq!(
+            (n.approach, n.special, n.structure),
+            (Approach::Separated, true, StructureType::Type2)
+        );
+        s.undo(&h).unwrap();
+        assert_eq!(
+            s.model().combination_settings,
+            CombinationSettings::default()
+        );
+        let err = s
+            .execute(
+                &json_cmds(r#"[{"op": "set_combination_settings", "nbr8681": {}}]"#),
+                &h,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing to change"), "{err}");
+        // a misspelt setting is refused rather than ignored
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"aproach": "separated"}}]"#
+            )
+            .is_err()
+        );
+    }
+
+    /// The NBR 8681 rule set reads the categories, overrides and settings (RFC 0007, phase 2);
+    /// the other workspaces generate the same combinations, names included, whatever they are.
+    #[test]
+    fn categories_and_settings_change_only_the_nbr8681_combinations() {
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        for ws in ["br-abnt", "us", "eu", "in"] {
+            let mut s = Session::new_in("t", "en-US", ws);
+            s.execute(
+                &json_cmds(r#"[{"op": "create_load_case", "id": "W1", "nature": "wind"}]"#),
+                &h,
+            )
+            .unwrap();
+            let plain = s.combinations();
+            let plain_notes = s.combination_notes();
+            s.execute(
+                &json_cmds(
+                    r#"[{"op": "update_load_case", "id": "G", "category": "self_weight_steel", "gamma": 1.1},
+                        {"op": "update_load_case", "id": "Q", "category": "storage", "psi0": 0.9,
+                         "reverses_permanent": true},
+                        {"op": "set_combination_settings", "nbr8681": {"approach": "separated",
+                         "structure": "large_bridge", "favourable_twins": "all", "special": true,
+                         "exceptional_psi2": "fire"}}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+            if ws != "br-abnt" {
+                assert_eq!(s.combinations(), plain, "{ws}");
+                assert!(plain_notes.is_empty() && s.combination_notes().is_empty());
+                continue;
+            }
+            assert_eq!(plain_notes, ["note.nbr8681_uncategorized"]);
+            assert_eq!(s.summary().combination_notes, ["note.nbr8681_special_psi0"]);
+            let names: Vec<String> = s.combinations().into_iter().map(|c| c.name).collect();
+            // G: override 1.1 (normal) and Table 1 steel 1.15 (special); Q storage: 1.5 and
+            // 1.3, ψ0 override 0.9; wind 1.4 and 1.2, ψ0 0.6; favourable twins for all
+            assert_eq!(
+                names[..8],
+                [
+                    "ELU1: 1.10G*+1.50Q+0.84W1",
+                    "ELU2: 1.10G*+1.35Q*+1.40W1",
+                    "ELU3: 1.00G+1.50Q",
+                    "ELU4: 1.00G+1.40W1",
+                    "ELU-ESP5: 1.15G+1.30Q+0.72W1",
+                    "ELU-ESP6: 1.15G+1.17Q*+1.20W1",
+                    "ELU-ESP7: 1.00G+1.30Q",
+                    "ELU-ESP8: 1.00G+1.20W1",
+                ]
+            );
+            assert!(names[8].starts_with("ELS-QP"), "{names:?}");
+        }
     }
 }

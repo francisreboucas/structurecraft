@@ -37,9 +37,9 @@ note.exposure_default = Classe de agressividade não informada: adotada a classe
 note.no_slenderness = Excentricidade mínima e efeitos de 2ª ordem não considerados.
 note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
 note.as_min_assumed = Adotada armadura longitudinal mínima (0,4% Ac).
-note.nbr8681_uncategorized = Casos de carga sem categoria da NBR 8681 usam os coeficientes simplificados: γ = 1,4 (1,0 para ações permanentes favoráveis; os valores de edificação tipo 2 nas combinações especiais e excepcionais), ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (vento 0,6 / 0,3 / 0). Defina a categoria de cada caso para usar a sua linha das tabelas.
-note.nbr8681_psi_not_tabulated = Ações truncadas e de construção não têm linha na Tabela 6 da NBR 8681: adotados ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (defina psi0, psi1 e psi2 no caso de carga).
-note.nbr8681_special_psi0 = Combinações especiais e de construção usam ψ0,ef = ψ0 (NBR 8681 5.1.3.2: ψ2 apenas quando a ação especial tem duração muito curta).
+note.nbr8681_uncategorized = Casos de carga sem categoria da NBR 8681 usam os coeficientes simplificados: γ = 1,4 (1,0 para ações permanentes favoráveis; 1,3 / 1,2 para ações permanentes e 1,2 / 1,0 para variáveis nas combinações especiais e excepcionais, como na Tabela 11.1 da NBR 6118), ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (vento 0,6 / 0,3 / 0). Defina a categoria de cada caso para usar a sua linha das tabelas.
+note.nbr8681_psi_not_tabulated = Ações truncadas e de construção não têm linha na Tabela 6 da NBR 8681: adotados ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (defina psi0, psi1 e psi2 no caso de carga). Água em silos e reservatórios usa a categoria silo_reservoir (ψ = 1,0, nota d da Tabela 6).
+note.nbr8681_special_psi0 = Combinações especiais e de construção usam ψ0,ef = ψ0 (NBR 8681 5.1.3.2); defina special_companions como psi2 quando a ação principal tem duração muito curta.
 
 ## Status
 status.pass = OK
@@ -1412,39 +1412,41 @@ ui.action.strip_footing = Sapata corrida sob as paredes selecionadas…
 ui.action.pile_cap = Bloco sobre estacas sob os pilares selecionados…
 load_category.none = Nenhuma (coeficientes simplificados)
 load_category.self_weight_steel = Peso próprio de estruturas metálicas
+load_category.equipment = Equipamentos
 load_category.self_weight_precast = Peso próprio de estruturas pré-moldadas
+load_category.self_weight_timber = Peso próprio de estruturas de madeira
 load_category.self_weight_cast = Peso próprio de estruturas moldadas no local
 load_category.industrialized = Elementos construtivos industrializados
 load_category.industrialized_in_situ = Elementos industrializados com adições in loco
-load_category.general = Elementos construtivos em geral e equipamentos
+load_category.general = Alvenarias, revestimentos e contrapisos
 load_category.indirect = Ações indiretas (recalques, retração)
+load_category.prestress = Protensão
 load_category.residential = Edificação residencial
 load_category.commercial = Escritórios e lojas
-load_category.storage = Garagens e depósitos
+load_category.storage = Garagens, depósitos e coberturas
 load_category.temperature = Variações de temperatura
 load_category.truncated = Ações truncadas
+load_category.silo_reservoir = Silos e reservatórios
 load_category.construction = Cargas de construção
 load_category.footbridge = Passarelas de pedestres
 load_category.road_bridge = Pontes rodoviárias
 load_category.rail_bridge = Pontes ferroviárias
-load_category.rail_bridge_specialized = Pontes ferroviárias especializadas
 load_category.crane_runway = Vigas de rolamento de pontes rolantes
 load_category.reverses = Inverte o efeito das ações permanentes (empuxo de terra ou de líquidos)
 combo.approach = Consideração das ações
 combo.approach.separated = Ações consideradas separadamente
 combo.approach.grouped = Ações agrupadas
-combo.structure = Tipo de estrutura
-combo.structure.large_bridge = Grandes pontes
-combo.structure.type1 = Edificação tipo 1 ou pontes em geral
-combo.structure.type2 = Edificação tipo 2
 combo.twins = Ações permanentes favoráveis
 combo.twins.auto = Automático: quando o vento ou uma ação que inverte o efeito é a principal
 combo.twins.all = Todas as combinações
 combo.special = Combinações especiais ou de construção
-combo.exc_psi2 = ψ2 excepcional
-combo.exc_psi2.table = Tabela
-combo.exc_psi2.earthquake = Sismo: ψ2 = 0
-combo.exc_psi2.fire = Incêndio: 0,7·ψ2
+combo.special_companions = Ações secundárias nas combinações especiais
+combo.special_companions.psi0 = ψ0
+combo.special_companions.psi2 = ψ2: a ação principal tem duração muito curta
+combo.exc_companions = Ações secundárias nas combinações excepcionais
+combo.exc_companions.psi2 = ψ2: explosão, impacto (duração muito curta)
+combo.exc_companions.psi0 = ψ0
+combo.exc_companions.fire = Incêndio: 0,7·ψ2
 report.loads = Cargas e combinações
 report.load_cases = Casos de carga
 report.case = Caso

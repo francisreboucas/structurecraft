@@ -141,22 +141,24 @@ enum Cmd {
     /// settings first (the others keep their value).
     Combinations {
         file: PathBuf,
-        /// separated (γ per category, NBR 8681 Tables 1 and 4) | grouped (one γ per structure
-        /// type, Tables 2 and 5).
+        /// separated (γ per category, NBR 8681 Tables 1 and 4; the default) | grouped (one γ
+        /// for the permanent actions and one for the variable ones, Tables 2 and 5).
         #[arg(long)]
         approach: Option<String>,
-        /// Structure type of the grouped approach: large_bridge | type1 | type2.
-        #[arg(long)]
-        structure: Option<String>,
         /// Twins with favourable permanent actions: auto (when a reversing action leads) | all.
         #[arg(long)]
         favourable_twins: Option<String>,
         /// Special (ELU-ESP) combinations even without a construction case: true | false.
         #[arg(long)]
         special: Option<bool>,
-        /// ψ2 of the exceptional combinations: table | earthquake | fire.
+        /// ψ0,ef of the companions in special combinations: psi0 | psi2 (the leading action
+        /// lasts a very short time).
         #[arg(long)]
-        exceptional_psi2: Option<String>,
+        special_companions: Option<String>,
+        /// ψ0,ef of the companions in exceptional combinations: psi2 (explosion, impact) |
+        /// psi0 | fire (0.7·ψ2).
+        #[arg(long)]
+        exceptional_companions: Option<String>,
     },
     /// Isolated footings under columns.
     #[command(subcommand)]
@@ -603,10 +605,11 @@ enum LoadCmd {
         nature: Option<String>,
         #[arg(long)]
         description: Option<String>,
-        /// Row of the NBR 8681 tables. Permanent: self_weight_steel, self_weight_precast,
-        /// self_weight_cast, industrialized, industrialized_in_situ, general, indirect.
-        /// Variable: residential, commercial, storage, temperature, truncated, construction,
-        /// footbridge, road_bridge, rail_bridge, rail_bridge_specialized, crane_runway.
+        /// Row of the NBR 8681:2025 tables. Permanent: self_weight_steel, equipment,
+        /// self_weight_precast, self_weight_timber, self_weight_cast, industrialized,
+        /// industrialized_in_situ, general, indirect, prestress. Variable: residential,
+        /// commercial, storage, temperature, truncated, silo_reservoir, construction,
+        /// footbridge, road_bridge, rail_bridge, crane_runway.
         #[arg(long)]
         category: Option<String>,
         /// Override of the unfavourable γ (≥ 0).
@@ -1699,18 +1702,21 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         Cmd::Combinations {
             file,
             approach,
-            structure,
             favourable_twins,
             special,
-            exceptional_psi2,
+            special_companions,
+            exceptional_companions,
         } => {
             let (mut s, out) = open(cli, file)?;
             let patch = app_api::Nbr8681Patch {
                 approach: parse_setting("approach", approach)?,
-                structure: parse_setting("structure", structure)?,
                 favourable_twins: parse_setting("favourable-twins", favourable_twins)?,
                 special: *special,
-                exceptional_psi2: parse_setting("exceptional-psi2", exceptional_psi2)?,
+                special_companions: parse_setting("special-companions", special_companions)?,
+                exceptional_companions: parse_setting(
+                    "exceptional-companions",
+                    exceptional_companions,
+                )?,
             };
             let change = if patch.is_empty() {
                 None
@@ -1742,14 +1748,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 let n = &settings.nbr8681;
                 let id = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
                 t += &format!(
-                    "{} · NBR 8681 settings: approach {} · structure {} · favourable twins {} · \
-                     special {} · exceptional ψ2 {}\n",
+                    "{} · NBR 8681 settings: approach {} · favourable twins {} · special {} · \
+                     special companions {} · exceptional companions {}\n",
                     s.workspace().combinations_name,
                     id(serde_json::json!(n.approach)),
-                    id(serde_json::json!(n.structure)),
                     id(serde_json::json!(n.favourable_twins)),
                     n.special,
-                    id(serde_json::json!(n.exceptional_psi2)),
+                    id(serde_json::json!(n.special_companions)),
+                    id(serde_json::json!(n.exceptional_companions)),
                 );
                 for c in &cases {
                     let mut extra = vec![c.nature.id().to_string()];
@@ -2172,14 +2178,15 @@ mod tests {
             ])
             .is_ok()
         );
-        use app_api::core_bim::{Approach, StructureType};
+        use app_api::core_bim::{Approach, ExceptionalCompanions};
         assert_eq!(
             parse_setting::<Approach>("approach", &Some("Separated".into())).unwrap(),
             Some(Approach::Separated)
         );
         assert_eq!(
-            parse_setting::<StructureType>("structure", &Some("large-bridge".into())).unwrap(),
-            Some(StructureType::LargeBridge)
+            parse_setting::<ExceptionalCompanions>("exceptional-companions", &Some("Fire".into()))
+                .unwrap(),
+            Some(ExceptionalCompanions::Fire)
         );
         assert_eq!(parse_setting::<Approach>("approach", &None).unwrap(), None);
         let e = parse_setting::<Approach>("approach", &Some("mixed".into()))

@@ -6,8 +6,8 @@
 //! elements created earlier **in the same batch**.
 
 use core_bim::{
-    Approach, ExceptionalPsi2, GridDirection, LoadCategory, LoadDirection, LoadNature, MemberKind,
-    Releases, SectionRef, StructureType, TwinRule,
+    Approach, ExceptionalCompanions, GridDirection, LoadCategory, LoadDirection, LoadNature,
+    MemberKind, Releases, SectionRef, SpecialCompanions, TwinRule,
 };
 use serde::{Deserialize, Serialize};
 
@@ -141,12 +141,13 @@ pub enum Command {
         moment: [f64; 3],
     },
     /// Creates a load case ("W1" wind, "Q2" another live load…). `category` is its row of the
-    /// NBR 8681 tables (RFC 0007), which must fit the nature: permanent `self_weight_steel`,
-    /// `self_weight_precast`, `self_weight_cast`, `industrialized`, `industrialized_in_situ`,
-    /// `general`, `indirect`; variable `residential`, `commercial`, `storage`, `temperature`,
-    /// `truncated`, `construction`, `footbridge`, `road_bridge`, `rail_bridge`,
-    /// `rail_bridge_specialized`, `crane_runway`; none for wind and accidental cases. The
-    /// overrides replace the table values: `gamma` (unfavourable γ, ≥ 0), `gamma_fav`
+    /// NBR 8681:2025 tables (RFC 0007), which must fit the nature: permanent
+    /// `self_weight_steel`, `equipment`, `self_weight_precast`, `self_weight_timber`,
+    /// `self_weight_cast`, `industrialized`, `industrialized_in_situ`, `general`, `indirect`,
+    /// `prestress`; variable `residential`, `commercial`, `storage`, `temperature`,
+    /// `truncated`, `silo_reservoir`, `construction`, `footbridge`, `road_bridge`,
+    /// `rail_bridge`, `crane_runway`; none for wind and accidental cases. The overrides replace
+    /// the table values in every combination type: `gamma` (unfavourable γ, ≥ 0), `gamma_fav`
     /// (favourable γ, ≥ 0), `psi0`, `psi1`, `psi2` (0 to 1). `reverses_permanent` marks a
     /// variable action that can reverse the permanent ones (earth or liquid pressure).
     CreateLoadCase {
@@ -507,13 +508,10 @@ impl std::str::FromStr for LoadCaseField {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Nbr8681Patch {
-    /// `separated` (γ per category, Tables 1 and 4) or `grouped` (one γ per structure type,
-    /// Tables 2 and 5; the default).
+    /// `separated` (γ per category, Tables 1 and 4; the default) or `grouped` (one γ for the
+    /// permanent actions and one for the variable ones, Tables 2 and 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approach: Option<Approach>,
-    /// Structure type of the grouped approach: `large_bridge`, `type1` or `type2` (default).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub structure: Option<StructureType>,
     /// Twins with favourable permanent actions: `auto` (when a reversing action leads; the
     /// default) or `all`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -521,10 +519,14 @@ pub struct Nbr8681Patch {
     /// Special (ELU-ESP) combinations even without a `construction` case.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub special: Option<bool>,
-    /// ψ2 of the exceptional combinations: `table` (default), `earthquake` (0) or `fire`
-    /// (0.7·ψ2).
+    /// ψ0,ef of the companion actions of special combinations: `psi0` (default) or `psi2`
+    /// (the leading action lasts a very short time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exceptional_psi2: Option<ExceptionalPsi2>,
+    pub special_companions: Option<SpecialCompanions>,
+    /// ψ0,ef of the companion actions of exceptional combinations: `psi2` (a very short
+    /// exceptional action: explosion, impact; the default), `psi0` or `fire` (0.7·ψ2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptional_companions: Option<ExceptionalCompanions>,
 }
 
 impl Nbr8681Patch {
@@ -537,17 +539,17 @@ impl Nbr8681Patch {
         if let Some(v) = self.approach {
             s.approach = v;
         }
-        if let Some(v) = self.structure {
-            s.structure = v;
-        }
         if let Some(v) = self.favourable_twins {
             s.favourable_twins = v;
         }
         if let Some(v) = self.special {
             s.special = v;
         }
-        if let Some(v) = self.exceptional_psi2 {
-            s.exceptional_psi2 = v;
+        if let Some(v) = self.special_companions {
+            s.special_companions = v;
+        }
+        if let Some(v) = self.exceptional_companions {
+            s.exceptional_companions = v;
         }
         s
     }

@@ -359,24 +359,23 @@ pub fn approach_key(a: core_bim::Approach) -> &'static str {
         core_bim::Approach::Grouped => "combo.approach.grouped",
     }
 }
-pub fn structure_key(s: core_bim::StructureType) -> &'static str {
-    match s {
-        core_bim::StructureType::LargeBridge => "combo.structure.large_bridge",
-        core_bim::StructureType::Type1 => "combo.structure.type1",
-        core_bim::StructureType::Type2 => "combo.structure.type2",
-    }
-}
 pub fn twins_key(r: core_bim::TwinRule) -> &'static str {
     match r {
         core_bim::TwinRule::Auto => "combo.twins.auto",
         core_bim::TwinRule::All => "combo.twins.all",
     }
 }
-pub fn psi2_key(p: core_bim::ExceptionalPsi2) -> &'static str {
+pub fn special_companions_key(p: core_bim::SpecialCompanions) -> &'static str {
     match p {
-        core_bim::ExceptionalPsi2::Table => "combo.exc_psi2.table",
-        core_bim::ExceptionalPsi2::Earthquake => "combo.exc_psi2.earthquake",
-        core_bim::ExceptionalPsi2::Fire => "combo.exc_psi2.fire",
+        core_bim::SpecialCompanions::Psi0 => "combo.special_companions.psi0",
+        core_bim::SpecialCompanions::Psi2 => "combo.special_companions.psi2",
+    }
+}
+pub fn exceptional_companions_key(p: core_bim::ExceptionalCompanions) -> &'static str {
+    match p {
+        core_bim::ExceptionalCompanions::Psi2 => "combo.exc_companions.psi2",
+        core_bim::ExceptionalCompanions::Psi0 => "combo.exc_companions.psi0",
+        core_bim::ExceptionalCompanions::Fire => "combo.exc_companions.fire",
     }
 }
 
@@ -458,21 +457,16 @@ pub fn loads_html(model: &Model, f: &Formatter) -> String {
             t("combo.approach"),
             t(approach_key(s.approach))
         );
-        if s.approach == core_bim::Approach::Grouped {
-            h += &format!(
-                "<tr><td>{}</td><td>{}</td></tr>",
-                t("combo.structure"),
-                t(structure_key(s.structure))
-            );
-        }
         h += &format!(
-            "<tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table>",
+            "<tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table>",
             t("combo.twins"),
             t(twins_key(s.favourable_twins)),
             t("combo.special"),
             yes_no(s.special),
-            t("combo.exc_psi2"),
-            t(psi2_key(s.exceptional_psi2))
+            t("combo.special_companions"),
+            t(special_companions_key(s.special_companions)),
+            t("combo.exc_companions"),
+            t(exceptional_companions_key(s.exceptional_companions))
         );
     }
     let combos = (ws.combine)(&cases, settings);
@@ -880,7 +874,7 @@ mod tests {
             {"op": "create_load_case", "id": "E1", "nature": "variable",
              "reverses_permanent": true},
             {"op": "set_combination_settings",
-             "nbr8681": {"approach": "separated", "special": true}}
+             "nbr8681": {"approach": "grouped", "special": true}}
         ]))
         .unwrap();
         s.execute(&cmds, &ctx).unwrap();
@@ -889,12 +883,14 @@ mod tests {
         for want in [
             "Cargas e combinações",
             "Peso próprio de estruturas metálicas",
-            "Garagens e depósitos",
+            "Garagens, depósitos e coberturas",
             "ψ2 = 0,80",
             "Inverte o efeito das ações permanentes",
             "Nenhuma (coeficientes simplificados)",
-            "Ações consideradas separadamente",
+            "Ações agrupadas",
             "Combinações especiais ou de construção",
+            "Ações secundárias nas combinações excepcionais",
+            "ψ2: explosão, impacto (duração muito curta)",
             "<th colspan=\"2\">ELU</th>",
             "<th colspan=\"2\">ELU-ESP</th>",
             "<th colspan=\"2\">ELS-QP</th>",
@@ -902,8 +898,6 @@ mod tests {
         ] {
             assert!(h.contains(want), "{want} missing in {h}");
         }
-        // separated approach: no structure type row
-        assert!(!h.contains("Tipo de estrutura"));
         // each combination's expression, and every note
         for c in s.combinations() {
             let expr = c.name.split_once(':').map_or("", |x| x.1).trim();
@@ -916,7 +910,7 @@ mod tests {
         }
         // and the whole report carries it
         let html = html_report(s.model(), &[], &f, &trace(&s, "test"));
-        assert!(html.contains("Garagens e depósitos"));
+        assert!(html.contains("Garagens, depósitos e coberturas"));
     }
 
     /// Other workspaces list the cases and combinations without NBR 8681 categories.

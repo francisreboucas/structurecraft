@@ -39,6 +39,15 @@ The **Applications and components** panel (beside Properties) is a visual catalo
 stcad apply demo.stcad examples/components.json   # bracing, rods, stair, guardrail, panels
 ```
 
+The **Concrete** tab places beams, columns and **structural walls** (two clicks in plan) and makes **footings**, **strip footings** and **pile caps** under the selected columns or walls. All are checked in the four concrete codes (soil, flexure, shear, strut and tie, pile loads) and go into the bar schedule, the bill of materials and IFC:
+
+```bash
+stcad apply demo.stcad examples/concrete-foundations.json   # a wall on a strip footing, columns on pile caps
+stcad wall add demo.stcad --from 0,5 --to 5,5 --base 0 --top 3 --t 0.2 --material C30
+stcad pile-cap add demo.stcad --column P1 --b 1.6 --l 0.6 --h 0.7 --material C30 \
+  --pile -0.5,0 --pile 0.5,0 --diameter 0.4 --length 12 --capacity 600
+```
+
 ## Project files
 
 A project is `name.stcad`, a versioned RON document with the model and its journal (who changed

@@ -82,6 +82,16 @@ pub enum MemberKind {
     Beam,
     Column,
     Brace,
+    /// Structural wall (RFC 0006): a vertical member whose rectangular section is the wall's
+    /// thickness (`b`) by its length (`h`), turned to the wall's direction.
+    Wall,
+}
+
+impl MemberKind {
+    /// Columns and walls: vertical members whose lower end is their base.
+    pub fn is_vertical(self) -> bool {
+        matches!(self, MemberKind::Column | MemberKind::Wall)
+    }
 }
 
 /// Physical categories. Closed enum on purpose: adding a category is a contract
@@ -111,6 +121,22 @@ pub enum ElementKind {
         b: f64,
         l: f64,
         h: f64,
+    },
+    /// Strip footing (RFC 0006): `axis` is the centre line of its top, `b` the width and `h`
+    /// the height (m).
+    StripFooting { axis: Line3, b: f64, h: f64 },
+    /// Pile cap (RFC 0006): `position` is the centre of its top, B along X, L along Y (m).
+    PileCap {
+        position: Point3,
+        b: f64,
+        l: f64,
+        h: f64,
+    },
+    /// Pile (RFC 0006): `position` is the centre of its head; it goes down `length` (m).
+    Pile {
+        position: Point3,
+        diameter: f64,
+        length: f64,
     },
     Plate {
         outline: Vec<Point3>,

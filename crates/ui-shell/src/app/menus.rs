@@ -134,6 +134,7 @@ impl StructureApp {
                 (MemberKind::Brace, MaterialFamily::Steel),
                 (MemberKind::Beam, MaterialFamily::Concrete),
                 (MemberKind::Column, MaterialFamily::Concrete),
+                (MemberKind::Wall, MaterialFamily::Concrete),
             ] {
                 if kind == MemberKind::Beam && family == MaterialFamily::Concrete {
                     ui.separator();

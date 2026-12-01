@@ -78,7 +78,7 @@ impl PlaceSettings {
                 match kind {
                     MemberKind::Column => pick(&["HP310x79", "W310x97", "HEB300", "W250x73"]),
                     MemberKind::Beam => pick(&["W310x38.7", "IPE300", "W250x25.3"]),
-                    MemberKind::Brace => pick(&["W150x13", "W200x15", "IPE160"]),
+                    MemberKind::Brace | MemberKind::Wall => pick(&["W150x13", "W200x15", "IPE160"]),
                 },
                 (20.0, 50.0),
             ),
@@ -90,10 +90,11 @@ impl PlaceSettings {
                     .unwrap_or("C30")
                     .to_string(),
                 String::new(),
-                if kind == MemberKind::Column {
-                    (25.0, 40.0)
-                } else {
-                    (20.0, 50.0)
+                match kind {
+                    MemberKind::Column => (25.0, 40.0),
+                    // a wall's thickness; its length comes from the clicks
+                    MemberKind::Wall => (20.0, 0.0),
+                    _ => (20.0, 50.0),
                 },
             ),
         };
@@ -150,6 +151,7 @@ pub(crate) fn tool_key(kind: MemberKind, family: MaterialFamily) -> String {
         MemberKind::Beam => "beam",
         MemberKind::Column => "column",
         MemberKind::Brace => "brace",
+        MemberKind::Wall => "wall",
     };
     format!("{f}.{k}")
 }
@@ -365,6 +367,55 @@ impl StructureApp {
             (MemberKind::Brace, ViewKind::Plan(_)) => {
                 return self.error(tr(self.locale, "ui.err.brace_in_elevation"));
             }
+            (MemberKind::Wall, _) => {
+                // a wall's base line takes two clicks on a level; it rises like a column
+                let q = [p[0], p[1], p[2]];
+                let Some(a) = self.pending.take() else {
+                    self.pending = Some(q);
+                    return;
+                };
+                let i = match self.view_kind {
+                    ViewKind::Plan(lid) => levels.iter().position(|l| l.id == lid),
+                    _ => levels
+                        .iter()
+                        .position(|l| (l.elevation - p[2]).abs() < 0.02),
+                };
+                let (zb, zt) = match column_span(&levels, i.unwrap_or(0), &s) {
+                    Ok(span) => span,
+                    Err(key) => return self.error(tr(self.locale, key)),
+                };
+                let level = levels
+                    .iter()
+                    .rev()
+                    .find(|l| l.elevation <= zb + 0.02)
+                    .map(|l| l.name.clone());
+                let mut marks = ws.marks;
+                let prefix = s.mark_prefix.trim();
+                if !prefix.is_empty() {
+                    marks[1] = prefix;
+                }
+                let name = if prefix.is_empty() {
+                    next_mark(&m, kind, marks)
+                } else {
+                    next_mark(&m, MemberKind::Column, marks)
+                };
+                let intent = tra(self.locale, "ui.intent.member", &[("element", &name)]);
+                let cmd = Command::CreateWall {
+                    start: [a[0], a[1]],
+                    end: [q[0], q[1]],
+                    base: zb,
+                    top: zt,
+                    thickness: s.b_cm / 100.0,
+                    material: s.grade.clone(),
+                    name: Some(name),
+                    level,
+                };
+                if self.run(&intent, vec![cmd]) {
+                    // walls chain like beams: the end starts the next one (Esc stops)
+                    self.pending = Some(q);
+                }
+                return;
+            }
             _ => {
                 // beams sit on their level (or the clicked height) plus the offset
                 let z = |q: [f64; 3]| match named(&s.top_level) {
@@ -401,7 +452,7 @@ impl StructureApp {
         if !prefix.is_empty() {
             let i = match kind {
                 MemberKind::Beam => 0,
-                MemberKind::Column => 1,
+                MemberKind::Column | MemberKind::Wall => 1,
                 MemberKind::Brace => 2,
             };
             marks[i] = prefix;
@@ -459,10 +510,12 @@ impl StructureApp {
         if !prefix.trim().is_empty() {
             let i = match kind {
                 MemberKind::Beam => 0,
-                MemberKind::Column => 1,
+                MemberKind::Column | MemberKind::Wall => 1,
                 MemberKind::Brace => 2,
             };
             marks[i] = prefix.trim();
+            // a typed prefix is used as is, also for walls
+            return next_mark(s.model(), MemberKind::Column, marks);
         }
         next_mark(s.model(), kind, marks)
     }

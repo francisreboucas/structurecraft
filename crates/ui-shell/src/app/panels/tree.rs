@@ -512,22 +512,31 @@ impl NavGroup {
 }
 
 fn kind_key(e: &app_api::core_bim::Element) -> &'static str {
-    match e.member_kind() {
-        Some(MemberKind::Beam) => "ui.kind.beam",
-        Some(MemberKind::Column) => "ui.kind.column",
-        Some(MemberKind::Brace) => "ui.kind.brace",
-        None if matches!(e.kind, ElementKind::Connection { .. }) => "ui.kind.connection",
-        None => "ui.kind.other",
+    match (e.member_kind(), &e.kind) {
+        (Some(MemberKind::Beam), _) => "ui.kind.beam",
+        (Some(MemberKind::Column), _) => "ui.kind.column",
+        (Some(MemberKind::Brace), _) => "ui.kind.brace",
+        (Some(MemberKind::Wall), _) => "ui.kind.wall",
+        (_, ElementKind::Connection { .. }) => "ui.kind.connection",
+        (_, ElementKind::Footing { .. }) => "ui.kind.footing",
+        (_, ElementKind::StripFooting { .. }) => "ui.kind.strip_footing",
+        (_, ElementKind::PileCap { .. }) => "ui.kind.pile_cap",
+        (_, ElementKind::Pile { .. }) => "ui.kind.pile",
+        _ => "ui.kind.other",
     }
 }
 
 fn kind_icon(e: &app_api::core_bim::Element) -> Icon {
-    match e.member_kind() {
-        Some(MemberKind::Column) => Icon::Column,
-        Some(MemberKind::Brace) => Icon::Brace,
-        Some(MemberKind::Beam) => Icon::Beam,
-        None if matches!(e.kind, ElementKind::Connection { .. }) => Icon::Connect,
-        None => Icon::Material,
+    match (e.member_kind(), &e.kind) {
+        (Some(MemberKind::Column), _) => Icon::Column,
+        (Some(MemberKind::Brace), _) => Icon::Brace,
+        (Some(MemberKind::Beam), _) => Icon::Beam,
+        (Some(MemberKind::Wall), _) => Icon::Wall,
+        (_, ElementKind::Connection { .. }) => Icon::Connect,
+        (_, ElementKind::Footing { .. }) => Icon::Footing,
+        (_, ElementKind::StripFooting { .. }) => Icon::StripFooting,
+        (_, ElementKind::PileCap { .. } | ElementKind::Pile { .. }) => Icon::PileCap,
+        _ => Icon::Material,
     }
 }
 

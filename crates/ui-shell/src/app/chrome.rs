@@ -111,6 +111,7 @@ impl StructureApp {
                     MemberKind::Beam => "ui.kind.beam",
                     MemberKind::Column => "ui.kind.column",
                     MemberKind::Brace => "ui.kind.brace",
+                    MemberKind::Wall => "ui.kind.wall",
                 };
                 let step = if self.pending.is_some() {
                     "ui.status.second_point"

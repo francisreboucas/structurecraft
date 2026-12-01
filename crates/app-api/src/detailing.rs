@@ -43,6 +43,22 @@ fn passes(checks: &[CheckResult]) -> bool {
         .all(|c| c.utilization <= 1.0)
 }
 
+/// Every mesh of bars from `smallest` up, lightest (area per metre) first.
+fn meshes(smallest: f64) -> Vec<BarLayer> {
+    let mut mesh: Vec<BarLayer> = MESH_BARS
+        .iter()
+        .filter(|d| **d >= smallest - 1e-9)
+        .flat_map(|d| {
+            MESH_SPACINGS.iter().map(move |s| BarLayer {
+                diameter: *d,
+                spacing: *s,
+            })
+        })
+        .collect();
+    mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
+    mesh
+}
+
 fn with_ext(e: &Element, key: &str, value: serde_json::Value) -> Element {
     let mut c = e.clone();
     c.ext.insert(key.to_string(), value);
@@ -349,6 +365,136 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                     out.unresolved.push(line);
                 }
                 set(&mut out, e, key, serde_json::to_value(&r).expect("json"));
+            }
+            (ElementKind::Member { .. }, Some(MemberKind::Wall)) => {
+                // the lightest mesh on both faces that passes the wall's checks
+                let key = concrete_domain::wall::EXT_KEY;
+                let cover = concrete_domain::wall::reinforcement(e).map_or(0.025, |r| r.cover);
+                let mut mesh = meshes(0.0063);
+                mesh.retain(|l| l.spacing >= 0.10);
+                let try_w = |v: &BarLayer, h: &BarLayer| {
+                    check(&with_ext(
+                        e,
+                        key,
+                        serde_json::to_value(concrete_domain::wall::WallReinforcement {
+                            vertical: *v,
+                            horizontal: *h,
+                            cover,
+                        })
+                        .expect("json"),
+                    ))
+                };
+                let big = *mesh.last().expect("meshes");
+                let (v, ok1) = first_passing(&mesh, |l| try_w(l, &big));
+                let (h, ok2) = first_passing(&mesh, |l| try_w(&v, l));
+                let r = concrete_domain::wall::WallReinforcement {
+                    vertical: v,
+                    horizontal: h,
+                    cover,
+                };
+                let line = format!(
+                    "{}: vertical ϕ{} @ {:.0}, horizontal ϕ{} @ {:.0} (each face)",
+                    e.label(),
+                    mm(v.diameter),
+                    v.spacing * 1000.0,
+                    mm(h.diameter),
+                    h.spacing * 1000.0
+                );
+                let whole = passes(&check(&with_ext(
+                    e,
+                    key,
+                    serde_json::to_value(&r).expect("json"),
+                )));
+                if ok1 && ok2 && whole {
+                    out.designed.push(line);
+                } else {
+                    out.unresolved.push(line);
+                }
+                set(&mut out, e, key, serde_json::to_value(&r).expect("json"));
+            }
+            (ElementKind::StripFooting { .. }, _) => {
+                let key = concrete_domain::strip_footing::EXT_KEY;
+                let Some(d) = concrete_domain::strip_footing::design(e) else {
+                    out.unresolved.push(format!(
+                        "{}: no allowable soil pressure (concrete.strip_footing)",
+                        e.label()
+                    ));
+                    continue;
+                };
+                let mesh = meshes(0.008);
+                let with = |l: &BarLayer| concrete_domain::strip_footing::StripFootingDesign {
+                    bars: Some(*l),
+                    ..d.clone()
+                };
+                let (x, ok) = first_passing(&mesh, |l| {
+                    check(&with_ext(
+                        e,
+                        key,
+                        serde_json::to_value(with(l)).expect("json"),
+                    ))
+                });
+                let d = with(&x);
+                let line = format!(
+                    "{}: ϕ{} @ {:.0} across",
+                    e.label(),
+                    mm(x.diameter),
+                    x.spacing * 1000.0
+                );
+                let whole = passes(&check(&with_ext(
+                    e,
+                    key,
+                    serde_json::to_value(&d).expect("json"),
+                )));
+                if ok && whole {
+                    out.designed.push(line);
+                } else {
+                    out.unresolved.push(line);
+                }
+                set(&mut out, e, key, serde_json::to_value(&d).expect("json"));
+            }
+            (ElementKind::PileCap { .. }, _) => {
+                let key = concrete_domain::pile_cap::CAP_EXT;
+                let mut d = concrete_domain::pile_cap::cap_design(e);
+                let mesh = meshes(0.010);
+                let big = mesh.last().copied();
+                d.bars_x = big;
+                d.bars_y = big;
+                let try_d = |d: &concrete_domain::pile_cap::PileCapDesign| {
+                    check(&with_ext(e, key, serde_json::to_value(d).expect("json")))
+                };
+                let (x, ok1) = first_passing(&mesh, |l| {
+                    try_d(&concrete_domain::pile_cap::PileCapDesign {
+                        bars_x: Some(*l),
+                        ..d.clone()
+                    })
+                });
+                d.bars_x = Some(x);
+                let (y, ok2) = first_passing(&mesh, |l| {
+                    try_d(&concrete_domain::pile_cap::PileCapDesign {
+                        bars_y: Some(*l),
+                        ..d.clone()
+                    })
+                });
+                d.bars_y = Some(y);
+                let line = format!(
+                    "{}: X ϕ{} @ {:.0}, Y ϕ{} @ {:.0}",
+                    e.label(),
+                    mm(x.diameter),
+                    x.spacing * 1000.0,
+                    mm(y.diameter),
+                    y.spacing * 1000.0
+                );
+                let whole = passes(&check(&with_ext(
+                    e,
+                    key,
+                    serde_json::to_value(&d).expect("json"),
+                )));
+                if ok1 && ok2 && whole {
+                    out.designed.push(line);
+                } else {
+                    out.unresolved.push(line);
+                }
+                set(&mut out, e, key, serde_json::to_value(&d).expect("json"));
             }
             (ElementKind::Footing { .. }, _) => {
                 let key = concrete_domain::footing::EXT_KEY;

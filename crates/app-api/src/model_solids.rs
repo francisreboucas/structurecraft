@@ -65,9 +65,13 @@ pub fn category(e: &Element) -> Category {
             MemberKind::Beam => Category::Beam,
             MemberKind::Column => Category::Column,
             MemberKind::Brace => Category::Brace,
+            MemberKind::Wall => Category::Wall,
         },
         ElementKind::Slab { .. } => Category::Slab,
-        ElementKind::Footing { .. } => Category::Footing,
+        ElementKind::Footing { .. }
+        | ElementKind::StripFooting { .. }
+        | ElementKind::PileCap { .. } => Category::Footing,
+        ElementKind::Pile { .. } => Category::Pile,
         ElementKind::Plate { .. } if crate::components::cladding_panel(e).is_some() => {
             Category::Panel
         }
@@ -274,7 +278,7 @@ pub fn element_solids(model: &Model, e: &Element) -> Vec<Solid> {
             s.add_prism(&ring, |_| top - thickness, |_| top);
             vec![s]
         }
-        ElementKind::Footing { position, b, l, h } => {
+        ElementKind::Footing { position, b, l, h } | ElementKind::PileCap { position, b, l, h } => {
             let mut s = Solid::new(e.id, Category::Footing, family_color(e));
             s.add_box(
                 DVec2::new(position.x, position.y),
@@ -287,6 +291,35 @@ pub fn element_solids(model: &Model, e: &Element) -> Vec<Solid> {
                 position.z - h,
                 position.z,
             );
+            vec![s]
+        }
+        ElementKind::StripFooting { axis, b, h } => {
+            let (a, z) = (DVec2::new(axis.start.x, axis.start.y), axis.start.z);
+            let d = DVec2::new(axis.end.x, axis.end.y) - a;
+            let len = d.length();
+            if len < 1e-9 {
+                return vec![];
+            }
+            let u = d / len;
+            let mut s = Solid::new(e.id, Category::Footing, family_color(e));
+            s.add_box(a, u, u.perp(), 0.0, len, -b / 2.0, b / 2.0, z - h, z);
+            vec![s]
+        }
+        ElementKind::Pile {
+            position,
+            diameter,
+            length,
+        } => {
+            const SIDES: usize = 24;
+            let c = DVec2::new(position.x, position.y);
+            let ring: Vec<DVec2> = (0..SIDES)
+                .map(|k| {
+                    let t = std::f64::consts::TAU * k as f64 / SIDES as f64;
+                    c + diameter / 2.0 * DVec2::new(t.cos(), t.sin())
+                })
+                .collect();
+            let mut s = Solid::new(e.id, Category::Pile, family_color(e));
+            s.add_prism(&ring, |_| position.z - length, |_| position.z);
             vec![s]
         }
     }
@@ -394,9 +427,15 @@ mod tests {
                 ElementKind::Plate { outline, .. } | ElementKind::Slab { outline, .. } => {
                     outline.iter().map(|p| DVec3::new(p.x, p.y, p.z)).collect()
                 }
-                ElementKind::Footing { position, .. } => {
+                ElementKind::Footing { position, .. }
+                | ElementKind::PileCap { position, .. }
+                | ElementKind::Pile { position, .. } => {
                     vec![DVec3::new(position.x, position.y, position.z)]
                 }
+                ElementKind::StripFooting { axis, .. } => vec![
+                    DVec3::new(axis.start.x, axis.start.y, axis.start.z),
+                    DVec3::new(axis.end.x, axis.end.y, axis.end.z),
+                ],
                 ElementKind::Connection { .. } => vec![],
             };
             for p in pts {

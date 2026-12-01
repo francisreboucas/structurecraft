@@ -376,6 +376,23 @@ impl DesignCode for Nbr6118 {
         crate::slab::punching(crate::footing::Family::Nbr6118, ID, ctx, slab, above)
     }
 
+    fn check_strip_footing(
+        &self,
+        on: &[CheckContext],
+        footing: &core_bim::Element,
+    ) -> Vec<CheckResult> {
+        crate::strip_footing::check(crate::footing::Family::Nbr6118, ID, on, footing)
+    }
+
+    fn check_pile_cap(
+        &self,
+        ctx: &CheckContext,
+        cap: &core_bim::Element,
+        piles: &[&core_bim::Element],
+    ) -> Vec<CheckResult> {
+        crate::pile_cap::check(crate::footing::Family::Nbr6118, ID, ctx, cap, piles)
+    }
+
     fn check_footing(&self, ctx: &CheckContext, footing: &core_bim::Element) -> Vec<CheckResult> {
         crate::footing::check(crate::footing::Family::Nbr6118, ID, ctx, footing)
     }
@@ -1061,7 +1078,8 @@ impl DesignCode for Nbr6118 {
                     );
                 }
             }
-            Some(MemberKind::Column) => {
+            Some(MemberKind::Column | MemberKind::Wall) => {
+                out.extend(crate::wall::check(crate::footing::Family::Nbr6118, ID, ctx));
                 let n_max = ctx
                     .results
                     .iter()

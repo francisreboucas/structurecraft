@@ -193,6 +193,23 @@ impl DesignCode for Ec2 {
         crate::slab::punching(crate::footing::Family::Ec2, ID, ctx, slab, above)
     }
 
+    fn check_strip_footing(
+        &self,
+        on: &[CheckContext],
+        footing: &core_bim::Element,
+    ) -> Vec<CheckResult> {
+        crate::strip_footing::check(crate::footing::Family::Ec2, ID, on, footing)
+    }
+
+    fn check_pile_cap(
+        &self,
+        ctx: &CheckContext,
+        cap: &core_bim::Element,
+        piles: &[&core_bim::Element],
+    ) -> Vec<CheckResult> {
+        crate::pile_cap::check(crate::footing::Family::Ec2, ID, ctx, cap, piles)
+    }
+
     fn check_footing(&self, ctx: &CheckContext, footing: &core_bim::Element) -> Vec<CheckResult> {
         crate::footing::check(crate::footing::Family::Ec2, ID, ctx, footing)
     }
@@ -434,7 +451,8 @@ impl DesignCode for Ec2 {
                     );
                 }
             }
-            Some(MemberKind::Column) => {
+            Some(MemberKind::Column | MemberKind::Wall) => {
+                out.extend(crate::wall::check(crate::footing::Family::Ec2, ID, ctx));
                 let ac = b * h;
                 let (as_, dp, provided) =
                     reinforcement::column_steel(ctx.element, 0.002 * ac, 0.05);

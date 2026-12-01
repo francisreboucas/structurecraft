@@ -54,11 +54,13 @@ impl StructureApp {
             MemberKind::Beam => "ui.kind.beam",
             MemberKind::Column => "ui.kind.column",
             MemberKind::Brace => "ui.kind.brace",
+            MemberKind::Wall => "ui.kind.wall",
         };
         let icon = match ty.kind {
             MemberKind::Beam => Icon::Beam,
             MemberKind::Column => Icon::Column,
             MemberKind::Brace => Icon::Brace,
+            MemberKind::Wall => Icon::Wall,
         };
         let mut siblings: Vec<(Id, String)> = m
             .member_types

@@ -226,6 +226,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Concrete detailing: bar schedule (marks, lengths, mass) and DXF detail drawings of beams, columns, slabs and footings
 - [x] Steel shop drawings: members with the holes of their connections, connection plates (DXF)
 - [x] Isolated footings: soil bearing (characteristic combinations, effective area), flexure and punching in the four concrete codes; IFC export/import
-- [ ] Finite-element slabs/shells, pile caps and mats, composite structures
+- [x] Concrete walls (equivalent columns), strip footings, pile caps and piles (RFC 0006): checks in the four codes, detailing, IFC
+- [ ] Finite-element slabs/shells (walls with openings, cores), mats, composite structures
 - [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)
 - [x] Collaboration over the journal: `stcad merge` brings in another copy's transactions (by id, idempotent), with conflicts per entity

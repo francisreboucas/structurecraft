@@ -45,6 +45,8 @@ impl StructureApp {
             .selected
             .filter(|id| m.elements.get(id).and_then(|e| e.member_kind()).is_some());
         let mut create_case = false;
+        // NBR 8681 workspace: the new case takes a category and overrides (RFC 0007)
+        let nbr = self.nbr8681();
         let title = t("ui.form.load.title");
         let target = if self.load_form.nodal {
             t("ui.load.nodal")
@@ -143,7 +145,8 @@ impl StructureApp {
                         f.new_nature = Some(n);
                     }
                     let ok = !f.new_case.trim().is_empty()
-                        && !m.load_cases.contains_key(f.new_case.trim());
+                        && !m.load_cases.contains_key(f.new_case.trim())
+                        && (!nbr || f.new_fields.values().is_ok());
                     if ui
                         .add_enabled(ok, egui::Button::new(t("ui.form.create")))
                         .clicked()
@@ -151,6 +154,10 @@ impl StructureApp {
                         create_case = true;
                     }
                 });
+                if nbr {
+                    let nature = f.new_nature.unwrap_or(LoadNature::Wind);
+                    super::cases::case_fields_ui(ui, &mut f.new_fields, nature, l, "new-case");
+                }
             }
 
             dialog::section(ui, &t("ui.form.sec.application"));
@@ -400,13 +407,21 @@ impl StructureApp {
             let id = self.load_form.new_case.trim().to_string();
             let nature = self.load_form.new_nature.unwrap_or(LoadNature::Wind);
             let intent = tra(l, "ui.intent.load_case", &[("case", &id)]);
-            if self.run(
-                &intent,
-                vec![Command::create_load_case(id.clone(), nature, String::new())],
-            ) {
-                self.load_form.case = id;
-                self.load_form.new_case.clear();
-                self.load_form.adding_case = false;
+            let cmd = if nbr {
+                self.load_form.new_fields.create(&id, nature)
+            } else {
+                Ok(Command::create_load_case(id.clone(), nature, String::new()))
+            };
+            match cmd {
+                Ok(cmd) => {
+                    if self.run(&intent, vec![cmd]) {
+                        self.load_form.case = id;
+                        self.load_form.new_case.clear();
+                        self.load_form.new_fields = Default::default();
+                        self.load_form.adding_case = false;
+                    }
+                }
+                Err(k) => self.error(tr(l, k)),
             }
         }
         match choice {

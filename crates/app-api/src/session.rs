@@ -4851,7 +4851,7 @@ mod tests {
         let f = i18n::Formatter::new(i18n::Locale::PtBr, i18n::UnitSystem::SiKn);
         let html =
             crate::report::html_report(s.model(), &[], &f, &crate::report::trace(&s, "test"));
-        assert!(html.contains("<h2>Cargas</h2>"), "{html}");
+        assert!(html.contains("<h2>Cargas e combinações</h2>"), "{html}");
         assert!(html.contains("Q — variável"), "{html}");
         assert!(
             html.contains("pontual 20,00 kN em 2,500 m · gravidade"),

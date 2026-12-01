@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "name": "Cantilever column under strength-level wind (ASCE 7-22 LRFD combinations)",
+  "source": "ASCE 7-22 2.3.1: wind is strength-level, 1.0W when it leads (Eq. 2.3-4, 1.2D + 1.0W + L + 0.5(Lr or S or R); Eq. 2.3-5, 0.9D + 1.0W) and 0.5W as a companion (Eq. 2.3-3, 1.2D + 1.6(Lr or S or R) + (L or 0.5W)). Cantilever 3 m, fixed base, W1 = 10 kN horizontal at the top, no other load: base shear 1.0·10 = 10 kN and base moment 10·3 = 30 kN·m by statics in LC3 (1.2D + 0.8L + 1.0W, wind leading) and LC4 (0.9D + 1.0W, the favourable-dead twin); LC2 (1.2D + 1.6L + 0.5W) gives 15 kN·m. The pre-2010 factors (1.6W, 0.8W) gave 48 and 24 kN·m. Negative = moment about the column's local axis.",
+  "workspace": "us",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "W1",
+      "nature": "wind"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A992",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 90
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "W1",
+      "force": [
+        10000,
+        0,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "m_max",
+      "combination": "LC3",
+      "value": -30000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "v_max",
+      "combination": "LC3",
+      "value": 10000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "m_max",
+      "combination": "LC4",
+      "value": -30000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "m_max",
+      "combination": "LC2",
+      "value": -15000,
+      "tol": 1e-06
+    }
+  ]
+}

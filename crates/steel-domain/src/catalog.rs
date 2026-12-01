@@ -111,6 +111,66 @@ pub struct BoltGrade {
     /// Optional display names, one per diameter ("M20", `3/4"`).
     #[serde(default)]
     pub labels: Vec<String>,
+    /// The head its standard prescribes (hexagon when the file does not say).
+    #[serde(default)]
+    pub head: HeadShape,
+}
+
+/// The head of a bolt, as its standard prescribes. The nut is always hexagonal: a heavy hex nut
+/// (ASTM A563 DH, EN 14399-3) with a heavy hex bolt, a regular one (ISO 4032) otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadShape {
+    /// Regular hexagon head: ISO 4014/4016/4017, ASTM A307.
+    #[default]
+    Hex,
+    /// Heavy hexagon head of preloadable structural bolts: ASTM A325/A490 (F3125), EN 14399.
+    HeavyHex,
+    /// Cylindrical socket head (cap screw): ISO 4762, ASTM A574.
+    Socket,
+}
+
+/// The sizes of a fastener of nominal diameter `d` (m): head and nut across flats (or the
+/// socket head's diameter), head height and nut height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FastenerSizes {
+    pub head_width: f64,
+    pub head_height: f64,
+    pub nut_width: f64,
+    pub nut_height: f64,
+}
+
+impl HeadShape {
+    /// Nominal sizes from the standards' tables, as proportions of `d`: ISO 4014 / 4032
+    /// (s ≈ 1.5d, k ≈ 0.65d, m ≈ 0.85d), ASTM A325 / A563 heavy hex (F = 1.5d + 1/8",
+    /// H ≈ 5/8 d, nut ≈ d), ISO 4762 (dk = 1.5d, k = d).
+    pub fn sizes(self, d: f64) -> FastenerSizes {
+        match self {
+            HeadShape::Hex => FastenerSizes {
+                head_width: 1.5 * d,
+                head_height: 0.65 * d,
+                nut_width: 1.5 * d,
+                nut_height: 0.85 * d,
+            },
+            HeadShape::HeavyHex => FastenerSizes {
+                head_width: 1.5 * d + 0.003175,
+                head_height: 0.625 * d,
+                nut_width: 1.5 * d + 0.003175,
+                nut_height: 0.98 * d,
+            },
+            HeadShape::Socket => FastenerSizes {
+                head_width: 1.5 * d,
+                head_height: d,
+                nut_width: 1.5 * d,
+                nut_height: 0.85 * d,
+            },
+        }
+    }
+
+    /// The head of a bolt standard from the catalog (hexagon when it is unknown).
+    pub fn of(standard: &str) -> HeadShape {
+        bolt_grade(standard).map(|g| g.head).unwrap_or_default()
+    }
 }
 
 /// Two bolt diameters closer than this (m) are the same diameter: inch sizes are often written
@@ -950,6 +1010,20 @@ pub fn bolt_grade(standard: &str) -> Option<&'static BoltGrade> {
 #[cfg(test)]
 mod tests {
     use core_bim::Fabrication;
+
+    #[test]
+    fn each_standard_has_its_head() {
+        use super::HeadShape::*;
+        assert_eq!(super::HeadShape::of("ASTM A325"), HeavyHex);
+        assert_eq!(super::HeadShape::of("F1554 Gr36"), HeavyHex);
+        assert_eq!(super::HeadShape::of("ISO 4014 8.8"), Hex);
+        assert_eq!(super::HeadShape::of("ISO 4762 8.8"), Socket);
+        assert_eq!(super::HeadShape::of("unknown"), Hex);
+        // ASTM A325 3/4": heavy hex 1 1/4" across flats, nut about as high as d
+        let z = HeavyHex.sizes(0.01905);
+        assert!((z.head_width - 0.03175).abs() < 1e-6);
+        assert!(z.nut_height > 0.95 * 0.01905);
+    }
 
     #[test]
     fn lookup_is_forgiving() {

@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "name": "Square slab on four corner columns under a central point load",
+  "source": "Statics and symmetry (valid for any plate theory): a square slab on four identical corner columns shares a point load P at its centre equally, N = P/4 = 10 kN in each column for P = 40 kN. RFC 0008 benchmark 16: the load is a panel point load on the slab (add_panel_load); the grillage snaps a grid line to it, so it falls on one node. Slab 6 × 6 m, 0.15 m thick, C30, on 30 × 30 cm columns 3 m high. Case Q alone, read in the rare combination ELS-RARA1 where it leads with factor 1.0 (no self-weight).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "P1",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6.0,
+        0,
+        0
+      ],
+      "end": [
+        6.0,
+        0,
+        3.0
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "P2",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6.0,
+        6.0,
+        0
+      ],
+      "end": [
+        6.0,
+        6.0,
+        3.0
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "P3",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        6.0,
+        0
+      ],
+      "end": [
+        0,
+        6.0,
+        3.0
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.3,
+        "h": 0.3
+      },
+      "name": "P4",
+      "level": "L0"
+    },
+    {
+      "op": "create_slab",
+      "level": "L1",
+      "outline": [
+        [
+          0,
+          0
+        ],
+        [
+          6.0,
+          0
+        ],
+        [
+          6.0,
+          6.0
+        ],
+        [
+          0,
+          6.0
+        ]
+      ],
+      "thickness": 0.15,
+      "material": "C30",
+      "name": "L1A"
+    },
+    {
+      "op": "add_panel_load",
+      "element": "L1A",
+      "case": "Q",
+      "kind": "point",
+      "q": 40000.0,
+      "points": [
+        [
+          3.0,
+          3.0
+        ]
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "P1",
+      "result": "n",
+      "combination": "ELS-RARA1",
+      "value": 10000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "P2",
+      "result": "n",
+      "combination": "ELS-RARA1",
+      "value": 10000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "P3",
+      "result": "n",
+      "combination": "ELS-RARA1",
+      "value": 10000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "P4",
+      "result": "n",
+      "combination": "ELS-RARA1",
+      "value": 10000.0,
+      "tol": 1e-06
+    }
+  ]
+}

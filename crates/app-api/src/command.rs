@@ -7,7 +7,8 @@
 
 use core_bim::{
     Approach, ExceptionalPsi2, GridDirection, LoadCategory, LoadDirection, LoadNature, MemberKind,
-    MemberLoadKind, Releases, SectionRef, StructureType, TwinRule,
+    MemberLoadKind, PanelLoadDirection, PanelLoadKind, Releases, SectionRef, StructureType,
+    TwinRule,
 };
 use serde::{Deserialize, Serialize};
 
@@ -181,6 +182,51 @@ pub enum Command {
         translation: [f64; 3],
         #[serde(default)]
         rotation: [f64; 3],
+    },
+    /// A load on a slab or a wall (RFC 0008). `points` are panel coordinates in m: `[x, y]` in
+    /// plan for a slab (like its outline), `[s, z]` for a wall (`s` along its base line from
+    /// its start, `z` the elevation). `kind`: `point` (`q` N at one point), `line` (`q` N/m at
+    /// the first of two points to `q2`, default `q`, at the second), `pressure` (default; `q`
+    /// Pa over the polygon `points`, or the whole panel without points), `hydrostatic`
+    /// (p = `q` + `gamma`·(`z0` − z) at and below `z0`, 0 above; `q` Pa, default 0, `gamma`
+    /// N/m³, `z0` m required; over a polygon or the whole panel: water, or soil with γ·K and
+    /// p0 = K·surcharge) or `temperature` (`dt` uniform change and `dt_t` gradient through the
+    /// thickness, K: top minus bottom for a slab, the +z face minus the −z face for a wall).
+    /// `direction`: `normal` (default; downward on a slab, the wall's local z, to the left of
+    /// its base line looking from start to end) or the global `gravity`, `x`, `y`, `z`; a slab
+    /// takes only `normal`, `gravity` and `z`. A hydrostatic load on a slab is the uniform
+    /// pressure at its elevation. Examples: `{"op": "add_panel_load", "element": "L1", "case":
+    /// "Q", "kind": "point", "q": 10000, "points": [[2.5, 2]]}`, `{"op": "add_panel_load",
+    /// "element": "L1", "case": "Q", "q": 3000, "points": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]}`,
+    /// `{"op": "add_panel_load", "element": "PAR1", "case": "H", "kind": "hydrostatic",
+    /// "gamma": 10000, "z0": 3}`.
+    AddPanelLoad {
+        element: String,
+        case: String,
+        #[serde(default)]
+        kind: PanelLoadKind,
+        #[serde(default)]
+        direction: PanelLoadDirection,
+        /// N (point), N/m (line), Pa (pressure, p0 of hydrostatic).
+        #[serde(default)]
+        q: Option<f64>,
+        /// Line: the value at the second point (default `q`).
+        #[serde(default)]
+        q2: Option<f64>,
+        #[serde(default)]
+        points: Vec<[f64; 2]>,
+        /// Hydrostatic: unit weight (N/m³).
+        #[serde(default)]
+        gamma: Option<f64>,
+        /// Hydrostatic: the level of the free surface (m).
+        #[serde(default)]
+        z0: Option<f64>,
+        /// Temperature: uniform change (K), positive warming.
+        #[serde(default)]
+        dt: Option<f64>,
+        /// Temperature: gradient through the thickness (K).
+        #[serde(default)]
+        dt_t: Option<f64>,
     },
     /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
     AddNodalLoad {
@@ -488,6 +534,7 @@ impl Command {
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::AddNodalLoad { .. } => "add_nodal_load",
             Command::AddImposedDisplacement { .. } => "add_imposed_displacement",
+            Command::AddPanelLoad { .. } => "add_panel_load",
             Command::CreateLoadCase { .. } => "create_load_case",
             Command::UpdateLoadCase { .. } => "update_load_case",
             Command::SetCombinationSettings { .. } => "set_combination_settings",
@@ -904,6 +951,22 @@ pub const COMMANDS: &[CommandSpec] = &[
             "settlement",
             "support displacement",
             "imposed displacement",
+        ],
+    },
+    CommandSpec {
+        id: "add_panel_load",
+        title_key: "cmd.add_panel_load",
+        mutating: true,
+        aliases: &[
+            "carga na laje",
+            "carga na parede",
+            "pressão",
+            "empuxo",
+            "panel load",
+            "slab load",
+            "wall load",
+            "pressure",
+            "hydrostatic",
         ],
     },
     CommandSpec {

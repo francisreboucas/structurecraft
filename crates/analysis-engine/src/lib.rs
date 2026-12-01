@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 
 use core_bim::{
     Combination, Element, ElementKind, Id, LimitState, LoadDirection, MemberKind, MemberLoadKind,
-    MemberProperties, Model, Point3, Releases, Tolerance,
+    MemberProperties, Model, PanelLoad, PanelLoadDirection, PanelLoadKind, Point3, Releases,
+    Tolerance, WallFrame,
 };
 use serde::{Deserialize, Serialize};
 
@@ -256,7 +257,7 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
             ElementKind::Slab { outline, .. } => outline.first().map_or(0.0, |p| p.z),
             _ => 0.0,
         };
-        let snap: Vec<(f64, f64)> = model
+        let mut snap: Vec<(f64, f64)> = model
             .elements
             .values()
             .filter_map(|m| m.axis())
@@ -264,6 +265,17 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
             .filter(|p| (p.z - z).abs() <= tol.length)
             .map(|p| (p.x, p.y))
             .collect();
+        // and at its point loads and the ends of its line loads, of every case (RFC 0008)
+        snap.extend(
+            model
+                .panel_loads
+                .values()
+                .filter(|l| {
+                    l.element == e.id
+                        && matches!(l.kind, PanelLoadKind::Point | PanelLoadKind::Line)
+                })
+                .flat_map(|l| l.points.iter().map(|p| (p[0], p[1]))),
+        );
         let added = resolver
             .resolve(e)
             .and_then(|props| grillage::add_slab(&mut am, e, &props, tol, &snap));
@@ -599,6 +611,7 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
             u: [t[0], t[1], t[2], r[0], r[1], r[2]],
         });
     }
+    panel_loads(model, am, &mut set);
     for l in model.nodal_loads.values() {
         set.nodal.push(NodalForce {
             position: l.position,
@@ -640,6 +653,313 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
         }
     }
     set
+}
+
+/// Turns the panel loads of the model into the analysis's loads (RFC 0008): nodal forces at the
+/// grid nodes of slabs, member actions on the column of walls, and temperature of the slab's
+/// strips and the wall's column. Loads that cannot be applied are warned about.
+fn panel_loads(model: &Model, am: &AnalyticalModel, set: &mut LoadSet) {
+    let tol = Tolerance::default();
+    for l in model.panel_loads.values() {
+        let Some(e) = model.elements.get(&l.element) else {
+            set.warnings.push(format!(
+                "panel load {} in case {}: its element is missing; ignored",
+                l.id.short(),
+                l.case
+            ));
+            continue;
+        };
+        let label = e.label();
+        let kind = l.kind.name();
+        if !l.points.iter().all(|p| core_bim::on_panel(e, *p, &tol)) {
+            set.warnings.push(format!(
+                "{label}: a {kind} load in case {} lies outside the panel and was ignored",
+                l.case
+            ));
+            continue;
+        }
+        let temperature = |set: &mut LoadSet, alpha: Option<f64>, dt_y: f64, dt_z: f64| {
+            if alpha.is_some_and(|a| a > 0.0) {
+                set.thermal.push(ThermalAction {
+                    element: l.element,
+                    case: l.case.clone(),
+                    dt: l.dt,
+                    dt_y,
+                    dt_z,
+                });
+            } else {
+                set.warnings.push(format!(
+                    "{label}: its material gives no coefficient of thermal expansion; the temperature load in case {} has no effect",
+                    l.case
+                ));
+            }
+        };
+        if let ElementKind::Slab { .. } = e.kind {
+            let Some(g) = am.slabs.iter().find(|g| g.element == l.element) else {
+                set.warnings.push(format!(
+                    "{label}: the slab has no grid in the analysis; its {kind} load in case {} was ignored",
+                    l.case
+                ));
+                continue;
+            };
+            if l.kind == PanelLoadKind::Temperature {
+                // every strip: the uniform change, and the gradient over the thickness along
+                // its local y, which is vertical
+                let alpha = am
+                    .bars
+                    .iter()
+                    .find(|b| b.element == l.element && b.strip.is_some())
+                    .map(|b| b.props.thermal_expansion);
+                temperature(set, alpha, l.dt_t, 0.0);
+                continue;
+            }
+            match g.panel_forces(l) {
+                Ok(forces) => set
+                    .nodal
+                    .extend(forces.into_iter().map(|(p, fz)| NodalForce {
+                        position: p,
+                        case: l.case.clone(),
+                        force: [0.0, 0.0, fz],
+                        moment: [0.0; 3],
+                    })),
+                Err(w) => set.warnings.push(format!(
+                    "{label}: {w}; the load in case {} was ignored",
+                    l.case
+                )),
+            }
+            continue;
+        }
+        let Some(w) = WallFrame::of(e) else {
+            set.warnings.push(format!(
+                "{label}: not a slab or a wall; its {kind} load in case {} was ignored",
+                l.case
+            ));
+            continue;
+        };
+        let Some(bar) = am
+            .bars
+            .iter()
+            .find(|b| b.element == l.element && b.strip.is_none())
+        else {
+            set.warnings.push(format!(
+                "{label}: not in the analysis; its {kind} load in case {} was ignored",
+                l.case
+            ));
+            continue;
+        };
+        if l.kind == PanelLoadKind::Temperature {
+            // the wall's column: the gradient across its thickness, its local z
+            temperature(set, Some(bar.props.thermal_expansion), 0.0, l.dt_t);
+            continue;
+        }
+        let (i, j) = (am.nodes[bar.n1].position, am.nodes[bar.n2].position);
+        set.member
+            .extend(wall_actions(l, &w, member_axes(i, j, bar.rotation)));
+    }
+}
+
+/// The member actions on a wall's column (RFC 0008) of a panel load other than temperature:
+/// the load moved to the centre line (`s = L/2`) with the moment of its offset `e = s − L/2`
+/// (a normal force adds a torsion, a vertical one an in-plane moment). Positions along the
+/// column are elevations above the wall's base. A point load is a member point load; a line
+/// load a trapezoidal load over its height (a point load at its resultant when horizontal);
+/// a pressure the line load p(z)·w(z) of the polygon's width w(z), as trapezoidal pieces
+/// between the polygon's vertex elevations (and `z0`), each split in four, exact for a
+/// constant width. The offset moment of each load or piece acts at its resultant.
+pub fn wall_actions(l: &PanelLoad, w: &WallFrame, axes: [[f64; 3]; 3]) -> Vec<MemberAction> {
+    let (direction, d) = match l.direction {
+        PanelLoadDirection::Normal => (LoadDirection::LocalZ, axes[2]),
+        PanelLoadDirection::Gravity => (LoadDirection::Gravity, [0.0, 0.0, -1.0]),
+        PanelLoadDirection::X => (LoadDirection::X, [1.0, 0.0, 0.0]),
+        PanelLoadDirection::Y => (LoadDirection::Y, [0.0, 1.0, 0.0]),
+        PanelLoadDirection::Z => (LoadDirection::Z, [0.0, 0.0, 1.0]),
+    };
+    // the moment of a unit force at offset e = 1 along the base line, in local components
+    let y = axes[1];
+    let c = [
+        y[1] * d[2] - y[2] * d[1],
+        y[2] * d[0] - y[0] * d[2],
+        y[0] * d[1] - y[1] * d[0],
+    ];
+    let unit_moment: Vec<(LoadDirection, f64)> = [
+        LoadDirection::LocalX,
+        LoadDirection::LocalY,
+        LoadDirection::LocalZ,
+    ]
+    .into_iter()
+    .zip(axes)
+    .map(|(ld, ax)| (ld, ax[0] * c[0] + ax[1] * c[1] + ax[2] * c[2]))
+    .filter(|(_, v)| v.abs() > 1e-12)
+    .collect();
+    let height = w.top - w.base;
+    let at = |z: f64| (z - w.base).clamp(0.0, height);
+    let half = w.length / 2.0;
+    let mut out = vec![];
+    let act = |kind: ActionKind, direction: LoadDirection| MemberAction {
+        element: l.element,
+        case: l.case.clone(),
+        direction,
+        kind,
+    };
+    let moment = |out: &mut Vec<MemberAction>, z: f64, me: f64| {
+        if me.abs() <= 1e-9 {
+            return;
+        }
+        for (ld, k) in &unit_moment {
+            out.push(act(
+                ActionKind::Moment {
+                    a: at(z),
+                    m: me * k,
+                },
+                *ld,
+            ));
+        }
+    };
+    match l.kind {
+        PanelLoadKind::Point => {
+            let Some(p) = l.points.first() else {
+                return out;
+            };
+            out.push(act(
+                ActionKind::Force {
+                    a: at(p[1]),
+                    p: l.q,
+                },
+                direction,
+            ));
+            moment(&mut out, p[1], l.q * (p[0] - half));
+        }
+        PanelLoadKind::Line => {
+            let (Some(p1), Some(p2)) = (l.points.first(), l.points.get(1)) else {
+                return out;
+            };
+            let (q1, q2) = (l.q, l.q2.unwrap_or(l.q));
+            let len = (p2[0] - p1[0]).hypot(p2[1] - p1[1]);
+            // resultant, offset moment and first moment in z by two-point Gauss (exact)
+            let g = 0.5 / 3f64.sqrt();
+            let (mut f, mut me, mut fz) = (0.0, 0.0, 0.0);
+            for t in [0.5 - g, 0.5 + g] {
+                let q = (q1 + (q2 - q1) * t) * len / 2.0;
+                f += q;
+                me += q * (p1[0] + (p2[0] - p1[0]) * t - half);
+                fz += q * (p1[1] + (p2[1] - p1[1]) * t);
+            }
+            let dz = p2[1] - p1[1];
+            if dz.abs() <= AT {
+                out.push(act(ActionKind::Force { a: at(p1[1]), p: f }, direction));
+                moment(&mut out, p1[1], me);
+            } else {
+                let k = len / dz.abs();
+                let ((za, qa), (zb, qb)) = if dz > 0.0 {
+                    ((p1[1], q1), (p2[1], q2))
+                } else {
+                    ((p2[1], q2), (p1[1], q1))
+                };
+                out.push(act(
+                    ActionKind::Distributed {
+                        a: at(za),
+                        b: at(zb),
+                        q1: qa * k,
+                        q2: qb * k,
+                    },
+                    direction,
+                ));
+                let zc = if f.abs() > 1e-12 {
+                    fz / f
+                } else {
+                    (za + zb) / 2.0
+                };
+                moment(&mut out, zc, me);
+            }
+        }
+        PanelLoadKind::Pressure | PanelLoadKind::Hydrostatic => {
+            let poly: Vec<(f64, f64)> = if l.points.is_empty() {
+                vec![
+                    (0.0, w.base),
+                    (w.length, w.base),
+                    (w.length, w.top),
+                    (0.0, w.top),
+                ]
+            } else {
+                l.points.iter().map(|p| (p[0], p[1])).collect()
+            };
+            // width and first moment about the centre line of the polygon's chord at z
+            let chord = |z: f64| -> (f64, f64) {
+                grillage::intervals(&poly, z, true).into_iter().fold(
+                    (0.0, 0.0),
+                    |(w0, s0), (a, b)| {
+                        (
+                            w0 + (b - a),
+                            s0 + ((b - half).powi(2) - (a - half).powi(2)) / 2.0,
+                        )
+                    },
+                )
+            };
+            let (lo, hi) = poly.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+                (lo.min(p.1), hi.max(p.1))
+            });
+            let mut zs: Vec<f64> = poly.iter().map(|p| p.1).collect();
+            if l.kind == PanelLoadKind::Hydrostatic
+                && let Some(z0) = l.z0
+            {
+                zs.push(z0.clamp(lo, hi));
+            }
+            zs.sort_by(f64::total_cmp);
+            zs.dedup_by(|a, b| (*a - *b).abs() <= 1e-9);
+            // the pressure within a band below z0 (linear, continuous up to z0)
+            let pressure = |z: f64| match (l.kind, l.z0) {
+                (PanelLoadKind::Hydrostatic, Some(z0)) => l.q + l.gamma.unwrap_or(0.0) * (z0 - z),
+                _ => l.q,
+            };
+            for band in zs.windows(2) {
+                let (za, zb) = (band[0], band[1]);
+                let h = zb - za;
+                // nothing above the free surface
+                let dry =
+                    l.kind == PanelLoadKind::Hydrostatic && l.z0.is_none_or(|z0| za >= z0 - 1e-9);
+                if h <= 1e-9 || dry {
+                    continue;
+                }
+                // the width is linear within the band: from two inner chords
+                let (z1, z2) = (za + h / 4.0, za + 3.0 * h / 4.0);
+                let (w1, w2) = (chord(z1).0, chord(z2).0);
+                let width = |z: f64| w1 + (w2 - w1) * (z - z1) / (z2 - z1);
+                for k in 0..4 {
+                    let (a, b) = (za + h * k as f64 / 4.0, za + h * (k + 1) as f64 / 4.0);
+                    let (fa, fb) = (pressure(a) * width(a), pressure(b) * width(b));
+                    if fa == 0.0 && fb == 0.0 {
+                        continue;
+                    }
+                    out.push(act(
+                        ActionKind::Distributed {
+                            a: at(a),
+                            b: at(b),
+                            q1: fa,
+                            q2: fb,
+                        },
+                        direction,
+                    ));
+                    // offset moment and resultant height by three-point Gauss
+                    let (mut f, mut fz, mut me) = (0.0, 0.0, 0.0);
+                    for (gp, gw) in frame3d::GAUSS3 {
+                        let z = (a + b) / 2.0 + gp * (b - a) / 2.0;
+                        let p = pressure(z) * gw * (b - a) / 2.0;
+                        f += p * width(z);
+                        fz += p * width(z) * z;
+                        me += p * chord(z).1;
+                    }
+                    let zc = if f.abs() > 1e-12 {
+                        fz / f
+                    } else {
+                        (a + b) / 2.0
+                    };
+                    moment(&mut out, zc, me);
+                }
+            }
+        }
+        PanelLoadKind::Temperature => {}
+    }
+    out
 }
 
 /// Maximum internal forces per bar and combination (SI: N, N·m, m).
@@ -1489,5 +1809,311 @@ mod tests {
         assert!(close(ax[0][0], 0.8, 1e-12) && close(ax[0][2], 0.6, 1e-12));
         assert!(close(ax[1][0], -0.6, 1e-12) && close(ax[1][2], 0.8, 1e-12));
         assert!(close(ax[2][1], -1.0, 1e-12));
+    }
+
+    /// Concrete members and slabs: a rectangular section b × h (for a wall, its thickness by
+    /// its length), or a 1 m strip of the slab's thickness.
+    struct Concrete;
+    impl PropertyResolver for Concrete {
+        fn resolve(&self, e: &Element) -> Result<MemberProperties, String> {
+            let (b, h) = match &e.kind {
+                ElementKind::Slab { thickness, .. } => (1.0, *thickness),
+                ElementKind::Member {
+                    section: core_bim::SectionRef::Rectangular { b, h },
+                    ..
+                } => (*b, *h),
+                _ => return Err("no section".into()),
+            };
+            Ok(MemberProperties {
+                section: SectionProperties {
+                    area: b * h,
+                    i_major: b * h.powi(3) / 12.0,
+                    i_minor: h * b.powi(3) / 12.0,
+                    w_el_major: b * h * h / 6.0,
+                    z_pl_major: b * h * h / 4.0,
+                    depth: h,
+                    width: b,
+                    web_thickness: None,
+                    ..Default::default()
+                },
+                e_modulus: 30e9,
+                unit_weight: 25e3,
+                thermal_expansion: 1e-5,
+            })
+        }
+    }
+
+    /// A wall 4 m long along +X from (0, 0) to (4, 0), from z = 0 to 3, 0.2 m thick: its
+    /// column stands at (2, 0) and its normal (local z) is +Y.
+    fn wall() -> Element {
+        Element {
+            member_type: None,
+            id: Id::new(),
+            name: Some("PAR1".into()),
+            level: None,
+            material: core_bim::MaterialRef {
+                family: core_bim::MaterialFamily::Concrete,
+                grade: "C30".into(),
+            },
+            kind: ElementKind::Member {
+                kind: MemberKind::Wall,
+                axis: core_bim::Line3::new(Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 3.0)),
+                section: core_bim::SectionRef::Rectangular { b: 0.2, h: 4.0 },
+                rotation: 270.0,
+                releases: Releases::default(),
+            },
+            ext: Default::default(),
+        }
+    }
+
+    /// Force and moment about the base (z = 0) of a wall's distributed and point actions in
+    /// one direction, and the moments by axis.
+    fn wall_sums(acts: &[MemberAction], d: LoadDirection) -> (f64, f64, [f64; 3]) {
+        let (mut f, mut m, mut mom) = (0.0, 0.0, [0.0; 3]);
+        for a in acts {
+            match a.kind {
+                ActionKind::Distributed {
+                    a: za,
+                    b: zb,
+                    q1,
+                    q2,
+                } if a.direction == d => {
+                    let r = (q1 + q2) / 2.0 * (zb - za);
+                    f += r;
+                    m += (zb - za) * (zb - za) * (q1 + 2.0 * q2) / 6.0 + za * r;
+                }
+                ActionKind::Force { a: za, p } if a.direction == d => {
+                    f += p;
+                    m += p * za;
+                }
+                ActionKind::Moment { m: v, .. } => {
+                    let k = match a.direction {
+                        LoadDirection::LocalX => 0,
+                        LoadDirection::LocalY => 1,
+                        _ => 2,
+                    };
+                    mom[k] += v;
+                }
+                _ => {}
+            }
+        }
+        (f, m, mom)
+    }
+
+    /// RFC 0008 benchmarks 19 and 20 in the load mapping: water against a whole wall gives
+    /// γ·H²·B/2 with its moment γ·H³·B/6 about the base (a surcharge p0 adds p0·H·B and
+    /// p0·H²·B/2), with no offset moment; a normal force at offset e from the centre line
+    /// adds a torsion P·e, a vertical one an in-plane moment P·e; an off-centre polygon its
+    /// resultant times its centroid's offset.
+    #[test]
+    fn wall_panel_loads_map_onto_its_column() {
+        let e = wall();
+        let w = WallFrame::of(&e).unwrap();
+        assert!(close(w.start[0], 0.0, 1e-12) && w.start[1].abs() < 1e-12);
+        assert!(close(w.dir[0], 1.0, 1e-12) && close(w.normal()[1], 1.0, 1e-12));
+        let axes = element_axes(&e).unwrap();
+        assert!(close(axes[2][1], 1.0, 1e-12), "the normal is local z");
+        let (h, b, gamma) = (3.0, 4.0, 10e3);
+        let mut water = PanelLoad::new(e.id, "H", PanelLoadKind::Hydrostatic, 0.0);
+        water.gamma = Some(gamma);
+        water.z0 = Some(3.0);
+        let acts = wall_actions(&water, &w, axes);
+        let (f, m, mom) = wall_sums(&acts, LoadDirection::LocalZ);
+        assert!(close(f, gamma * h * h * b / 2.0, 1e-9), "{f}");
+        assert!(close(m, gamma * h.powi(3) * b / 6.0, 1e-9), "{m}");
+        assert_eq!(mom, [0.0; 3]);
+        let p0 = 5e3;
+        water.q = p0;
+        let (f2, m2, _) = wall_sums(&wall_actions(&water, &w, axes), LoadDirection::LocalZ);
+        assert!(close(f2 - f, p0 * h * b, 1e-9) && close(m2 - m, p0 * h * h * b / 2.0, 1e-9));
+        // half full: only below z0, a surcharge too
+        water.z0 = Some(1.5);
+        let (f, m, _) = wall_sums(&wall_actions(&water, &w, axes), LoadDirection::LocalZ);
+        let want = gamma * 1.5 * 1.5 * b / 2.0 + p0 * 1.5 * b;
+        assert!(close(f, want, 1e-9), "{f} vs {want}");
+        let want = gamma * 1.5f64.powi(3) * b / 6.0 + p0 * 1.5 * 1.5 * b / 2.0;
+        assert!(close(m, want, 1e-9), "{m} vs {want}");
+
+        let p = 10e3;
+        let mut point = PanelLoad::new(e.id, "Q", PanelLoadKind::Point, p);
+        point.points = vec![[3.5, 2.0]];
+        let acts = wall_actions(&point, &w, axes);
+        assert!(
+            acts.iter().any(|a| a.direction == LoadDirection::LocalZ
+                && a.kind == ActionKind::Force { a: 2.0, p })
+        );
+        assert_eq!(
+            wall_sums(&acts, LoadDirection::LocalZ).2,
+            [1.5 * p, 0.0, 0.0]
+        );
+        point.direction = PanelLoadDirection::Gravity;
+        point.points = vec![[0.5, 3.0]];
+        let acts = wall_actions(&point, &w, axes);
+        assert!(
+            acts.iter().any(|a| a.direction == LoadDirection::Gravity
+                && a.kind == ActionKind::Force { a: 3.0, p })
+        );
+        let mom = wall_sums(&acts, LoadDirection::Gravity).2;
+        assert!(
+            mom[0] == 0.0 && mom[1] == 0.0 && close(mom[2], -1.5 * p, 1e-12),
+            "{mom:?}"
+        );
+
+        // a pressure on the corner square s ∈ [3, 4], z ∈ [0, 1]: torsion q·1·1.5
+        let mut patch = PanelLoad::new(e.id, "Q", PanelLoadKind::Pressure, 2e3);
+        patch.points = vec![[3.0, 0.0], [4.0, 0.0], [4.0, 1.0], [3.0, 1.0]];
+        let (f, m, mom) = wall_sums(&wall_actions(&patch, &w, axes), LoadDirection::LocalZ);
+        assert!(close(f, 2e3, 1e-9) && close(m, 1e3, 1e-9), "{f} {m}");
+        assert!(close(mom[0], 3e3, 1e-9), "{mom:?}");
+        // a triangle (width varying with z): the resultant within 1 %
+        patch.points = vec![[0.0, 0.0], [4.0, 0.0], [2.0, 3.0]];
+        let (f, _, _) = wall_sums(&wall_actions(&patch, &w, axes), LoadDirection::LocalZ);
+        assert!(close(f, 2e3 * 6.0, 1e-2), "{f}");
+        // a line load up the wall's face: a trapezoid over its height and its offset moment
+        let mut line = PanelLoad::new(e.id, "Q", PanelLoadKind::Line, 1e3);
+        line.points = vec![[1.0, 0.0], [1.0, 2.0]];
+        line.q2 = Some(3e3);
+        let (f, m, mom) = wall_sums(&wall_actions(&line, &w, axes), LoadDirection::LocalZ);
+        assert!(close(f, 4e3, 1e-12) && close(m, 2.0 * 2.0 * 7e3 / 6.0, 1e-12));
+        assert!(close(mom[0], -4e3, 1e-12), "{mom:?}");
+    }
+
+    /// RFC 0008 benchmark 21: the temperature of a slab reaches every strip with the gradient
+    /// over the thickness (strips clamped at the slab's edges carry m = E·t²·α·ΔT/12 per metre
+    /// in both directions) and that of a wall its column, across the thickness (a cantilever
+    /// wall bends freely, its top moving α·ΔT·H²/(2t) along its normal).
+    #[test]
+    fn panel_temperature_reaches_every_strip_and_the_walls_column() {
+        use crate::frame3d::FrameSolver;
+        let mut m = Model::new("t", "en-US");
+        let (a, t) = (4.0, 0.12);
+        let slab = Element {
+            kind: ElementKind::Slab {
+                outline: [(0.0, 0.0), (a, 0.0), (a, a), (0.0, a)]
+                    .map(|(x, y)| Point3::new(x, y, 10.0))
+                    .to_vec(),
+                thickness: t,
+            },
+            name: Some("L1".into()),
+            id: Id::new(),
+            ..wall()
+        };
+        let wall = wall();
+        let (dt, dt_t) = (12.0, 20.0);
+        for e in [&slab, &wall] {
+            let mut l = PanelLoad::new(e.id, "T", PanelLoadKind::Temperature, 0.0);
+            l.dt = dt;
+            l.dt_t = dt_t;
+            m.panel_loads.insert(l.id, l);
+        }
+        m.elements.insert(slab.id, slab.clone());
+        m.elements.insert(wall.id, wall.clone());
+        let mut am = derive(&m, &Concrete, &Tolerance::default());
+        let set = collect_loads(&m, &am, false);
+        assert!(set.warnings.is_empty(), "{:?}", set.warnings);
+        let of = |id: Id| set.thermal.iter().find(|x| x.element == id).unwrap();
+        let (st, wt) = (of(slab.id), of(wall.id));
+        assert_eq!((st.dt, st.dt_y, st.dt_z), (dt, dt_t, 0.0));
+        assert_eq!((wt.dt, wt.dt_y, wt.dt_z), (dt, 0.0, dt_t));
+        // the slab's edges clamped
+        for n in am.nodes.iter_mut().filter(|n| n.position.z == 10.0) {
+            let (x, y) = (n.position.x, n.position.y);
+            n.support = x == 0.0 || y == 0.0 || x == a || y == a;
+        }
+        let combo = Combination {
+            name: "T".into(),
+            limit_state: LimitState::Sls,
+            factors: vec![("T".into(), 1.0)],
+        };
+        let r = FrameSolver::default().solve(&am, &set, &[combo]);
+        let want = 30e9 * t * t * 1e-5 * dt_t / 12.0;
+        for d in [grillage::StripDir::X, grillage::StripDir::Y] {
+            let row = r
+                .members
+                .iter()
+                .find(|x| x.element == slab.id && x.strip.map(|s| s.dir) == Some(d))
+                .unwrap();
+            assert!(
+                close(row.m_pos, want, 1e-6),
+                "{d:?}: {} vs {want}",
+                row.m_pos
+            );
+        }
+        // the wall: free curvature α·ΔT/t, top moving along −normal (the warm +z face grows)
+        let top = r
+            .nodes
+            .iter()
+            .find(|n| {
+                n.position
+                    .approx_eq(&Point3::new(2.0, 0.0, 3.0), &Tolerance::default())
+            })
+            .unwrap();
+        let drift = 1e-5 * dt_t * 9.0 / (2.0 * 0.2);
+        assert!(
+            close(top.u[1].abs(), drift, 1e-6),
+            "{} vs {drift}",
+            top.u[1]
+        );
+        assert!(close(top.u[2], 1e-5 * dt * 3.0, 1e-6), "{}", top.u[2]);
+        let col = r.members.iter().find(|x| x.element == wall.id).unwrap();
+        assert!(
+            col.m_max.abs() < 1e-3 && col.n.abs() < 1e-3,
+            "free: no forces"
+        );
+    }
+
+    /// Panel loads in the analysis: slab loads become nodal forces at the grid's nodes (the
+    /// grid snaps to point loads), wall loads member actions on its column; loads off their
+    /// panel and in-plane slab loads are reported.
+    #[test]
+    fn collect_loads_turns_panel_loads_into_nodal_forces_and_member_actions() {
+        let mut m = Model::new("t", "en-US");
+        let slab = Element {
+            kind: ElementKind::Slab {
+                outline: [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)]
+                    .map(|(x, y)| Point3::new(x, y, 3.0))
+                    .to_vec(),
+                thickness: 0.12,
+            },
+            name: Some("L1".into()),
+            id: Id::new(),
+            ..wall()
+        };
+        let wall = wall();
+        let load = |e: &Element, kind, q, points: Vec<[f64; 2]>| PanelLoad {
+            points,
+            ..PanelLoad::new(e.id, "Q", kind, q)
+        };
+        let mut sideways = load(&slab, PanelLoadKind::Pressure, 1e3, vec![]);
+        sideways.direction = PanelLoadDirection::X;
+        for l in [
+            load(&slab, PanelLoadKind::Point, 10e3, vec![[2.37, 1.83]]),
+            load(&slab, PanelLoadKind::Point, 10e3, vec![[7.0, 1.0]]),
+            sideways,
+            load(&wall, PanelLoadKind::Point, 5e3, vec![[3.0, 1.0]]),
+        ] {
+            m.panel_loads.insert(l.id, l);
+        }
+        m.elements.insert(slab.id, slab.clone());
+        m.elements.insert(wall.id, wall.clone());
+        let am = derive(&m, &Concrete, &Tolerance::default());
+        let set = collect_loads(&m, &am, false);
+        // the snapped point load falls on one node
+        let at = Point3::new(2.37, 1.83, 3.0);
+        assert!(
+            matches!(&set.nodal[..], [n] if n.position.approx_eq(&at, &Tolerance::default())
+                && n.force == [0.0, 0.0, -10e3]),
+            "{:?}",
+            set.nodal
+        );
+        assert!(set.member.iter().all(|a| a.element == wall.id));
+        assert_eq!(set.member.len(), 2, "force and its torsion");
+        assert_eq!(
+            warned_in(&set, "outside the panel"),
+            1,
+            "{:?}",
+            set.warnings
+        );
+        assert_eq!(warned_in(&set, "slab's plane"), 1, "{:?}", set.warnings);
     }
 }

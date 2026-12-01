@@ -635,6 +635,53 @@ enum LoadCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Load on a slab or a wall (RFC 0008): point (kN at --at), line (kN/m from --q at the
+    /// first point of --polygon to --q2 at the second), pressure (kPa over --polygon, or the
+    /// whole panel), hydrostatic (p = --q + --gamma·(--z0 − z) below --z0: kPa, kN/m³, m) or
+    /// temperature (--dt uniform, --dt-t through the thickness, K). Points are panel
+    /// coordinates in m: "x,y" in plan on a slab, "s,z" on a wall (s along its base line from
+    /// its start, z the elevation).
+    Panel {
+        file: PathBuf,
+        #[arg(long)]
+        element: String,
+        #[arg(long, default_value = "Q")]
+        case: String,
+        /// point | line | pressure | hydrostatic | temperature
+        #[arg(long, default_value = "pressure")]
+        kind: String,
+        /// kN (point), kN/m (line) or kPa (pressure, p0 of hydrostatic).
+        #[arg(long, allow_hyphen_values = true)]
+        q: Option<f64>,
+        /// Line: the value at the second point (default --q).
+        #[arg(long, allow_hyphen_values = true)]
+        q2: Option<f64>,
+        /// Point: "x,y" (slab) or "s,z" (wall).
+        #[arg(long)]
+        at: Option<String>,
+        /// Line: two points; pressure and hydrostatic: a polygon (none: the whole panel), as
+        /// "x,y x,y …".
+        #[arg(long)]
+        polygon: Option<String>,
+        /// Hydrostatic: unit weight (kN/m³).
+        #[arg(long, allow_hyphen_values = true)]
+        gamma: Option<f64>,
+        /// Hydrostatic: the level of the free surface (m).
+        #[arg(long, allow_hyphen_values = true)]
+        z0: Option<f64>,
+        /// Temperature: uniform change (K), positive warming.
+        #[arg(long, allow_hyphen_values = true)]
+        dt: Option<f64>,
+        /// Temperature: gradient through the thickness (K): top minus bottom on a slab, the
+        /// +z face minus the −z face on a wall.
+        #[arg(long, allow_hyphen_values = true)]
+        dt_t: Option<f64>,
+        /// normal (default: down on a slab, the wall's local z) | gravity | x | y | z
+        #[arg(long, default_value = "normal")]
+        dir: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Lists the loads of every family with their ids (for `load rm`).
     Ls {
         file: PathBuf,
@@ -1771,6 +1818,88 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &out,
                 vec![cmd],
                 &format!("support displacement {case} at {at}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Panel {
+            file,
+            element,
+            case,
+            kind,
+            q,
+            q2,
+            at,
+            polygon,
+            gamma,
+            z0,
+            dt,
+            dt_t,
+            dir,
+            dry_run,
+        }) => {
+            use app_api::core_bim::{PanelLoadDirection, PanelLoadKind};
+            let (mut s, out) = open(cli, file)?;
+            let kind = PanelLoadKind::ALL
+                .into_iter()
+                .find(|k| k.name() == kind.to_ascii_lowercase())
+                .ok_or_else(|| {
+                    ApiError::Other(format!(
+                        "unknown kind '{kind}' (point, line, pressure, hydrostatic, temperature)"
+                    ))
+                })?;
+            let direction = PanelLoadDirection::ALL
+                .into_iter()
+                .find(|d| d.name() == dir.to_ascii_lowercase())
+                .ok_or_else(|| {
+                    ApiError::Other(format!(
+                        "unknown direction '{dir}' (normal, gravity, x, y, z)"
+                    ))
+                })?;
+            let pair = |t: &str| -> Result<[f64; 2], ApiError> {
+                let v: Vec<f64> = t
+                    .split(',')
+                    .map(|x| x.trim().parse::<f64>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| ApiError::Other(format!("'{t}' is not a point \"x,y\"")))?;
+                match v[..] {
+                    [a, b] => Ok([a, b]),
+                    _ => Err(ApiError::Other(format!("'{t}' is not a point \"x,y\""))),
+                }
+            };
+            let mut points = vec![];
+            if let Some(a) = at {
+                points.push(pair(a)?);
+            }
+            if let Some(p) = polygon {
+                for t in p.split_whitespace() {
+                    points.push(pair(t)?);
+                }
+            }
+            let unit = match kind {
+                PanelLoadKind::Point => "kN",
+                PanelLoadKind::Line => "kN/m",
+                PanelLoadKind::Temperature => "K",
+                _ => "kPa",
+            };
+            let cmd = Command::AddPanelLoad {
+                element: element.clone(),
+                case: case.clone(),
+                kind,
+                direction,
+                q: q.map(|v| v * 1e3),
+                q2: q2.map(|v| v * 1e3),
+                points,
+                gamma: gamma.map(|v| v * 1e3),
+                z0: *z0,
+                dt: *dt,
+                dt_t: *dt_t,
+            };
+            let value = q.map_or_else(String::new, |v| format!(" {v} {unit}"));
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("panel load {case} {}{value} on {element}", kind.name()),
                 *dry_run,
             )?;
         }

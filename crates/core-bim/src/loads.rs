@@ -615,6 +615,14 @@ pub enum PanelLoadKind {
 }
 
 impl PanelLoadKind {
+    pub const ALL: [PanelLoadKind; 5] = [
+        PanelLoadKind::Point,
+        PanelLoadKind::Line,
+        PanelLoadKind::Pressure,
+        PanelLoadKind::Hydrostatic,
+        PanelLoadKind::Temperature,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             PanelLoadKind::Point => "point",
@@ -642,6 +650,14 @@ pub enum PanelLoadDirection {
 }
 
 impl PanelLoadDirection {
+    pub const ALL: [PanelLoadDirection; 5] = [
+        PanelLoadDirection::Normal,
+        PanelLoadDirection::Gravity,
+        PanelLoadDirection::X,
+        PanelLoadDirection::Y,
+        PanelLoadDirection::Z,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             PanelLoadDirection::Normal => "normal",
@@ -687,6 +703,43 @@ pub struct PanelLoad {
     /// minus the −z face for a wall.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dt_t: f64,
+}
+
+impl PanelLoad {
+    /// A panel load of `kind` with its value `q`, normal to the panel, without points (the whole
+    /// panel) or the other fields.
+    pub fn new(element: Id, case: &str, kind: PanelLoadKind, q: f64) -> Self {
+        PanelLoad {
+            id: Id::new(),
+            element,
+            case: case.to_string(),
+            kind,
+            direction: PanelLoadDirection::Normal,
+            q,
+            q2: None,
+            points: vec![],
+            gamma: None,
+            z0: None,
+            dt: 0.0,
+            dt_t: 0.0,
+        }
+    }
+
+    /// The pressure (Pa) at elevation `z` of a `pressure` or `hydrostatic` load:
+    /// `q` + `gamma`·(`z0` − z) at and below `z0`, 0 above it; `q` for a pressure.
+    pub fn pressure_at(&self, z: f64) -> f64 {
+        match (self.kind, self.z0) {
+            (PanelLoadKind::Hydrostatic, Some(z0)) => {
+                if z <= z0 + 1e-9 {
+                    self.q + self.gamma.unwrap_or(0.0) * (z0 - z).max(0.0)
+                } else {
+                    0.0
+                }
+            }
+            (PanelLoadKind::Hydrostatic, None) => 0.0,
+            _ => self.q,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -516,6 +516,357 @@ impl StructureApp {
         }
     }
 
+    // ------------------------------------------------------------------ panel load
+
+    /// A load on a slab or a wall (RFC 0008): the kind and its fields, positions in the panel's
+    /// coordinates ([x, y] on a slab, [s, z] on a wall) checked inline, and the case.
+    pub(crate) fn panel_load_window(&mut self, ctx: &egui::Context) {
+        if !self.panel_form.open {
+            return;
+        }
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        use app_api::core_bim::{Element, ElementKind, LoadNature, PanelLoadKind, WallFrame};
+        let l = self.locale;
+        let t = |k: &str| tr(l, k);
+        let fmt = self.fmt();
+        let (fu, fk) = self.unit(Quantity::Force);
+        let (lu, lk) = self.unit(Quantity::LinearLoad);
+        let (pu, pk) = self.unit(Quantity::Pressure);
+        let (gu, gk) = self.unit(Quantity::UnitWeight);
+        let (len_u, len_k) = self.unit(Quantity::Length);
+        let (tu, temp_k) = self.unit(Quantity::TemperatureDifference);
+        let nature_word = |n: LoadNature| t(&format!("ui.nature.{}", n.id()));
+        let mut panels: Vec<&Element> = m
+            .elements
+            .values()
+            .filter(|e| app_api::core_bim::panel_outline(e).is_some())
+            .collect();
+        panels.sort_by_key(|e| e.label());
+        let labels: Vec<String> = panels.iter().map(|e| e.label()).collect();
+        let selected_panel = self
+            .selected
+            .filter(|id| panels.iter().any(|e| e.id == *id));
+        let element = self
+            .panel_form
+            .element
+            .and_then(|id| m.elements.get(&id))
+            .cloned();
+        let slab = element
+            .as_ref()
+            .is_some_and(|e| matches!(e.kind, ElementKind::Slab { .. }));
+        let wall = element.as_ref().and_then(WallFrame::of);
+        let title = t("ui.pload.title");
+        let target = element.as_ref().map_or_else(|| "—".into(), |e| e.label());
+        let subtitle = format!("{} {} · {target}", t("ui.form.case"), self.panel_form.case);
+        let spec = Spec {
+            id: "panel-load-dialog",
+            icon: Icon::Load,
+            title: &title,
+            subtitle: &subtitle,
+            width: 520.0,
+            modal: false,
+        };
+        let tol = app_api::core_bim::Tolerance::default();
+        // a point (m) on the panel: inside the slab's outline, or the wall's rectangle
+        let on = |p: [f64; 2]| {
+            element
+                .as_ref()
+                .is_some_and(|e| app_api::core_bim::on_panel(e, p, &tol))
+        };
+        let outside = match wall {
+            Some(w) => tra(
+                l,
+                "ui.pload.err.outside_wall",
+                &[
+                    ("l", &fmt.quantity(Quantity::Length, w.length)),
+                    ("z0", &fmt.quantity(Quantity::Length, w.base)),
+                    ("z1", &fmt.quantity(Quantity::Length, w.top)),
+                ],
+            ),
+            None => t("ui.pload.err.outside_slab"),
+        };
+        let f = &mut self.panel_form;
+        let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            let inline_error = |ui: &mut Ui, e: &str| {
+                ui.horizontal(|ui| {
+                    ui.add_space(dialog::LABEL_W + 8.0);
+                    ui.label(RichText::new(e).small().color(tk.error));
+                });
+            };
+            dialog::section(ui, &t("ui.form.sec.case"));
+            dialog::field(ui, &t("ui.form.case"), None, |ui| {
+                let sel = m
+                    .load_cases
+                    .get(&f.case)
+                    .map(|c| format!("{} — {}", f.case, nature_word(c.nature)))
+                    .unwrap_or_else(|| f.case.clone());
+                egui::ComboBox::from_id_salt("pcase")
+                    .width(200.0)
+                    .selected_text(sel)
+                    .show_ui(ui, |ui| {
+                        for (k, c) in &m.load_cases {
+                            ui.selectable_value(
+                                &mut f.case,
+                                k.clone(),
+                                format!("{k} — {}", nature_word(c.nature)),
+                            );
+                        }
+                    });
+            });
+
+            dialog::section(ui, &t("ui.form.sec.application"));
+            dialog::field(ui, &t("ui.form.element"), None, |ui| {
+                let mut current = element.as_ref().map(|e| e.label()).unwrap_or_default();
+                if dialog::search_combo(
+                    ui,
+                    "pel",
+                    160.0,
+                    &mut current,
+                    &labels,
+                    &t("ui.form.search_element"),
+                ) {
+                    f.element = panels.iter().find(|e| e.label() == current).map(|e| e.id);
+                }
+                if ui
+                    .add_enabled(
+                        selected_panel.is_some() && selected_panel != f.element,
+                        egui::Button::new(t("ui.form.use_selection")),
+                    )
+                    .clicked()
+                {
+                    f.element = selected_panel;
+                }
+            });
+            // a slab takes no hydrostatic load here: its uniform pressure is a pressure
+            let kinds: Vec<PanelLoadKind> = PanelLoadKind::ALL
+                .into_iter()
+                .filter(|k| !(slab && *k == PanelLoadKind::Hydrostatic))
+                .collect();
+            if !kinds.contains(&f.kind) {
+                f.kind = PanelLoadKind::Pressure;
+            }
+            dialog::field(ui, &t("ui.load.kind"), None, |ui| {
+                egui::ComboBox::from_id_salt("pkind")
+                    .width(160.0)
+                    .selected_text(t(&format!("ui.pload.kind.{}", f.kind.name())))
+                    .show_ui(ui, |ui| {
+                        for k in &kinds {
+                            ui.selectable_value(
+                                &mut f.kind,
+                                *k,
+                                t(&format!("ui.pload.kind.{}", k.name())),
+                            );
+                        }
+                    });
+            });
+            let mut problem: Option<String> = None;
+            let value = |ui: &mut Ui, v: &mut f64, unit: &str| {
+                ui.add_sized(
+                    [120.0, 24.0],
+                    egui::DragValue::new(v)
+                        .speed(0.1)
+                        .suffix(format!(" {unit}")),
+                )
+            };
+            // a point's two coordinates (m): X, Y on a slab, s, z on a wall
+            let names = if slab { ["X", "Y"] } else { ["s", "z"] };
+            let point = |ui: &mut Ui, p: &mut [f64; 2]| {
+                for (i, n) in names.iter().enumerate() {
+                    ui.label(RichText::new(*n).strong());
+                    dialog::number(ui, &mut p[i], len_u, len_k, 0.05, 82.0);
+                }
+            };
+            let where_hint = t(if slab {
+                "ui.pload.hint.slab"
+            } else {
+                "ui.pload.hint.wall"
+            });
+            match f.kind {
+                PanelLoadKind::Point => {
+                    dialog::field(ui, &t("ui.load.f.p"), None, |ui| value(ui, &mut f.q, fu));
+                    dialog::field(ui, &t("ui.pload.f.position"), Some(&where_hint), |ui| {
+                        point(ui, &mut f.at)
+                    });
+                    if !on(f.at) {
+                        inline_error(ui, &outside);
+                        problem.get_or_insert(outside.clone());
+                    }
+                    if f.q == 0.0 {
+                        problem.get_or_insert(t("ui.form.err.zero_load"));
+                    }
+                }
+                PanelLoadKind::Line => {
+                    dialog::field(ui, &t("ui.load.f.q"), None, |ui| value(ui, &mut f.q, lu));
+                    for (key, p, hint) in [
+                        ("ui.pload.f.start", &mut f.from, Some(&where_hint)),
+                        ("ui.pload.f.end", &mut f.to, None),
+                    ] {
+                        dialog::field(ui, &t(key), hint.map(|h| h.as_str()), |ui| point(ui, p));
+                        if !on(*p) {
+                            inline_error(ui, &outside);
+                            problem.get_or_insert(outside.clone());
+                        }
+                    }
+                    if (f.to[0] - f.from[0]).hypot(f.to[1] - f.from[1]) <= tol.length {
+                        let e = t("ui.pload.err.same");
+                        inline_error(ui, &e);
+                        problem.get_or_insert(e);
+                    }
+                    if f.q == 0.0 {
+                        problem.get_or_insert(t("ui.form.err.zero_load"));
+                    }
+                }
+                PanelLoadKind::Pressure | PanelLoadKind::Hydrostatic => {
+                    if f.kind == PanelLoadKind::Pressure {
+                        dialog::field(ui, &t("ui.pload.f.p"), None, |ui| value(ui, &mut f.q, pu));
+                        if f.q == 0.0 {
+                            problem.get_or_insert(t("ui.form.err.zero_load"));
+                        }
+                    } else {
+                        dialog::field(
+                            ui,
+                            &t("ui.pload.f.p0"),
+                            Some(&t("ui.pload.hint.hydrostatic")),
+                            |ui| value(ui, &mut f.q, pu),
+                        );
+                        dialog::field(ui, &t("ui.pload.f.gamma"), None, |ui| {
+                            value(ui, &mut f.gamma, gu)
+                        });
+                        dialog::field(ui, &t("ui.pload.f.z0"), None, |ui| {
+                            dialog::number(ui, &mut f.z0, len_u, len_k, 0.05, 120.0)
+                        });
+                        if f.q == 0.0 && f.gamma == 0.0 {
+                            problem.get_or_insert(t("ui.form.err.zero_load"));
+                        }
+                    }
+                    let mut whole = !f.partial;
+                    dialog::field(ui, "", None, |ui| {
+                        ui.checkbox(&mut whole, t("ui.pload.whole"))
+                    });
+                    f.partial = !whole;
+                    if f.partial {
+                        let hint = tra(l, "ui.pload.hint.polygon", &[("u", len_u)]);
+                        let parsed = parse_polygon(&f.polygon, len_k);
+                        let bad = match &parsed {
+                            Err(_) => Some(t("ui.pload.err.polygon")),
+                            Ok(pts) if pts.iter().any(|p| !on(*p)) => Some(outside.clone()),
+                            Ok(pts) if polygon_area(pts) <= tol.length * tol.length => {
+                                Some(t("ui.pload.err.area"))
+                            }
+                            Ok(_) => None,
+                        };
+                        let typed = !f.polygon.trim().is_empty();
+                        dialog::field(ui, &t("ui.pload.f.polygon"), Some(&hint), |ui| {
+                            let mut edit =
+                                egui::TextEdit::singleline(&mut f.polygon).hint_text(if slab {
+                                    "0,0 2,0 2,1.5 0,1.5"
+                                } else {
+                                    "0,0 2,0 2,3 0,3"
+                                });
+                            if bad.is_some() && typed {
+                                edit = edit.background_color(tk.error.gamma_multiply(0.15));
+                            }
+                            ui.add_sized([280.0, 24.0], edit);
+                        });
+                        if let Some(e) = bad {
+                            if typed {
+                                inline_error(ui, &e);
+                            }
+                            problem.get_or_insert(e);
+                        }
+                    }
+                }
+                PanelLoadKind::Temperature => {
+                    for (i, (key, hint)) in [
+                        ("ui.load.f.dt", "ui.pload.hint.dt"),
+                        ("ui.pload.f.dt_t", "ui.pload.hint.dt_t"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        dialog::field(ui, &t(key), Some(&t(hint)), |ui| {
+                            value(ui, &mut f.dt[i], tu)
+                        });
+                    }
+                    if f.dt.iter().all(|v| *v == 0.0) {
+                        problem.get_or_insert(t("ui.form.err.zero_temperature"));
+                    }
+                }
+            }
+            if f.element.is_none() {
+                problem = Some(t("ui.pload.err.panel"));
+            }
+            ui.add_space(6.0);
+            ui.checkbox(&mut f.keep_open, t("ui.form.keep_open"));
+            let ready = match problem {
+                Some(p) => Err(p),
+                None if !m.load_cases.contains_key(&f.case) => Err(t("ui.form.err.no_case")),
+                None => Ok(()),
+            };
+            Footer {
+                primary: t("ui.form.load.submit"),
+                ready,
+                note: None,
+                cancel: Some(t("ui.close")),
+                danger: false,
+            }
+        });
+        match choice {
+            Choice::Cancel => self.panel_form.open = false,
+            Choice::Primary => {
+                let f = &self.panel_form;
+                let Some(el) = f.element else { return };
+                let keep = f.keep_open;
+                let label = m.elements.get(&el).map(|e| e.label()).unwrap_or_default();
+                let intent = tra(l, "ui.intent.load", &[("element", &label)]);
+                let area = if f.partial {
+                    parse_polygon(&f.polygon, len_k).unwrap_or_default()
+                } else {
+                    vec![]
+                };
+                let nonzero = |v: f64| (v != 0.0).then_some(v / temp_k);
+                let (q, points, gamma, z0, dt, dt_t) = match f.kind {
+                    PanelLoadKind::Point => (Some(f.q / fk), vec![f.at], None, None, None, None),
+                    PanelLoadKind::Line => {
+                        (Some(f.q / lk), vec![f.from, f.to], None, None, None, None)
+                    }
+                    PanelLoadKind::Pressure => (Some(f.q / pk), area, None, None, None, None),
+                    PanelLoadKind::Hydrostatic => (
+                        Some(f.q / pk),
+                        area,
+                        Some(f.gamma / gk),
+                        Some(f.z0),
+                        None,
+                        None,
+                    ),
+                    PanelLoadKind::Temperature => {
+                        (None, vec![], None, None, nonzero(f.dt[0]), nonzero(f.dt[1]))
+                    }
+                };
+                let cmd = Command::AddPanelLoad {
+                    element: el.to_string(),
+                    case: f.case.clone(),
+                    kind: f.kind,
+                    direction: Default::default(),
+                    q,
+                    q2: None,
+                    points,
+                    gamma,
+                    z0,
+                    dt,
+                    dt_t,
+                };
+                if self.run(&intent, vec![cmd]) {
+                    self.panel_form.open = keep;
+                }
+            }
+            Choice::Stay => {}
+        }
+    }
+
     // ------------------------------------------------------------------ support displacement
 
     /// Settlements and rotations of a column base (RFC 0008): the base picked from the columns
@@ -1035,6 +1386,39 @@ fn grid_preview(ui: &mut Ui, xs: Option<&Vec<f64>>, ys: Option<&Vec<f64>>) {
     }
 }
 
+/// A polygon typed as "x,y x,y …" in user length units (`k` from SI), in m; at least three
+/// corners.
+fn parse_polygon(text: &str, k: f64) -> Result<Vec<[f64; 2]>, ()> {
+    let pts: Vec<[f64; 2]> = text
+        .split_whitespace()
+        .map(|t| {
+            let v: Vec<f64> = t
+                .split([',', ';'])
+                .map(|x| x.trim().parse::<f64>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| ())?;
+            match v[..] {
+                [a, b] if a.is_finite() && b.is_finite() => Ok([a / k, b / k]),
+                _ => Err(()),
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    if pts.len() < 3 {
+        return Err(());
+    }
+    Ok(pts)
+}
+
+/// The area of a polygon (shoelace).
+fn polygon_area(p: &[[f64; 2]]) -> f64 {
+    let n = p.len();
+    (0..n)
+        .map(|i| p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1])
+        .sum::<f64>()
+        .abs()
+        / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1054,6 +1438,7 @@ mod tests {
         for _ in 0..3 {
             let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
                 app.load_window(ui.ctx());
+                app.panel_load_window(ui.ctx());
                 app.imposed_window(ui.ctx());
             });
             out.clear();
@@ -1135,6 +1520,110 @@ mod tests {
         app.load_form.nodal = true;
         let t = texts(&mut app, &ctx);
         assert!(has(&t, "Mx") && has(&t, "Mz") && has(&t, "Fx"), "{t:?}");
+    }
+
+    /// The panel load dialog (RFC 0008) opens on the selected slab or wall from the load
+    /// action, shows the fields of each kind (no hydrostatic load on a slab), checks positions
+    /// against the panel inline and adds the load.
+    #[test]
+    fn panel_load_dialog_shows_the_fields_of_each_kind() {
+        use app_api::core_bim::PanelLoadKind;
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = StructureApp::new(
+            &cc,
+            Args {
+                file: None,
+                lang: Some(Locale::EnUs),
+            },
+        );
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_level", "name": "L1", "elevation": 3.0},
+            {"op": "create_slab", "level": "L1", "name": "L1A", "thickness": 0.12,
+             "outline": [[0, 0], [6, 0], [6, 5], [0, 5]], "material": "C30"},
+            {"op": "create_wall", "start": [10, 0], "end": [14, 0], "base": 0, "top": 3,
+             "thickness": 0.2, "material": "C30", "name": "PAR1"}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Gui, "panels"))
+            .unwrap();
+        app.selected = s.model().resolve("L1A").ok();
+        app.session = Some(s);
+        app.open_load_form();
+        assert!(app.panel_form.open && !app.load_form.open);
+        assert_eq!(app.panel_form.at, [3.0, 2.5], "the slab's centre");
+        let has = |t: &[String], x: &str| t.iter().any(|s| s.contains(x));
+
+        let t = texts(&mut app, &ctx);
+        assert!(
+            has(&t, "Panel load") && has(&t, "Pressure on area"),
+            "{t:?}"
+        );
+        assert!(has(&t, "Whole panel") && !has(&t, "Polygon"), "{t:?}");
+        app.panel_form.partial = true;
+        app.panel_form.polygon = "0,0 2,0 9,1".into();
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Polygon") && has(&t, "Outside the slab"), "{t:?}");
+
+        app.panel_form.kind = PanelLoadKind::Point;
+        app.panel_form.at = [7.0, 1.0];
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Force P") && has(&t, "Outside the slab"), "{t:?}");
+
+        // a slab takes no hydrostatic load: the dialog falls back to a pressure
+        app.panel_form.kind = PanelLoadKind::Hydrostatic;
+        texts(&mut app, &ctx);
+        assert_eq!(app.panel_form.kind, PanelLoadKind::Pressure);
+
+        app.panel_form.kind = PanelLoadKind::Temperature;
+        let t = texts(&mut app, &ctx);
+        assert!(
+            has(&t, "ΔT uniform") && has(&t, "ΔT through thickness"),
+            "{t:?}"
+        );
+
+        // on the wall: along and elevation, the surface at its top, a hydrostatic load
+        let wall = app.session.as_ref().unwrap().model().resolve("PAR1").ok();
+        app.selected = wall;
+        app.open_load_form();
+        assert_eq!(app.panel_form.z0, 3.0);
+        app.panel_form.kind = PanelLoadKind::Line;
+        app.panel_form.from = [1.0, 0.5];
+        app.panel_form.to = [1.0, 3.5];
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Outside the wall"), "{t:?}");
+        app.panel_form.kind = PanelLoadKind::Hydrostatic;
+        app.panel_form.case = "Q".into();
+        app.panel_form.gamma = 10.0;
+        app.panel_form.partial = false;
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Unit weight") && has(&t, "kN/m³"), "{t:?}");
+        // the primary action adds it
+        let f = &app.panel_form;
+        assert!(f.element == wall && f.q == 0.0);
+        let cmd = Command::AddPanelLoad {
+            element: wall.unwrap().to_string(),
+            case: "Q".into(),
+            kind: PanelLoadKind::Hydrostatic,
+            direction: Default::default(),
+            q: Some(0.0),
+            q2: None,
+            points: vec![],
+            gamma: Some(f.gamma * 1e3),
+            z0: Some(f.z0),
+            dt: None,
+            dt_t: None,
+        };
+        assert!(app.run("water", vec![cmd]));
+        assert_eq!(app.session.as_ref().unwrap().model().panel_loads.len(), 1);
+        assert_eq!(
+            parse_polygon("0,0 2;0  2,1.5", 1.0),
+            Ok(vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.5]])
+        );
+        assert!(
+            parse_polygon("0,0 2,0", 1.0).is_err() && parse_polygon("0,0 a,1 2,2", 1.0).is_err()
+        );
     }
 
     /// The support displacement dialog (RFC 0008) opens on the selected column's base and

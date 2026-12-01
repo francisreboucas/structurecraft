@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     BimError, CombinationSettings, Element, ElementKind, Id, ImposedDisplacement, LoadCase,
-    LoadNature, MaterialRef, MemberKind, MemberLoad, NodalLoad, PanelLoad, SectionRef,
+    LoadNature, MaterialRef, MemberKind, MemberLoad, NodalLoad, PanelLoad, Point3, SectionRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -781,6 +781,77 @@ pub fn on_panel(e: &Element, p: [f64; 2], tol: &Tolerance) -> bool {
                 && p[1] <= axis.upper().z + tol.length
         }
         _ => false,
+    }
+}
+
+/// The panel frame of a wall (RFC 0008): its base line in plan from `start` along the unit
+/// vector `dir` (the wall's local y), its `length`, and the elevations of its `base` and `top`.
+/// Panel coordinates `[s, z]` are `s` along the base line from its start and the elevation
+/// `z`; the wall is analysed as a column at `s = length / 2`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallFrame {
+    pub start: [f64; 2],
+    pub dir: [f64; 2],
+    pub length: f64,
+    pub base: f64,
+    pub top: f64,
+}
+
+impl WallFrame {
+    /// The frame of a wall element (a vertical member of kind wall with a rectangular section
+    /// whose `h` is its length, turned by its rotation); `None` for other elements.
+    pub fn of(e: &Element) -> Option<Self> {
+        let ElementKind::Member {
+            kind: MemberKind::Wall,
+            axis,
+            section: SectionRef::Rectangular { h, .. },
+            rotation,
+            ..
+        } = &e.kind
+        else {
+            return None;
+        };
+        let (s, c) = rotation.to_radians().sin_cos();
+        let dir = [-s, c];
+        let base = axis.lower();
+        Some(WallFrame {
+            start: [base.x - dir[0] * h / 2.0, base.y - dir[1] * h / 2.0],
+            dir,
+            length: *h,
+            base: base.z,
+            top: axis.upper().z,
+        })
+    }
+
+    /// The global point of panel coordinates `[s, z]` (on the wall's centre plane).
+    pub fn point(&self, p: [f64; 2]) -> Point3 {
+        Point3::new(
+            self.start[0] + self.dir[0] * p[0],
+            self.start[1] + self.dir[1] * p[0],
+            p[1],
+        )
+    }
+
+    /// The wall's normal, its local z: horizontal, to the left of the base line looking from
+    /// its start to its end.
+    pub fn normal(&self) -> [f64; 3] {
+        [-self.dir[1], self.dir[0], 0.0]
+    }
+}
+
+/// The outline of a panel in panel coordinates: a slab's plan polygon `[x, y]`, a wall's
+/// rectangle `[s, z]` (RFC 0008); `None` for other elements.
+pub fn panel_outline(e: &Element) -> Option<Vec<[f64; 2]>> {
+    match &e.kind {
+        ElementKind::Slab { outline, .. } => Some(outline.iter().map(|p| [p.x, p.y]).collect()),
+        _ => WallFrame::of(e).map(|w| {
+            vec![
+                [0.0, w.base],
+                [w.length, w.base],
+                [w.length, w.top],
+                [0.0, w.top],
+            ]
+        }),
     }
 }
 

@@ -768,10 +768,12 @@ impl Solver for FrameSolver {
             pieces[e.bar].push(i);
         }
         let mut bar_of: BTreeMap<Id, usize> = BTreeMap::new();
+        let mut all_bars: BTreeMap<Id, Vec<usize>> = BTreeMap::new();
         for (bi, b) in am.bars.iter().enumerate() {
             if b.strip.is_none() {
                 bar_of.entry(b.element).or_insert(bi);
             }
+            all_bars.entry(b.element).or_default().push(bi);
         }
 
         // ---- equations: restrained DOFs at supports, RCM node order
@@ -989,20 +991,23 @@ impl Solver for FrameSolver {
                 .collect();
             // and of temperature, kept apart: it has no clamped-span deflection
             let mut th = vec![[0.0; 12]; elems.len()];
+            // a member's bar, or every strip of a slab (RFC 0008)
             for t in &loads.thermal {
                 let f = factor(c, &t.case);
-                let Some(bi) = bar_of.get(&t.element).filter(|_| f != 0.0) else {
+                if f == 0.0 {
                     continue;
-                };
-                let p = &am.bars[*bi].props;
-                for &pi in &pieces[*bi] {
-                    let fe = thermal_fixed_end(
-                        elems[pi].s,
-                        p.thermal_expansion,
-                        (p.section.depth, p.section.width),
-                        [t.dt * f, t.dt_y * f, t.dt_z * f],
-                    );
-                    th[pi] = add12(&th[pi], &fe);
+                }
+                for &bi in all_bars.get(&t.element).into_iter().flatten() {
+                    let p = &am.bars[bi].props;
+                    for &pi in &pieces[bi] {
+                        let fe = thermal_fixed_end(
+                            elems[pi].s,
+                            p.thermal_expansion,
+                            (p.section.depth, p.section.width),
+                            [t.dt * f, t.dt_y * f, t.dt_z * f],
+                        );
+                        th[pi] = add12(&th[pi], &fe);
+                    }
                 }
             }
             // prescribed values of the rigid base degrees of freedom that move, and the

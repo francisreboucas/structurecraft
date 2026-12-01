@@ -170,6 +170,9 @@ pub struct ModelSummary {
     pub load_case_details: Vec<LoadCase>,
     /// Load combination settings (RFC 0007).
     pub combination_settings: core_bim::CombinationSettings,
+    /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
+    /// without an NBR 8681 category combined with the simplified factors).
+    pub combination_notes: Vec<&'static str>,
     pub member_loads: usize,
     pub journal_len: usize,
     pub last_change: Option<String>,
@@ -2785,6 +2788,7 @@ impl Session {
             load_cases: m.load_cases.keys().cloned().collect(),
             load_case_details: m.load_cases.values().cloned().collect(),
             combination_settings: m.combination_settings,
+            combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
             journal_len: self.doc.journal.len(),
             last_change: self.doc.journal.last().map(|t| {
@@ -2879,6 +2883,13 @@ impl Session {
         let m = &self.doc.model;
         let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
         (self.workspace().combine)(&cases, &m.combination_settings)
+    }
+
+    /// i18n keys (`note.*`) of the simplifications behind [`Session::combinations`].
+    pub fn combination_notes(&self) -> Vec<&'static str> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combination_notes)(&cases, &m.combination_settings)
     }
 
     /// Checks of every registered design code.
@@ -4595,10 +4606,10 @@ mod tests {
         );
     }
 
-    /// Phase 1 of RFC 0007 only stores the data: every workspace generates the same
-    /// combinations, names included, whatever the categories, overrides and settings.
+    /// The NBR 8681 rule set reads the categories, overrides and settings (RFC 0007, phase 2);
+    /// the other workspaces generate the same combinations, names included, whatever they are.
     #[test]
-    fn categories_and_settings_do_not_change_the_combinations_yet() {
+    fn categories_and_settings_change_only_the_nbr8681_combinations() {
         let h = ExecContext::local_human(Origin::Cli, "cases");
         for ws in ["br-abnt", "us", "eu", "in"] {
             let mut s = Session::new_in("t", "en-US", ws);
@@ -4608,6 +4619,7 @@ mod tests {
             )
             .unwrap();
             let plain = s.combinations();
+            let plain_notes = s.combination_notes();
             s.execute(
                 &json_cmds(
                     r#"[{"op": "update_load_case", "id": "G", "category": "self_weight_steel", "gamma": 1.1},
@@ -4620,7 +4632,30 @@ mod tests {
                 &h,
             )
             .unwrap();
-            assert_eq!(s.combinations(), plain, "{ws}");
+            if ws != "br-abnt" {
+                assert_eq!(s.combinations(), plain, "{ws}");
+                assert!(plain_notes.is_empty() && s.combination_notes().is_empty());
+                continue;
+            }
+            assert_eq!(plain_notes, ["note.nbr8681_uncategorized"]);
+            assert_eq!(s.summary().combination_notes, ["note.nbr8681_special_psi0"]);
+            let names: Vec<String> = s.combinations().into_iter().map(|c| c.name).collect();
+            // G: override 1.1 (normal) and Table 1 steel 1.15 (special); Q storage: 1.5 and
+            // 1.3, ψ0 override 0.9; wind 1.4 and 1.2, ψ0 0.6; favourable twins for all
+            assert_eq!(
+                names[..8],
+                [
+                    "ELU1: 1.10G*+1.50Q+0.84W1",
+                    "ELU2: 1.10G*+1.35Q*+1.40W1",
+                    "ELU3: 1.00G+1.50Q",
+                    "ELU4: 1.00G+1.40W1",
+                    "ELU-ESP5: 1.15G+1.30Q+0.72W1",
+                    "ELU-ESP6: 1.15G+1.17Q*+1.20W1",
+                    "ELU-ESP7: 1.00G+1.30Q",
+                    "ELU-ESP8: 1.00G+1.20W1",
+                ]
+            );
+            assert!(names[8].starts_with("ELS-QP"), "{names:?}");
         }
     }
 }

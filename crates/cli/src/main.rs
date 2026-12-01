@@ -1721,12 +1721,18 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let settings = s.model().combination_settings;
             let cases: Vec<_> = s.model().load_cases.values().cloned().collect();
             let combinations = s.combinations();
+            let notes: Vec<serde_json::Value> = s
+                .combination_notes()
+                .into_iter()
+                .map(|k| serde_json::json!({"key": k, "text": out.fmt.tr(k, &[])}))
+                .collect();
             let value = serde_json::json!({
                 "change": change,
                 "rule_set": s.workspace().combinations_name,
                 "settings": settings,
                 "load_cases": cases,
                 "combinations": combinations,
+                "notes": notes,
             });
             out.print(&value, || {
                 let mut t = String::new();
@@ -1769,6 +1775,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 }
                 for c in &combinations {
                     t += &format!("  {:<15} {}\n", format!("{:?}", c.limit_state), c.name);
+                }
+                for n in &notes {
+                    t += &format!("  • {}\n", n["text"].as_str().unwrap_or_default());
                 }
                 t
             });

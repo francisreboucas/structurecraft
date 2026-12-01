@@ -490,7 +490,7 @@ fn tool_defs(s: &Session) -> Value {
     let command = app_api::command_schema();
     json!([
         { "name": "get_model_summary", "title": "Model summary",
-          "description": "Project name, revision, levels, element counts, load cases (with their nature, NBR 8681 category and factor overrides in load_case_details), load combination settings, pending proposals, last change and authorship.",
+          "description": "Project name, revision, levels, element counts, load cases (with their nature, NBR 8681 category and factor overrides in load_case_details), load combination settings and the notes on them (combination_notes, i18n keys), pending proposals, last change and authorship.",
           "inputSchema": empty, "annotations": ro },
         { "name": "list_elements", "title": "List elements",
           "description": "Physical elements with id, mark (name), category, material, section, length and level.",

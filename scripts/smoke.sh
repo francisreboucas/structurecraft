@@ -129,11 +129,13 @@ grep -q "1 transaction" "$OUT/merge.txt"
 "$STCAD" info "$f" | grep -q "Roof"
 "$STCAD" merge "$f" "$OUT/copy.stcad" | grep -q "0 transaction"
 
-# Load case categories and combination settings (RFC 0007): stored, edited and listed; the
-# combinations themselves do not change yet.
+# Load case categories and combination settings (RFC 0007): stored, edited and listed, and the
+# NBR 8681 combinations use them (steel self-weight 1.25 with the separated approach); cases
+# without a category get a note.
 cf="$OUT/combinations.stcad"
 cp "$f" "$cf"
 "$STCAD" combinations "$cf" > "$OUT/combinations-before.txt"
+"$STCAD" --json combinations "$cf" | grep -q '"key": "note.nbr8681_uncategorized"'
 "$STCAD" load case "$cf" G --update --category self_weight_steel
 "$STCAD" load case "$cf" E1 --category storage --psi2 0.8 --reverses-permanent
 "$STCAD" load case "$cf" E1 --update --category commercial --clear psi2
@@ -144,6 +146,7 @@ fi
 "$STCAD" combinations "$cf" --approach separated --structure type1 | tee "$OUT/combinations.txt"
 grep -q "approach separated · structure type1" "$OUT/combinations.txt"
 grep -q "case E1: variable, commercial, reverses permanent" "$OUT/combinations.txt"
+grep -q "ELU1: 1.25G" "$OUT/combinations.txt"
 "$STCAD" --json combinations "$cf" > "$OUT/combinations.json"
 grep -q '"approach": "separated"' "$OUT/combinations.json"
 "$STCAD" --json info "$cf" | grep -q '"category": "self_weight_steel"'

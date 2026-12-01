@@ -38,6 +38,9 @@ note.exposure_default = Aggressiveness class not given: class II assumed (set "e
 note.no_slenderness = Minimum eccentricity and second-order effects not considered.
 note.no_second_order = Second-order (slenderness) effects not considered.
 note.as_min_assumed = Minimum longitudinal reinforcement (0.4% Ac) assumed.
+note.nbr8681_uncategorized = Load cases without an NBR 8681 category use the simplified factors: γ = 1.4 (1.0 for favourable permanent actions; the type 2 building values in special and exceptional combinations), ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 (wind 0.6 / 0.3 / 0). Set each case's category to use its row of the tables.
+note.nbr8681_psi_not_tabulated = Truncated and construction actions have no row in NBR 8681 Table 6: ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 assumed (set psi0, psi1 and psi2 on the load case).
+note.nbr8681_special_psi0 = Special and construction combinations take ψ0,ef = ψ0 (NBR 8681 5.1.3.2: ψ2 only when the special action is of very short duration).
 
 ## Status
 status.pass = OK

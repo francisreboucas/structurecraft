@@ -808,19 +808,23 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             Action::Load,
             out,
         );
+        let mut entries = vec![(
+            Icon::Load,
+            t("ui.rb.support_displacement"),
+            s,
+            false,
+            Action::SupportDisplacement,
+        )];
         if st.nbr8681 {
-            stack(
-                ui,
-                vec![(
-                    Icon::Settings,
-                    t("ui.rb.combination_settings"),
-                    s,
-                    false,
-                    Action::CombinationSettings,
-                )],
-                out,
-            );
+            entries.push((
+                Icon::Settings,
+                t("ui.rb.combination_settings"),
+                s,
+                false,
+                Action::CombinationSettings,
+            ));
         }
+        stack(ui, entries, out);
     });
     group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
         fire(

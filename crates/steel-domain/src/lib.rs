@@ -19,3 +19,6 @@ pub mod shape;
 
 /// Unit weight of steel (N/m³).
 pub const UNIT_WEIGHT: f64 = 77_000.0;
+
+/// Coefficient of thermal expansion of steel (1/K): NBR 8800 4.5.2.9, EN 1993-1-1 3.2.6.
+pub const THERMAL_EXPANSION: f64 = 1.2e-5;

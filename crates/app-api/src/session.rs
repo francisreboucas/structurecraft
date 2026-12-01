@@ -1896,7 +1896,43 @@ impl Session {
                         b: *b,
                         q2: *q2,
                         projected: *projected,
+                        dt: dt.unwrap_or(0.0),
+                        dt_y: dt_y.unwrap_or(0.0),
+                        dt_z: dt_z.unwrap_or(0.0),
                         ..MemberLoad::uniform(e.id, case, q, *direction)
+                    }),
+                }]
+            }
+            Command::AddImposedDisplacement {
+                position,
+                case,
+                translation,
+                rotation,
+            } => {
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                if position
+                    .iter()
+                    .chain(translation)
+                    .chain(rotation)
+                    .any(|v| !v.is_finite())
+                {
+                    return Err("values must be finite".into());
+                }
+                if translation.iter().chain(rotation).all(|v| *v == 0.0) {
+                    return Err(
+                        "an imposed displacement needs a non-zero translation (m) or rotation (rad), e.g. {\"op\": \"add_imposed_displacement\", \"position\": [6, 0, 0], \"case\": \"R\", \"translation\": [0, 0, -0.01]}"
+                            .into(),
+                    );
+                }
+                vec![Op::Insert {
+                    after: Entity::ImposedDisplacement(core_bim::ImposedDisplacement {
+                        id: Id::new(),
+                        position: (*position).into(),
+                        case: case.clone(),
+                        translation: *translation,
+                        rotation: *rotation,
                     }),
                 }]
             }
@@ -3230,7 +3266,9 @@ fn member_load_shape(kind: core_bim::MemberLoadKind) -> &'static str {
         Trapezoidal => {
             r#"trapezoidal takes q (N/m) at a (m from the member's i end, default 0) and q2 (default q) at b (default the length), e.g. {"kind": "trapezoidal", "q": 0, "q2": 8000, "b": 3}"#
         }
-        Temperature => r#"temperature takes dt, dt_y and dt_z (K)"#,
+        Temperature => {
+            r#"temperature takes dt (uniform change, K, positive warming), dt_y (T(+y face) − T(−y face) across the depth, K) and dt_z (T(+z face) − T(−z face) across the width, K), and no q, positions, direction or projected, e.g. {"kind": "temperature", "dt": 15, "dt_y": -10}"#
+        }
     }
 }
 
@@ -3248,9 +3286,29 @@ fn check_member_load(
     use core_bim::{LoadDirection, MemberLoadKind::*};
     let shape = member_load_shape(kind);
     if kind == Temperature {
-        return Err(
-            "temperature loads are not supported by this version yet (RFC 0008, phase 2)".into(),
-        );
+        let extra: Vec<&str> = [("q", q), ("a", a), ("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .chain(projected.then_some("projected"))
+            .chain((direction != LoadDirection::Gravity).then_some("direction"))
+            .collect();
+        if !extra.is_empty() {
+            return Err(format!(
+                "{} do(es) not belong to a temperature load: {shape}",
+                extra.join(", ")
+            ));
+        }
+        let t = [dt, dt_y, dt_z];
+        if t.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("values must be finite".into());
+        }
+        if t.iter().flatten().all(|v| *v == 0.0) {
+            return Err(format!(
+                "a temperature load needs a non-zero dt, dt_y or dt_z: {shape}"
+            ));
+        }
+        return Ok(0.0);
     }
     if dt.is_some() || dt_y.is_some() || dt_z.is_some() {
         return Err(format!(
@@ -4595,9 +4653,20 @@ mod tests {
         );
         refused(
             &mut s,
-            base(json!({"kind": "temperature", "dt": 15})),
-            "phase 2",
+            base(json!({"kind": "temperature", "q": 1000, "dt": 15})),
+            "q do(es) not belong to a temperature load",
         );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "dt": 15, "direction": "x"})),
+            "direction do(es) not belong",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "dt": 0})),
+            "non-zero dt",
+        );
+        refused(&mut s, base(json!({"kind": "temperature"})), "non-zero dt");
         refused(
             &mut s,
             base(json!({"q": 1000, "dt": 15})),
@@ -4640,12 +4709,19 @@ mod tests {
                 load_cmd(base(
                     json!({"kind": "trapezoidal", "q": 5000, "a": 1, "b": 4}),
                 )),
+                load_cmd(base(json!({"kind": "temperature", "dt": 15, "dt_y": -10}))),
             ],
             &h,
         )
         .unwrap();
         let m = s.model();
-        assert_eq!(m.member_loads.len(), 5);
+        assert_eq!(m.member_loads.len(), 6);
+        let t = m
+            .member_loads
+            .values()
+            .find(|l| l.kind == core_bim::MemberLoadKind::Temperature)
+            .unwrap();
+        assert_eq!((t.q, t.dt, t.dt_y, t.dt_z), (0.0, 15.0, -10.0, 0.0));
         let p = m
             .member_loads
             .values()
@@ -4656,7 +4732,85 @@ mod tests {
         assert_eq!((t.q, t.q2, t.a, t.b), (0.0, Some(8000.0), None, Some(3.0)));
         assert!(m.member_loads.values().any(|l| l.projected));
         let sum = s.summary();
-        assert_eq!((sum.member_loads, sum.nodal_loads), (5, 0));
+        assert_eq!((sum.member_loads, sum.nodal_loads), (6, 0));
+    }
+
+    /// RFC 0008: `add_imposed_displacement` needs a case, finite values and a movement; one
+    /// away from the column bases is accepted with a validation warning.
+    #[test]
+    fn imposed_displacements_are_checked_at_planning() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "settle");
+        s.execute(
+            &[load_cmd(
+                json!({"op": "create_member", "kind": "column", "start": [0, 0, 0],
+                "end": [0, 0, 3], "material": "A572-50",
+                "section": {"type": "catalog", "designation": "W200x46.1"}, "name": "C1"}),
+            )],
+            &h,
+        )
+        .unwrap();
+        let cmd = |v: serde_json::Value| {
+            let mut c =
+                json!({"op": "add_imposed_displacement", "position": [0, 0, 0], "case": "G"});
+            c.as_object_mut()
+                .unwrap()
+                .extend(v.as_object().unwrap().clone());
+            load_cmd(c)
+        };
+        for (v, needle) in [
+            (
+                json!({"case": "X9", "translation": [0, 0, -0.01]}),
+                "unknown load case",
+            ),
+            (json!({}), "non-zero translation"),
+            (
+                json!({"translation": [0, 0, 0], "rotation": [0, 0, 0]}),
+                "non-zero",
+            ),
+        ] {
+            let err = s.execute(&[cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        }
+        s.execute(
+            &[
+                cmd(json!({"translation": [0, 0, -0.01]})),
+                cmd(json!({"position": [0, 0, 3], "rotation": [0, 0.002, 0]})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        assert_eq!(m.imposed_displacements.len(), 2);
+        assert!(
+            m.imposed_displacements
+                .values()
+                .any(|d| d.translation == [0.0, 0.0, -0.01] && d.case == "G")
+        );
+        let issues = m.validate(&Default::default());
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|i| i.code == "issue.imposed_off_support")
+                .count(),
+            1
+        );
+        // the settled base moves in the analysis
+        let r = s.analyze();
+        let base = r
+            .nodes
+            .iter()
+            .find(|n| n.position.z.abs() < 1e-9 && n.combination.starts_with("ELS-QP"))
+            .unwrap();
+        assert!((base.u[2] + 0.01).abs() < 1e-12, "{:?}", base.u);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("not at a column base")),
+            "{:?}",
+            r.warnings
+        );
     }
 
     /// `delete_load` takes any family by id; deleting a member, slab or wall deletes its loads;

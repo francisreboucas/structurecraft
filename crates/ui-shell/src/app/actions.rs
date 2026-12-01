@@ -372,6 +372,33 @@ impl StructureApp {
         self.load_form.open = true;
     }
 
+    /// The support displacement dialog, on the selected column's base (or the one picked last).
+    pub(crate) fn open_imposed_form(&mut self) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let column = self
+            .selected
+            .and_then(|id| m.elements.get(&id))
+            .filter(|e| e.member_kind().is_some_and(|k| k.is_vertical()));
+        if let Some(e) = column
+            && let Some(a) = e.axis()
+        {
+            let p = a.lower();
+            self.imposed_form.base = Some(e.id);
+            self.imposed_form.position = [p.x, p.y, p.z];
+        }
+        // a case of indirect actions, else the permanent one
+        if !m.load_cases.contains_key(&self.imposed_form.case) {
+            self.imposed_form.case = m
+                .load_cases
+                .iter()
+                .find(|(_, c)| c.category == Some(app_api::core_bim::LoadCategory::Indirect))
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| "G".into());
+        }
+        self.imposed_form.open = true;
+    }
+
     pub(crate) fn open_level_form(&mut self) {
         if self.session.is_none() {
             return;
@@ -557,6 +584,7 @@ impl StructureApp {
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
             Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),
             Action::Load => self.open_load_form(),
+            Action::SupportDisplacement => self.open_imposed_form(),
             Action::CombinationSettings => self.open_combo_settings(),
             Action::ShowAnalysis => self.request_panel(PanelOp::Show(Panel::Analysis)),
             Action::ShowChecks(code) => {

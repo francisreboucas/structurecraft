@@ -850,7 +850,42 @@ pub fn show(
                         text(tails[n / 2], label);
                     }
                 }
-                MemberLoadKind::Temperature => {}
+                MemberLoadKind::Temperature => {
+                    // a small "ΔT" at mid-member
+                    if let Some((p, _)) = pr.project(at(length / 2.0)) {
+                        painter.text(
+                            p + Vec2::new(0.0, -4.0),
+                            Align2::CENTER_BOTTOM,
+                            "ΔT",
+                            FontId::proportional(11.0),
+                            col,
+                        );
+                    }
+                }
+            }
+        }
+        // support movements: a short double-headed arrow at the base, along the translation
+        // (or the rotation's axis when it only turns)
+        for d in shown.imposed_displacements.values() {
+            let t = V3::new(d.translation[0], d.translation[1], d.translation[2]);
+            let r = V3::new(d.rotation[0], d.rotation[1], d.rotation[2]);
+            let dir = if t.len() > 0.0 {
+                t.norm()
+            } else if r.len() > 0.0 {
+                r.norm()
+            } else {
+                continue;
+            };
+            let base = V3::new(d.position.x, d.position.y, d.position.z);
+            let col = case_color(&d.case);
+            if let (Some((a, _)), Some((m, _)), Some((b, _))) = (
+                pr.project(base),
+                pr.project(base.add(dir.mul(0.3))),
+                pr.project(base.add(dir.mul(0.6))),
+            ) {
+                let s = Stroke::new(2.2, col);
+                painter.arrow(m, b - m, s);
+                painter.arrow(m, a - m, s);
             }
         }
         // concentrated loads: one arrow of fixed length per load, pointing along the force,

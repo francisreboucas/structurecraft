@@ -23,6 +23,7 @@ impl StructureApp {
         let (fu, fk) = self.unit(Quantity::Force);
         let (mu, mk) = self.unit(Quantity::Moment);
         let (len_u, len_k) = self.unit(Quantity::Length);
+        let (tu, temp_k) = self.unit(Quantity::TemperatureDifference);
         let nature_word = |n: LoadNature| match n {
             LoadNature::Permanent => t("ui.nature.permanent"),
             LoadNature::Variable => t("ui.nature.variable"),
@@ -200,6 +201,7 @@ impl StructureApp {
                                 MemberLoadKind::Point,
                                 MemberLoadKind::Moment,
                                 MemberLoadKind::Trapezoidal,
+                                MemberLoadKind::Temperature,
                             ] {
                                 ui.selectable_value(&mut f.kind, k, kind_word(k));
                             }
@@ -282,7 +284,24 @@ impl StructureApp {
                             problem.get_or_insert(t("ui.form.err.zero_load"));
                         }
                     }
-                    MemberLoadKind::Trapezoidal | MemberLoadKind::Temperature => {
+                    MemberLoadKind::Temperature => {
+                        for (i, (key, hint)) in [
+                            ("ui.load.f.dt", "ui.load.hint.dt"),
+                            ("ui.load.f.dt_y", "ui.load.hint.dt_y"),
+                            ("ui.load.f.dt_z", "ui.load.hint.dt_z"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            dialog::field(ui, &t(key), Some(&t(hint)), |ui| {
+                                value(ui, &mut f.dt[i], tu)
+                            });
+                        }
+                        if f.dt.iter().all(|v| *v == 0.0) {
+                            problem.get_or_insert(t("ui.form.err.zero_temperature"));
+                        }
+                    }
+                    MemberLoadKind::Trapezoidal => {
                         let a = position(&f.a);
                         let b = position(&f.b);
                         dialog::field(ui, &t("ui.load.f.q1"), None, |ui| {
@@ -334,22 +353,27 @@ impl StructureApp {
                 } else {
                     None
                 };
-                dialog::field(ui, &t("ui.load.direction"), hint.as_deref(), |ui| {
-                    egui::ComboBox::from_id_salt("ldir")
-                        .width(160.0)
-                        .selected_text(dir_word(f.direction))
-                        .show_ui(ui, |ui| {
-                            for d in LoadDirection::ALL {
-                                if d == LoadDirection::Gravity && f.kind == MemberLoadKind::Moment {
-                                    continue;
+                // temperature has no direction: its faces are the section's
+                if f.kind != MemberLoadKind::Temperature {
+                    dialog::field(ui, &t("ui.load.direction"), hint.as_deref(), |ui| {
+                        egui::ComboBox::from_id_salt("ldir")
+                            .width(160.0)
+                            .selected_text(dir_word(f.direction))
+                            .show_ui(ui, |ui| {
+                                for d in LoadDirection::ALL {
+                                    if d == LoadDirection::Gravity
+                                        && f.kind == MemberLoadKind::Moment
+                                    {
+                                        continue;
+                                    }
+                                    if d == LoadDirection::LocalX {
+                                        ui.separator();
+                                    }
+                                    ui.selectable_value(&mut f.direction, d, dir_word(d));
                                 }
-                                if d == LoadDirection::LocalX {
-                                    ui.separator();
-                                }
-                                ui.selectable_value(&mut f.direction, d, dir_word(d));
-                            }
-                        });
-                });
+                            });
+                    });
+                }
                 if f.kind.is_distributed() && !f.direction.is_local() {
                     dialog::field(ui, "", Some(&t("ui.load.projected_hint")), |ui| {
                         ui.checkbox(&mut f.projected, t("ui.load.projected"))
@@ -448,19 +472,27 @@ impl StructureApp {
                             .ok()
                             .map(|v| v / len_k)
                     };
+                    let temperature = f.kind == MemberLoadKind::Temperature;
                     let (q, a, b, q2) = match f.kind {
-                        MemberLoadKind::Uniform => (f.q / lk, None, None, None),
-                        MemberLoadKind::Point => (f.q / fk, pos(&f.a), None, None),
-                        MemberLoadKind::Moment => (f.q / mk, pos(&f.a), None, None),
-                        MemberLoadKind::Trapezoidal | MemberLoadKind::Temperature => {
-                            (f.q / lk, pos(&f.a), pos(&f.b), Some(f.q2 / lk))
+                        MemberLoadKind::Uniform => (Some(f.q / lk), None, None, None),
+                        MemberLoadKind::Point => (Some(f.q / fk), pos(&f.a), None, None),
+                        MemberLoadKind::Moment => (Some(f.q / mk), pos(&f.a), None, None),
+                        MemberLoadKind::Trapezoidal => {
+                            (Some(f.q / lk), pos(&f.a), pos(&f.b), Some(f.q2 / lk))
                         }
+                        MemberLoadKind::Temperature => (None, None, None, None),
                     };
+                    // a temperature given in user units, K in the model; zero components left out
+                    let dt = |i: usize| (temperature && f.dt[i] != 0.0).then(|| f.dt[i] / temp_k);
                     let cmd = Command::AddMemberLoad {
                         element: el.to_string(),
                         case: f.case.clone(),
-                        q: Some(q),
-                        direction: f.direction,
+                        q,
+                        direction: if temperature {
+                            LoadDirection::Gravity
+                        } else {
+                            f.direction
+                        },
                         kind: f.kind,
                         a,
                         b,
@@ -468,9 +500,9 @@ impl StructureApp {
                         projected: f.projected
                             && f.kind.is_distributed()
                             && !f.direction.is_local(),
-                        dt: None,
-                        dt_y: None,
-                        dt_z: None,
+                        dt: dt(0),
+                        dt_y: dt(1),
+                        dt_z: dt(2),
                     };
                     self.run(&intent, vec![cmd])
                 } else {
@@ -478,6 +510,188 @@ impl StructureApp {
                 };
                 if ok {
                     self.load_form.open = keep;
+                }
+            }
+            Choice::Stay => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ support displacement
+
+    /// Settlements and rotations of a column base (RFC 0008): the base picked from the columns
+    /// or its point typed, the case, translations in mm and rotations in mrad.
+    pub(crate) fn imposed_window(&mut self, ctx: &egui::Context) {
+        if !self.imposed_form.open {
+            return;
+        }
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        let l = self.locale;
+        let t = |k: &str| tr(l, k);
+        let fmt = self.fmt();
+        let (len_u, len_k) = self.unit(Quantity::Length);
+        // the analysis's supports: the lower ends of columns and walls at the lowest of them
+        let tol = app_api::core_bim::Tolerance::default();
+        let mut bases: Vec<(String, Id, app_api::core_bim::Point3)> = m
+            .elements
+            .values()
+            .filter(|e| e.member_kind().is_some_and(|k| k.is_vertical()))
+            .filter_map(|e| Some((e.label(), e.id, e.axis()?.lower())))
+            .collect();
+        let low = bases.iter().map(|b| b.2.z).fold(f64::INFINITY, f64::min);
+        bases.retain(|b| b.2.z <= low + tol.length);
+        bases.sort_by(|a, b| a.0.cmp(&b.0));
+        let labels: Vec<String> = bases.iter().map(|b| b.0.clone()).collect();
+        let selected_base = self.selected.filter(|id| bases.iter().any(|b| b.1 == *id));
+        let title = t("ui.imposed.title");
+        let f = &mut self.imposed_form;
+        let at = app_api::core_bim::Point3::new(f.position[0], f.position[1], f.position[2]);
+        let on_base = bases.iter().find(|b| b.2.approx_eq(&at, &tol));
+        let target = on_base.map_or_else(
+            || {
+                let c = |v: f64| fmt.quantity(Quantity::Length, v);
+                format!("({}; {}; {})", c(at.x), c(at.y), c(at.z))
+            },
+            |b| tra(l, "load.base", &[("element", &b.0)]),
+        );
+        let subtitle = format!("{} {} · {target}", t("ui.form.case"), f.case);
+        let spec = Spec {
+            id: "imposed-dialog",
+            icon: Icon::Load,
+            title: &title,
+            subtitle: &subtitle,
+            width: 520.0,
+            modal: false,
+        };
+        let off_base = on_base.is_none();
+        let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            dialog::section(ui, &t("ui.form.sec.case"));
+            dialog::field(ui, &t("ui.form.case"), None, |ui| {
+                egui::ComboBox::from_id_salt("icase")
+                    .width(200.0)
+                    .selected_text(f.case.clone())
+                    .show_ui(ui, |ui| {
+                        for k in m.load_cases.keys() {
+                            ui.selectable_value(&mut f.case, k.clone(), k);
+                        }
+                    });
+            });
+
+            dialog::section(ui, &t("ui.form.sec.application"));
+            dialog::field(ui, &t("ui.imposed.base"), None, |ui| {
+                let mut current = f
+                    .base
+                    .and_then(|id| bases.iter().find(|b| b.1 == id))
+                    .map(|b| b.0.clone())
+                    .unwrap_or_default();
+                if dialog::search_combo(
+                    ui,
+                    "ibase",
+                    160.0,
+                    &mut current,
+                    &labels,
+                    &t("ui.form.search_element"),
+                ) && let Some(b) = bases.iter().find(|b| b.0 == current)
+                {
+                    f.base = Some(b.1);
+                    f.position = [b.2.x, b.2.y, b.2.z];
+                }
+                if ui
+                    .add_enabled(
+                        selected_base.is_some() && selected_base != f.base,
+                        egui::Button::new(t("ui.form.use_selection")),
+                    )
+                    .clicked()
+                    && let Some(b) = bases.iter().find(|b| Some(b.1) == selected_base)
+                {
+                    f.base = Some(b.1);
+                    f.position = [b.2.x, b.2.y, b.2.z];
+                }
+            });
+            dialog::field(
+                ui,
+                &t("ui.load.position"),
+                Some(&t("ui.imposed.position_hint")),
+                |ui| dialog::coords(ui, &mut f.position, 3, len_u, len_k),
+            );
+            if off_base {
+                ui.horizontal(|ui| {
+                    ui.add_space(dialog::LABEL_W + 8.0);
+                    ui.label(
+                        RichText::new(t("ui.imposed.off_base"))
+                            .small()
+                            .color(tk.error),
+                    );
+                });
+            }
+
+            dialog::section(ui, &t("ui.imposed.sec.movement"));
+            use crate::theme::scene::{AXIS_X, AXIS_Y, AXIS_Z};
+            for (key, hint, values, names, unit) in [
+                (
+                    "ui.imposed.translation",
+                    "ui.imposed.translation_hint",
+                    &mut f.translation,
+                    ["ux", "uy", "uz"],
+                    "mm",
+                ),
+                (
+                    "ui.imposed.rotation",
+                    "ui.imposed.rotation_hint",
+                    &mut f.rotation,
+                    ["rx", "ry", "rz"],
+                    "mrad",
+                ),
+            ] {
+                dialog::field(ui, &t(key), Some(&t(hint)), |ui| {
+                    for (i, (axis, col)) in
+                        names.into_iter().zip([AXIS_X, AXIS_Y, AXIS_Z]).enumerate()
+                    {
+                        ui.label(RichText::new(axis).strong().color(col));
+                        dialog::number(ui, &mut values[i], unit, 1e3, 0.1, 82.0);
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            ui.checkbox(&mut f.keep_open, t("ui.form.keep_open"));
+            let ready = if !m.load_cases.contains_key(&f.case) {
+                Err(t("ui.form.err.no_case"))
+            } else if f.translation.iter().chain(&f.rotation).all(|v| *v == 0.0) {
+                Err(t("ui.form.err.zero_displacement"))
+            } else {
+                Ok(())
+            };
+            Footer {
+                primary: t("ui.imposed.submit"),
+                ready,
+                note: None,
+                cancel: Some(t("ui.close")),
+                danger: false,
+            }
+        });
+        // a typed position away from the picked base lets it go
+        let now = app_api::core_bim::Point3::new(f.position[0], f.position[1], f.position[2]);
+        if let Some(b) = f.base.and_then(|id| bases.iter().find(|b| b.1 == id))
+            && !b.2.approx_eq(&now, &tol)
+        {
+            f.base = None;
+        }
+        match choice {
+            Choice::Cancel => self.imposed_form.open = false,
+            Choice::Primary => {
+                let f = &self.imposed_form;
+                let keep = f.keep_open;
+                let intent = tra(l, "ui.intent.imposed", &[("case", &f.case)]);
+                let cmd = Command::AddImposedDisplacement {
+                    position: f.position,
+                    case: f.case.clone(),
+                    translation: f.translation,
+                    rotation: f.rotation,
+                };
+                if self.run(&intent, vec![cmd]) {
+                    self.imposed_form.open = keep;
                 }
             }
             Choice::Stay => {}
@@ -838,7 +1052,10 @@ mod tests {
         let mut out = vec![];
         // the dialog settles its width over a couple of frames
         for _ in 0..3 {
-            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| app.load_window(ui.ctx()));
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.load_window(ui.ctx());
+                app.imposed_window(ui.ctx());
+            });
             out.clear();
             for c in &full.shapes {
                 collect(&c.shape, &mut out);
@@ -905,8 +1122,55 @@ mod tests {
         );
         assert!(has(&t, "b must be greater than a."), "{t:?}");
 
+        // temperature: three differences, no direction and no projected option
+        app.load_form.kind = MemberLoadKind::Temperature;
+        let t = texts(&mut app, &ctx);
+        assert!(
+            has(&t, "ΔT uniform") && has(&t, "ΔT through depth") && has(&t, "ΔT through width"),
+            "{t:?}"
+        );
+        assert!(!has(&t, "Direction") && !has(&t, "Projected"), "{t:?}");
+        assert!(has(&t, "Type at least one temperature change"), "{t:?}");
+
         app.load_form.nodal = true;
         let t = texts(&mut app, &ctx);
         assert!(has(&t, "Mx") && has(&t, "Mz") && has(&t, "Fx"), "{t:?}");
+    }
+
+    /// The support displacement dialog (RFC 0008) opens on the selected column's base and
+    /// takes translations in mm and rotations in mrad.
+    #[test]
+    fn support_displacement_dialog_picks_the_column_base() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = StructureApp::new(
+            &cc,
+            Args {
+                file: None,
+                lang: Some(Locale::EnUs),
+            },
+        );
+        let mut s = Session::new("t", "en-US");
+        let col: Command = serde_json::from_value(serde_json::json!({
+            "op": "create_member", "kind": "column", "start": [6, 0, 0], "end": [6, 0, 3],
+            "material": "A572-50", "section": {"type": "catalog", "designation": "W200x46.1"},
+            "name": "P3"}))
+        .unwrap();
+        s.execute(&[col], &ExecContext::local_human(Origin::Gui, "column"))
+            .unwrap();
+        app.selected = s.model().resolve("P3").ok();
+        app.session = Some(s);
+        app.open_imposed_form();
+        assert_eq!(app.imposed_form.position, [6.0, 0.0, 0.0]);
+        let has = |t: &[String], x: &str| t.iter().any(|s| s.contains(x));
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "P3 base") && has(&t, "Column base"), "{t:?}");
+        assert!(has(&t, "Translation") && has(&t, "mrad"), "{t:?}");
+        assert!(has(&t, "Type at least one translation"), "{t:?}");
+        // typed away from the base: warned, and the pick lets go
+        app.imposed_form.position = [3.0, 0.0, 0.0];
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Not at a column base"), "{t:?}");
+        assert_eq!(app.imposed_form.base, None);
     }
 }

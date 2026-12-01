@@ -124,6 +124,9 @@ struct LoadForm {
     position: [f64; 3],
     force: [f64; 3],
     moment: [f64; 3],
+    /// Temperature (RFC 0008): uniform change, difference across the depth (local y) and
+    /// across the width (local z), in user temperature units.
+    dt: [f64; 3],
     /// New load case being created from the window.
     new_case: String,
     new_nature: Option<app_api::core_bim::LoadNature>,
@@ -132,6 +135,22 @@ struct LoadForm {
     /// NBR 8681 category and overrides of the new case.
     new_fields: windows::cases::CaseFields,
     /// Stay open after applying, for loads in sequence.
+    keep_open: bool,
+}
+
+/// The support displacement dialog (RFC 0008): a settlement or rotation of a column base.
+#[derive(Default)]
+struct ImposedForm {
+    open: bool,
+    case: String,
+    /// The column whose base moves, when picked; `position` follows it.
+    base: Option<Id>,
+    /// The base's position (m).
+    position: [f64; 3],
+    /// Translations (m) and rotations (rad), global.
+    translation: [f64; 3],
+    rotation: [f64; 3],
+    /// Stay open after applying.
     keep_open: bool,
 }
 
@@ -221,6 +240,7 @@ pub struct StructureApp {
     user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
+    imposed_form: ImposedForm,
     /// The Edit load case dialog.
     case_form: windows::cases::CaseEditForm,
     /// The combination settings dialog (NBR 8681).
@@ -389,6 +409,7 @@ impl StructureApp {
                 .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
+            imposed_form: ImposedForm::default(),
             case_form: Default::default(),
             combo_form: Default::default(),
             new_form: NewProjectForm::default(),

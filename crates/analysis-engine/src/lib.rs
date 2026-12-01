@@ -344,14 +344,40 @@ pub struct MemberAction {
     pub kind: ActionKind,
 }
 
+/// A temperature load on a member (RFC 0008): the uniform change `dt` and the differences
+/// across the section `dt_y` = T(+y face) − T(−y face) and `dt_z` = T(+z face) − T(−z face), in
+/// K. Every analysis piece of the member takes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThermalAction {
+    pub element: Id,
+    pub case: String,
+    pub dt: f64,
+    pub dt_y: f64,
+    pub dt_z: f64,
+}
+
+/// A support movement at a column base in one case (RFC 0008): global translations (m) and
+/// rotations (rad), `[ux, uy, uz, rx, ry, rz]`. A rigid degree of freedom of the base moves by
+/// the value; the ground end of a spring moves by it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImposedAction {
+    pub position: Point3,
+    pub case: String,
+    pub u: [f64; 6],
+}
+
 /// Loads of every case: uniform line loads per (element, case) as a global vector (N/m), the
-/// other member loads (`member`) and concentrated loads at joints. Self-weight goes into case
-/// "G". `warnings` name the loads left out (members not analysed, positions off the member).
+/// other member loads (`member`), temperature (`thermal`), support movements (`imposed`) and
+/// concentrated loads at joints. Self-weight goes into case "G". `warnings` name the loads left
+/// out (members not analysed, positions off the member, temperature without α, movements away
+/// from the supports).
 #[derive(Debug, Clone, Default)]
 pub struct LoadSet {
     pub line: BTreeMap<(Id, String), [f64; 3]>,
     pub nodal: Vec<NodalForce>,
     pub member: Vec<MemberAction>,
+    pub thermal: Vec<ThermalAction>,
+    pub imposed: Vec<ImposedAction>,
     pub warnings: Vec<String>,
 }
 
@@ -417,7 +443,7 @@ fn member_action(
     let kind = match l.kind {
         MemberLoadKind::Temperature => {
             return Err(format!(
-                "{label}: temperature loads are not analysed yet; ignored"
+                "{label}: a temperature load is not a force or moment; ignored here"
             ));
         }
         MemberLoadKind::Point | MemberLoadKind::Moment => {
@@ -505,6 +531,23 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
             ));
             continue;
         };
+        if l.kind == MemberLoadKind::Temperature {
+            if bar.props.thermal_expansion > 0.0 {
+                set.thermal.push(ThermalAction {
+                    element: l.element,
+                    case: l.case.clone(),
+                    dt: l.dt,
+                    dt_y: l.dt_y,
+                    dt_z: l.dt_z,
+                });
+            } else {
+                set.warnings.push(format!(
+                    "{label}: its material gives no coefficient of thermal expansion; the temperature load in case {} has no effect",
+                    l.case
+                ));
+            }
+            continue;
+        }
         // today's loads keep their path: whole-length uniform loads in global directions
         if l.kind == MemberLoadKind::Uniform
             && !l.projected
@@ -532,6 +575,29 @@ pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: b
             }
             Err(w) => set.warnings.push(w),
         }
+    }
+    // support movements act on column bases, the only supports of the analysis (RFC 0004)
+    let tol = Tolerance::default();
+    for d in model.imposed_displacements.values() {
+        let p = d.position;
+        if !am
+            .nodes
+            .iter()
+            .any(|n| n.support && n.position.approx_eq(&p, &tol))
+        {
+            set.warnings.push(format!(
+                "imposed displacement at ({:.3}, {:.3}, {:.3}) in case {} is not at a column base and was ignored",
+                p.x, p.y, p.z, d.case
+            ));
+            continue;
+        }
+        let r = d.rotation;
+        let t = d.translation;
+        set.imposed.push(ImposedAction {
+            position: p,
+            case: d.case.clone(),
+            u: [t[0], t[1], t[2], r[0], r[1], r[2]],
+        });
     }
     for l in model.nodal_loads.values() {
         set.nodal.push(NodalForce {
@@ -854,6 +920,17 @@ impl Solver for SimpleSpanSolver {
         if !am.slabs.is_empty() {
             warnings.push("slabs ignored by simple-span solver (use the frame solver)".into());
         }
+        if !loads.thermal.is_empty() {
+            warnings.push(
+                "temperature loads ignored by simple-span solver (use the frame solver)".into(),
+            );
+        }
+        if !loads.imposed.is_empty() {
+            warnings.push(
+                "imposed support displacements ignored by simple-span solver (use the frame solver)"
+                    .into(),
+            );
+        }
         if am.nodes.iter().any(|n| n.base.is_some()) {
             warnings.push(
                 "column base conditions (analysis.support, footing springs) ignored by simple-span solver (use the frame solver)"
@@ -1057,6 +1134,7 @@ mod tests {
             },
             e_modulus: 200e9,
             unit_weight: 0.0,
+            thermal_expansion: 1.2e-5,
         }
     }
 
@@ -1156,6 +1234,10 @@ mod tests {
 
     fn close(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol * b.abs().max(1.0)
+    }
+
+    fn warned_in(set: &LoadSet, s: &str) -> usize {
+        set.warnings.iter().filter(|w| w.contains(s)).count()
     }
 
     /// RFC 0008 benchmark 1 with the simple-span solver (beam deflection tables, e.g. AISC Steel
@@ -1321,6 +1403,14 @@ mod tests {
         for l in loads {
             m.member_loads.insert(l.id, l);
         }
+        let settle = core_bim::ImposedDisplacement {
+            id: Id::new(),
+            position: Point3::new(4.0, 0.0, 6.0),
+            case: "Q".into(),
+            translation: [0.0, 0.0, -0.01],
+            rotation: [0.0; 3],
+        };
+        m.imposed_displacements.insert(settle.id, settle);
         let rid = rafter.id;
         for e in [rafter, stair] {
             m.elements.insert(e.id, e);
@@ -1358,8 +1448,42 @@ mod tests {
         let warned = |s: &str| set.warnings.iter().filter(|w| w.contains(s)).count();
         assert_eq!(warned("beyond the member"), 1, "{:?}", set.warnings);
         assert_eq!(warned("outside the member"), 1, "{:?}", set.warnings);
-        assert_eq!(warned("temperature"), 1, "{:?}", set.warnings);
         assert_eq!(warned("not in the analysis"), 1, "{:?}", set.warnings);
+        // temperature goes to `thermal`; a movement away from the column bases is reported
+        assert!(
+            matches!(&set.thermal[..], [t] if t.element == rid && t.dt == 10.0),
+            "{:?}",
+            set.thermal
+        );
+        assert_eq!(warned("not at a column base"), 1, "{:?}", set.warnings);
+        let simple = SimpleSpanSolver.solve(&am, &set, &[]);
+        assert!(
+            simple
+                .warnings
+                .iter()
+                .any(|w| w.contains("temperature loads ignored")),
+            "{:?}",
+            simple.warnings
+        );
+        // without α a temperature load has no effect, and says so
+        struct NoAlpha;
+        impl PropertyResolver for NoAlpha {
+            fn resolve(&self, _: &Element) -> Result<MemberProperties, String> {
+                Ok(MemberProperties {
+                    thermal_expansion: 0.0,
+                    ..props()
+                })
+            }
+        }
+        let am = derive(&m, &NoAlpha, &Tolerance::default());
+        let set = collect_loads(&m, &am, false);
+        assert!(set.thermal.is_empty());
+        assert_eq!(
+            warned_in(&set, "thermal expansion"),
+            1,
+            "{:?}",
+            set.warnings
+        );
         // the axes of the rafter: x up the slope, y the projection of Z
         let ax = element_axes(&m.elements[&rid]).unwrap();
         assert!(close(ax[0][0], 0.8, 1e-12) && close(ax[0][2], 0.6, 1e-12));

@@ -590,6 +590,51 @@ enum LoadCmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Temperature load on a member (RFC 0008), in K: a uniform change (positive warming) and
+    /// the differences across the section's depth (T(+y) − T(−y)) and width (T(+z) − T(−z)).
+    /// α comes from the material (steel 1.2·10⁻⁵/K, concrete 1.0·10⁻⁵/K).
+    Temp {
+        file: PathBuf,
+        #[arg(long)]
+        element: String,
+        #[arg(long, default_value = "T")]
+        case: String,
+        /// Uniform change (K), positive warming.
+        #[arg(long, allow_hyphen_values = true)]
+        dt: Option<f64>,
+        /// T(+y face) − T(−y face) across the depth (K).
+        #[arg(long, allow_hyphen_values = true)]
+        dt_y: Option<f64>,
+        /// T(+z face) − T(−z face) across the width (K).
+        #[arg(long, allow_hyphen_values = true)]
+        dt_z: Option<f64>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Support movement at a column base (RFC 0008): translations in mm and rotations in mrad,
+    /// global axes (a settlement is a negative --uz).
+    Settle {
+        file: PathBuf,
+        /// "x,y,z" in m (a column base).
+        #[arg(long)]
+        at: String,
+        #[arg(long, default_value = "R")]
+        case: String,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        ux: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        uy: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        uz: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        rx: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        ry: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        rz: f64,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Lists the loads of every family with their ids (for `load rm`).
     Ls {
         file: PathBuf,
@@ -1618,7 +1663,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 "trapezoidal" | "trapezoid" | "t" => MemberLoadKind::Trapezoidal,
                 other => {
                     return Err(ApiError::Other(format!(
-                        "unknown kind '{other}' (uniform, point, moment, trapezoidal)"
+                        "unknown kind '{other}' (uniform, point, moment, trapezoidal; temperature with `stcad load temp`)"
                     )));
                 }
             };
@@ -1667,6 +1712,65 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 &out,
                 vec![cmd],
                 &format!("load {case} {} {q} {unit} on {element}", kind.name()),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Temp {
+            file,
+            element,
+            case,
+            dt,
+            dt_y,
+            dt_z,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddMemberLoad {
+                element: element.clone(),
+                case: case.clone(),
+                q: None,
+                direction: Default::default(),
+                kind: app_api::core_bim::MemberLoadKind::Temperature,
+                a: None,
+                b: None,
+                q2: None,
+                projected: false,
+                dt: *dt,
+                dt_y: *dt_y,
+                dt_z: *dt_z,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("temperature {case} on {element}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Settle {
+            file,
+            at,
+            case,
+            ux,
+            uy,
+            uz,
+            rx,
+            ry,
+            rz,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddImposedDisplacement {
+                position: parse_point(at)?,
+                case: case.clone(),
+                translation: [ux * 1e-3, uy * 1e-3, uz * 1e-3],
+                rotation: [rx * 1e-3, ry * 1e-3, rz * 1e-3],
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("support displacement {case} at {at}"),
                 *dry_run,
             )?;
         }

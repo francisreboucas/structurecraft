@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "name": "Rotation imposed at the base of a cantilever column tilts it",
+  "source": "Rigid-body rotation: a cantilever column h = 4 m whose base turns by θ = 2 mrad about global Y moves its top by θ·h = 8 mm along X and carries no force (checked in analysis-engine's unit tests). RFC 0008 benchmark 14. Case R (permanent, NBR 8681 category indirect, Table 3) alone, read in ELS-QP where it has factor 1.0 (no self-weight, nothing in the other cases).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "R",
+      "nature": "permanent",
+      "category": "indirect"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        4.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_imposed_displacement",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "case": "R",
+      "rotation": [
+        0,
+        0.002,
+        0
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "node": [
+        0,
+        0,
+        4.0
+      ],
+      "dof": "ux",
+      "combination": "ELS-QP",
+      "value": 0.008,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        4.0
+      ],
+      "dof": "ry",
+      "combination": "ELS-QP",
+      "value": 0.002,
+      "tol": 1e-06
+    },
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "ry",
+      "combination": "ELS-QP",
+      "value": 0.002,
+      "tol": 1e-09
+    }
+  ]
+}

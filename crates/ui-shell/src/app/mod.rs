@@ -118,6 +118,8 @@ struct LoadForm {
     new_nature: Option<app_api::core_bim::LoadNature>,
     /// The new-case row is shown.
     adding_case: bool,
+    /// NBR 8681 category and overrides of the new case.
+    new_fields: windows::cases::CaseFields,
     /// Stay open after applying, for loads in sequence.
     keep_open: bool,
 }
@@ -208,6 +210,10 @@ pub struct StructureApp {
     user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
+    /// The Edit load case dialog.
+    case_form: windows::cases::CaseEditForm,
+    /// The combination settings dialog (NBR 8681).
+    combo_form: windows::cases::ComboForm,
     new_form: NewProjectForm,
     palette: Palette,
     /// Proposal being previewed in the viewport.
@@ -372,6 +378,8 @@ impl StructureApp {
                 .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
+            case_form: Default::default(),
+            combo_form: Default::default(),
             new_form: NewProjectForm::default(),
             palette: Palette::default(),
             ghost: None,
@@ -924,6 +932,7 @@ mod tests {
         include_str!("panels/tree.rs"),
         include_str!("windows/mod.rs"),
         include_str!("windows/forms.rs"),
+        include_str!("windows/cases.rs"),
         include_str!("workspace.rs"),
         include_str!("menus.rs"),
         include_str!("backstage.rs"),

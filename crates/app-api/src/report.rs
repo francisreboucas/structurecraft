@@ -344,6 +344,167 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
     h
 }
 
+/// i18n key of a load case category's name (`load_category.*`; `None`: the simplified factors).
+pub fn category_key(c: Option<core_bim::LoadCategory>) -> String {
+    match c {
+        Some(c) => format!("load_category.{}", c.id()),
+        None => "load_category.none".into(),
+    }
+}
+
+/// i18n keys of the values of the NBR 8681 combination settings (`combo.*`).
+pub fn approach_key(a: core_bim::Approach) -> &'static str {
+    match a {
+        core_bim::Approach::Separated => "combo.approach.separated",
+        core_bim::Approach::Grouped => "combo.approach.grouped",
+    }
+}
+pub fn structure_key(s: core_bim::StructureType) -> &'static str {
+    match s {
+        core_bim::StructureType::LargeBridge => "combo.structure.large_bridge",
+        core_bim::StructureType::Type1 => "combo.structure.type1",
+        core_bim::StructureType::Type2 => "combo.structure.type2",
+    }
+}
+pub fn twins_key(r: core_bim::TwinRule) -> &'static str {
+    match r {
+        core_bim::TwinRule::Auto => "combo.twins.auto",
+        core_bim::TwinRule::All => "combo.twins.all",
+    }
+}
+pub fn psi2_key(p: core_bim::ExceptionalPsi2) -> &'static str {
+    match p {
+        core_bim::ExceptionalPsi2::Table => "combo.exc_psi2.table",
+        core_bim::ExceptionalPsi2::Earthquake => "combo.exc_psi2.earthquake",
+        core_bim::ExceptionalPsi2::Fire => "combo.exc_psi2.fire",
+    }
+}
+
+/// The overrides of a load case, e.g. "γ = 1,60 · ψ2 = 0,80" (empty: the table values).
+pub fn overrides_text(c: &core_bim::LoadCase, f: &Formatter) -> String {
+    let mut parts: Vec<String> = [
+        ("γ", c.gamma),
+        ("γ fav", c.gamma_fav),
+        ("ψ0", c.psi0),
+        ("ψ1", c.psi1),
+        ("ψ2", c.psi2),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| format!("{k} = {}", f.number(v, 2))))
+    .collect();
+    if c.reverses_permanent {
+        parts.push(f.tr("load_category.reverses", &[]));
+    }
+    parts.join(" · ")
+}
+
+/// Type of a combination from its name: "ELU-ESP2: …" → "ELU-ESP".
+fn combination_type(name: &str) -> &str {
+    let head = name.split(':').next().unwrap_or(name).trim();
+    head.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// The loads part of the report: every load case with its nature (and, by NBR 8681, its
+/// category and overrides), the NBR 8681 combination settings, the combinations grouped by
+/// type with their expressions, and the notes behind them.
+pub fn loads_html(model: &Model, f: &Formatter) -> String {
+    let t = |k: &str| esc(&f.tr(k, &[]));
+    let ws = crate::workspace::workspace(&model.info.workspace);
+    let nbr = ws.id == "br-abnt";
+    let cases: Vec<core_bim::LoadCase> = model.load_cases.values().cloned().collect();
+    let settings = &model.combination_settings;
+    let mut h = format!("<h2>{}</h2>", t("report.loads"));
+    h += &format!(
+        "<h3>{}</h3><table><tr><th>{}</th><th>{}</th>",
+        t("report.load_cases"),
+        t("report.case"),
+        t("report.nature")
+    );
+    if nbr {
+        h += &format!(
+            "<th>{}</th><th>{}</th>",
+            t("report.category"),
+            t("report.overrides")
+        );
+    }
+    h += "</tr>";
+    for c in &cases {
+        h += &format!(
+            "<tr><td>{}</td><td>{}</td>",
+            esc(&c.id),
+            t(&format!("ui.nature.{}", c.nature.id()))
+        );
+        if nbr {
+            let over = overrides_text(c, f);
+            h += &format!(
+                "<td>{}</td><td>{}</td>",
+                t(&category_key(c.category)),
+                if over.is_empty() {
+                    "—".to_string()
+                } else {
+                    esc(&over)
+                }
+            );
+        }
+        h += "</tr>";
+    }
+    h += "</table>";
+    if nbr {
+        let s = &settings.nbr8681;
+        let yes_no = |b: bool| t(if b { "report.yes" } else { "report.no" });
+        h += &format!(
+            "<h3>{}</h3><table><tr><td>{}</td><td>{}</td></tr>",
+            t("report.combination_settings"),
+            t("combo.approach"),
+            t(approach_key(s.approach))
+        );
+        if s.approach == core_bim::Approach::Grouped {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td></tr>",
+                t("combo.structure"),
+                t(structure_key(s.structure))
+            );
+        }
+        h += &format!(
+            "<tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table>",
+            t("combo.twins"),
+            t(twins_key(s.favourable_twins)),
+            t("combo.special"),
+            yes_no(s.special),
+            t("combo.exc_psi2"),
+            t(psi2_key(s.exceptional_psi2))
+        );
+    }
+    let combos = (ws.combine)(&cases, settings);
+    h += &format!(
+        "<h3>{}</h3><p class=\"muted\">{}</p><table>",
+        t("report.combinations"),
+        esc(ws.combinations_name)
+    );
+    let mut last = "";
+    for c in &combos {
+        let kind = combination_type(&c.name);
+        if kind != last {
+            h += &format!("<tr><th colspan=\"2\">{}</th></tr>", esc(kind));
+            last = kind;
+        }
+        let (name, expr) = c.name.split_once(':').unwrap_or((&c.name, ""));
+        h += &format!(
+            "<tr><td>{}</td><td><code>{}</code></td></tr>",
+            esc(name.trim()),
+            esc(expr.trim())
+        );
+    }
+    h += "</table>";
+    let notes = (ws.combination_notes)(&cases, settings);
+    if !notes.is_empty() {
+        h += &format!("<div class=\"muted\">{} ", t("report.assumptions"));
+        h += &notes.iter().map(|n| t(n)).collect::<Vec<_>>().join(" · ");
+        h += "</div>";
+    }
+    h
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -521,6 +682,7 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
         t("report.max_ratio"),
         esc(&f.number(worst, 2))
     );
+    h += &loads_html(model, f);
     h += &format!(
         "<h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>",
         t("report.checks"),
@@ -702,5 +864,68 @@ mod tests {
         assert_eq!(tr, trace(&s, "test"));
         assert_eq!(tr.fingerprint, model_fingerprint(s.model()));
         assert_eq!(tr.fingerprint.len(), 64);
+    }
+
+    /// The loads section lists each case's category and overrides, the NBR 8681 settings,
+    /// the combinations by type and their notes.
+    #[test]
+    fn loads_section_shows_categories_settings_combinations_and_notes() {
+        let mut s = Session::new("t", "pt-BR");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_load_case", "id": "G2", "nature": "permanent",
+             "category": "self_weight_steel"},
+            {"op": "create_load_case", "id": "Q2", "nature": "variable",
+             "category": "storage", "psi2": 0.8},
+            {"op": "create_load_case", "id": "E1", "nature": "variable",
+             "reverses_permanent": true},
+            {"op": "set_combination_settings",
+             "nbr8681": {"approach": "separated", "special": true}}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ctx).unwrap();
+        let f = Formatter::new(Locale::PtBr, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        for want in [
+            "Cargas e combinações",
+            "Peso próprio de estruturas metálicas",
+            "Garagens e depósitos",
+            "ψ2 = 0,80",
+            "Inverte o efeito das ações permanentes",
+            "Nenhuma (coeficientes simplificados)",
+            "Ações consideradas separadamente",
+            "Combinações especiais ou de construção",
+            "<th colspan=\"2\">ELU</th>",
+            "<th colspan=\"2\">ELU-ESP</th>",
+            "<th colspan=\"2\">ELS-QP</th>",
+            "ABNT NBR 8681",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+        // separated approach: no structure type row
+        assert!(!h.contains("Tipo de estrutura"));
+        // each combination's expression, and every note
+        for c in s.combinations() {
+            let expr = c.name.split_once(':').map_or("", |x| x.1).trim();
+            assert!(h.contains(&esc(expr)), "{}", c.name);
+        }
+        let notes = s.combination_notes();
+        assert!(!notes.is_empty());
+        for n in notes {
+            assert!(h.contains(&esc(&f.tr(n, &[]))), "{n}");
+        }
+        // and the whole report carries it
+        let html = html_report(s.model(), &[], &f, &trace(&s, "test"));
+        assert!(html.contains("Garagens e depósitos"));
+    }
+
+    /// Other workspaces list the cases and combinations without NBR 8681 categories.
+    #[test]
+    fn loads_section_of_other_workspaces_has_no_categories() {
+        let s = Session::new_in("t", "en-US", "us");
+        let f = Formatter::new(Locale::EnUs, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        assert!(h.contains("Load cases") && h.contains("ASCE 7"));
+        assert!(!h.contains("Category") && !h.contains("NBR 8681 combination settings"));
     }
 }

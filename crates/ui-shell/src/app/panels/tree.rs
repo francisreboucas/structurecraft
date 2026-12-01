@@ -205,6 +205,9 @@ impl StructureApp {
         let mut zoom = false;
         let mut toggle_hidden: Vec<(Vec<Id>, bool)> = Vec::new();
         let mut menus: Vec<(egui::Response, RowMenu)> = Vec::new();
+        // NBR 8681 workspace: load cases have a category and overrides to edit (RFC 0007)
+        let edit_cases = self.nbr8681();
+        let mut edit_case: Option<String> = None;
         let scroll_to = self.nav_scroll_to.take();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -354,10 +357,21 @@ impl StructureApp {
                 .body(|ui| {
                     for c in m.load_cases.keys() {
                         let n = m.member_loads.values().filter(|ld| &ld.case == c).count();
-                        let (rect, _) = ui.allocate_exact_size(
+                        let (rect, r) = ui.allocate_exact_size(
                             egui::vec2(ui.available_width(), crate::theme::space::ROW),
-                            egui::Sense::hover(),
+                            if edit_cases {
+                                egui::Sense::click()
+                            } else {
+                                egui::Sense::hover()
+                            },
                         );
+                        if edit_cases {
+                            if r.double_clicked() {
+                                edit_case = Some(c.clone());
+                            }
+                            let r = r.on_hover_text(tr(l, "ui.case.edit_hint"));
+                            menus.push((r, RowMenu::LoadCase(c.clone())));
+                        }
                         let p = ui.painter();
                         let cy = rect.center().y;
                         p.text(
@@ -458,7 +472,18 @@ impl StructureApp {
                         self.level_menu(ui, lid)
                     });
                 }
+                RowMenu::LoadCase(case) => {
+                    r.context_menu(|ui| {
+                        if ui.button(tr(self.locale, "ui.case.edit")).clicked() {
+                            ui.close();
+                            edit_case = Some(case.clone());
+                        }
+                    });
+                }
             }
+        }
+        if let Some(c) = edit_case {
+            self.open_case_edit(&c);
         }
     }
 
@@ -475,6 +500,8 @@ impl StructureApp {
 enum RowMenu {
     Element(Id),
     Level(Option<Id>),
+    /// A load case (NBR 8681 workspace: edit its category and overrides).
+    LoadCase(String),
 }
 
 /// Identity of a navigator group (for its open/closed state).

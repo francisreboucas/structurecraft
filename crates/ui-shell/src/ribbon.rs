@@ -72,6 +72,8 @@ pub struct State<'a> {
     pub checks_filter: Option<&'static str>,
     /// Number of selected elements (the Selection tab shows while it is not zero).
     pub selection: usize,
+    /// The project combines its loads by NBR 8681 (combination settings available).
+    pub nbr8681: bool,
     /// Design codes of the project's workspace ("nbr8800:2008").
     pub codes: Vec<&'static str>,
     pub solver: app_api::SolverKind,
@@ -806,6 +808,19 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             Action::Load,
             out,
         );
+        if st.nbr8681 {
+            stack(
+                ui,
+                vec![(
+                    Icon::Settings,
+                    t("ui.rb.combination_settings"),
+                    s,
+                    false,
+                    Action::CombinationSettings,
+                )],
+                out,
+            );
+        }
     });
     group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
         fire(

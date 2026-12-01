@@ -252,11 +252,7 @@ mod tests {
 
     fn with_wind() -> Vec<LoadCase> {
         let mut c = cases();
-        c.push(LoadCase {
-            id: "W".into(),
-            nature: LoadNature::Wind,
-            description: String::new(),
-        });
+        c.push(LoadCase::new("W", LoadNature::Wind, ""));
         c
     }
 
@@ -323,11 +319,7 @@ mod tests {
     /// Without gravity loads the twin of a lone wind case equals it and is not repeated.
     #[test]
     fn twin_identical_to_its_combination_is_skipped() {
-        let w = vec![LoadCase {
-            id: "W".into(),
-            nature: LoadNature::Wind,
-            description: String::new(),
-        }];
+        let w = vec![LoadCase::new("W", LoadNature::Wind, "")];
         let names: Vec<_> = combinations(&w, &EN1990)
             .into_iter()
             .filter(|c| c.limit_state == LimitState::Uls)

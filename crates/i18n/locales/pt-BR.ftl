@@ -1092,6 +1092,10 @@ ui.report.copied = Memória de cálculo copiada.
 ui.ribbon.group.camera = Câmera
 ui.ribbon.group.results = Resultados
 ui.ribbon.group.window = Janela
+ui.window.minimize = Minimizar
+ui.window.maximize = Maximizar
+ui.window.restore = Restaurar
+ui.window.close = Fechar
 ui.ribbon.search = Buscar comandos
 
 ## Levels manager

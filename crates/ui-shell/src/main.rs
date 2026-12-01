@@ -15,6 +15,15 @@ fn main() -> eframe::Result<()> {
         .with_title("StructureCraft")
         .with_drag_and_drop(true)
         .with_icon(ui_shell::app::app_icon());
+    // The app draws its own title bar (`title_bar.rs`): the window has no system one; on
+    // macOS the system buttons stay, over the app's row.
+    #[cfg(not(target_os = "macos"))]
+    let viewport = viewport.with_decorations(false);
+    #[cfg(target_os = "macos")]
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_title_shown(false);
     #[cfg(target_os = "linux")]
     let viewport = viewport.with_app_id("structurecraft");
     let options = eframe::NativeOptions {

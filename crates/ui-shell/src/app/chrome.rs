@@ -1,19 +1,25 @@
 use super::*;
 
 impl StructureApp {
-    pub(crate) fn welcome(&mut self, ui: &mut Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.12);
-            let logo = self.logo.get_or_insert_with(|| {
+    /// The app icon as a texture (welcome screen and title bar), loaded once.
+    pub(crate) fn logo_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+        self.logo
+            .get_or_insert_with(|| {
                 let icon = app_icon();
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [icon.width as usize, icon.height as usize],
                     &icon.rgba,
                 );
-                ui.ctx()
-                    .load_texture("app-logo", image, egui::TextureOptions::LINEAR)
-            });
-            ui.add(egui::Image::new(&*logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
+                ctx.load_texture("app-logo", image, egui::TextureOptions::LINEAR)
+            })
+            .clone()
+    }
+
+    pub(crate) fn welcome(&mut self, ui: &mut Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.12);
+            let logo = self.logo_texture(ui.ctx());
+            ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
             ui.heading(RichText::new("StructureCraft").size(34.0).strong());
             ui.label(tr(self.locale, "ui.welcome.tagline"));
             // The start page only starts things: the region belongs to the project, so it is

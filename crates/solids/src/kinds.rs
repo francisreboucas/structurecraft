@@ -12,6 +12,8 @@ pub enum Category {
     Brace,
     Slab,
     Footing,
+    Wall,
+    Pile,
     Plate,
     Connection,
     Panel,

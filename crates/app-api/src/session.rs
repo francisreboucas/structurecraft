@@ -254,7 +254,7 @@ pub fn footing_column<'a>(
     tol: &Tolerance,
 ) -> Option<&'a Element> {
     model.elements.values().find(|e| {
-        e.member_kind() == Some(MemberKind::Column)
+        e.member_kind().is_some_and(MemberKind::is_vertical)
             && e.axis().is_some_and(|a| a.lower().approx_eq(p, tol))
     })
 }
@@ -627,7 +627,12 @@ impl Session {
                         *p = map_p(p);
                     }
                 }
-                ElementKind::Footing { position, .. } => *position = map_p(position),
+                ElementKind::Footing { position, .. }
+                | ElementKind::PileCap { position, .. }
+                | ElementKind::Pile { position, .. } => *position = map_p(position),
+                ElementKind::StripFooting { axis, .. } => {
+                    *axis = Line3::new(map_p(&axis.start), map_p(&axis.end));
+                }
                 ElementKind::Connection { .. } => {}
             }
             if &after != e {
@@ -664,6 +669,7 @@ impl Session {
             MemberKind::Beam => "ui.kind.beam",
             MemberKind::Column => "ui.kind.column",
             MemberKind::Brace => "ui.kind.brace",
+            MemberKind::Wall => "ui.kind.wall",
         };
         let base = format!(
             "{} {section} {}",
@@ -683,6 +689,16 @@ impl Session {
     /// The type of a member of `kind` with `material` and `section`: an existing one (in the
     /// model or among `fresh`, types created earlier in the same command), or a new one, which
     /// is pushed on `fresh`.
+    /// Refuses a mark another element already has.
+    fn name_free(m: &Model, name: &Option<String>) -> Result<(), String> {
+        match name {
+            Some(n) if m.elements.values().any(|e| e.name.as_deref() == Some(n)) => {
+                Err(format!("an element named '{n}' already exists"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn type_for(
         m: &Model,
         kind: MemberKind,
@@ -984,6 +1000,23 @@ impl Session {
                 if !rotation.is_finite() {
                     return Err("rotation must be finite".into());
                 }
+                if *kind == MemberKind::Wall {
+                    let rect = matches!(section, SectionRef::Rectangular { .. });
+                    let concrete = Self::material_ref(material)
+                        .is_some_and(|m| m.family == MaterialFamily::Concrete);
+                    let vertical = (start[0] - end[0]).abs() < 1e-9
+                        && (start[1] - end[1]).abs() < 1e-9
+                        && (start[2] - end[2]).abs() > 1e-6;
+                    if member_type.is_none() && !(rect && concrete) {
+                        return Err(
+                            "a wall is concrete with a rectangular section (thickness × length)"
+                                .into(),
+                        );
+                    }
+                    if !vertical {
+                        return Err("a wall member is vertical (use create_wall)".into());
+                    }
+                }
                 // the member's type: the one named, or the one of its kind with this material
                 // and section (created when there is none)
                 let mut fresh = Vec::new();
@@ -1088,6 +1121,264 @@ impl Session {
                             b: *b,
                             l: *l,
                             h: *h,
+                        },
+                        ext,
+                    }),
+                }]
+            }
+            Command::CreateWall {
+                start,
+                end,
+                base,
+                top,
+                thickness,
+                material,
+                name,
+                level,
+            } => {
+                if start
+                    .iter()
+                    .chain(end)
+                    .chain([base, top, thickness])
+                    .any(|v| !v.is_finite())
+                {
+                    return Err("wall coordinates and sizes must be finite".into());
+                }
+                let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+                let len = dx.hypot(dy);
+                if len < 0.05 || *thickness <= 0.0 || *thickness >= len || top <= base {
+                    return Err(
+                        "a wall needs a base line longer than its thickness, a positive thickness and its top above its base"
+                            .into(),
+                    );
+                }
+                // the section's depth (the wall's length) along the base line
+                let rotation = (-dx / len).atan2(dy / len).to_degrees().rem_euclid(360.0);
+                let (cx, cy) = ((start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0);
+                let round = |v: f64| (v * 1e4).round() / 1e4;
+                return Self::plan_one(
+                    m,
+                    &Command::CreateMember {
+                        kind: MemberKind::Wall,
+                        start: [cx, cy, *base],
+                        end: [cx, cy, *top],
+                        material: material.clone(),
+                        section: SectionRef::Rectangular {
+                            b: *thickness,
+                            h: round(len),
+                        },
+                        name: name.clone(),
+                        level: level.clone(),
+                        rotation,
+                        releases: None,
+                        member_type: None,
+                    },
+                );
+            }
+            Command::CreateStripFooting {
+                start,
+                end,
+                z,
+                b,
+                h,
+                material,
+                soil_pressure,
+                name,
+                level,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Concrete)
+                    .ok_or_else(|| format!("'{material}' is not a concrete class"))?;
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                if !(pos(*b) && pos(*h) && pos(*soil_pressure) && z.is_finite())
+                    || start.iter().chain(end).any(|v| !v.is_finite())
+                {
+                    return Err("strip footing sizes and soil pressure must be positive".into());
+                }
+                let a = core_bim::Point3::new(start[0], start[1], *z);
+                let c = core_bim::Point3::new(end[0], end[1], *z);
+                if (c.x - a.x).hypot(c.y - a.y) < *b {
+                    return Err("a strip footing is longer than it is wide".into());
+                }
+                Self::name_free(m, name)?;
+                let level = level
+                    .as_deref()
+                    .map(|l| m.resolve_level(l))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                let mut ext = std::collections::BTreeMap::new();
+                ext.insert(
+                    concrete_domain::strip_footing::EXT_KEY.to_string(),
+                    serde_json::json!({ "soil_pressure": soil_pressure }),
+                );
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        member_type: None,
+                        id: Id::new(),
+                        name: name.clone(),
+                        level,
+                        material: mat,
+                        kind: ElementKind::StripFooting {
+                            axis: Line3::new(a, c),
+                            b: *b,
+                            h: *h,
+                        },
+                        ext,
+                    }),
+                }]
+            }
+            Command::CreatePileCap {
+                column,
+                b,
+                l,
+                h,
+                material,
+                piles,
+                pile_diameter,
+                pile_length,
+                pile_capacity,
+                name,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Concrete)
+                    .ok_or_else(|| format!("'{material}' is not a concrete class"))?;
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                if ![b, l, h, pile_diameter, pile_length, pile_capacity]
+                    .into_iter()
+                    .all(|v| pos(*v))
+                {
+                    return Err(
+                        "pile cap and pile sizes and the pile capacity must be positive".into(),
+                    );
+                }
+                if piles.is_empty() || piles.len() > 50 {
+                    return Err("a pile cap has between 1 and 50 piles".into());
+                }
+                let r = pile_diameter / 2.0;
+                if piles.iter().any(|p| {
+                    !(p[0].is_finite() && p[1].is_finite())
+                        || p[0].abs() + r > b / 2.0 + 1e-9
+                        || p[1].abs() + r > l / 2.0 + 1e-9
+                }) {
+                    return Err("every pile lies inside the plan of the cap".into());
+                }
+                for (i, p) in piles.iter().enumerate() {
+                    if piles[..i]
+                        .iter()
+                        .any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < *pile_diameter)
+                    {
+                        return Err("piles overlap".into());
+                    }
+                }
+                let col = el(column)?;
+                if col.member_kind() != Some(MemberKind::Column) {
+                    return Err("pile caps go under columns".into());
+                }
+                let base = col.axis().map(|a| a.lower()).ok_or("column without axis")?;
+                let tol = core_bim::Tolerance::default();
+                if m.elements.values().any(|e| match &e.kind {
+                    ElementKind::Footing { position, .. }
+                    | ElementKind::PileCap { position, .. } => position.approx_eq(&base, &tol),
+                    _ => false,
+                }) {
+                    return Err(format!("{} already has a foundation", col.label()));
+                }
+                Self::name_free(m, name)?;
+                let pile_names: Vec<Option<String>> = (1..=piles.len())
+                    .map(|i| name.as_ref().map(|n| format!("{n}-{i}")))
+                    .collect();
+                for n in pile_names.iter().flatten() {
+                    Self::name_free(m, &Some(n.clone()))?;
+                }
+                let mut ext = std::collections::BTreeMap::new();
+                ext.insert(
+                    concrete_domain::pile_cap::CAP_EXT.to_string(),
+                    serde_json::json!({}),
+                );
+                let mut ops = vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        member_type: None,
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: col.level,
+                        material: mat.clone(),
+                        kind: ElementKind::PileCap {
+                            position: base,
+                            b: *b,
+                            l: *l,
+                            h: *h,
+                        },
+                        ext,
+                    }),
+                }];
+                for (p, pname) in piles.iter().zip(pile_names) {
+                    let mut ext = std::collections::BTreeMap::new();
+                    ext.insert(
+                        concrete_domain::pile_cap::PILE_EXT.to_string(),
+                        serde_json::json!({ "capacity": pile_capacity }),
+                    );
+                    ops.push(Op::Insert {
+                        after: Entity::Element(Element {
+                            member_type: None,
+                            id: Id::new(),
+                            name: pname,
+                            level: col.level,
+                            material: mat.clone(),
+                            kind: ElementKind::Pile {
+                                position: core_bim::Point3::new(
+                                    base.x + p[0],
+                                    base.y + p[1],
+                                    base.z - h,
+                                ),
+                                diameter: *pile_diameter,
+                                length: *pile_length,
+                            },
+                            ext,
+                        }),
+                    });
+                }
+                ops
+            }
+            Command::CreatePile {
+                position,
+                diameter,
+                length,
+                material,
+                capacity,
+                name,
+                level,
+            } => {
+                let mat = Self::material_ref(material)
+                    .filter(|m| m.family == MaterialFamily::Concrete)
+                    .ok_or_else(|| format!("'{material}' is not a concrete class"))?;
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                if !(pos(*diameter) && pos(*length) && pos(*capacity))
+                    || position.iter().any(|v| !v.is_finite())
+                {
+                    return Err("pile sizes and capacity must be positive".into());
+                }
+                Self::name_free(m, name)?;
+                let level = level
+                    .as_deref()
+                    .map(|l| m.resolve_level(l))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                let mut ext = std::collections::BTreeMap::new();
+                ext.insert(
+                    concrete_domain::pile_cap::PILE_EXT.to_string(),
+                    serde_json::json!({ "capacity": capacity }),
+                );
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        member_type: None,
+                        id: Id::new(),
+                        name: name.clone(),
+                        level,
+                        material: mat,
+                        kind: ElementKind::Pile {
+                            position: core_bim::Point3::new(position[0], position[1], position[2]),
+                            diameter: *diameter,
+                            length: *length,
                         },
                         ext,
                     }),
@@ -1738,6 +2029,51 @@ impl Session {
                         );
                     }
                 }
+                let pos = |v: f64| v.is_finite() && v > 0.0;
+                let layer_ok =
+                    |l: &concrete_domain::slab::BarLayer| pos(l.diameter) && pos(l.spacing);
+                if key == concrete_domain::strip_footing::EXT_KEY {
+                    let d: concrete_domain::strip_footing::StripFootingDesign =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.strip_footing: {\"soil_pressure\": Pa, \"bars\"?: {\"diameter\", \"spacing\"}, \"cover\"?}".to_string()
+                        })?;
+                    if !pos(d.soil_pressure)
+                        || !pos(d.cover)
+                        || d.bars.is_some_and(|l| !layer_ok(&l))
+                    {
+                        return Err("concrete.strip_footing needs a positive soil pressure, cover and bar sizes".into());
+                    }
+                }
+                if key == concrete_domain::pile_cap::CAP_EXT {
+                    let d: concrete_domain::pile_cap::PileCapDesign =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.pile_cap: {\"bars_x\"?: {\"diameter\", \"spacing\"}, \"bars_y\"?, \"cover\"?}".to_string()
+                        })?;
+                    if !pos(d.cover) || [d.bars_x, d.bars_y].iter().flatten().any(|l| !layer_ok(l))
+                    {
+                        return Err("concrete.pile_cap needs positive bar sizes and cover".into());
+                    }
+                }
+                if key == concrete_domain::pile_cap::PILE_EXT {
+                    let d: concrete_domain::pile_cap::PileDesign =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.pile: {\"capacity\": N}".to_string()
+                        })?;
+                    if !pos(d.capacity) {
+                        return Err("concrete.pile needs a positive capacity (N)".into());
+                    }
+                }
+                if key == concrete_domain::wall::EXT_KEY {
+                    let d: concrete_domain::wall::WallReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|_| {
+                            "value does not match concrete.wall_reinforcement: {\"vertical\": {\"diameter\", \"spacing\"}, \"horizontal\": {…}, \"cover\"?}".to_string()
+                        })?;
+                    if !pos(d.cover) || !layer_ok(&d.vertical) || !layer_ok(&d.horizontal) {
+                        return Err(
+                            "concrete.wall_reinforcement needs positive bar sizes and cover".into(),
+                        );
+                    }
+                }
                 if key == concrete_domain::slab::EXT_KEY {
                     let r: concrete_domain::slab::SlabReinforcement =
                         serde_json::from_value(value.clone()).map_err(|_| {
@@ -2255,6 +2591,9 @@ impl Session {
                     ElementKind::Member { kind, .. } => format!("{kind:?}").to_lowercase(),
                     ElementKind::Slab { .. } => "slab".into(),
                     ElementKind::Footing { .. } => "footing".into(),
+                    ElementKind::StripFooting { .. } => "strip_footing".into(),
+                    ElementKind::PileCap { .. } => "pile_cap".into(),
+                    ElementKind::Pile { .. } => "pile".into(),
                     ElementKind::Plate { .. } => "plate".into(),
                     ElementKind::Connection { template, .. } => format!("connection:{template}"),
                 },
@@ -2323,7 +2662,7 @@ impl Session {
             base_supports: m
                 .elements
                 .values()
-                .filter(|e| e.member_kind() == Some(MemberKind::Column))
+                .filter(|e| e.member_kind().is_some_and(MemberKind::is_vertical))
                 .filter_map(|e| {
                     let b = DomainResolver.base_support(e, m)?;
                     let text = match b {
@@ -2536,6 +2875,54 @@ pub(crate) fn element_checks(
                 out.extend(code.check_footing(&ctx, e));
             }
         }
+        ElementKind::StripFooting { axis, .. } => {
+            let on: Vec<(Element, core_bim::MemberProperties)> = strip_members(model, axis, tol)
+                .into_iter()
+                .filter_map(ctx_of)
+                .collect();
+            let ctxs: Vec<CheckContext> = on
+                .iter()
+                .map(|(m, props)| CheckContext {
+                    element: m,
+                    props,
+                    results: results.for_element(m.id).collect(),
+                })
+                .collect();
+            if !ctxs.is_empty() {
+                out.extend(code.check_strip_footing(&ctxs, e));
+            }
+        }
+        ElementKind::PileCap { .. } | ElementKind::Pile { .. } => {
+            // a pile is checked with its cap; each result belongs to the cap or to one pile
+            let cap = match &e.kind {
+                ElementKind::PileCap { .. } => Some(e.clone()),
+                _ => model
+                    .elements
+                    .values()
+                    .find(|c| concrete_domain::pile_cap::under(c, e, tol.length))
+                    .cloned(),
+            };
+            if let Some(cap) = cap
+                && let ElementKind::PileCap { position, .. } = &cap.kind
+                && let Some((col, props)) = footing_column(model, position, tol).and_then(ctx_of)
+            {
+                let piles: Vec<&Element> = model
+                    .elements
+                    .values()
+                    .filter(|p| concrete_domain::pile_cap::under(&cap, p, tol.length))
+                    .collect();
+                let ctx = CheckContext {
+                    element: &col,
+                    props: &props,
+                    results: results.for_element(col.id).collect(),
+                };
+                out.extend(
+                    code.check_pile_cap(&ctx, &cap, &piles)
+                        .into_iter()
+                        .filter(|r| r.element == e.id),
+                );
+            }
+        }
         _ => {}
     }
     // flat slabs: punching around the columns that support them without beams
@@ -2579,6 +2966,33 @@ pub(crate) fn element_checks(
         }
     }
     out
+}
+
+/// The walls and columns standing on a strip footing: their bases on its top centre line.
+pub(crate) fn strip_members<'a>(
+    model: &'a core_bim::Model,
+    axis: &Line3,
+    tol: &Tolerance,
+) -> Vec<&'a Element> {
+    let (a, b) = (axis.start, axis.end);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len2 = dx * dx + dy * dy;
+    model
+        .elements
+        .values()
+        .filter(|e| e.member_kind().is_some_and(MemberKind::is_vertical))
+        .filter(|e| {
+            let Some(p) = e.axis().map(|x| x.lower()) else {
+                return false;
+            };
+            if (p.z - a.z).abs() > tol.length || len2 < 1e-12 {
+                return false;
+            }
+            let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0);
+            let (qx, qy) = (a.x + t * dx, a.y + t * dy);
+            (p.x - qx).hypot(p.y - qy) <= tol.length
+        })
+        .collect()
 }
 
 /// A plate thickness must be positive and below 0.5 m (a larger number is a units mistake).
@@ -3580,6 +3994,138 @@ mod tests {
         assert_eq!(foreign.len(), 1);
         assert_eq!(foreign[0].code, "issue.bolt_not_in_catalog");
     }
+    /// RFC 0006: a wall on a strip footing and a column on a pile cap are built, drawn where
+    /// they are and checked in the four concrete codes; the pile loads match a hand count.
+    #[test]
+    fn concrete_foundations_and_walls() {
+        for (ws, code) in [
+            ("br-abnt", "nbr6118:2023"),
+            ("us", "aci318:2019"),
+            ("eu", "en1992-1-1:2004"),
+            ("in", "is456:2000"),
+        ] {
+            foundations_in(ws, code);
+        }
+    }
+
+    fn foundations_in(ws: &str, code: &str) {
+        let cmds = |v: serde_json::Value| -> Vec<Command> { serde_json::from_value(v).unwrap() };
+        let ctx = ExecContext::local_human(Origin::Script, "test");
+        let mut s = Session::new_in("t", "en-US", ws);
+        s.set_self_weight(false);
+        s.execute(
+            &cmds(serde_json::json!([
+                {"op": "create_level", "name": "L0", "elevation": 0.0},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
+                 "name": "P1", "level": "L0"},
+                {"op": "create_pile_cap", "column": "P1", "b": 1.6, "l": 0.6, "h": 0.7,
+                 "material": "C30", "piles": [[-0.5, 0], [0.5, 0]], "pile_diameter": 0.4,
+                 "pile_length": 12, "pile_capacity": 600000, "name": "B1"},
+                {"op": "create_wall", "start": [3, 0], "end": [7, 0], "base": 0, "top": 3,
+                 "thickness": 0.2, "material": "C30", "name": "PAR1", "level": "L0"},
+                {"op": "create_strip_footing", "start": [2.5, 0], "end": [7.5, 0], "z": 0,
+                 "b": 0.8, "h": 0.4, "material": "C30", "soil_pressure": 200000, "name": "SC1"},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "G",
+                 "force": [0, 0, -400000]},
+                {"op": "add_nodal_load", "position": [5, 0, 3], "case": "G",
+                 "force": [0, 0, -200000]}
+            ])),
+            &ctx,
+        )
+        .unwrap();
+        let m = s.model().clone();
+        let by_name = |n: &str| {
+            m.elements
+                .values()
+                .find(|e| e.name.as_deref() == Some(n))
+                .unwrap()
+        };
+        // the piles are named after the cap and hang below it
+        let p1 = by_name("B1-1");
+        assert!(
+            matches!(p1.kind, ElementKind::Pile { position, .. } if (position.z + 0.7).abs() < 1e-9)
+        );
+        // the wall lies along its base line: 4 m along X, 0.2 m across
+        let wall = crate::model_solids::element_solids(&m, by_name("PAR1"));
+        let (lo, hi) = wall[0].bounds().unwrap();
+        assert!(
+            (lo.x - 3.0).abs() < 1e-6 && (hi.x - 7.0).abs() < 1e-6,
+            "{lo} {hi}"
+        );
+        assert!((hi.y - lo.y - 0.2).abs() < 1e-6, "{lo} {hi}");
+        // bad input is refused
+        for bad in [
+            serde_json::json!({"op": "create_wall", "start": [0, 0], "end": [0.1, 0], "base": 0,
+                "top": 3, "thickness": 0.2, "material": "C30"}),
+            serde_json::json!({"op": "create_pile_cap", "column": "P1", "b": 1, "l": 1, "h": 0.5,
+                "material": "C30", "piles": [[0, 0]], "pile_diameter": 0.3, "pile_length": 5,
+                "pile_capacity": 1}),
+            serde_json::json!({"op": "create_member", "kind": "wall", "start": [9, 0, 0],
+                "end": [9, 0, 3], "material": "A36", "section": {"type": "rectangular", "b": 0.2, "h": 2}}),
+        ] {
+            assert!(
+                s.execute(&cmds(serde_json::json!([bad.clone()])), &ctx)
+                    .is_err(),
+                "{bad}"
+            );
+        }
+        {
+            let checks = s.check(code).unwrap();
+            let of = |name: &str| -> Vec<&CheckResult> {
+                let id = by_name(name).id;
+                checks.iter().filter(|c| c.element == id).collect()
+            };
+            for (name, kinds) in [
+                ("SC1", &["check.soil_bearing", "check.strip_flexure"][..]),
+                (
+                    "B1",
+                    &["check.strut_angle", "check.node_column", "check.node_pile"][..],
+                ),
+                ("B1-1", &["check.pile_load", "check.pile_axial"][..]),
+            ] {
+                let got: Vec<&str> = of(name).iter().map(|c| c.check.as_str()).collect();
+                for k in kinds {
+                    assert!(got.contains(k), "{code} {name}: {k} missing in {got:?}");
+                }
+            }
+            assert!(!of("PAR1").is_empty(), "{code}: no wall checks");
+            // (400 kN + 25 kN/m³·1.6·0.6·0.7) / 2 on each pile (centred load, no moment)
+            let pile = of("B1-2")
+                .into_iter()
+                .find(|c| c.check == "check.pile_load")
+                .unwrap();
+            assert!(
+                (pile.demand - 208_400.0).abs() < 50.0,
+                "{code}: {}",
+                pile.demand
+            );
+            // 200 kN + 25 kN/m³·0.8·0.4·5 over 0.8·5 m²
+            let soil = of("SC1")
+                .into_iter()
+                .find(|c| c.check == "check.soil_bearing")
+                .unwrap();
+            assert!(
+                (soil.demand - 60_000.0).abs() < 50.0,
+                "{code}: {}",
+                soil.demand
+            );
+        }
+        if ws == "br-abnt" {
+            // NBR 6118 asks 19 cm: a 20 cm wall passes
+            assert!(code_has_wall_thickness(
+                &s.check(code).unwrap(),
+                by_name("PAR1").id
+            ));
+        }
+    }
+
+    fn code_has_wall_thickness(checks: &[CheckResult], wall: Id) -> bool {
+        checks
+            .iter()
+            .any(|c| c.element == wall && c.check == "check.wall_thickness" && c.utilization <= 1.0)
+    }
+
     /// RFC 0004: base conditions are validated, listed in the summary, ignored (with a warning)
     /// by the simple-span solver, and a footing that lifts off gets a note.
     #[test]

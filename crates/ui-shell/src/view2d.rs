@@ -325,7 +325,7 @@ fn items(model: &Model, frame: Frame) -> Vec<Item<'_>> {
                         b: [b[0], b[1]],
                         width: band_width(a, b, e.rotation(), d, w, [0.0, 0.0, 1.0]),
                     });
-                } else if e.member_kind() == Some(MemberKind::Column) {
+                } else if e.member_kind().is_some_and(MemberKind::is_vertical) {
                     let at = [a[0], a[1]];
                     let (h3, w3) = section_dirs(a, b, e.rotation());
                     let (hv, wv) = ([h3[0], h3[1]], [w3[0], w3[1]]);
@@ -802,25 +802,56 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
-    // ---- footings whose top is at this level (plans): outline and mark
+    // ---- foundations whose top is at this level (plans): footings, pile caps and strip
+    // footings as their outline and mark, the piles under a cap as dashed circles
     if let Frame::Plan { z } = frame {
+        use app_api::core_bim::ElementKind as K;
         for e in model.elements.values() {
-            let app_api::core_bim::ElementKind::Footing {
-                position: p, b, l, ..
-            } = &e.kind
-            else {
-                continue;
+            // the corners in plan (m) and the top of the foundation
+            let (corners, top): (Vec<[f64; 2]>, f64) = match &e.kind {
+                K::Footing {
+                    position: p, b, l, ..
+                }
+                | K::PileCap {
+                    position: p, b, l, ..
+                } => (
+                    vec![
+                        [p.x - b / 2.0, p.y - l / 2.0],
+                        [p.x + b / 2.0, p.y - l / 2.0],
+                        [p.x + b / 2.0, p.y + l / 2.0],
+                        [p.x - b / 2.0, p.y + l / 2.0],
+                    ],
+                    p.z,
+                ),
+                K::StripFooting { axis, b, .. } => {
+                    let (s0, s1) = (axis.start, axis.end);
+                    let len = (s1.x - s0.x).hypot(s1.y - s0.y);
+                    if len < 1e-9 {
+                        continue;
+                    }
+                    let (nx, ny) = (
+                        -(s1.y - s0.y) / len * b / 2.0,
+                        (s1.x - s0.x) / len * b / 2.0,
+                    );
+                    (
+                        vec![
+                            [s0.x + nx, s0.y + ny],
+                            [s1.x + nx, s1.y + ny],
+                            [s1.x - nx, s1.y - ny],
+                            [s0.x - nx, s0.y - ny],
+                        ],
+                        s0.z,
+                    )
+                }
+                _ => continue,
             };
-            if (p.z - z).abs() > 1e-3 {
+            if (top - z).abs() > 1e-3 {
                 continue;
             }
-            let corner = |dx: f64, dy: f64| sc.pos(frame.to_view([p.x + dx, p.y + dy, p.z]));
-            let pts = vec![
-                corner(-b / 2.0, -l / 2.0),
-                corner(b / 2.0, -l / 2.0),
-                corner(b / 2.0, l / 2.0),
-                corner(-b / 2.0, l / 2.0),
-            ];
+            let pts: Vec<Pos2> = corners
+                .iter()
+                .map(|c| sc.pos(frame.to_view([c[0], c[1], top])))
+                .collect();
             let color = member_color(e, scene);
             painter.add(Shape::convex_polygon(
                 pts.clone(),
@@ -838,6 +869,37 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 font.clone(),
                 color,
             );
+            if matches!(e.kind, K::PileCap { .. }) {
+                for p in model
+                    .elements
+                    .values()
+                    .filter(|p| app_api::concrete_domain::pile_cap::under(e, p, 1e-3))
+                {
+                    let K::Pile {
+                        position, diameter, ..
+                    } = &p.kind
+                    else {
+                        continue;
+                    };
+                    let c = sc.pos(frame.to_view([position.x, position.y, top]));
+                    let r = (sc.pos(frame.to_view([position.x + diameter / 2.0, position.y, top]))
+                        - c)
+                        .length();
+                    let pc = member_color(p, scene);
+                    let ring: Vec<Pos2> = (0..=32)
+                        .map(|k| {
+                            let t = std::f32::consts::TAU * k as f32 / 32.0;
+                            c + Vec2::new(t.cos(), t.sin()) * r
+                        })
+                        .collect();
+                    painter.extend(Shape::dashed_line(
+                        &ring,
+                        Stroke::new(1.0, pc.gamma_multiply(0.8)),
+                        4.0,
+                        3.0,
+                    ));
+                }
+            }
         }
     }
     // ---- slabs at this level (plans): light fill, outline and mark

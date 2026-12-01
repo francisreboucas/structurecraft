@@ -436,6 +436,8 @@ pub struct Import {
 
 /// Allowable soil pressure given to imported footings (Pa); IFC does not carry it.
 pub const DEFAULT_SOIL_PRESSURE: f64 = 150e3;
+/// Allowable pile load assumed for imported piles (the geotechnical design is not in IFC).
+pub const DEFAULT_PILE_CAPACITY: f64 = 500e3;
 
 /// Grades used when an element's IFC material is not a known grade.
 pub struct Defaults<'a> {
@@ -820,7 +822,171 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
         });
     }
 
-    // footings: a rectangle extruded vertically, under the column standing on its top centre
+    // walls: a rectangle (length × thickness) extruded upwards (RFC 0006)
+    let mut walls = by_kind("IFCWALL");
+    walls.extend(by_kind("IFCWALLSTANDARDCASE"));
+    for (id, e) in walls {
+        let label = e
+            .args
+            .get(2)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let who = if label.is_empty() {
+            format!("#{id}")
+        } else {
+            label.clone()
+        };
+        let Some(solid) = m.extrusion(e) else {
+            out.skipped.push(format!("{who}: no extruded body"));
+            continue;
+        };
+        let place = e
+            .args
+            .get(5)
+            .and_then(Value::as_ref)
+            .map_or(Frame::WORLD, |p| m.placement(p, 0));
+        let f = place.then(
+            &solid
+                .args
+                .get(1)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let up = f.dir([0.0, 0.0, 1.0]);
+        let depth = m.len(solid.args.get(3)).unwrap_or(0.0);
+        let profile = solid
+            .args
+            .first()
+            .and_then(Value::as_ref)
+            .and_then(|p| m.get(p));
+        let Some(profile) = profile.filter(|p| p.kind == "IFCRECTANGLEPROFILEDEF") else {
+            out.skipped.push(format!(
+                "{who}: only walls of a rectangular profile are imported"
+            ));
+            continue;
+        };
+        if up[2] < 0.999 {
+            out.skipped
+                .push(format!("{who}: only walls extruded upwards are imported"));
+            continue;
+        }
+        let pf = f.then(
+            &profile
+                .args
+                .get(2)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let (xd, yd) = (
+            m.len(profile.args.get(3)).unwrap_or(0.0),
+            m.len(profile.args.get(4)).unwrap_or(0.0),
+        );
+        // the longer side of the profile is the wall's length
+        let (len, t, x) = if xd >= yd {
+            (xd, yd, unit(pf.dir([1.0, 0.0, 0.0])))
+        } else {
+            (yd, xd, unit(pf.dir([0.0, 1.0, 0.0])))
+        };
+        let (a, b) = (add(pf.o, mul(x, -len / 2.0)), add(pf.o, mul(x, len / 2.0)));
+        let grade = material
+            .get(&id)
+            .filter(|g| (defaults.is_concrete_class)(g))
+            .cloned()
+            .unwrap_or_else(|| defaults.concrete.to_string());
+        out.commands.push(Command::CreateWall {
+            start: [a[0], a[1]],
+            end: [b[0], b[1]],
+            base: pf.o[2],
+            top: pf.o[2] + depth,
+            thickness: t,
+            material: grade,
+            name: mark(Some(&label)),
+            level: None,
+        });
+    }
+
+    // piles: a circle extruded upwards from the toe (RFC 0006); placed with their cap below
+    struct PileIn {
+        who: String,
+        head: V3,
+        diameter: f64,
+        length: f64,
+        grade: String,
+        label: String,
+        used: bool,
+    }
+    let mut piles: Vec<PileIn> = vec![];
+    for (id, e) in by_kind("IFCPILE") {
+        let label = e
+            .args
+            .get(2)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let who = if label.is_empty() {
+            format!("#{id}")
+        } else {
+            label.clone()
+        };
+        let Some(solid) = m.extrusion(e) else {
+            out.skipped.push(format!("{who}: no extruded body"));
+            continue;
+        };
+        let place = e
+            .args
+            .get(5)
+            .and_then(Value::as_ref)
+            .map_or(Frame::WORLD, |p| m.placement(p, 0));
+        let f = place.then(
+            &solid
+                .args
+                .get(1)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let depth = m.len(solid.args.get(3)).unwrap_or(0.0);
+        let profile = solid
+            .args
+            .first()
+            .and_then(Value::as_ref)
+            .and_then(|p| m.get(p));
+        let Some(profile) = profile.filter(|p| p.kind == "IFCCIRCLEPROFILEDEF") else {
+            out.skipped
+                .push(format!("{who}: only round piles are imported"));
+            continue;
+        };
+        let up = f.dir([0.0, 0.0, 1.0]);
+        if up[2] < 0.999 {
+            out.skipped
+                .push(format!("{who}: only vertical piles are imported"));
+            continue;
+        }
+        let pf = f.then(
+            &profile
+                .args
+                .get(2)
+                .and_then(Value::as_ref)
+                .map_or(Frame::WORLD, |p| m.axis2(p)),
+        );
+        let r = m.len(profile.args.get(3)).unwrap_or(0.0);
+        piles.push(PileIn {
+            who,
+            head: add(pf.o, mul(up, depth)),
+            diameter: 2.0 * r,
+            length: depth,
+            grade: material
+                .get(&id)
+                .filter(|g| (defaults.is_concrete_class)(g))
+                .cloned()
+                .unwrap_or_else(|| defaults.concrete.to_string()),
+            label,
+            used: false,
+        });
+    }
+
+    // footings: a rectangle extruded vertically, under the column standing on its top centre;
+    // strip footings along their profile's X, pile caps over the piles below them
     for (id, e) in by_kind("IFCFOOTING") {
         let label = e
             .args
@@ -872,6 +1038,34 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
             m.len(profile.args.get(4)).unwrap_or(0.0),
         );
         let top = add(pf.o, mul(f.dir([0.0, 0.0, 1.0]), depth));
+        let kind = match e.args.get(8) {
+            Some(Value::Enum(k)) => k.as_str(),
+            _ => "",
+        };
+        if kind == "STRIP_FOOTING" {
+            let x = unit(pf.dir([1.0, 0.0, 0.0]));
+            let (a, c) = (add(top, mul(x, -b / 2.0)), add(top, mul(x, b / 2.0)));
+            out.notes.push(format!(
+                "{who}: allowable soil pressure not in IFC, {:.0} kPa assumed",
+                DEFAULT_SOIL_PRESSURE / 1e3
+            ));
+            out.commands.push(Command::CreateStripFooting {
+                start: [a[0], a[1]],
+                end: [c[0], c[1]],
+                z: top[2],
+                b: l,
+                h: depth,
+                material: material
+                    .get(&id)
+                    .filter(|g| (defaults.is_concrete_class)(g))
+                    .cloned()
+                    .unwrap_or_else(|| defaults.concrete.to_string()),
+                soil_pressure: DEFAULT_SOIL_PRESSURE,
+                name: mark(Some(&label)),
+                level: None,
+            });
+            continue;
+        }
         // the column whose lower end is at the top centre (imported above, by mark)
         let column = out.commands.iter().find_map(|c| match c {
             Command::CreateMember {
@@ -896,6 +1090,60 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
             .filter(|g| (defaults.is_concrete_class)(g))
             .cloned()
             .unwrap_or_else(|| defaults.concrete.to_string());
+        if kind == "PILE_CAP" {
+            // B along X and L along Y as the cap's profile is turned in plan
+            let x = pf.dir([1.0, 0.0, 0.0]);
+            let (b, l) = if x[1].abs() > x[0].abs() {
+                (l, b)
+            } else {
+                (b, l)
+            };
+            let tol = 1e-3;
+            // the piles under it, in the order of their marks (they are renamed after the cap)
+            let mut under: Vec<(String, [f64; 2])> = vec![];
+            let (mut diameter, mut length) = (0.0f64, 0.0f64);
+            for p in piles.iter_mut().filter(|p| !p.used) {
+                let (dx, dy) = (p.head[0] - top[0], p.head[1] - top[1]);
+                if dx.abs() <= b / 2.0 + tol
+                    && dy.abs() <= l / 2.0 + tol
+                    && p.head[2] >= top[2] - depth - tol
+                    && p.head[2] <= top[2] + tol
+                {
+                    p.used = true;
+                    under.push((p.label.clone(), [dx, dy]));
+                    diameter = diameter.max(p.diameter);
+                    length = length.max(p.length + (p.head[2] - (top[2] - depth)));
+                }
+            }
+            under.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then(a.1[0].total_cmp(&b.1[0]))
+                    .then(a.1[1].total_cmp(&b.1[1]))
+            });
+            let offsets: Vec<[f64; 2]> = under.into_iter().map(|u| u.1).collect();
+            if offsets.is_empty() {
+                out.skipped
+                    .push(format!("{who}: pile cap with no pile under it"));
+                continue;
+            }
+            out.notes.push(format!(
+                "{who}: pile capacity not in IFC, {:.0} kN assumed; its piles are renamed after it",
+                DEFAULT_PILE_CAPACITY / 1e3
+            ));
+            out.commands.push(Command::CreatePileCap {
+                column,
+                b,
+                l,
+                h: depth,
+                material: grade,
+                piles: offsets,
+                pile_diameter: diameter,
+                pile_length: length,
+                pile_capacity: DEFAULT_PILE_CAPACITY,
+                name: mark(Some(&label)),
+            });
+            continue;
+        }
         out.notes.push(format!(
             "{who}: allowable soil pressure not in IFC, {:.0} kPa assumed",
             DEFAULT_SOIL_PRESSURE / 1e3
@@ -908,6 +1156,24 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
             material: grade,
             soil_pressure: DEFAULT_SOIL_PRESSURE,
             name: mark(Some(&label)),
+        });
+    }
+
+    // piles under no cap
+    for p in piles.into_iter().filter(|p| !p.used) {
+        out.notes.push(format!(
+            "{}: pile capacity not in IFC, {:.0} kN assumed",
+            p.who,
+            DEFAULT_PILE_CAPACITY / 1e3
+        ));
+        out.commands.push(Command::CreatePile {
+            position: p.head,
+            diameter: p.diameter,
+            length: p.length,
+            material: p.grade,
+            capacity: DEFAULT_PILE_CAPACITY,
+            name: mark(Some(&p.label)),
+            level: None,
         });
     }
 
@@ -1079,6 +1345,7 @@ mod tests {
         for example in [
             include_str!("../../../examples/mixed-frame.json"),
             include_str!("../../../examples/slab-floor.json"),
+            include_str!("../../../examples/concrete-foundations.json"),
         ] {
             let mut a = Session::new("a", "en-US");
             a.execute(
@@ -1130,6 +1397,22 @@ mod tests {
                                 "slab {} pts z{:.4} t{thickness:.3}",
                                 outline.len(),
                                 outline[0].z
+                            ),
+                            ElementKind::StripFooting { axis, b, h } => format!(
+                                "strip {:.4},{:.4}>{:.4},{:.4} z{:.4} {b:.3}x{h:.3}",
+                                axis.start.x, axis.start.y, axis.end.x, axis.end.y, axis.start.z
+                            ),
+                            ElementKind::PileCap { position, b, l, h } => format!(
+                                "cap {:.4},{:.4},{:.4} {b:.3}x{l:.3}x{h:.3}",
+                                position.x, position.y, position.z
+                            ),
+                            ElementKind::Pile {
+                                position,
+                                diameter,
+                                length,
+                            } => format!(
+                                "pile {:.4},{:.4},{:.4} d{diameter:.3} L{length:.3}",
+                                position.x, position.y, position.z
                             ),
                             _ => String::new(),
                         };

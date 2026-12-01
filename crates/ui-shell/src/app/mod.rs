@@ -194,6 +194,9 @@ pub struct StructureApp {
     comps: panels::ComponentsState,
     /// The active component tool (its settings replace the properties panel).
     comp_tool: Option<panels::ComponentTool>,
+    /// The active foundation tool of the Concrete tab, and the settings of those tools.
+    found_tool: Option<panels::FoundationTool>,
+    found_settings: Option<panels::FoundationSettings>,
     /// The wgpu device and queue (render3d draws the 3D view and the thumbnails with them).
     render_state: Option<eframe::egui_wgpu::RenderState>,
     /// The 3D view's solids: renderer and meshes.
@@ -358,6 +361,8 @@ impl StructureApp {
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
             comps: Default::default(),
             comp_tool: None,
+            found_tool: None,
+            found_settings: None,
             render_state: cc.wgpu_render_state.clone(),
             view3d: Default::default(),
             profile_picker: None,
@@ -750,6 +755,9 @@ fn next_mark(m: &Model, kind: MemberKind, marks: [&str; 3]) -> String {
         MemberKind::Beam => marks[0],
         MemberKind::Column => marks[1],
         MemberKind::Brace => marks[2],
+        // walls: "PAR" where columns are "P" (Brazil), "W" elsewhere
+        MemberKind::Wall if marks[1] == "P" => "PAR",
+        MemberKind::Wall => "W",
     };
     let used: BTreeSet<String> = m.elements.values().filter_map(|e| e.name.clone()).collect();
     (1..)

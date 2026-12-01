@@ -842,6 +842,7 @@ fn material_tab(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Optio
         MaterialFamily::Concrete => &[
             (Icon::Beam, "ui.rb.beam", MemberKind::Beam),
             (Icon::Column, "ui.rb.column", MemberKind::Column),
+            (Icon::Wall, "ui.rb.wall", MemberKind::Wall),
         ],
     };
     group(ui, &t("ui.ribbon.group.members"), None, |ui| {
@@ -853,6 +854,22 @@ fn material_tab(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Optio
             );
         }
     });
+    if family == MaterialFamily::Concrete {
+        use crate::commands::Foundation as F;
+        group(ui, &t("ui.ribbon.group.foundations"), None, |ui| {
+            for (icon, key, kind) in [
+                (Icon::Footing, "ui.rb.footing", F::Footing),
+                (Icon::StripFooting, "ui.rb.strip_footing", F::StripFooting),
+                (Icon::PileCap, "ui.rb.pile_cap", F::PileCap),
+            ] {
+                fire(
+                    big(ui, icon, None, &t(key), s, false),
+                    Action::Foundation(kind),
+                    out,
+                );
+            }
+        });
+    }
     group(ui, &t("ui.ribbon.group.types"), None, |ui| {
         fire(
             big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),

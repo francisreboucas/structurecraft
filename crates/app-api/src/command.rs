@@ -195,6 +195,72 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// A structural wall (RFC 0006) along the base line `start` → `end` (plan, m), from
+    /// elevation `base` to `top`: a vertical member of kind `wall` whose section is
+    /// `thickness` by the wall's length, at its centre and turned to its direction.
+    /// Distributed bars go in the extension `concrete.wall_reinforcement`.
+    CreateWall {
+        start: [f64; 2],
+        end: [f64; 2],
+        base: f64,
+        top: f64,
+        thickness: f64,
+        material: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+    },
+    /// A strip footing (RFC 0006) along `start` → `end` (plan, m) with its top at `z`, width
+    /// `b` and height `h`; it carries the walls and columns whose bases lie on that line.
+    /// `soil_pressure` is the allowable soil pressure under service loads (Pa); bars and cover
+    /// go in the extension `concrete.strip_footing`.
+    CreateStripFooting {
+        start: [f64; 2],
+        end: [f64; 2],
+        z: f64,
+        b: f64,
+        h: f64,
+        material: String,
+        soil_pressure: f64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+    },
+    /// A pile cap (RFC 0006: B along X, L along Y, height H; m) under a column, centred on its
+    /// base, with its piles: `piles` are their centres relative to the column ([x, y], m), of
+    /// diameter `pile_diameter` and length `pile_length` below the cap's bottom, each with the
+    /// allowable service load `pile_capacity` (N) of the geotechnical design. The piles are
+    /// named after the cap ("B1-1", "B1-2"…) when the cap has a name. Ties go in
+    /// `concrete.pile_cap`.
+    CreatePileCap {
+        column: String,
+        b: f64,
+        l: f64,
+        h: f64,
+        material: String,
+        piles: Vec<[f64; 2]>,
+        pile_diameter: f64,
+        pile_length: f64,
+        pile_capacity: f64,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// A single pile (RFC 0006) with its head at `position` ([x, y, z], m), going down
+    /// `length`; `capacity` is the allowable service load (N). It is checked with the pile cap
+    /// above it.
+    CreatePile {
+        position: [f64; 3],
+        diameter: f64,
+        length: f64,
+        material: String,
+        capacity: f64,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+    },
     /// A concrete slab at a level: `outline` is the plan polygon [[x, y], …] (m); analysed by
     /// the grillage analogy when it is a rectangle aligned with the axes. Area loads go in the
     /// extension `slab.loads` ({"G": Pa, "Q": Pa}) and bars in `concrete.slab_reinforcement`.
@@ -270,6 +336,10 @@ impl Command {
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
+            Command::CreateWall { .. } => "create_wall",
+            Command::CreateStripFooting { .. } => "create_strip_footing",
+            Command::CreatePileCap { .. } => "create_pile_cap",
+            Command::CreatePile { .. } => "create_pile",
             Command::CreatePlate { .. } => "create_plate",
             Command::SetPlateThickness { .. } => "set_plate_thickness",
             Command::CreateComponent { .. } => "create_component",
@@ -392,6 +462,51 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.create_footing",
         mutating: true,
         aliases: &["sapata", "fundação", "footing", "foundation", "pad"],
+    },
+    CommandSpec {
+        id: "create_wall",
+        title_key: "cmd.create_wall",
+        mutating: true,
+        aliases: &[
+            "parede",
+            "parede estrutural",
+            "pilar-parede",
+            "muro",
+            "wall",
+            "shear wall",
+            "structural wall",
+        ],
+    },
+    CommandSpec {
+        id: "create_strip_footing",
+        title_key: "cmd.create_strip_footing",
+        mutating: true,
+        aliases: &[
+            "sapata corrida",
+            "baldrame",
+            "fundação corrida",
+            "strip footing",
+            "wall footing",
+            "continuous footing",
+        ],
+    },
+    CommandSpec {
+        id: "create_pile_cap",
+        title_key: "cmd.create_pile_cap",
+        mutating: true,
+        aliases: &[
+            "bloco",
+            "bloco de coroamento",
+            "bloco sobre estacas",
+            "pile cap",
+            "estaqueamento",
+        ],
+    },
+    CommandSpec {
+        id: "create_pile",
+        title_key: "cmd.create_pile",
+        mutating: true,
+        aliases: &["estaca", "estaca escavada", "hélice", "pile", "bored pile"],
     },
     CommandSpec {
         id: "create_slab",

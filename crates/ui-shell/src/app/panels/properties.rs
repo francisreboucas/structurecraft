@@ -256,14 +256,17 @@ pub(super) fn hint_card(ui: &mut Ui, text: &str) {
 
 /// The kind of an element: i18n key and icon.
 fn kind_of(e: &app_api::core_bim::Element) -> (&'static str, Icon) {
-    match e.member_kind() {
-        Some(MemberKind::Beam) => ("ui.kind.beam", Icon::Beam),
-        Some(MemberKind::Column) => ("ui.kind.column", Icon::Column),
-        Some(MemberKind::Brace) => ("ui.kind.brace", Icon::Brace),
-        None if matches!(e.kind, ElementKind::Connection { .. }) => {
-            ("ui.kind.connection", Icon::Connect)
-        }
-        None => ("ui.kind.other", Icon::Material),
+    match (e.member_kind(), &e.kind) {
+        (Some(MemberKind::Beam), _) => ("ui.kind.beam", Icon::Beam),
+        (Some(MemberKind::Column), _) => ("ui.kind.column", Icon::Column),
+        (Some(MemberKind::Brace), _) => ("ui.kind.brace", Icon::Brace),
+        (Some(MemberKind::Wall), _) => ("ui.kind.wall", Icon::Wall),
+        (_, ElementKind::Connection { .. }) => ("ui.kind.connection", Icon::Connect),
+        (_, ElementKind::Footing { .. }) => ("ui.kind.footing", Icon::Footing),
+        (_, ElementKind::StripFooting { .. }) => ("ui.kind.strip_footing", Icon::StripFooting),
+        (_, ElementKind::PileCap { .. }) => ("ui.kind.pile_cap", Icon::PileCap),
+        (_, ElementKind::Pile { .. }) => ("ui.kind.pile", Icon::PileCap),
+        _ => ("ui.kind.other", Icon::Material),
     }
 }
 
@@ -600,6 +603,10 @@ impl StructureApp {
         // a component tool shows its picks and parameters
         if self.comp_tool.is_some() && self.session.is_some() {
             return self.component_settings(ui);
+        }
+        // a foundation tool shows its sizes and acts on the selection
+        if self.found_tool.is_some() && self.session.is_some() {
+            return self.foundation_settings(ui);
         }
         // while a placement tool is active the panel shows its settings
         if let Tool::Place(kind) = self.tool

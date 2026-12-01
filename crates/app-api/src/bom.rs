@@ -225,6 +225,7 @@ pub fn material_list(model: &Model) -> MaterialList {
                             MemberKind::Beam => "beams",
                             MemberKind::Column => "columns",
                             MemberKind::Brace => "braces",
+                            MemberKind::Wall => "walls",
                         };
                         *concrete
                             .entry((e.material.grade.clone(), kind_name.into()))
@@ -243,6 +244,23 @@ pub fn material_list(model: &Model) -> MaterialList {
                 *concrete
                     .entry((e.material.grade.clone(), "footings".into()))
                     .or_default() += b * l * h;
+            }
+            ElementKind::StripFooting { axis, b, h } => {
+                *concrete
+                    .entry((e.material.grade.clone(), "strip_footings".into()))
+                    .or_default() += axis.length() * b * h;
+            }
+            ElementKind::PileCap { b, l, h, .. } => {
+                *concrete
+                    .entry((e.material.grade.clone(), "pile_caps".into()))
+                    .or_default() += b * l * h;
+            }
+            ElementKind::Pile {
+                diameter, length, ..
+            } => {
+                *concrete
+                    .entry((e.material.grade.clone(), "piles".into()))
+                    .or_default() += std::f64::consts::PI * diameter * diameter / 4.0 * length;
             }
             ElementKind::Connection { params, .. } => {
                 use steel_domain::connection::ConnectionSpec;

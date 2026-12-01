@@ -166,7 +166,18 @@ pub struct ModelSummary {
     pub grids: Vec<(String, String, f64)>,
     pub element_counts: BTreeMap<String, usize>,
     pub load_cases: Vec<String>,
+    /// Each load case with its nature, NBR 8681 category and overrides (RFC 0007).
+    pub load_case_details: Vec<LoadCase>,
+    /// Load combination settings (RFC 0007).
+    pub combination_settings: core_bim::CombinationSettings,
+    /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
+    /// without an NBR 8681 category combined with the simplified factors).
+    pub combination_notes: Vec<&'static str>,
     pub member_loads: usize,
+    /// Loads of the other families (RFC 0008).
+    pub nodal_loads: usize,
+    pub imposed_displacements: usize,
+    pub panel_loads: usize,
     pub journal_len: usize,
     pub last_change: Option<String>,
     pub pending_proposals: Vec<ProposalInfo>,
@@ -649,6 +660,16 @@ impl Session {
                 ops.push(Op::Update {
                     before: Entity::NodalLoad(n.clone()),
                     after: Entity::NodalLoad(after),
+                });
+            }
+        }
+        for d in m.imposed_displacements.values() {
+            let mut after = d.clone();
+            after.position = map_p(&d.position);
+            if &after != d {
+                ops.push(Op::Update {
+                    before: Entity::ImposedDisplacement(d.clone()),
+                    after: Entity::ImposedDisplacement(after),
                 });
             }
         }
@@ -1813,7 +1834,7 @@ impl Session {
                         "referenced by connections {referencing:?}; delete them first"
                     ));
                 }
-                // cascade: loads applied to the member
+                // cascade: loads applied to the member, slab or wall
                 let mut ops: Vec<Op> = m
                     .member_loads
                     .values()
@@ -1822,6 +1843,14 @@ impl Session {
                         before: Entity::MemberLoad(l.clone()),
                     })
                     .collect();
+                ops.extend(
+                    m.panel_loads
+                        .values()
+                        .filter(|l| l.element == e.id)
+                        .map(|l| Op::Delete {
+                            before: Entity::PanelLoad(l.clone()),
+                        }),
+                );
                 ops.push(Op::Delete {
                     before: Entity::Element(e),
                 });
@@ -1832,22 +1861,114 @@ impl Session {
                 case,
                 q,
                 direction,
+                kind,
+                a,
+                b,
+                q2,
+                projected,
+                dt,
+                dt_y,
+                dt_z,
+            } => {
+                let e = el(element)?;
+                let Some(axis) = e.axis().filter(|_| e.member_kind().is_some()) else {
+                    return Err(format!(
+                        "{} is not a member: member loads go on beams, columns, braces and walls (loads on slabs, and over a wall's face, with add_panel_load)",
+                        e.label()
+                    ));
+                };
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                let q = check_member_load(
+                    *kind,
+                    *q,
+                    *direction,
+                    (*a, *b, *q2),
+                    *projected,
+                    (*dt, *dt_y, *dt_z),
+                    axis.length(),
+                )?;
+                vec![Op::Insert {
+                    after: Entity::MemberLoad(MemberLoad {
+                        kind: *kind,
+                        a: *a,
+                        b: *b,
+                        q2: *q2,
+                        projected: *projected,
+                        dt: dt.unwrap_or(0.0),
+                        dt_y: dt_y.unwrap_or(0.0),
+                        dt_z: dt_z.unwrap_or(0.0),
+                        ..MemberLoad::uniform(e.id, case, q, *direction)
+                    }),
+                }]
+            }
+            Command::AddImposedDisplacement {
+                position,
+                case,
+                translation,
+                rotation,
+            } => {
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                if position
+                    .iter()
+                    .chain(translation)
+                    .chain(rotation)
+                    .any(|v| !v.is_finite())
+                {
+                    return Err("values must be finite".into());
+                }
+                if translation.iter().chain(rotation).all(|v| *v == 0.0) {
+                    return Err(
+                        "an imposed displacement needs a non-zero translation (m) or rotation (rad), e.g. {\"op\": \"add_imposed_displacement\", \"position\": [6, 0, 0], \"case\": \"R\", \"translation\": [0, 0, -0.01]}"
+                            .into(),
+                    );
+                }
+                vec![Op::Insert {
+                    after: Entity::ImposedDisplacement(core_bim::ImposedDisplacement {
+                        id: Id::new(),
+                        position: (*position).into(),
+                        case: case.clone(),
+                        translation: *translation,
+                        rotation: *rotation,
+                    }),
+                }]
+            }
+            Command::AddPanelLoad {
+                element,
+                case,
+                kind,
+                direction,
+                q,
+                q2,
+                points,
+                gamma,
+                z0,
+                dt,
+                dt_t,
             } => {
                 let e = el(element)?;
                 if !m.load_cases.contains_key(case) {
                     return Err(format!("unknown load case '{case}'"));
                 }
-                if !q.is_finite() {
-                    return Err("q must be finite".into());
-                }
-                vec![Op::Insert {
-                    after: Entity::MemberLoad(MemberLoad {
-                        id: Id::new(),
-                        element: e.id,
-                        case: case.clone(),
-                        q: *q,
+                let load = check_panel_load(
+                    &e,
+                    core_bim::PanelLoad {
                         direction: *direction,
-                    }),
+                        q2: *q2,
+                        points: points.clone(),
+                        gamma: *gamma,
+                        z0: *z0,
+                        dt: dt.unwrap_or(0.0),
+                        dt_t: dt_t.unwrap_or(0.0),
+                        ..core_bim::PanelLoad::new(e.id, case, *kind, q.unwrap_or(0.0))
+                    },
+                    (q.is_some(), dt.is_some() || dt_t.is_some()),
+                )?;
+                vec![Op::Insert {
+                    after: Entity::PanelLoad(load),
                 }]
             }
             Command::AddNodalLoad {
@@ -1881,6 +2002,13 @@ impl Session {
                 id,
                 nature,
                 description,
+                category,
+                gamma,
+                gamma_fav,
+                psi0,
+                psi1,
+                psi2,
+                reverses_permanent,
             } => {
                 let id = id.trim();
                 if id.is_empty() || id.contains(char::is_whitespace) {
@@ -1889,13 +2017,110 @@ impl Session {
                 if m.load_cases.contains_key(id) {
                     return Err(format!("load case '{id}' already exists"));
                 }
+                let case = LoadCase {
+                    category: *category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: *reverses_permanent,
+                    ..LoadCase::new(id, *nature, description.clone())
+                };
+                case.validate()?;
                 vec![Op::Insert {
-                    after: Entity::LoadCase(LoadCase {
-                        id: id.to_string(),
-                        nature: *nature,
-                        description: description.clone(),
-                    }),
+                    after: Entity::LoadCase(case),
                 }]
+            }
+            Command::UpdateLoadCase {
+                id,
+                description,
+                category,
+                gamma,
+                gamma_fav,
+                psi0,
+                psi1,
+                psi2,
+                reverses_permanent,
+                clear,
+            } => {
+                use crate::LoadCaseField as F;
+                let before = m.load_cases.get(id.trim()).ok_or_else(|| {
+                    format!(
+                        "unknown load case '{id}' (the cases are: {})",
+                        m.load_cases.keys().cloned().collect::<Vec<_>>().join(", ")
+                    )
+                })?;
+                let given = [
+                    (F::Category, category.is_some()),
+                    (F::Gamma, gamma.is_some()),
+                    (F::GammaFav, gamma_fav.is_some()),
+                    (F::Psi0, psi0.is_some()),
+                    (F::Psi1, psi1.is_some()),
+                    (F::Psi2, psi2.is_some()),
+                ];
+                if let Some((f, _)) = given.iter().find(|(f, set)| *set && clear.contains(f)) {
+                    return Err(format!(
+                        "'{}' is both set and cleared: give one or the other",
+                        f.id()
+                    ));
+                }
+                if clear.is_empty()
+                    && description.is_none()
+                    && reverses_permanent.is_none()
+                    && given.iter().all(|(_, set)| !set)
+                {
+                    return Err("nothing to change: give the fields to set or to clear".into());
+                }
+                let mut after = before.clone();
+                for f in clear {
+                    match f {
+                        F::Category => after.category = None,
+                        F::Gamma => after.gamma = None,
+                        F::GammaFav => after.gamma_fav = None,
+                        F::Psi0 => after.psi0 = None,
+                        F::Psi1 => after.psi1 = None,
+                        F::Psi2 => after.psi2 = None,
+                    }
+                }
+                if let Some(d) = description {
+                    after.description = d.clone();
+                }
+                after.category = category.or(after.category);
+                after.gamma = gamma.or(after.gamma);
+                after.gamma_fav = gamma_fav.or(after.gamma_fav);
+                after.psi0 = psi0.or(after.psi0);
+                after.psi1 = psi1.or(after.psi1);
+                after.psi2 = psi2.or(after.psi2);
+                after.reverses_permanent = reverses_permanent.unwrap_or(after.reverses_permanent);
+                after.validate()?;
+                if &after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::LoadCase(before.clone()),
+                        after: Entity::LoadCase(after),
+                    }]
+                }
+            }
+            Command::SetCombinationSettings { nbr8681 } => {
+                if nbr8681.is_empty() {
+                    return Err("nothing to change: give the settings to change, e.g. \
+                         {\"nbr8681\": {\"approach\": \"separated\"}}"
+                        .into());
+                }
+                let before = m.combination_settings;
+                let after = core_bim::CombinationSettings {
+                    nbr8681: nbr8681.apply(before.nbr8681),
+                };
+                if after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::CombinationSettings(before),
+                        after: Entity::CombinationSettings(after),
+                    }]
+                }
             }
             Command::DeleteLoad { load } => {
                 let find = |ids: Vec<Id>| -> Result<Option<Id>, String> {
@@ -1916,16 +2141,35 @@ impl Session {
                 if load.len() < 4 {
                     return Err("give at least 4 characters of the load id".into());
                 }
-                if let Some(id) = find(m.member_loads.keys().copied().collect())? {
-                    vec![Op::Delete {
-                        before: Entity::MemberLoad(m.member_loads[&id].clone()),
-                    }]
-                } else if let Some(id) = find(m.nodal_loads.keys().copied().collect())? {
-                    vec![Op::Delete {
-                        before: Entity::NodalLoad(m.nodal_loads[&id].clone()),
-                    }]
-                } else {
-                    return Err(format!("no load matches '{load}'"));
+                let all: Vec<(Id, Entity)> = m
+                    .member_loads
+                    .values()
+                    .map(|l| (l.id, Entity::MemberLoad(l.clone())))
+                    .chain(
+                        m.nodal_loads
+                            .values()
+                            .map(|l| (l.id, Entity::NodalLoad(l.clone()))),
+                    )
+                    .chain(
+                        m.imposed_displacements
+                            .values()
+                            .map(|l| (l.id, Entity::ImposedDisplacement(l.clone()))),
+                    )
+                    .chain(
+                        m.panel_loads
+                            .values()
+                            .map(|l| (l.id, Entity::PanelLoad(l.clone()))),
+                    )
+                    .collect();
+                match find(all.iter().map(|x| x.0).collect())? {
+                    Some(id) => vec![Op::Delete {
+                        before: all
+                            .into_iter()
+                            .find(|x| x.0 == id)
+                            .map(|x| x.1)
+                            .expect("found"),
+                    }],
+                    None => return Err(format!("no load matches '{load}'")),
                 }
             }
             Command::CreateGridLine {
@@ -2207,35 +2451,51 @@ impl Session {
                     x.label()
                 ),
             },
-            Entity::LoadCase(c) => format!("load case {}", c.id),
-            Entity::MemberLoad(l) => {
-                let target = m
-                    .elements
-                    .get(&l.element)
-                    .map(|e| e.label())
-                    .unwrap_or_else(|| l.element.short());
-                let dir = match l.direction {
-                    core_bim::LoadDirection::Gravity => "",
-                    core_bim::LoadDirection::X => " along X",
-                    core_bim::LoadDirection::Y => " along Y",
-                };
+            Entity::LoadCase(c) => {
+                let mut extra: Vec<String> = vec![];
+                if let Some(cat) = c.category {
+                    extra.push(cat.id().to_string());
+                }
+                for (name, v) in [
+                    ("γ", c.gamma),
+                    ("γfav", c.gamma_fav),
+                    ("ψ0", c.psi0),
+                    ("ψ1", c.psi1),
+                    ("ψ2", c.psi2),
+                ] {
+                    if let Some(v) = v {
+                        extra.push(format!("{name}={v}"));
+                    }
+                }
+                if c.reverses_permanent {
+                    extra.push("reverses permanent".into());
+                }
+                if extra.is_empty() {
+                    format!("load case {}", c.id)
+                } else {
+                    format!("load case {} ({})", c.id, extra.join(", "))
+                }
+            }
+            Entity::CombinationSettings(c) => {
+                let n = &c.nbr8681;
                 format!(
-                    "load {} q={:.2} kN/m{dir} on {}",
-                    l.case,
-                    l.q / 1000.0,
-                    target
+                    "combination settings (NBR 8681: {}, favourable twins {}, special {}, \
+                     special companions {}, exceptional companions {})",
+                    enum_id(&n.approach),
+                    enum_id(&n.favourable_twins),
+                    if n.special { "on" } else { "off" },
+                    enum_id(&n.special_companions),
+                    enum_id(&n.exceptional_companions)
                 )
             }
-            Entity::NodalLoad(l) => format!(
-                "nodal load {} F=({:.2}, {:.2}, {:.2}) kN at ({:.3}, {:.3}, {:.3})",
-                l.case,
-                l.force[0] / 1000.0,
-                l.force[1] / 1000.0,
-                l.force[2] / 1000.0,
-                l.position.x,
-                l.position.y,
-                l.position.z
-            ),
+            Entity::MemberLoad(_)
+            | Entity::NodalLoad(_)
+            | Entity::ImposedDisplacement(_)
+            | Entity::PanelLoad(_) => {
+                let f = i18n::Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn);
+                let (case, target, text) = crate::report::load_parts(m, e, &f).unwrap_or_default();
+                format!("load {case} · {target} · {text}")
+            }
         }
     }
 
@@ -2639,7 +2899,13 @@ impl Session {
                 .collect(),
             element_counts,
             load_cases: m.load_cases.keys().cloned().collect(),
+            load_case_details: m.load_cases.values().cloned().collect(),
+            combination_settings: m.combination_settings,
+            combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
+            nodal_loads: m.nodal_loads.len(),
+            imposed_displacements: m.imposed_displacements.len(),
+            panel_loads: m.panel_loads.len(),
             journal_len: self.doc.journal.len(),
             last_change: self.doc.journal.last().map(|t| {
                 let by = t
@@ -2710,8 +2976,7 @@ impl Session {
             let m = &self.doc.model;
             let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
             let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
-            let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
-            let combos = (self.workspace().combine)(&cases);
+            let combos = self.combinations();
             let r = match self.solver {
                 SolverKind::Frame => FrameSolver {
                     pinned_bases: false,
@@ -2726,6 +2991,21 @@ impl Session {
             self.emit(Event::AnalysisCompleted { revision: rev });
         }
         self.analysis.as_ref().expect("just computed")
+    }
+
+    /// The load combinations of the model's cases under its combination settings, by the
+    /// workspace's rule set (what `analyze` solves).
+    pub fn combinations(&self) -> Vec<core_bim::Combination> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combine)(&cases, &m.combination_settings)
+    }
+
+    /// i18n keys (`note.*`) of the simplifications behind [`Session::combinations`].
+    pub fn combination_notes(&self) -> Vec<&'static str> {
+        let m = &self.doc.model;
+        let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
+        (self.workspace().combination_notes)(&cases, &m.combination_settings)
     }
 
     /// Checks of every registered design code.
@@ -2996,7 +3276,293 @@ pub(crate) fn strip_members<'a>(
         .collect()
 }
 
+/// The serde id of a unit enum variant ("separated", "type2").
+fn enum_id<T: Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default()
+}
+
 /// A plate thickness must be positive and below 0.5 m (a larger number is a units mistake).
+/// The expected shape of a member load of `kind`, for planning errors.
+fn member_load_shape(kind: core_bim::MemberLoadKind) -> &'static str {
+    use core_bim::MemberLoadKind::*;
+    match kind {
+        Uniform => {
+            r#"uniform takes q (N/m) over the whole member, e.g. {"kind": "uniform", "q": 5000}; for part of it use trapezoidal with a and b"#
+        }
+        Point => {
+            r#"point takes q (N) and a (m from the member's i end), e.g. {"kind": "point", "q": 20000, "a": 2.5}"#
+        }
+        Moment => {
+            r#"moment takes q (N·m), a (m from the member's i end) and its axis as direction (x, y, z, local_x, local_y or local_z), e.g. {"kind": "moment", "q": 15000, "a": 2, "direction": "local_z"}"#
+        }
+        Trapezoidal => {
+            r#"trapezoidal takes q (N/m) at a (m from the member's i end, default 0) and q2 (default q) at b (default the length), e.g. {"kind": "trapezoidal", "q": 0, "q2": 8000, "b": 3}"#
+        }
+        Temperature => {
+            r#"temperature takes dt (uniform change, K, positive warming), dt_y (T(+y face) − T(−y face) across the depth, K) and dt_z (T(+z face) − T(−z face) across the width, K), and no q, positions, direction or projected, e.g. {"kind": "temperature", "dt": 15, "dt_y": -10}"#
+        }
+    }
+}
+
+/// Checks the fields of an `add_member_load` against its kind (RFC 0008) on a member of
+/// `length`; returns the value `q`.
+fn check_member_load(
+    kind: core_bim::MemberLoadKind,
+    q: Option<f64>,
+    direction: core_bim::LoadDirection,
+    (a, b, q2): (Option<f64>, Option<f64>, Option<f64>),
+    projected: bool,
+    (dt, dt_y, dt_z): (Option<f64>, Option<f64>, Option<f64>),
+    length: f64,
+) -> Result<f64, String> {
+    use core_bim::{LoadDirection, MemberLoadKind::*};
+    let shape = member_load_shape(kind);
+    if kind == Temperature {
+        let extra: Vec<&str> = [("q", q), ("a", a), ("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .chain(projected.then_some("projected"))
+            .chain((direction != LoadDirection::Gravity).then_some("direction"))
+            .collect();
+        if !extra.is_empty() {
+            return Err(format!(
+                "{} do(es) not belong to a temperature load: {shape}",
+                extra.join(", ")
+            ));
+        }
+        let t = [dt, dt_y, dt_z];
+        if t.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("values must be finite".into());
+        }
+        if t.iter().flatten().all(|v| *v == 0.0) {
+            return Err(format!(
+                "a temperature load needs a non-zero dt, dt_y or dt_z: {shape}"
+            ));
+        }
+        return Ok(0.0);
+    }
+    if dt.is_some() || dt_y.is_some() || dt_z.is_some() {
+        return Err(format!(
+            "dt, dt_y and dt_z belong to temperature loads; {shape}"
+        ));
+    }
+    let Some(q) = q else {
+        return Err(format!("q is required: {shape}"));
+    };
+    if [Some(q), a, b, q2].iter().flatten().any(|v| !v.is_finite()) {
+        return Err("values must be finite".into());
+    }
+    let extra: Vec<&str> = match kind {
+        Uniform => [("a", a), ("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .collect(),
+        Point | Moment => [("b", b), ("q2", q2)]
+            .iter()
+            .filter(|x| x.1.is_some())
+            .map(|x| x.0)
+            .collect(),
+        _ => vec![],
+    };
+    if !extra.is_empty() {
+        return Err(format!(
+            "{} do(es) not belong to a {} load: {shape}",
+            extra.join(", "),
+            kind.name()
+        ));
+    }
+    if matches!(kind, Point | Moment) && a.is_none() {
+        return Err(format!("a is required: {shape}"));
+    }
+    if kind == Moment && direction == LoadDirection::Gravity {
+        return Err(format!(
+            "gravity is not a moment axis: give direction x, y, z, local_x, local_y or local_z; {shape}"
+        ));
+    }
+    if projected && (!kind.is_distributed() || direction.is_local()) {
+        return Err(
+            "projected applies to uniform and trapezoidal loads in a global direction (gravity, x, y or z)"
+                .into(),
+        );
+    }
+    let tol = Tolerance::default().length;
+    for (name, v) in [("a", a), ("b", b)] {
+        if let Some(v) = v
+            && !(-tol..=length + tol).contains(&v)
+        {
+            return Err(format!(
+                "{name} = {v} m is off the member: positions go from 0 to its length, {length:.3} m, measured from its i end"
+            ));
+        }
+    }
+    if kind == Trapezoidal && a.unwrap_or(0.0) >= b.unwrap_or(length) - tol {
+        return Err(format!(
+            "a must be less than b (a = {:.3} m, b = {:.3} m): {shape}",
+            a.unwrap_or(0.0),
+            b.unwrap_or(length)
+        ));
+    }
+    Ok(q)
+}
+
+/// The fields each panel load kind takes, for error messages (RFC 0008).
+fn panel_load_shape(kind: core_bim::PanelLoadKind) -> &'static str {
+    use core_bim::PanelLoadKind::*;
+    match kind {
+        Point => {
+            "a point load takes q (N) and one point, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"Q\", \"kind\": \"point\", \"q\": 10000, \"points\": [[2.5, 2]]}"
+        }
+        Line => {
+            "a line load takes q (N/m) at the first of two points and optionally q2 at the second, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"G\", \"kind\": \"line\", \"q\": 5000, \"points\": [[0, 2], [6, 2]]}"
+        }
+        Pressure => {
+            "a pressure takes q (Pa) and a polygon of points, or none for the whole panel, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"Q\", \"q\": 3000, \"points\": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]}"
+        }
+        Hydrostatic => {
+            "a hydrostatic load takes gamma (N/m³), z0 (m), optionally q = p0 (Pa) and a polygon of points, or none for the whole panel, e.g. {\"op\": \"add_panel_load\", \"element\": \"PAR1\", \"case\": \"H\", \"kind\": \"hydrostatic\", \"gamma\": 10000, \"z0\": 3}"
+        }
+        Temperature => {
+            "a panel temperature takes dt (uniform change, K) and dt_t (gradient through the thickness, K), e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"T\", \"kind\": \"temperature\", \"dt\": 15, \"dt_t\": 10}"
+        }
+    }
+}
+
+/// Checks a panel load on element `e` (RFC 0008): a slab or a wall; the fields of its kind
+/// (`given` says whether `q` and a temperature were typed); the number of points, on the
+/// panel; a polygon with an area; a direction a slab takes. Returns the load to insert.
+fn check_panel_load(
+    e: &Element,
+    l: core_bim::PanelLoad,
+    (q_given, t_given): (bool, bool),
+) -> Result<core_bim::PanelLoad, String> {
+    use core_bim::{PanelLoadDirection as D, PanelLoadKind::*};
+    let shape = panel_load_shape(l.kind);
+    let slab = matches!(e.kind, ElementKind::Slab { .. });
+    let Some(outline) = core_bim::panel_outline(e) else {
+        return Err(format!(
+            "{} is not a slab or a wall: panel loads go on slabs and walls (loads on beams, columns and braces with add_member_load)",
+            e.label()
+        ));
+    };
+    let values = [Some(l.q), l.q2, l.gamma, l.z0, Some(l.dt), Some(l.dt_t)];
+    if values.iter().flatten().any(|v| !v.is_finite())
+        || l.points.iter().flatten().any(|v| !v.is_finite())
+    {
+        return Err("values must be finite".into());
+    }
+    let mut extra: Vec<&str> = vec![];
+    let mut not = |name: &'static str, set: bool| {
+        if set {
+            extra.push(name);
+        }
+    };
+    let kind = l.kind;
+    not("q", kind == Temperature && q_given);
+    not("q2", l.q2.is_some() && kind != Line);
+    not("points", !l.points.is_empty() && kind == Temperature);
+    not("gamma", l.gamma.is_some() && kind != Hydrostatic);
+    not("z0", l.z0.is_some() && kind != Hydrostatic);
+    not("dt, dt_t", t_given && kind != Temperature);
+    not("direction", kind == Temperature && l.direction != D::Normal);
+    if !extra.is_empty() {
+        return Err(format!(
+            "{} do(es) not belong to a {} load: {shape}",
+            extra.join(", "),
+            kind.name()
+        ));
+    }
+    match kind {
+        Temperature => {
+            if l.dt == 0.0 && l.dt_t == 0.0 {
+                return Err(format!(
+                    "a temperature load needs a non-zero dt or dt_t: {shape}"
+                ));
+            }
+            return Ok(l);
+        }
+        Hydrostatic => {
+            if l.z0.is_none() {
+                return Err(format!("z0 is required: {shape}"));
+            }
+            if l.q == 0.0 && l.gamma.unwrap_or(0.0) == 0.0 {
+                return Err(format!("a hydrostatic load needs gamma or q: {shape}"));
+            }
+        }
+        _ if !q_given => return Err(format!("q is required: {shape}")),
+        _ => {}
+    }
+    if slab && matches!(l.direction, D::X | D::Y) {
+        return Err(format!(
+            "a slab takes loads normal to it (normal, gravity or z), not along {}: the grillage has no in-plane stiffness",
+            l.direction.name()
+        ));
+    }
+    let n = l.points.len();
+    let count_ok = match kind {
+        Point => n == 1,
+        Line => n == 2,
+        _ => n == 0 || n >= 3,
+    };
+    if !count_ok {
+        return Err(format!(
+            "a {} load has {} point(s): {shape}",
+            kind.name(),
+            n
+        ));
+    }
+    let tol = Tolerance::default();
+    if let Some(p) = l.points.iter().find(|p| !core_bim::on_panel(e, **p, &tol)) {
+        let (lo, hi) = outline
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| {
+                (
+                    [lo[0].min(q[0]), lo[1].min(q[1])],
+                    [hi[0].max(q[0]), hi[1].max(q[1])],
+                )
+            });
+        let coords = if slab {
+            "points are [x, y] in plan inside the slab's outline"
+        } else {
+            "points are [s, z]: s along the wall's base line from its start, z the elevation"
+        };
+        return Err(format!(
+            "point [{}, {}] is outside {} ({coords}, from [{:.3}, {:.3}] to [{:.3}, {:.3}])",
+            p[0],
+            p[1],
+            e.label(),
+            lo[0],
+            lo[1],
+            hi[0],
+            hi[1]
+        ));
+    }
+    if kind == Line {
+        let (a, b) = (l.points[0], l.points[1]);
+        if (b[0] - a[0]).hypot(b[1] - a[1]) <= tol.length {
+            return Err(format!("the two points of a line load coincide: {shape}"));
+        }
+    }
+    if n >= 3 {
+        let area = (0..n)
+            .map(|i| {
+                let (a, b) = (l.points[i], l.points[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        if area <= tol.length * tol.length {
+            return Err(format!("the polygon has no area: {shape}"));
+        }
+    }
+    Ok(l)
+}
+
 fn check_plate_thickness(t: f64) -> Result<(), String> {
     if t.is_finite() && t > 0.0 && t < 0.5 {
         Ok(())
@@ -3386,12 +3952,7 @@ mod tests {
         s.execute(
             &[
                 beam_cmd("B1"),
-                Command::AddMemberLoad {
-                    element: "B1".into(),
-                    case: "Q".into(),
-                    q: 10_000.0,
-                    direction: Default::default(),
-                },
+                Command::uniform_load("B1", "Q", 10_000.0, Default::default()),
             ],
             &h,
         )
@@ -3455,18 +4016,8 @@ mod tests {
                 beam("V1", parametric("PS 500x250x8x16")),
                 beam("V2", off),
                 beam("V3", parametric("RHS 200x100x8")),
-                Command::AddMemberLoad {
-                    element: "V1".into(),
-                    case: "Q".into(),
-                    q: 10_000.0,
-                    direction: Default::default(),
-                },
-                Command::AddMemberLoad {
-                    element: "V3".into(),
-                    case: "Q".into(),
-                    q: 1_000.0,
-                    direction: Default::default(),
-                },
+                Command::uniform_load("V1", "Q", 10_000.0, Default::default()),
+                Command::uniform_load("V3", "Q", 1_000.0, Default::default()),
             ],
             &h,
         )
@@ -4221,5 +4772,853 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("column base conditions"))
         );
+    }
+
+    fn load_cmd(v: serde_json::Value) -> Command {
+        serde_json::from_value(v).unwrap()
+    }
+
+    /// RFC 0008 planning: the fields of each kind, positions on the member, moment axes and
+    /// `projected` are checked with the expected shape in the message; valid loads are stored
+    /// as given.
+    #[test]
+    fn member_loads_are_checked_at_planning() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(&[beam_cmd("B1")], &h).unwrap();
+        let refused = |s: &mut Session, v: serde_json::Value, needle: &str| {
+            let err = s.execute(&[load_cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        };
+        let base = |extra: serde_json::Value| {
+            let mut v = serde_json::json!({"op": "add_member_load", "element": "B1", "case": "Q"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        use serde_json::json;
+        refused(&mut s, base(json!({"q": 1000, "a": 1})), "uniform takes q");
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000})),
+            "a is required",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 1, "b": 2})),
+            "b do(es) not belong",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "a": 1})),
+            "q is required",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 6.5})),
+            "off the member",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "moment", "q": 1000, "a": 2})),
+            "not a moment axis",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "trapezoidal", "q": 1000, "a": 4, "b": 2})),
+            "a must be less than b",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "point", "q": 1000, "a": 1, "projected": true})),
+            "projected applies",
+        );
+        refused(
+            &mut s,
+            base(json!({"q": 1000, "direction": "local_y", "projected": true})),
+            "projected applies",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "q": 1000, "dt": 15})),
+            "q do(es) not belong to a temperature load",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "dt": 15, "direction": "x"})),
+            "direction do(es) not belong",
+        );
+        refused(
+            &mut s,
+            base(json!({"kind": "temperature", "dt": 0})),
+            "non-zero dt",
+        );
+        refused(&mut s, base(json!({"kind": "temperature"})), "non-zero dt");
+        refused(
+            &mut s,
+            base(json!({"q": 1000, "dt": 15})),
+            "belong to temperature",
+        );
+        refused(
+            &mut s,
+            base(json!({"case": "X9", "q": 1000})),
+            "unknown load case",
+        );
+        // a slab is not a member
+        s.execute(
+            &[
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(
+                    json!({"op": "create_slab", "level": "L1", "outline": [[0,0],[6,0],[6,5],[0,5]],
+                              "thickness": 0.12, "material": "C30", "name": "L1A"}),
+                ),
+            ],
+            &h,
+        )
+        .unwrap();
+        refused(
+            &mut s,
+            json!({"op": "add_member_load", "element": "L1A", "case": "Q", "q": 1000}),
+            "not a member",
+        );
+
+        // the RFC's examples are accepted and kept as given
+        s.execute(
+            &[
+                load_cmd(base(json!({"kind": "point", "q": 20000, "a": 2.5}))),
+                load_cmd(base(
+                    json!({"case": "G", "kind": "trapezoidal", "q": 0, "q2": 8000, "b": 3}),
+                )),
+                load_cmd(base(
+                    json!({"kind": "moment", "q": 15000, "a": 2, "direction": "local_z"}),
+                )),
+                load_cmd(base(json!({"q": 1200, "projected": true}))),
+                load_cmd(base(
+                    json!({"kind": "trapezoidal", "q": 5000, "a": 1, "b": 4}),
+                )),
+                load_cmd(base(json!({"kind": "temperature", "dt": 15, "dt_y": -10}))),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        assert_eq!(m.member_loads.len(), 6);
+        let t = m
+            .member_loads
+            .values()
+            .find(|l| l.kind == core_bim::MemberLoadKind::Temperature)
+            .unwrap();
+        assert_eq!((t.q, t.dt, t.dt_y, t.dt_z), (0.0, 15.0, -10.0, 0.0));
+        let p = m
+            .member_loads
+            .values()
+            .find(|l| l.kind == core_bim::MemberLoadKind::Point)
+            .unwrap();
+        assert_eq!((p.q, p.a, p.b), (20_000.0, Some(2.5), None));
+        let t = m.member_loads.values().find(|l| l.case == "G").unwrap();
+        assert_eq!((t.q, t.q2, t.a, t.b), (0.0, Some(8000.0), None, Some(3.0)));
+        assert!(m.member_loads.values().any(|l| l.projected));
+        let sum = s.summary();
+        assert_eq!((sum.member_loads, sum.nodal_loads), (6, 0));
+    }
+
+    /// RFC 0008: `add_imposed_displacement` needs a case, finite values and a movement; one
+    /// away from the column bases is accepted with a validation warning.
+    #[test]
+    fn imposed_displacements_are_checked_at_planning() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "settle");
+        s.execute(
+            &[load_cmd(
+                json!({"op": "create_member", "kind": "column", "start": [0, 0, 0],
+                "end": [0, 0, 3], "material": "A572-50",
+                "section": {"type": "catalog", "designation": "W200x46.1"}, "name": "C1"}),
+            )],
+            &h,
+        )
+        .unwrap();
+        let cmd = |v: serde_json::Value| {
+            let mut c =
+                json!({"op": "add_imposed_displacement", "position": [0, 0, 0], "case": "G"});
+            c.as_object_mut()
+                .unwrap()
+                .extend(v.as_object().unwrap().clone());
+            load_cmd(c)
+        };
+        for (v, needle) in [
+            (
+                json!({"case": "X9", "translation": [0, 0, -0.01]}),
+                "unknown load case",
+            ),
+            (json!({}), "non-zero translation"),
+            (
+                json!({"translation": [0, 0, 0], "rotation": [0, 0, 0]}),
+                "non-zero",
+            ),
+        ] {
+            let err = s.execute(&[cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        }
+        s.execute(
+            &[
+                cmd(json!({"translation": [0, 0, -0.01]})),
+                cmd(json!({"position": [0, 0, 3], "rotation": [0, 0.002, 0]})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        assert_eq!(m.imposed_displacements.len(), 2);
+        assert!(
+            m.imposed_displacements
+                .values()
+                .any(|d| d.translation == [0.0, 0.0, -0.01] && d.case == "G")
+        );
+        let issues = m.validate(&Default::default());
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|i| i.code == "issue.imposed_off_support")
+                .count(),
+            1
+        );
+        // the settled base moves in the analysis
+        let r = s.analyze();
+        let base = r
+            .nodes
+            .iter()
+            .find(|n| n.position.z.abs() < 1e-9 && n.combination.starts_with("ELS-QP"))
+            .unwrap();
+        assert!((base.u[2] + 0.01).abs() < 1e-12, "{:?}", base.u);
+        assert!(
+            r.warnings
+                .iter()
+                .any(|w| w.contains("not at a column base")),
+            "{:?}",
+            r.warnings
+        );
+    }
+
+    /// RFC 0008 phase 3 planning: panel loads go on slabs and walls only, with the fields of
+    /// their kind, the right number of points on the panel, a polygon with an area, a direction
+    /// a slab takes and z0 for hydrostatic loads; valid loads are stored as given and deleting
+    /// the panel deletes them.
+    #[test]
+    fn panel_loads_are_checked_at_planning() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("B1"),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(json!({"op": "create_slab", "level": "L1", "name": "L1A",
+                    "outline": [[0, 0], [6, 0], [6, 5], [0, 5]], "thickness": 0.12,
+                    "material": "C30"})),
+                load_cmd(
+                    json!({"op": "create_wall", "start": [10, 0], "end": [14, 0],
+                    "base": 0, "top": 3, "thickness": 0.2, "material": "C30", "name": "PAR1"}),
+                ),
+                load_cmd(json!({"op": "create_load_case", "id": "H", "nature": "variable"})),
+                load_cmd(json!({"op": "create_load_case", "id": "T", "nature": "variable"})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let refused = |s: &mut Session, v: serde_json::Value, needle: &str| {
+            let err = s.execute(&[load_cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        };
+        let on = |element: &str, extra: serde_json::Value| {
+            let mut v = json!({"op": "add_panel_load", "element": element, "case": "Q"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let slab = |extra| on("L1A", extra);
+        let wall = |extra| on("PAR1", extra);
+        refused(&mut s, on("B1", json!({"q": 1000})), "not a slab or a wall");
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "points": [[1, 1]]})),
+            "q is required",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "q": 1, "points": [[1, 1], [2, 2]]})),
+            "has 2 point(s)",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "q": 1, "points": [[7, 1]]})),
+            "outside L1A",
+        );
+        refused(
+            &mut s,
+            wall(json!({"kind": "point", "q": 1, "points": [[4.5, 1]]})),
+            "s along the wall's base line",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "points": [[1, 1], [2, 2], [3, 3]]})),
+            "no area",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "line", "q": 1, "points": [[1, 1], [1, 1]]})),
+            "coincide",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "direction": "x"})),
+            "normal to it",
+        );
+        refused(
+            &mut s,
+            wall(json!({"kind": "hydrostatic", "gamma": 10000})),
+            "z0 is required",
+        );
+        refused(
+            &mut s,
+            wall(json!({"q": 1, "gamma": 10000})),
+            "gamma do(es) not belong",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "temperature", "q": 1, "dt": 10})),
+            "q do(es) not belong",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "temperature"})),
+            "non-zero dt or dt_t",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "dt": 10})),
+            "dt, dt_t do(es) not belong",
+        );
+        refused(
+            &mut s,
+            on("L1A", json!({"case": "X", "q": 1})),
+            "unknown load case",
+        );
+        let ok = [
+            slab(json!({"kind": "point", "q": 10000, "points": [[2.5, 2]]})),
+            slab(json!({"kind": "line", "q": 5000, "q2": 2000, "points": [[0, 2], [6, 2]]})),
+            slab(json!({"q": 3000, "points": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]})),
+            slab(json!({"q": 1500})),
+            on(
+                "L1A",
+                json!({"case": "T", "kind": "temperature", "dt": 15, "dt_t": 10}),
+            ),
+            wall(json!({"case": "H", "kind": "hydrostatic", "gamma": 10000, "z0": 3})),
+            wall(json!({"kind": "point", "q": 1000, "points": [[3, 1]], "direction": "gravity"})),
+        ];
+        s.execute(&ok.map(load_cmd), &h).unwrap();
+        let m = s.model();
+        assert_eq!(m.panel_loads.len(), 7);
+        let water = m
+            .panel_loads
+            .values()
+            .find(|l| l.kind == core_bim::PanelLoadKind::Hydrostatic)
+            .unwrap();
+        assert_eq!(
+            (water.gamma, water.z0, water.q),
+            (Some(10000.0), Some(3.0), 0.0)
+        );
+        assert!(
+            m.validate(&Tolerance::default())
+                .iter()
+                .all(|i| i.code != "issue.panel_load_outside")
+        );
+        assert_eq!(s.summary().panel_loads, 7);
+        // the analysis takes them without warnings about panel loads
+        let r = s.analyze().clone();
+        assert!(
+            !r.warnings
+                .iter()
+                .any(|w| w.contains("panel") || w.contains("ignored")),
+            "{:?}",
+            r.warnings
+        );
+        s.execute(
+            &[Command::DeleteElement {
+                element: "PAR1".into(),
+            }],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().panel_loads.len(), 5);
+    }
+
+    /// `delete_load` takes any family by id; deleting a member, slab or wall deletes its loads;
+    /// imposed displacements move with their level.
+    #[test]
+    fn loads_of_every_family_are_deleted() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("B1"),
+                load_cmd(json!({"op": "add_member_load", "element": "B1", "case": "Q", "kind": "point", "q": 1000, "a": 1})),
+                load_cmd(json!({"op": "add_nodal_load", "position": [0, 0, 3], "case": "Q", "force": [0, 0, -1000]})),
+            ],
+            &h,
+        )
+        .unwrap();
+        // records of the later phases, as a file written by a later build would hold them
+        let slab = Id::new();
+        let mut m = s.model().clone();
+        let d = core_bim::ImposedDisplacement {
+            id: Id::new(),
+            position: Point3::new(0.0, 0.0, 0.0),
+            case: "G".into(),
+            translation: [0.0, 0.0, -0.01],
+            rotation: [0.0; 3],
+        };
+        let p = core_bim::PanelLoad {
+            id: Id::new(),
+            element: slab,
+            case: "Q".into(),
+            kind: core_bim::PanelLoadKind::Pressure,
+            direction: Default::default(),
+            q: 2000.0,
+            q2: None,
+            points: vec![],
+            gamma: None,
+            z0: None,
+            dt: 0.0,
+            dt_t: 0.0,
+        };
+        m.imposed_displacements.insert(d.id, d.clone());
+        m.panel_loads.insert(p.id, p.clone());
+        let mut s = Session::from_document(core_bim::Document::new(m));
+        let views = crate::report::load_views(
+            s.model(),
+            None,
+            None,
+            &i18n::Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn),
+        );
+        let families: Vec<&str> = views.iter().map(|v| v.family).collect();
+        assert_eq!(
+            families,
+            ["member", "nodal", "imposed_displacement", "panel"]
+        );
+        assert_eq!(s.summary().imposed_displacements, 1);
+        for v in &views {
+            s.execute(
+                &[Command::DeleteLoad {
+                    load: v.id[..8].to_string(),
+                }],
+                &h,
+            )
+            .unwrap();
+        }
+        let m = s.model();
+        assert!(m.member_loads.is_empty() && m.nodal_loads.is_empty());
+        assert!(m.imposed_displacements.is_empty() && m.panel_loads.is_empty());
+        // deleting the member takes its loads; undo brings them back
+        s.execute(
+            &[load_cmd(
+                json!({"op": "add_member_load", "element": "B1", "case": "Q", "q": 1000}),
+            )],
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &[Command::DeleteElement {
+                element: "B1".into(),
+            }],
+            &h,
+        )
+        .unwrap();
+        assert!(s.model().member_loads.is_empty());
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().member_loads.len(), 1);
+    }
+
+    /// RFC 0008 benchmark 7 through the whole pipeline: a beam split at midspan by a beam
+    /// framing into it; a point load at the split node gives the results of a nodal load there.
+    #[test]
+    fn point_load_at_a_split_node_matches_a_nodal_load() {
+        use serde_json::json;
+        let frame = || {
+            let mut cmds: Vec<Command> = vec![
+                load_cmd(json!({"op": "create_level", "name": "L0", "elevation": 0.0})),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+            ];
+            for (name, x, y) in [("C1", 0.0, 0.0), ("C2", 6.0, 0.0), ("C3", 3.0, 5.0)] {
+                cmds.push(load_cmd(json!({"op": "create_member", "kind": "column",
+                    "start": [x, y, 0.0], "end": [x, y, 3.0], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W200x46.1"}, "name": name, "level": "L0"})));
+            }
+            for (name, a, b) in [
+                ("V1", [0.0, 0.0, 3.0], [6.0, 0.0, 3.0]),
+                ("V2", [3.0, 0.0, 3.0], [3.0, 5.0, 3.0]),
+            ] {
+                cmds.push(load_cmd(json!({"op": "create_member", "kind": "beam", "start": a, "end": b,
+                    "material": "A572-50", "section": {"type": "catalog", "designation": "W250x25.3"},
+                    "name": name, "level": "L1"})));
+            }
+            cmds
+        };
+        let run = |load: Command| {
+            let mut s = Session::new("t", "en-US");
+            s.set_self_weight(false);
+            let h = ExecContext::local_human(Origin::Cli, "frame");
+            let mut cmds = frame();
+            cmds.push(load);
+            s.execute(&cmds, &h).unwrap();
+            let r = s.analyze().clone();
+            // results by member mark and joint position (ids differ between the two models)
+            let mut members: Vec<(String, String, [f64; 4])> = r
+                .members
+                .iter()
+                .map(|x| {
+                    (
+                        s.model().elements[&x.element].label(),
+                        x.combination.clone(),
+                        [x.m_pos, x.m_neg, x.n, x.v_max],
+                    )
+                })
+                .collect();
+            members.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+            let mut nodes: Vec<([f64; 3], String, [f64; 6])> = r
+                .nodes
+                .iter()
+                .map(|n| {
+                    (
+                        [n.position.x, n.position.y, n.position.z],
+                        n.combination.clone(),
+                        n.u,
+                    )
+                })
+                .collect();
+            nodes.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap().then(a.1.cmp(&b.1)));
+            (members, nodes)
+        };
+        let (ma, na) = run(load_cmd(
+            json!({"op": "add_member_load", "element": "V1", "case": "Q",
+            "kind": "point", "q": 20000, "a": 3.0}),
+        ));
+        let (mb, nb) = run(load_cmd(
+            json!({"op": "add_nodal_load", "position": [3.0, 0.0, 3.0], "case": "Q",
+            "force": [0.0, 0.0, -20000.0]}),
+        ));
+        assert!(!ma.is_empty());
+        assert_eq!((ma.len(), na.len()), (mb.len(), nb.len()));
+        for (x, y) in na.iter().zip(&nb) {
+            assert_eq!((x.0, &x.1), (y.0, &y.1));
+            for d in 0..6 {
+                assert!((x.2[d] - y.2[d]).abs() < 1e-12, "{x:?} {y:?}");
+            }
+        }
+        for (x, y) in ma.iter().zip(&mb) {
+            assert_eq!((&x.0, &x.1), (&y.0, &y.1));
+            for (u, v) in x.2.iter().zip(&y.2) {
+                assert!((u - v).abs() <= 1e-6 * v.abs().max(1.0), "{x:?} vs {y:?}");
+            }
+        }
+    }
+
+    /// The report lists the loads per case in words, with the slabs' area loads.
+    #[test]
+    fn the_report_lists_loads_per_case() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("V1"),
+                load_cmd(json!({"op": "add_member_load", "element": "V1", "case": "Q", "kind": "point", "q": 20000, "a": 2.5})),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(json!({"op": "create_slab", "level": "L1", "outline": [[0,0],[6,0],[6,5],[0,5]],
+                                "thickness": 0.12, "material": "C30", "name": "L1A"})),
+                load_cmd(json!({"op": "set_extension", "element": "L1A", "key": "slab.loads", "value": {"Q": 1500}})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let f = i18n::Formatter::new(i18n::Locale::PtBr, i18n::UnitSystem::SiKn);
+        let html =
+            crate::report::html_report(s.model(), &[], &f, &crate::report::trace(&s, "test"));
+        assert!(html.contains("<h2>Cargas e combinações</h2>"), "{html}");
+        assert!(html.contains("Q — variável"), "{html}");
+        assert!(
+            html.contains("pontual 20,00 kN em 2,500 m · gravidade"),
+            "{html}"
+        );
+        assert!(html.contains("pressão 1,50 kPa em toda a laje"), "{html}");
+    }
+
+    fn json_cmds(text: &str) -> Vec<Command> {
+        serde_json::from_str(text).unwrap()
+    }
+
+    /// RFC 0007 phase 1: categories and overrides on load cases, validated against the nature.
+    #[test]
+    fn load_cases_take_categories_and_overrides() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        // scripts written before RFC 0007 still apply
+        s.execute(
+            &json_cmds(r#"[{"op": "create_load_case", "id": "W1", "nature": "wind"}]"#),
+            &h,
+        )
+        .unwrap();
+        assert_eq!(
+            s.model().load_cases["W1"],
+            LoadCase::new("W1", core_bim::LoadNature::Wind, "")
+        );
+        let out = s
+            .execute(
+                &json_cmds(
+                    r#"[{"op": "create_load_case", "id": "G1", "nature": "permanent",
+                         "category": "self_weight_cast", "gamma": 1.3, "gamma_fav": 0.9},
+                        {"op": "create_load_case", "id": "E", "nature": "variable",
+                         "category": "storage", "psi0": 0.9, "psi1": 0.8, "psi2": 0.7,
+                         "reverses_permanent": true}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+        assert!(
+            out.diff
+                .contains(&"+ load case G1 (self_weight_cast, γ=1.3, γfav=0.9)".to_string()),
+            "{:?}",
+            out.diff
+        );
+        let e = &s.model().load_cases["E"];
+        assert_eq!(e.category, Some(core_bim::LoadCategory::Storage));
+        assert_eq!((e.psi0, e.psi1, e.psi2), (Some(0.9), Some(0.8), Some(0.7)));
+        assert!(e.reverses_permanent);
+
+        let refused = |text: &str, msg: &str| {
+            let mut s = Session::new("t", "en-US");
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{err}");
+        };
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "permanent", "category": "residential"}]"#,
+            "category 'residential' is for variable load cases, not permanent ones",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "W2", "nature": "wind", "category": "general"}]"#,
+            "wind load cases take no category",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "gamma": -1}]"#,
+            "gamma must be a number ≥ 0",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "psi1": 1.5}]"#,
+            "psi1 must be between 0 and 1",
+        );
+        refused(
+            r#"[{"op": "create_load_case", "id": "G2", "nature": "permanent", "reverses_permanent": true}]"#,
+            "reverses_permanent applies only to variable load cases",
+        );
+        // an unknown category is a parse error
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "create_load_case", "id": "Q2", "nature": "variable", "category": "office"}]"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn update_load_case_sets_and_clears_fields_in_one_undo() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        let before = s.model().load_cases["Q"].clone();
+        let out = s
+            .execute(
+                &json_cmds(
+                    r#"[{"op": "update_load_case", "id": "Q", "category": "commercial",
+                         "psi2": 0.8, "description": "Offices"}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+        assert_eq!(
+            out.diff,
+            vec!["~ load case Q  →  load case Q (commercial, ψ2=0.8)"]
+        );
+        let q = &s.model().load_cases["Q"];
+        assert_eq!(q.category, Some(core_bim::LoadCategory::Commercial));
+        assert_eq!(q.psi2, Some(0.8));
+        assert_eq!(q.description, "Offices");
+        assert_eq!(q.nature, core_bim::LoadNature::Variable);
+        s.execute(
+            &json_cmds(r#"[{"op": "update_load_case", "id": "Q", "clear": ["psi2"]}]"#),
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().load_cases["Q"].psi2, None);
+        assert_eq!(
+            s.model().load_cases["Q"].category,
+            Some(core_bim::LoadCategory::Commercial)
+        );
+        s.undo(&h).unwrap();
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().load_cases["Q"], before);
+        s.redo(&h).unwrap();
+        assert_eq!(s.model().load_cases["Q"].psi2, Some(0.8));
+
+        for (text, msg) in [
+            (
+                r#"[{"op": "update_load_case", "id": "Nope", "psi2": 0.5}]"#,
+                "unknown load case 'Nope'",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q"}]"#,
+                "nothing to change",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q", "psi2": 0.5, "clear": ["psi2"]}]"#,
+                "'psi2' is both set and cleared",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "G", "category": "residential"}]"#,
+                "is for variable load cases, not permanent ones",
+            ),
+            (
+                r#"[{"op": "update_load_case", "id": "Q", "psi0": 2}]"#,
+                "psi0 must be between 0 and 1",
+            ),
+        ] {
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{text}: {err}");
+        }
+        // the nature is not a field of the command
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "update_load_case", "id": "Q", "clear": ["nature"]}]"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn combination_settings_change_only_the_given_fields_and_undo() {
+        use core_bim::{
+            Approach, CombinationSettings, ExceptionalCompanions, SpecialCompanions, TwinRule,
+        };
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "settings");
+        assert_eq!(
+            s.model().combination_settings,
+            CombinationSettings::default()
+        );
+        assert_eq!(
+            s.summary().combination_settings,
+            CombinationSettings::default()
+        );
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"approach": "grouped", "special": true}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"special_companions": "psi2", "favourable_twins": "all", "exceptional_companions": "fire"}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let n = s.model().combination_settings.nbr8681;
+        assert_eq!(n.approach, Approach::Grouped, "kept");
+        assert!(n.special, "kept");
+        assert_eq!(n.special_companions, SpecialCompanions::Psi2);
+        assert_eq!(n.favourable_twins, TwinRule::All);
+        assert_eq!(n.exceptional_companions, ExceptionalCompanions::Fire);
+        assert_eq!(s.summary().combination_settings.nbr8681, n);
+        s.undo(&h).unwrap();
+        let n = s.model().combination_settings.nbr8681;
+        assert_eq!(
+            (n.approach, n.special, n.special_companions),
+            (Approach::Grouped, true, SpecialCompanions::Psi0)
+        );
+        s.undo(&h).unwrap();
+        assert_eq!(
+            s.model().combination_settings,
+            CombinationSettings::default()
+        );
+        let err = s
+            .execute(
+                &json_cmds(r#"[{"op": "set_combination_settings", "nbr8681": {}}]"#),
+                &h,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing to change"), "{err}");
+        // a misspelt setting is refused rather than ignored
+        assert!(
+            serde_json::from_str::<Vec<Command>>(
+                r#"[{"op": "set_combination_settings", "nbr8681": {"aproach": "grouped"}}]"#
+            )
+            .is_err()
+        );
+    }
+
+    /// The NBR 8681 rule set reads the categories, overrides and settings (RFC 0007, phase 2);
+    /// the other workspaces generate the same combinations, names included, whatever they are.
+    #[test]
+    fn categories_and_settings_change_only_the_nbr8681_combinations() {
+        let h = ExecContext::local_human(Origin::Cli, "cases");
+        for ws in ["br-abnt", "us", "eu", "in"] {
+            let mut s = Session::new_in("t", "en-US", ws);
+            s.execute(
+                &json_cmds(r#"[{"op": "create_load_case", "id": "W1", "nature": "wind"}]"#),
+                &h,
+            )
+            .unwrap();
+            let plain = s.combinations();
+            let plain_notes = s.combination_notes();
+            s.execute(
+                &json_cmds(
+                    r#"[{"op": "update_load_case", "id": "G", "category": "self_weight_steel", "gamma": 1.1},
+                        {"op": "update_load_case", "id": "Q", "category": "storage", "psi0": 0.9,
+                         "reverses_permanent": true},
+                        {"op": "set_combination_settings", "nbr8681": {"approach": "separated",
+                         "favourable_twins": "all", "special": true,
+                         "exceptional_companions": "fire"}}]"#,
+                ),
+                &h,
+            )
+            .unwrap();
+            if ws != "br-abnt" {
+                assert_eq!(s.combinations(), plain, "{ws}");
+                assert!(plain_notes.is_empty() && s.combination_notes().is_empty());
+                continue;
+            }
+            assert_eq!(plain_notes, ["note.nbr8681_uncategorized"]);
+            assert_eq!(s.summary().combination_notes, ["note.nbr8681_special_psi0"]);
+            let names: Vec<String> = s.combinations().into_iter().map(|c| c.name).collect();
+            // G: override 1.1 (normal) and Table 1 steel 1.15 (special); Q storage: 1.5 and
+            // 1.3, ψ0 override 0.9; wind 1.4 and 1.2, ψ0 0.6; favourable twins for all
+            assert_eq!(
+                names[..8],
+                [
+                    "ELU1: 1.10G*+1.50Q+0.84W1",
+                    "ELU2: 1.10G*+1.35Q*+1.40W1",
+                    "ELU3: 1.00G+1.50Q",
+                    "ELU4: 1.00G+1.40W1",
+                    "ELU-ESP5: 1.10G*+1.30Q+0.72W1",
+                    "ELU-ESP6: 1.10G*+1.17Q*+1.20W1",
+                    "ELU-ESP7: 1.00G+1.30Q",
+                    "ELU-ESP8: 1.00G+1.20W1",
+                ]
+            );
+            assert!(names[8].starts_with("ELS-QP"), "{names:?}");
+        }
     }
 }

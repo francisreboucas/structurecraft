@@ -344,6 +344,229 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
     h
 }
 
+/// i18n key of a load case category's name (`load_category.*`; `None`: the simplified factors).
+pub fn category_key(c: Option<core_bim::LoadCategory>) -> String {
+    match c {
+        Some(c) => format!("load_category.{}", c.id()),
+        None => "load_category.none".into(),
+    }
+}
+
+/// i18n keys of the values of the NBR 8681 combination settings (`combo.*`).
+pub fn approach_key(a: core_bim::Approach) -> &'static str {
+    match a {
+        core_bim::Approach::Separated => "combo.approach.separated",
+        core_bim::Approach::Grouped => "combo.approach.grouped",
+    }
+}
+pub fn twins_key(r: core_bim::TwinRule) -> &'static str {
+    match r {
+        core_bim::TwinRule::Auto => "combo.twins.auto",
+        core_bim::TwinRule::All => "combo.twins.all",
+    }
+}
+pub fn special_companions_key(p: core_bim::SpecialCompanions) -> &'static str {
+    match p {
+        core_bim::SpecialCompanions::Psi0 => "combo.special_companions.psi0",
+        core_bim::SpecialCompanions::Psi2 => "combo.special_companions.psi2",
+    }
+}
+pub fn exceptional_companions_key(p: core_bim::ExceptionalCompanions) -> &'static str {
+    match p {
+        core_bim::ExceptionalCompanions::Psi2 => "combo.exc_companions.psi2",
+        core_bim::ExceptionalCompanions::Psi0 => "combo.exc_companions.psi0",
+        core_bim::ExceptionalCompanions::Fire => "combo.exc_companions.fire",
+    }
+}
+
+/// The overrides of a load case, e.g. "γ = 1,60 · ψ2 = 0,80" (empty: the table values).
+pub fn overrides_text(c: &core_bim::LoadCase, f: &Formatter) -> String {
+    let mut parts: Vec<String> = [
+        ("γ", c.gamma),
+        ("γ fav", c.gamma_fav),
+        ("ψ0", c.psi0),
+        ("ψ1", c.psi1),
+        ("ψ2", c.psi2),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.map(|v| format!("{k} = {}", f.number(v, 2))))
+    .collect();
+    if c.reverses_permanent {
+        parts.push(f.tr("load_category.reverses", &[]));
+    }
+    parts.join(" · ")
+}
+
+/// Type of a combination from its name: "ELU-ESP2: …" → "ELU-ESP".
+fn combination_type(name: &str) -> &str {
+    let head = name.split(':').next().unwrap_or(name).trim();
+    head.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// The loads part of the report: every load case with its nature (and, by NBR 8681, its
+/// category and overrides), the loads of each case in words (records of every family and the
+/// slabs' area loads, `slab.loads`), the NBR 8681 combination settings, the combinations
+/// grouped by type with their expressions, and the notes behind them.
+pub fn loads_html(model: &Model, f: &Formatter) -> String {
+    let t = |k: &str| esc(&f.tr(k, &[]));
+    let ws = crate::workspace::workspace(&model.info.workspace);
+    let nbr = ws.id == "br-abnt";
+    let cases: Vec<core_bim::LoadCase> = model.load_cases.values().cloned().collect();
+    let settings = &model.combination_settings;
+    let mut h = format!("<h2>{}</h2>", t("report.loads"));
+    h += &format!(
+        "<h3>{}</h3><table><tr><th>{}</th><th>{}</th>",
+        t("report.load_cases"),
+        t("report.case"),
+        t("report.nature")
+    );
+    if nbr {
+        h += &format!(
+            "<th>{}</th><th>{}</th>",
+            t("report.category"),
+            t("report.overrides")
+        );
+    }
+    h += "</tr>";
+    for c in &cases {
+        h += &format!(
+            "<tr><td>{}</td><td>{}</td>",
+            esc(&c.id),
+            t(&format!("ui.nature.{}", c.nature.id()))
+        );
+        if nbr {
+            let over = overrides_text(c, f);
+            h += &format!(
+                "<td>{}</td><td>{}</td>",
+                t(&category_key(c.category)),
+                if over.is_empty() {
+                    "—".to_string()
+                } else {
+                    esc(&over)
+                }
+            );
+        }
+        h += "</tr>";
+    }
+    h += "</table>";
+    h += &case_loads_html(model, f);
+    if nbr {
+        let s = &settings.nbr8681;
+        let yes_no = |b: bool| t(if b { "report.yes" } else { "report.no" });
+        h += &format!(
+            "<h3>{}</h3><table><tr><td>{}</td><td>{}</td></tr>",
+            t("report.combination_settings"),
+            t("combo.approach"),
+            t(approach_key(s.approach))
+        );
+        h += &format!(
+            "<tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table>",
+            t("combo.twins"),
+            t(twins_key(s.favourable_twins)),
+            t("combo.special"),
+            yes_no(s.special),
+            t("combo.special_companions"),
+            t(special_companions_key(s.special_companions)),
+            t("combo.exc_companions"),
+            t(exceptional_companions_key(s.exceptional_companions))
+        );
+    }
+    let combos = (ws.combine)(&cases, settings);
+    h += &format!(
+        "<h3>{}</h3><p class=\"muted\">{}</p><table>",
+        t("report.combinations"),
+        esc(ws.combinations_name)
+    );
+    let mut last = "";
+    for c in &combos {
+        let kind = combination_type(&c.name);
+        if kind != last {
+            h += &format!("<tr><th colspan=\"2\">{}</th></tr>", esc(kind));
+            last = kind;
+        }
+        let (name, expr) = c.name.split_once(':').unwrap_or((&c.name, ""));
+        h += &format!(
+            "<tr><td>{}</td><td><code>{}</code></td></tr>",
+            esc(name.trim()),
+            esc(expr.trim())
+        );
+    }
+    h += "</table>";
+    let notes = (ws.combination_notes)(&cases, settings);
+    if !notes.is_empty() {
+        h += &format!("<div class=\"muted\">{} ", t("report.assumptions"));
+        h += &notes.iter().map(|n| t(n)).collect::<Vec<_>>().join(" · ");
+        h += "</div>";
+    }
+    h
+}
+
+/// The loads of each case in words: one table per case (with its nature) of the records of
+/// every family and the slabs' area loads (`slab.loads`); "No loads." when there are none.
+fn case_loads_html(model: &Model, f: &Formatter) -> String {
+    let t = |k: &str| esc(&f.tr(k, &[]));
+    let views = load_views(model, None, None, f);
+    let slab_loads: Vec<(String, String, f64)> = model
+        .elements
+        .values()
+        .filter_map(|e| {
+            let o = e
+                .ext
+                .get(analysis_engine::grillage::LOADS_EXT)?
+                .as_object()?;
+            Some(
+                o.iter()
+                    .filter_map(|(c, v)| v.as_f64().map(|q| (c.clone(), e.label(), q)))
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten()
+        .collect();
+    if views.is_empty() && slab_loads.is_empty() {
+        return format!("<p class=\"muted\">{}</p>", t("report.no_loads"));
+    }
+    let mut cases: Vec<&String> = views
+        .iter()
+        .map(|v| &v.case)
+        .chain(slab_loads.iter().map(|s| &s.0))
+        .collect();
+    cases.sort();
+    cases.dedup();
+    let mut h = String::new();
+    for c in cases {
+        let nature = model
+            .load_cases
+            .get(c)
+            .map(|lc| f.tr(&format!("ui.nature.{}", lc.nature.id()), &[]));
+        h += &format!(
+            "<h3>{}{}</h3><table>",
+            esc(c),
+            nature
+                .map(|n| format!(" — {}", esc(&n)))
+                .unwrap_or_default()
+        );
+        for v in views.iter().filter(|v| &v.case == c) {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td></tr>",
+                esc(&v.target),
+                esc(&v.text)
+            );
+        }
+        for (_, slab, q) in slab_loads.iter().filter(|s| &s.0 == c) {
+            h += &format!(
+                "<tr><td>{}</td><td>{}</td></tr>",
+                esc(slab),
+                esc(&f.tr(
+                    "report.slab_pressure",
+                    &[("q", &f.quantity(Quantity::Pressure, *q))]
+                ))
+            );
+        }
+        h += "</table>";
+    }
+    h
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -521,6 +744,7 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
         t("report.max_ratio"),
         esc(&f.number(worst, 2))
     );
+    h += &loads_html(model, f);
     h += &format!(
         "<h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>",
         t("report.checks"),
@@ -639,6 +863,336 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
     h
 }
 
+// ------------------------------------------------------------------ loads (RFC 0008)
+
+/// A member load in words, without its case and member: "point 20.00 kN at 2.500 m · gravity",
+/// "trapezoidal 0.00 kN/m → 8.00 kN/m from 0.000 m to 3.000 m · gravity · projected".
+pub fn member_load_text(l: &core_bim::MemberLoad, length: Option<f64>, f: &Formatter) -> String {
+    use core_bim::MemberLoadKind::*;
+    let len = |v: f64| f.quantity(Quantity::Length, v);
+    let mut text = match l.kind {
+        Uniform => f.tr(
+            "load.text.uniform",
+            &[("q", &f.quantity(Quantity::LinearLoad, l.q))],
+        ),
+        Point => f.tr(
+            "load.text.point",
+            &[
+                ("p", &f.quantity(Quantity::Force, l.q)),
+                ("a", &len(l.a.unwrap_or(0.0))),
+            ],
+        ),
+        Moment => f.tr(
+            "load.text.moment",
+            &[
+                ("m", &f.quantity(Quantity::Moment, l.q)),
+                ("a", &len(l.a.unwrap_or(0.0))),
+            ],
+        ),
+        Trapezoidal => {
+            let (q1, q2) = l.values();
+            let b = match (l.b, length) {
+                (Some(b), _) | (None, Some(b)) => len(b),
+                (None, None) => "L".to_string(),
+            };
+            f.tr(
+                "load.text.trapezoidal",
+                &[
+                    ("q1", &f.quantity(Quantity::LinearLoad, q1)),
+                    ("q2", &f.quantity(Quantity::LinearLoad, q2)),
+                    ("a", &len(l.a.unwrap_or(0.0))),
+                    ("b", &b),
+                ],
+            )
+        }
+        Temperature => f.tr(
+            "load.text.temperature",
+            &[
+                ("dt", &f.quantity(Quantity::TemperatureDifference, l.dt)),
+                ("dty", &f.quantity(Quantity::TemperatureDifference, l.dt_y)),
+                ("dtz", &f.quantity(Quantity::TemperatureDifference, l.dt_z)),
+            ],
+        ),
+    };
+    if l.kind != Temperature {
+        text += &format!(
+            " · {}",
+            f.tr(&format!("load.dir.{}", l.direction.name()), &[])
+        );
+    }
+    if l.projected {
+        text += &format!(" · {}", f.tr("load.projected", &[]));
+    }
+    text
+}
+
+fn triple(f: &Formatter, q: Quantity, v: [f64; 3]) -> String {
+    let (unit, k, d) = f.units.unit(q);
+    format!(
+        "{}; {}; {} {unit}",
+        f.number(v[0] * k, d),
+        f.number(v[1] * k, d),
+        f.number(v[2] * k, d)
+    )
+}
+
+fn point_text(f: &Formatter, p: &core_bim::Point3) -> String {
+    triple(f, Quantity::Length, [p.x, p.y, p.z])
+}
+
+/// A panel load in words (RFC 0008): "point 10.00 kN at (2.500; 2.000 m) · normal",
+/// "pressure 3.00 kPa over the whole panel · normal", "temperature ΔT 15.0 K, through the
+/// thickness 10.0 K". Points are panel coordinates: [x, y] on slabs, [s, z] on walls.
+pub fn panel_load_text(l: &core_bim::PanelLoad, f: &Formatter) -> String {
+    use core_bim::PanelLoadKind::*;
+    let pair = |p: &[f64; 2]| {
+        let (unit, k, d) = f.units.unit(Quantity::Length);
+        format!(
+            "({}; {} {unit})",
+            f.number(p[0] * k, d),
+            f.number(p[1] * k, d)
+        )
+    };
+    let value = match l.kind {
+        Point => f.quantity(Quantity::Force, l.q),
+        Line if l.q2.is_some_and(|q2| q2 != l.q) => format!(
+            "{} → {}",
+            f.quantity(Quantity::LinearLoad, l.q),
+            f.quantity(Quantity::LinearLoad, l.q2.unwrap_or(l.q))
+        ),
+        Line => f.quantity(Quantity::LinearLoad, l.q),
+        Pressure => f.quantity(Quantity::Pressure, l.q),
+        Hydrostatic => f.tr(
+            "load.text.hydrostatic",
+            &[
+                ("p0", &f.quantity(Quantity::Pressure, l.q)),
+                (
+                    "gamma",
+                    &f.quantity(Quantity::UnitWeight, l.gamma.unwrap_or(0.0)),
+                ),
+                ("z0", &f.quantity(Quantity::Length, l.z0.unwrap_or(0.0))),
+            ],
+        ),
+        Temperature => {
+            return format!(
+                "{} {}",
+                f.tr("load.panel.temperature", &[]),
+                f.tr(
+                    "load.text.panel_temperature",
+                    &[
+                        ("dt", &f.quantity(Quantity::TemperatureDifference, l.dt)),
+                        ("dtt", &f.quantity(Quantity::TemperatureDifference, l.dt_t)),
+                    ],
+                )
+            );
+        }
+    };
+    let place = match (l.kind, &l.points[..]) {
+        (Point, [p, ..]) => f.tr("load.panel.at", &[("p", &pair(p))]),
+        (Line, [a, b, ..]) => f.tr("load.panel.from_to", &[("a", &pair(a)), ("b", &pair(b))]),
+        (_, []) => f.tr("load.panel.whole", &[]),
+        (_, pts) => f.tr(
+            "load.panel.over",
+            &[("pts", &pts.iter().map(pair).collect::<Vec<_>>().join(" "))],
+        ),
+    };
+    format!(
+        "{} {value} {place} · {}",
+        f.tr(&format!("load.panel.{}", l.kind.name()), &[]),
+        f.tr(&format!("load.panel_dir.{}", l.direction.name()), &[])
+    )
+}
+
+/// Where an imposed displacement acts: "C1 base" when a column or wall stands on its point,
+/// else the point.
+pub fn imposed_target(m: &Model, d: &core_bim::ImposedDisplacement, f: &Formatter) -> String {
+    let tol = core_bim::Tolerance::default();
+    let mut on: Vec<String> = m
+        .elements
+        .values()
+        .filter(|e| e.member_kind().is_some_and(|k| k.is_vertical()))
+        .filter(|e| {
+            e.axis()
+                .is_some_and(|a| a.lower().approx_eq(&d.position, &tol))
+        })
+        .map(|e| e.label())
+        .collect();
+    on.sort();
+    match on.first() {
+        Some(label) => f.tr("load.base", &[("element", label)]),
+        None => format!("({})", point_text(f, &d.position)),
+    }
+}
+
+/// The case, the target (an element's mark or a point) and the words of a load record of any
+/// family; `None` for other entities.
+pub fn load_parts(
+    m: &Model,
+    e: &core_bim::Entity,
+    f: &Formatter,
+) -> Option<(String, String, String)> {
+    use core_bim::Entity;
+    let label = |id: &core_bim::Id| m.elements.get(id).map_or_else(|| id.short(), |e| e.label());
+    Some(match e {
+        Entity::MemberLoad(l) => {
+            let length = m
+                .elements
+                .get(&l.element)
+                .and_then(|e| e.axis())
+                .map(|a| a.length());
+            (
+                l.case.clone(),
+                label(&l.element),
+                member_load_text(l, length, f),
+            )
+        }
+        Entity::NodalLoad(l) => (
+            l.case.clone(),
+            format!("({})", point_text(f, &l.position)),
+            f.tr(
+                "load.text.nodal",
+                &[
+                    ("f", &triple(f, Quantity::Force, l.force)),
+                    ("m", &triple(f, Quantity::Moment, l.moment)),
+                ],
+            ),
+        ),
+        Entity::ImposedDisplacement(d) => (
+            d.case.clone(),
+            imposed_target(m, d, f),
+            f.tr(
+                "load.text.imposed",
+                &[
+                    ("u", &triple(f, Quantity::Deflection, d.translation)),
+                    ("r", &triple(f, Quantity::Rotation, d.rotation)),
+                ],
+            ),
+        ),
+        Entity::PanelLoad(l) => (l.case.clone(), label(&l.element), panel_load_text(l, f)),
+        _ => return None,
+    })
+}
+
+/// One load record for listings (`stcad load ls`, MCP `list_loads`): its id, family, case,
+/// target, a description in words and the stored record (SI).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LoadView {
+    pub id: String,
+    /// "member", "nodal", "imposed_displacement" or "panel".
+    pub family: &'static str,
+    pub case: String,
+    /// The element's mark (member and panel loads) or the point (nodal loads, imposed
+    /// displacements).
+    pub target: String,
+    pub text: String,
+    pub record: serde_json::Value,
+}
+
+/// The model's loads of every family, filtered by element (member and panel loads on it) and by
+/// case; ordered by family, case and target.
+pub fn load_views(
+    m: &Model,
+    element: Option<core_bim::Id>,
+    case: Option<&str>,
+    f: &Formatter,
+) -> Vec<LoadView> {
+    use core_bim::Entity;
+    let records: Vec<(&'static str, core_bim::Id, Option<core_bim::Id>, Entity)> = m
+        .member_loads
+        .values()
+        .map(|l| {
+            (
+                "member",
+                l.id,
+                Some(l.element),
+                Entity::MemberLoad(l.clone()),
+            )
+        })
+        .chain(
+            m.nodal_loads
+                .values()
+                .map(|l| ("nodal", l.id, None, Entity::NodalLoad(l.clone()))),
+        )
+        .chain(m.imposed_displacements.values().map(|d| {
+            (
+                "imposed_displacement",
+                d.id,
+                None,
+                Entity::ImposedDisplacement(d.clone()),
+            )
+        }))
+        .chain(
+            m.panel_loads
+                .values()
+                .map(|l| ("panel", l.id, Some(l.element), Entity::PanelLoad(l.clone()))),
+        )
+        .collect();
+    let mut out: Vec<LoadView> = records
+        .into_iter()
+        .filter(|(_, _, on, _)| element.is_none() || *on == element)
+        .filter_map(|(family, id, _, e)| {
+            let (c, target, text) = load_parts(m, &e, f)?;
+            if case.is_some_and(|k| k != c) {
+                return None;
+            }
+            let record = serde_json::to_value(&e)
+                .ok()
+                .map(|mut v| {
+                    if let Some(o) = v.as_object_mut() {
+                        o.remove("entity");
+                    }
+                    v
+                })
+                .unwrap_or_default();
+            Some(LoadView {
+                id: id.to_string(),
+                family,
+                case: c,
+                target,
+                text,
+                record,
+            })
+        })
+        .collect();
+    let rank = |f: &str| {
+        ["member", "nodal", "imposed_displacement", "panel"]
+            .iter()
+            .position(|x| *x == f)
+    };
+    out.sort_by(|a, b| {
+        rank(a.family)
+            .cmp(&rank(b.family))
+            .then(a.case.cmp(&b.case))
+            .then(a.target.cmp(&b.target))
+            .then(a.text.cmp(&b.text))
+    });
+    out
+}
+
+/// Text listing of loads: short id, case, target and description.
+pub fn loads_table(views: &[LoadView], f: &Formatter) -> String {
+    if views.is_empty() {
+        return f.tr("report.no_loads", &[]) + "\n";
+    }
+    let mut out = format!(
+        "{:<10} {:<6} {:<16} {}\n",
+        "id",
+        f.tr("report.case", &[]),
+        f.tr("report.target", &[]),
+        f.tr("report.load", &[])
+    );
+    for v in views {
+        out += &format!(
+            "{:<10} {:<6} {:<16} {}\n",
+            &v.id[..8],
+            v.case,
+            v.target,
+            v.text
+        );
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,10 +1251,154 @@ mod tests {
             assert!(html.contains(&format!("id=\"{}\"", c.element_label)));
         }
         assert!(!html.contains("<script"));
+        // one loads section: the cases, then each case's loads in words, then the combinations
+        assert_eq!(html.matches("<h2>Cargas e combinações</h2>").count(), 1);
+        let at = |k: &str| html.find(k).unwrap_or_else(|| panic!("{k} missing"));
+        assert!(at("<h3>Casos de carga</h3>") < at("<td>uniforme "));
+        assert!(at("<td>uniforme ") < at("<h3>Combinações</h3>"));
         // the embedded trace reads back and pins the model state
         let tr = read_trace(&html).expect("trace");
         assert_eq!(tr, trace(&s, "test"));
         assert_eq!(tr.fingerprint, model_fingerprint(s.model()));
         assert_eq!(tr.fingerprint.len(), 64);
+    }
+
+    /// The loads section lists each case's category and overrides, the NBR 8681 settings,
+    /// the combinations by type and their notes.
+    #[test]
+    fn loads_section_shows_categories_settings_combinations_and_notes() {
+        let mut s = Session::new("t", "pt-BR");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_load_case", "id": "G2", "nature": "permanent",
+             "category": "self_weight_steel"},
+            {"op": "create_load_case", "id": "Q2", "nature": "variable",
+             "category": "storage", "psi2": 0.8},
+            {"op": "create_load_case", "id": "E1", "nature": "variable",
+             "reverses_permanent": true},
+            {"op": "set_combination_settings",
+             "nbr8681": {"approach": "grouped", "special": true}}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ctx).unwrap();
+        let f = Formatter::new(Locale::PtBr, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        for want in [
+            "Cargas e combinações",
+            "Peso próprio de estruturas metálicas",
+            "Garagens, depósitos e coberturas",
+            "ψ2 = 0,80",
+            "Inverte o efeito das ações permanentes",
+            "Nenhuma (coeficientes simplificados)",
+            "Ações agrupadas",
+            "Combinações especiais ou de construção",
+            "Ações secundárias nas combinações excepcionais",
+            "ψ2: explosão, impacto (duração muito curta)",
+            "<th colspan=\"2\">ELU</th>",
+            "<th colspan=\"2\">ELU-ESP</th>",
+            "<th colspan=\"2\">ELS-QP</th>",
+            "ABNT NBR 8681",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+        // each combination's expression, and every note
+        for c in s.combinations() {
+            let expr = c.name.split_once(':').map_or("", |x| x.1).trim();
+            assert!(h.contains(&esc(expr)), "{}", c.name);
+        }
+        let notes = s.combination_notes();
+        assert!(!notes.is_empty());
+        for n in notes {
+            assert!(h.contains(&esc(&f.tr(n, &[]))), "{n}");
+        }
+        // and the whole report carries it
+        let html = html_report(s.model(), &[], &f, &trace(&s, "test"));
+        assert!(html.contains("Garagens, depósitos e coberturas"));
+    }
+
+    /// RFC 0008 phase 2: temperature loads and support movements in words, in K and mrad, a
+    /// movement named by the column standing on it.
+    #[test]
+    fn loads_section_lists_temperature_and_support_movements() {
+        let mut s = Session::new("t", "en-US");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+             "material": "A572-50", "section": {"type": "catalog", "designation": "W200x46.1"},
+             "name": "C1"},
+            {"op": "create_load_case", "id": "T", "nature": "variable", "category": "temperature"},
+            {"op": "create_load_case", "id": "R", "nature": "permanent", "category": "indirect"},
+            {"op": "add_member_load", "element": "C1", "case": "T", "kind": "temperature",
+             "dt": 15, "dt_y": -10},
+            {"op": "add_imposed_displacement", "position": [0, 0, 0], "case": "R",
+             "translation": [0, 0, -0.01], "rotation": [0, 0.0025, 0]},
+            {"op": "add_imposed_displacement", "position": [5, 0, 0], "case": "R",
+             "translation": [0.002, 0, 0]}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ctx).unwrap();
+        let f = Formatter::new(Locale::EnUs, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        for want in [
+            "temperature ΔT 15.0 K, ΔTy -10.0 K, ΔTz 0.0 K",
+            "<td>C1 base</td>",
+            "0.0; 0.0; -10.0 mm",
+            "0.00; 2.50; 0.00 mrad",
+            "(5.000; 0.000; 0.000 m)",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+    }
+
+    /// RFC 0008 phase 3: panel loads in words, with pressures in kPa and unit weights in
+    /// kN/m³, beside the slabs' `slab.loads`.
+    #[test]
+    fn loads_section_lists_panel_loads() {
+        let mut s = Session::new("t", "en-US");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_level", "name": "L1", "elevation": 3.0},
+            {"op": "create_slab", "level": "L1", "name": "L1A", "thickness": 0.12,
+             "outline": [[0, 0], [6, 0], [6, 5], [0, 5]], "material": "C30"},
+            {"op": "create_wall", "start": [10, 0], "end": [14, 0], "base": 0, "top": 3,
+             "thickness": 0.2, "material": "C30", "name": "PAR1"},
+            {"op": "create_load_case", "id": "H", "nature": "variable"},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "kind": "point",
+             "q": 10000, "points": [[2.5, 2]]},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "kind": "line",
+             "q": 5000, "q2": 2000, "points": [[0, 2], [6, 2]]},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "q": 3000,
+             "points": [[0, 0], [2, 0], [2, 1.5]]},
+            {"op": "add_panel_load", "element": "PAR1", "case": "H", "kind": "hydrostatic",
+             "gamma": 10000, "z0": 3},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "kind": "temperature",
+             "dt": 15, "dt_t": 10},
+            {"op": "set_extension", "element": "L1A", "key": "slab.loads", "value": {"Q": 1500}}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ctx).unwrap();
+        let f = Formatter::new(Locale::EnUs, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        for want in [
+            "point 10.00 kN at (2.500; 2.000 m) · normal",
+            "line 5.00 kN/m → 2.00 kN/m from (0.000; 2.000 m) to (6.000; 2.000 m)",
+            "pressure 3.00 kPa over (0.000; 0.000 m) (2.000; 0.000 m) (2.000; 1.500 m)",
+            "hydrostatic 0.00 kPa + 10.00 kN/m³ · (3.000 m − z) over the whole panel",
+            "temperature ΔT 15.0 K, through the thickness 10.0 K",
+            "<td>PAR1</td>",
+            "pressure 1.50 kPa over the whole slab",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
+    }
+
+    /// Other workspaces list the cases and combinations without NBR 8681 categories.
+    #[test]
+    fn loads_section_of_other_workspaces_has_no_categories() {
+        let s = Session::new_in("t", "en-US", "us");
+        let f = Formatter::new(Locale::EnUs, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        assert!(h.contains("Load cases") && h.contains("ASCE 7"));
+        assert!(!h.contains("Category") && !h.contains("NBR 8681 combination settings"));
     }
 }

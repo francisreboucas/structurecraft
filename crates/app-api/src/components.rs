@@ -1218,11 +1218,11 @@ pub fn expand(
             });
             parts.push(n);
             if !m.load_cases.contains_key("G") {
-                cmds.push(Command::CreateLoadCase {
-                    id: "G".into(),
-                    nature: LoadNature::Permanent,
-                    description: String::new(),
-                });
+                cmds.push(Command::create_load_case(
+                    "G",
+                    LoadNature::Permanent,
+                    String::new(),
+                ));
             }
             for (i, (t, s)) in pos.iter().enumerate() {
                 let before = if i == 0 {
@@ -1237,12 +1237,7 @@ pub fn expand(
                 };
                 let q = p.weight() * (before + after);
                 if q > 0.0 {
-                    cmds.push(Command::AddMemberLoad {
-                        element: s.0.clone(),
-                        case: "G".into(),
-                        q,
-                        direction: LoadDirection::Gravity,
-                    });
+                    cmds.push(Command::uniform_load(&s.0, "G", q, LoadDirection::Gravity));
                 }
             }
         }

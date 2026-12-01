@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "name": "Off-centre point loads on walls: torsion and in-plane moment",
+  "source": "Statics of a force moved to the wall's centre line: a force P = 10 kN normal to a wall at e = 1.5 m from its centre adds a torsion P·e = 15 kN·m, carried to the base of a cantilever wall; a vertical force P at e adds an in-plane moment P·e = 15 kN·m at the base, with N = P. RFC 0008 benchmark 20: point panel loads (add_panel_load) on walls 4 m long and 3 m high, fixed at their base and analysed as columns at their centre line (s = 2 m); the loads act at s = 3.5 m (e = +1.5 m) and s = 0.5 m (e = −1.5 m, so the in-plane moment is −15 kN·m in the solver's sign convention), 2 m above the base. Case Q alone, read in the rare combination ELS-RARA1 where it leads with factor 1.0 (no self-weight).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_wall",
+      "start": [
+        0.0,
+        0
+      ],
+      "end": [
+        4.0,
+        0
+      ],
+      "base": 0.0,
+      "top": 3.0,
+      "thickness": 0.2,
+      "material": "C30",
+      "name": "PAR1"
+    },
+    {
+      "op": "create_wall",
+      "start": [
+        10.0,
+        0
+      ],
+      "end": [
+        14.0,
+        0
+      ],
+      "base": 0.0,
+      "top": 3.0,
+      "thickness": 0.2,
+      "material": "C30",
+      "name": "PAR2"
+    },
+    {
+      "op": "add_panel_load",
+      "element": "PAR1",
+      "case": "Q",
+      "kind": "point",
+      "q": 10000.0,
+      "points": [
+        [
+          3.5,
+          2.0
+        ]
+      ]
+    },
+    {
+      "op": "add_panel_load",
+      "element": "PAR2",
+      "case": "Q",
+      "kind": "point",
+      "q": 10000.0,
+      "points": [
+        [
+          0.5,
+          2.0
+        ]
+      ],
+      "direction": "gravity"
+    }
+  ],
+  "expect": [
+    {
+      "element": "PAR1",
+      "result": "torsion",
+      "combination": "ELS-RARA1",
+      "value": 15000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "PAR2",
+      "result": "m_max",
+      "combination": "ELS-RARA1",
+      "value": -15000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "PAR2",
+      "result": "n",
+      "combination": "ELS-RARA1",
+      "value": 10000.0,
+      "tol": 1e-06
+    }
+  ]
+}

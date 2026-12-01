@@ -341,6 +341,12 @@ impl StructureApp {
     pub(crate) fn open_load_form(&mut self) {
         let Some(s) = &self.session else { return };
         let m = s.model();
+        // a slab or a wall selected: a load on its panel (RFC 0008)
+        if let Some(e) = self.selected.and_then(|id| m.elements.get(&id))
+            && app_api::core_bim::panel_outline(e).is_some()
+        {
+            return self.open_panel_form(e.id);
+        }
         let member = self
             .selected
             .filter(|id| m.elements.get(id).and_then(|e| e.member_kind()).is_some())
@@ -370,6 +376,71 @@ impl StructureApp {
             self.load_form.case = "Q".into();
         }
         self.load_form.open = true;
+    }
+
+    /// The panel load dialog on a slab or a wall: the point at its centre, the free surface at
+    /// a wall's top, the case of the last load.
+    pub(crate) fn open_panel_form(&mut self, element: Id) {
+        use app_api::core_bim::{ElementKind, PanelLoadKind, WallFrame};
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(e) = m.elements.get(&element) else {
+            return;
+        };
+        let f = &mut self.panel_form;
+        if f.element != Some(element) {
+            let outline = app_api::core_bim::panel_outline(e).unwrap_or_default();
+            let n = outline.len().max(1) as f64;
+            let c = outline
+                .iter()
+                .fold([0.0, 0.0], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n]);
+            f.at = c;
+            f.from = outline.first().copied().unwrap_or(c);
+            f.to = outline.get(1).copied().unwrap_or(c);
+            if let Some(w) = WallFrame::of(e) {
+                f.z0 = w.top;
+            }
+        }
+        f.element = Some(element);
+        // a slab takes no hydrostatic load in the dialog
+        if matches!(e.kind, ElementKind::Slab { .. }) && f.kind == PanelLoadKind::Hydrostatic {
+            f.kind = PanelLoadKind::Pressure;
+        }
+        if f.case.is_empty() || !m.load_cases.contains_key(&f.case) {
+            f.case = if self.load_form.case.is_empty() {
+                "Q".into()
+            } else {
+                self.load_form.case.clone()
+            };
+        }
+        f.open = true;
+    }
+
+    /// The support displacement dialog, on the selected column's base (or the one picked last).
+    pub(crate) fn open_imposed_form(&mut self) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let column = self
+            .selected
+            .and_then(|id| m.elements.get(&id))
+            .filter(|e| e.member_kind().is_some_and(|k| k.is_vertical()));
+        if let Some(e) = column
+            && let Some(a) = e.axis()
+        {
+            let p = a.lower();
+            self.imposed_form.base = Some(e.id);
+            self.imposed_form.position = [p.x, p.y, p.z];
+        }
+        // a case of indirect actions, else the permanent one
+        if !m.load_cases.contains_key(&self.imposed_form.case) {
+            self.imposed_form.case = m
+                .load_cases
+                .iter()
+                .find(|(_, c)| c.category == Some(app_api::core_bim::LoadCategory::Indirect))
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| "G".into());
+        }
+        self.imposed_form.open = true;
     }
 
     pub(crate) fn open_level_form(&mut self) {
@@ -476,6 +547,7 @@ impl StructureApp {
             recent: &self.recent,
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
+            nbr8681: self.session.is_some() && self.nbr8681(),
             codes: self
                 .session
                 .as_ref()
@@ -556,6 +628,8 @@ impl StructureApp {
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
             Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),
             Action::Load => self.open_load_form(),
+            Action::SupportDisplacement => self.open_imposed_form(),
+            Action::CombinationSettings => self.open_combo_settings(),
             Action::ShowAnalysis => self.request_panel(PanelOp::Show(Panel::Analysis)),
             Action::ShowChecks(code) => {
                 self.request_panel(PanelOp::Show(Panel::Checks));

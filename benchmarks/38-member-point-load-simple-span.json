@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "name": "Simply supported beam with a member point load (simple-span solver)",
+  "source": "Beam theory, simply supported beam with a concentrated load at any point (e.g. AISC Steel Construction Manual, Table 3-23; Hibbeler, Mechanics of Materials, beam tables): P = 20 kN at a = 2 m on L = 6 m (b = 4 m), M = P·a·b/L = 26.667 kN·m under the load, end reactions P·b/L = 13.333 kN and P·a/L = 6.667 kN (the columns' axial forces), largest shear P·b/L. RFC 0008 benchmark 1, simple-span solver. Largest deflection P·a·b·(a + 2b)·√(3a(a + 2b))/(27·E·I·L) with a = 4 m the larger part, E = 200 GPa, I = 3473 cm⁴ (W250x25.3, Gerdau table) = 11.145 mm. The beam is pinned at both ends on two columns. Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "simple",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "kind": "point",
+      "q": 20000.0,
+      "a": 2.0
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 26666.6667,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "result": "deflection",
+      "combination": "ELS-QP",
+      "value": 0.0111454034,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 13333.3333,
+      "tol": 1e-06
+    },
+    {
+      "element": "C2",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 6666.66667,
+      "tol": 1e-06
+    }
+  ]
+}

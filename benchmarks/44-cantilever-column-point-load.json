@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "name": "Cantilever column with a horizontal member point load",
+  "source": "Statics of a cantilever: a column 4 m high, fixed at its base, with P = 10 kN along global X at a = 2.5 m above the base; base moment P·a = 25 kN·m (negative = about the column's local axis, as in benchmark 03) and shear P below the load. RFC 0008 benchmark 8 (the torque of a local_x moment is checked in analysis-engine's unit tests). Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        4.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 90
+    },
+    {
+      "op": "add_member_load",
+      "element": "C1",
+      "case": "G",
+      "kind": "point",
+      "q": 10000.0,
+      "a": 2.5,
+      "direction": "x"
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "m_max",
+      "combination": "ELS-QP",
+      "value": -25000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "v_max",
+      "combination": "ELS-QP",
+      "value": 10000.0,
+      "tol": 1e-06
+    }
+  ]
+}

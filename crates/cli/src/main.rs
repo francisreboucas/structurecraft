@@ -136,6 +136,30 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
+    /// Load combinations (RFC 0007): shows the project's combination settings, its load cases
+    /// with their NBR 8681 categories and the combinations generated; the options change the
+    /// settings first (the others keep their value).
+    Combinations {
+        file: PathBuf,
+        /// separated (γ per category, NBR 8681 Tables 1 and 4; the default) | grouped (one γ
+        /// for the permanent actions and one for the variable ones, Tables 2 and 5).
+        #[arg(long)]
+        approach: Option<String>,
+        /// Twins with favourable permanent actions: auto (when a reversing action leads) | all.
+        #[arg(long)]
+        favourable_twins: Option<String>,
+        /// Special (ELU-ESP) combinations even without a construction case: true | false.
+        #[arg(long)]
+        special: Option<bool>,
+        /// ψ0,ef of the companions in special combinations: psi0 | psi2 (the leading action
+        /// lasts a very short time).
+        #[arg(long)]
+        special_companions: Option<String>,
+        /// ψ0,ef of the companions in exceptional combinations: psi2 (explosion, impact) |
+        /// psi0 | fire (0.7·ψ2).
+        #[arg(long)]
+        exceptional_companions: Option<String>,
+    },
     /// Isolated footings under columns.
     #[command(subcommand)]
     Footing(FootingCmd),
@@ -534,20 +558,141 @@ enum MemberCmd {
 
 #[derive(Subcommand)]
 enum LoadCmd {
-    /// Distributed load on a member (kN/m): gravity by default, or along X/Y.
+    /// Load on a member (RFC 0008): uniform (kN/m, the default), point (kN at --a), moment
+    /// (kN·m at --a, about --dir) or trapezoidal (kN/m from --q at --a to --q2 at --b). Positions
+    /// in m from the member's i end (the start of beams, the base of columns).
     Add {
         file: PathBuf,
         #[arg(long)]
         element: String,
         #[arg(long, default_value = "Q")]
         case: String,
-        #[arg(long)]
+        /// uniform | point | moment | trapezoidal
+        #[arg(long, default_value = "uniform")]
+        kind: String,
+        /// kN/m (uniform, trapezoidal at a), kN (point) or kN·m (moment).
+        #[arg(long, allow_hyphen_values = true)]
         q: f64,
-        /// gravity | x | y
+        #[arg(long)]
+        a: Option<f64>,
+        #[arg(long)]
+        b: Option<f64>,
+        /// Trapezoidal: the value at b (default --q).
+        #[arg(long, allow_hyphen_values = true)]
+        q2: Option<f64>,
+        /// gravity | x | y | z | local-x | local-y | local-z. For forces `z` still means gravity
+        /// (deprecated: use `gravity`, or `gravity` with a negative value for an upward load);
+        /// for moments it is the +Z axis.
         #[arg(long, default_value = "gravity")]
+        dir: String,
+        /// Global distributed load per unit length of the member's projection (per horizontal
+        /// length for gravity), e.g. snow on a rafter.
+        #[arg(long)]
+        projected: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Temperature load on a member (RFC 0008), in K: a uniform change (positive warming) and
+    /// the differences across the section's depth (T(+y) − T(−y)) and width (T(+z) − T(−z)).
+    /// α comes from the material (steel 1.2·10⁻⁵/K, concrete 1.0·10⁻⁵/K).
+    Temp {
+        file: PathBuf,
+        #[arg(long)]
+        element: String,
+        #[arg(long, default_value = "T")]
+        case: String,
+        /// Uniform change (K), positive warming.
+        #[arg(long, allow_hyphen_values = true)]
+        dt: Option<f64>,
+        /// T(+y face) − T(−y face) across the depth (K).
+        #[arg(long, allow_hyphen_values = true)]
+        dt_y: Option<f64>,
+        /// T(+z face) − T(−z face) across the width (K).
+        #[arg(long, allow_hyphen_values = true)]
+        dt_z: Option<f64>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Support movement at a column base (RFC 0008): translations in mm and rotations in mrad,
+    /// global axes (a settlement is a negative --uz).
+    Settle {
+        file: PathBuf,
+        /// "x,y,z" in m (a column base).
+        #[arg(long)]
+        at: String,
+        #[arg(long, default_value = "R")]
+        case: String,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        ux: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        uy: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        uz: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        rx: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        ry: f64,
+        #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+        rz: f64,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Load on a slab or a wall (RFC 0008): point (kN at --at), line (kN/m from --q at the
+    /// first point of --polygon to --q2 at the second), pressure (kPa over --polygon, or the
+    /// whole panel), hydrostatic (p = --q + --gamma·(--z0 − z) below --z0: kPa, kN/m³, m) or
+    /// temperature (--dt uniform, --dt-t through the thickness, K). Points are panel
+    /// coordinates in m: "x,y" in plan on a slab, "s,z" on a wall (s along its base line from
+    /// its start, z the elevation).
+    Panel {
+        file: PathBuf,
+        #[arg(long)]
+        element: String,
+        #[arg(long, default_value = "Q")]
+        case: String,
+        /// point | line | pressure | hydrostatic | temperature
+        #[arg(long, default_value = "pressure")]
+        kind: String,
+        /// kN (point), kN/m (line) or kPa (pressure, p0 of hydrostatic).
+        #[arg(long, allow_hyphen_values = true)]
+        q: Option<f64>,
+        /// Line: the value at the second point (default --q).
+        #[arg(long, allow_hyphen_values = true)]
+        q2: Option<f64>,
+        /// Point: "x,y" (slab) or "s,z" (wall).
+        #[arg(long)]
+        at: Option<String>,
+        /// Line: two points; pressure and hydrostatic: a polygon (none: the whole panel), as
+        /// "x,y x,y …".
+        #[arg(long)]
+        polygon: Option<String>,
+        /// Hydrostatic: unit weight (kN/m³).
+        #[arg(long, allow_hyphen_values = true)]
+        gamma: Option<f64>,
+        /// Hydrostatic: the level of the free surface (m).
+        #[arg(long, allow_hyphen_values = true)]
+        z0: Option<f64>,
+        /// Temperature: uniform change (K), positive warming.
+        #[arg(long, allow_hyphen_values = true)]
+        dt: Option<f64>,
+        /// Temperature: gradient through the thickness (K): top minus bottom on a slab, the
+        /// +z face minus the −z face on a wall.
+        #[arg(long, allow_hyphen_values = true)]
+        dt_t: Option<f64>,
+        /// normal (default: down on a slab, the wall's local z) | gravity | x | y | z
+        #[arg(long, default_value = "normal")]
         dir: String,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Lists the loads of every family with their ids (for `load rm`).
+    Ls {
+        file: PathBuf,
+        /// Only the loads on this member, slab or wall (mark, UUID or prefix).
+        #[arg(long)]
+        element: Option<String>,
+        /// Only the loads of this case.
+        #[arg(long)]
+        case: Option<String>,
     },
     /// Concentrated load at a joint: force components in kN (and moments in kN·m).
     Node {
@@ -570,16 +715,48 @@ enum LoadCmd {
         #[arg(long, default_value_t = 0.0)]
         mz: f64,
     },
-    /// Creates a load case: nature permanent | variable | wind | accidental.
+    /// Creates a load case: nature permanent | variable | wind | accidental, with an optional
+    /// NBR 8681 category and overrides of the table factors (RFC 0007). With --update, edits an
+    /// existing case instead (its nature cannot change).
     Case {
         file: PathBuf,
         id: String,
-        #[arg(long, default_value = "variable")]
-        nature: String,
-        #[arg(long, default_value = "")]
-        description: String,
+        /// permanent | variable (default) | wind | accidental.
+        #[arg(long)]
+        nature: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        /// Row of the NBR 8681:2025 tables. Permanent: self_weight_steel, equipment,
+        /// self_weight_precast, self_weight_timber, self_weight_cast, industrialized,
+        /// industrialized_in_situ, general, indirect, prestress. Variable: residential,
+        /// commercial, storage, temperature, truncated, silo_reservoir, construction,
+        /// footbridge, road_bridge, rail_bridge, crane_runway.
+        #[arg(long)]
+        category: Option<String>,
+        /// Override of the unfavourable γ (≥ 0).
+        #[arg(long)]
+        gamma: Option<f64>,
+        /// Override of the favourable γ of a permanent action (≥ 0).
+        #[arg(long)]
+        gamma_fav: Option<f64>,
+        /// Overrides of the combination factors ψ0, ψ1, ψ2 (0 to 1).
+        #[arg(long)]
+        psi0: Option<f64>,
+        #[arg(long)]
+        psi1: Option<f64>,
+        #[arg(long)]
+        psi2: Option<f64>,
+        /// A variable action that can reverse the permanent ones (earth or liquid pressure).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        reverses_permanent: Option<bool>,
+        /// Edits the existing case instead of creating one.
+        #[arg(long)]
+        update: bool,
+        /// With --update: fields to clear (category, gamma, gamma_fav, psi0, psi1, psi2).
+        #[arg(long, value_delimiter = ',', requires = "update")]
+        clear: Vec<String>,
     },
-    /// Deletes a member or nodal load by id (at least 4 characters).
+    /// Deletes a load of any family by id (at least 4 characters; see `load ls`).
     Rm { file: PathBuf, load: String },
 }
 
@@ -607,6 +784,21 @@ enum ProposalCmd {
 enum I18nCmd {
     /// Checks key parity across languages.
     Check,
+}
+
+/// A snake_case setting value ("separated", "large-bridge") of a `combinations` option.
+fn parse_setting<T: serde::de::DeserializeOwned>(
+    option: &str,
+    value: &Option<String>,
+) -> Result<Option<T>, ApiError> {
+    value
+        .as_deref()
+        .map(|v| {
+            let key = v.trim().to_ascii_lowercase().replace('-', "_");
+            serde_json::from_value(serde_json::Value::String(key))
+                .map_err(|e| ApiError::Other(format!("invalid --{option} '{v}': {e}")))
+        })
+        .transpose()
 }
 
 fn parse_point(s: &str) -> Result<[f64; 3], ApiError> {
@@ -1016,10 +1208,17 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     t += &format!("  {k}: {v}\n");
                 }
                 t += &format!(
-                    "  load cases: {} · member loads: {}\n",
+                    "  load cases: {} · member loads: {} · nodal loads: {}\n",
                     sum.load_cases.join(", "),
-                    sum.member_loads
+                    sum.member_loads,
+                    sum.nodal_loads
                 );
+                if sum.imposed_displacements + sum.panel_loads > 0 {
+                    t += &format!(
+                        "  imposed displacements: {} · panel loads: {}\n",
+                        sum.imposed_displacements, sum.panel_loads
+                    );
+                }
                 t += &format!("  design codes: {}\n", sum.design_codes.join(", "));
                 for (c, b) in &sum.base_supports {
                     t += &format!("  base of {c}: {b}\n");
@@ -1496,34 +1695,230 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             file,
             element,
             case,
+            kind,
             q,
+            a,
+            b,
+            q2,
             dir,
+            projected,
             dry_run,
         }) => {
+            use app_api::core_bim::{LoadDirection, MemberLoadKind};
             let (mut s, out) = open(cli, file)?;
-            let direction = match dir.to_ascii_lowercase().as_str() {
-                "gravity" | "g" | "z" => app_api::core_bim::LoadDirection::Gravity,
-                "x" => app_api::core_bim::LoadDirection::X,
-                "y" => app_api::core_bim::LoadDirection::Y,
+            let kind = match kind.to_ascii_lowercase().as_str() {
+                "uniform" | "u" => MemberLoadKind::Uniform,
+                "point" | "p" => MemberLoadKind::Point,
+                "moment" | "m" => MemberLoadKind::Moment,
+                "trapezoidal" | "trapezoid" | "t" => MemberLoadKind::Trapezoidal,
                 other => {
                     return Err(ApiError::Other(format!(
-                        "unknown direction '{other}' (gravity, x, y)"
+                        "unknown kind '{other}' (uniform, point, moment, trapezoidal; temperature with `stcad load temp`)"
                     )));
                 }
+            };
+            let direction = match dir.to_ascii_lowercase().replace('_', "-").as_str() {
+                "gravity" | "g" => LoadDirection::Gravity,
+                // `z` meant gravity before RFC 0008: kept for forces for one minor release
+                "z" if kind != MemberLoadKind::Moment => {
+                    eprintln!(
+                        "warning: --dir z means gravity here for compatibility and will mean +Z (as in JSON) in a later release; use --dir gravity (negative values for upward loads)"
+                    );
+                    LoadDirection::Gravity
+                }
+                "x" => LoadDirection::X,
+                "y" => LoadDirection::Y,
+                "z" => LoadDirection::Z,
+                "local-x" | "lx" => LoadDirection::LocalX,
+                "local-y" | "ly" => LoadDirection::LocalY,
+                "local-z" | "lz" => LoadDirection::LocalZ,
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "unknown direction '{other}' (gravity, x, y, z, local-x, local-y, local-z)"
+                    )));
+                }
+            };
+            let unit = match kind {
+                MemberLoadKind::Point => "kN",
+                MemberLoadKind::Moment => "kN·m",
+                _ => "kN/m",
             };
             let cmd = Command::AddMemberLoad {
                 element: element.clone(),
                 case: case.clone(),
-                q: q * 1000.0,
+                q: Some(q * 1000.0),
                 direction,
+                kind,
+                a: *a,
+                b: *b,
+                q2: q2.map(|v| v * 1000.0),
+                projected: *projected,
+                dt: None,
+                dt_y: None,
+                dt_z: None,
             };
             run_commands(
                 &mut s,
                 &out,
                 vec![cmd],
-                &format!("load {case} {q} kN/m on {element}"),
+                &format!("load {case} {} {q} {unit} on {element}", kind.name()),
                 *dry_run,
             )?;
+        }
+        Cmd::Load(LoadCmd::Temp {
+            file,
+            element,
+            case,
+            dt,
+            dt_y,
+            dt_z,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddMemberLoad {
+                element: element.clone(),
+                case: case.clone(),
+                q: None,
+                direction: Default::default(),
+                kind: app_api::core_bim::MemberLoadKind::Temperature,
+                a: None,
+                b: None,
+                q2: None,
+                projected: false,
+                dt: *dt,
+                dt_y: *dt_y,
+                dt_z: *dt_z,
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("temperature {case} on {element}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Settle {
+            file,
+            at,
+            case,
+            ux,
+            uy,
+            uz,
+            rx,
+            ry,
+            rz,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::AddImposedDisplacement {
+                position: parse_point(at)?,
+                case: case.clone(),
+                translation: [ux * 1e-3, uy * 1e-3, uz * 1e-3],
+                rotation: [rx * 1e-3, ry * 1e-3, rz * 1e-3],
+            };
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("support displacement {case} at {at}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Panel {
+            file,
+            element,
+            case,
+            kind,
+            q,
+            q2,
+            at,
+            polygon,
+            gamma,
+            z0,
+            dt,
+            dt_t,
+            dir,
+            dry_run,
+        }) => {
+            use app_api::core_bim::{PanelLoadDirection, PanelLoadKind};
+            let (mut s, out) = open(cli, file)?;
+            let kind = PanelLoadKind::ALL
+                .into_iter()
+                .find(|k| k.name() == kind.to_ascii_lowercase())
+                .ok_or_else(|| {
+                    ApiError::Other(format!(
+                        "unknown kind '{kind}' (point, line, pressure, hydrostatic, temperature)"
+                    ))
+                })?;
+            let direction = PanelLoadDirection::ALL
+                .into_iter()
+                .find(|d| d.name() == dir.to_ascii_lowercase())
+                .ok_or_else(|| {
+                    ApiError::Other(format!(
+                        "unknown direction '{dir}' (normal, gravity, x, y, z)"
+                    ))
+                })?;
+            let pair = |t: &str| -> Result<[f64; 2], ApiError> {
+                let v: Vec<f64> = t
+                    .split(',')
+                    .map(|x| x.trim().parse::<f64>())
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| ApiError::Other(format!("'{t}' is not a point \"x,y\"")))?;
+                match v[..] {
+                    [a, b] => Ok([a, b]),
+                    _ => Err(ApiError::Other(format!("'{t}' is not a point \"x,y\""))),
+                }
+            };
+            let mut points = vec![];
+            if let Some(a) = at {
+                points.push(pair(a)?);
+            }
+            if let Some(p) = polygon {
+                for t in p.split_whitespace() {
+                    points.push(pair(t)?);
+                }
+            }
+            let unit = match kind {
+                PanelLoadKind::Point => "kN",
+                PanelLoadKind::Line => "kN/m",
+                PanelLoadKind::Temperature => "K",
+                _ => "kPa",
+            };
+            let cmd = Command::AddPanelLoad {
+                element: element.clone(),
+                case: case.clone(),
+                kind,
+                direction,
+                q: q.map(|v| v * 1e3),
+                q2: q2.map(|v| v * 1e3),
+                points,
+                gamma: gamma.map(|v| v * 1e3),
+                z0: *z0,
+                dt: *dt,
+                dt_t: *dt_t,
+            };
+            let value = q.map_or_else(String::new, |v| format!(" {v} {unit}"));
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("panel load {case} {}{value} on {element}", kind.name()),
+                *dry_run,
+            )?;
+        }
+        Cmd::Load(LoadCmd::Ls {
+            file,
+            element,
+            case,
+        }) => {
+            let (s, out) = open(cli, file)?;
+            let id = element
+                .as_deref()
+                .map(|e| s.model().resolve(e))
+                .transpose()
+                .map_err(|e| ApiError::Other(e.to_string()))?;
+            let views = report::load_views(s.model(), id, case.as_deref(), &out.fmt);
+            out.print(&views, || report::loads_table(&views, &out.fmt));
         }
         Cmd::Load(LoadCmd::Node {
             file,
@@ -1556,28 +1951,166 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             id,
             nature,
             description,
+            category,
+            gamma,
+            gamma_fav,
+            psi0,
+            psi1,
+            psi2,
+            reverses_permanent,
+            update,
+            clear,
         }) => {
-            use app_api::core_bim::LoadNature;
-            let nature = match nature.to_ascii_lowercase().as_str() {
-                "permanent" | "g" => LoadNature::Permanent,
-                "variable" | "q" | "live" => LoadNature::Variable,
-                "wind" | "w" => LoadNature::Wind,
-                "accidental" => LoadNature::Accidental,
-                other => return Err(ApiError::Other(format!("unknown nature '{other}'"))),
+            use app_api::core_bim::{LoadCategory, LoadNature};
+            let category = category
+                .as_deref()
+                .map(str::parse::<LoadCategory>)
+                .transpose()
+                .map_err(ApiError::Other)?;
+            let (cmd, intent) = if *update {
+                if nature.is_some() {
+                    return Err(ApiError::Other(
+                        "the nature of a load case cannot change: delete the case and create it \
+                         again"
+                            .into(),
+                    ));
+                }
+                let clear = clear
+                    .iter()
+                    .map(|f| f.parse::<app_api::LoadCaseField>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(ApiError::Other)?;
+                let cmd = Command::UpdateLoadCase {
+                    id: id.clone(),
+                    description: description.clone(),
+                    category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: *reverses_permanent,
+                    clear,
+                };
+                (cmd, format!("update load case {id}"))
+            } else {
+                let nature = match nature
+                    .as_deref()
+                    .unwrap_or("variable")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "permanent" | "g" => LoadNature::Permanent,
+                    "variable" | "q" | "live" => LoadNature::Variable,
+                    "wind" | "w" => LoadNature::Wind,
+                    "accidental" => LoadNature::Accidental,
+                    other => return Err(ApiError::Other(format!("unknown nature '{other}'"))),
+                };
+                let cmd = Command::CreateLoadCase {
+                    id: id.clone(),
+                    nature,
+                    description: description.clone().unwrap_or_default(),
+                    category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: reverses_permanent.unwrap_or(false),
+                };
+                (cmd, format!("create load case {id}"))
             };
             let (mut s, out) = open(cli, file)?;
-            let cmd = Command::CreateLoadCase {
-                id: id.clone(),
-                nature,
-                description: description.clone(),
+            run_commands(&mut s, &out, vec![cmd], &intent, false)?;
+        }
+        Cmd::Combinations {
+            file,
+            approach,
+            favourable_twins,
+            special,
+            special_companions,
+            exceptional_companions,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let patch = app_api::Nbr8681Patch {
+                approach: parse_setting("approach", approach)?,
+                favourable_twins: parse_setting("favourable-twins", favourable_twins)?,
+                special: *special,
+                special_companions: parse_setting("special-companions", special_companions)?,
+                exceptional_companions: parse_setting(
+                    "exceptional-companions",
+                    exceptional_companions,
+                )?,
             };
-            run_commands(
-                &mut s,
-                &out,
-                vec![cmd],
-                &format!("create load case {id}"),
-                false,
-            )?;
+            let change = if patch.is_empty() {
+                None
+            } else {
+                let ctx = ExecContext::local_human(Origin::Cli, "set combination settings");
+                Some(s.execute(&[Command::SetCombinationSettings { nbr8681: patch }], &ctx)?)
+            };
+            let settings = s.model().combination_settings;
+            let cases: Vec<_> = s.model().load_cases.values().cloned().collect();
+            let combinations = s.combinations();
+            let notes: Vec<serde_json::Value> = s
+                .combination_notes()
+                .into_iter()
+                .map(|k| serde_json::json!({"key": k, "text": out.fmt.tr(k, &[])}))
+                .collect();
+            let value = serde_json::json!({
+                "change": change,
+                "rule_set": s.workspace().combinations_name,
+                "settings": settings,
+                "load_cases": cases,
+                "combinations": combinations,
+                "notes": notes,
+            });
+            out.print(&value, || {
+                let mut t = String::new();
+                if let Some(r) = &change {
+                    t += &format!("rev {} · {}\n{}\n", r.revision, r.author, r.diff.join("\n"));
+                }
+                let n = &settings.nbr8681;
+                let id = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+                t += &format!(
+                    "{} · NBR 8681 settings: approach {} · favourable twins {} · special {} · \
+                     special companions {} · exceptional companions {}\n",
+                    s.workspace().combinations_name,
+                    id(serde_json::json!(n.approach)),
+                    id(serde_json::json!(n.favourable_twins)),
+                    n.special,
+                    id(serde_json::json!(n.special_companions)),
+                    id(serde_json::json!(n.exceptional_companions)),
+                );
+                for c in &cases {
+                    let mut extra = vec![c.nature.id().to_string()];
+                    extra.push(
+                        c.category
+                            .map_or("no category".into(), |c| c.id().to_string()),
+                    );
+                    for (k, v) in [
+                        ("γ", c.gamma),
+                        ("γfav", c.gamma_fav),
+                        ("ψ0", c.psi0),
+                        ("ψ1", c.psi1),
+                        ("ψ2", c.psi2),
+                    ] {
+                        if let Some(v) = v {
+                            extra.push(format!("{k}={v}"));
+                        }
+                    }
+                    if c.reverses_permanent {
+                        extra.push("reverses permanent".into());
+                    }
+                    t += &format!("  case {}: {}\n", c.id, extra.join(", "));
+                }
+                for c in &combinations {
+                    t += &format!("  {:<15} {}\n", format!("{:?}", c.limit_state), c.name);
+                }
+                for n in &notes {
+                    t += &format!("  • {}\n", n["text"].as_str().unwrap_or_default());
+                }
+                t
+            });
         }
         Cmd::Load(LoadCmd::Rm { file, load }) => {
             let (mut s, out) = open(cli, file)?;
@@ -1868,14 +2401,24 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::from(1)
-        }
-    }
+    // The derived parser of the whole command tree and `run` need more stack than the 1 MB of
+    // the Windows main thread in debug builds, so the CLI runs on a thread with a larger one.
+    std::thread::Builder::new()
+        .name("stcad".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let cli = Cli::parse();
+            match run(&cli) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        })
+        .expect("cannot start the CLI thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]
@@ -1894,5 +2437,98 @@ mod tests {
             parse_section(Some("A572-50"), "W250x25.3").unwrap(),
             SectionRef::Catalog { .. }
         ));
+    }
+
+    /// The load case and combinations options of RFC 0007.
+    #[test]
+    fn parses_load_case_categories_and_combination_settings() {
+        let cli = Cli::try_parse_from([
+            "stcad",
+            "load",
+            "case",
+            "p.stcad",
+            "E1",
+            "--category",
+            "storage",
+            "--psi2",
+            "0.8",
+            "--gamma-fav",
+            "0.9",
+            "--reverses-permanent",
+        ])
+        .unwrap();
+        let Cmd::Load(LoadCmd::Case {
+            category,
+            psi2,
+            gamma_fav,
+            reverses_permanent,
+            update,
+            ..
+        }) = cli.cmd
+        else {
+            panic!("not load case")
+        };
+        assert_eq!(category.as_deref(), Some("storage"));
+        assert_eq!((psi2, gamma_fav), (Some(0.8), Some(0.9)));
+        assert_eq!(reverses_permanent, Some(true));
+        assert!(!update);
+        let cli = Cli::try_parse_from([
+            "stcad",
+            "load",
+            "case",
+            "p.stcad",
+            "E1",
+            "--update",
+            "--clear",
+            "psi2,gamma",
+            "--reverses-permanent",
+            "false",
+        ])
+        .unwrap();
+        let Cmd::Load(LoadCmd::Case {
+            clear,
+            reverses_permanent,
+            ..
+        }) = cli.cmd
+        else {
+            panic!("not load case")
+        };
+        assert_eq!(clear, ["psi2", "gamma"]);
+        assert_eq!(reverses_permanent, Some(false));
+        assert!(
+            Cli::try_parse_from(["stcad", "load", "case", "p.stcad", "E1", "--clear", "psi2"])
+                .is_err(),
+            "--clear needs --update"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "stcad",
+                "combinations",
+                "p.stcad",
+                "--approach",
+                "separated",
+                "--special",
+                "true"
+            ])
+            .is_ok()
+        );
+        use app_api::core_bim::{Approach, ExceptionalCompanions};
+        assert_eq!(
+            parse_setting::<Approach>("approach", &Some("Separated".into())).unwrap(),
+            Some(Approach::Separated)
+        );
+        assert_eq!(
+            parse_setting::<ExceptionalCompanions>("exceptional-companions", &Some("Fire".into()))
+                .unwrap(),
+            Some(ExceptionalCompanions::Fire)
+        );
+        assert_eq!(parse_setting::<Approach>("approach", &None).unwrap(), None);
+        let e = parse_setting::<Approach>("approach", &Some("mixed".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("invalid --approach 'mixed'") && e.contains("separated"),
+            "{e}"
+        );
     }
 }

@@ -5,7 +5,11 @@
 //! Element references accept a UUID, a UUID prefix or a mark ("B101") — including
 //! elements created earlier **in the same batch**.
 
-use core_bim::{GridDirection, LoadDirection, LoadNature, MemberKind, Releases, SectionRef};
+use core_bim::{
+    Approach, ExceptionalCompanions, GridDirection, LoadCategory, LoadDirection, LoadNature,
+    MemberKind, MemberLoadKind, PanelLoadDirection, PanelLoadKind, Releases, SectionRef,
+    SpecialCompanions, TwinRule,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -120,14 +124,109 @@ pub enum Command {
     DeleteElement {
         element: String,
     },
-    /// Line load in the direction of gravity (N/m).
+    /// A load on a member (RFC 0008). `kind`: `uniform` (default; `q` N/m over the whole
+    /// member), `point` (`q` N at `a`), `moment` (`q` N·m at `a`, about `direction`) or
+    /// `trapezoidal` (`q` N/m at `a`, default 0, to `q2`, default `q`, at `b`, default the
+    /// length). `a` and `b` are metres from the member's i end (the start of beams and braces,
+    /// the lower end of columns and walls). `direction`: `gravity` (default; positive
+    /// downward), `x`, `y`, `z` (global, positive along the axis) or `local_x`, `local_y`,
+    /// `local_z` (the member's axes: x from the i end, y the section's depth direction, z = x × y);
+    /// a moment's axis cannot be `gravity`. `projected`: a global distributed load given per unit
+    /// length of the member's projection (per horizontal length for gravity), e.g. snow on a
+    /// rafter. `temperature` takes no `q`, positions or direction but `dt` (uniform change, K,
+    /// positive warming), `dt_y` (T(+y face) − T(−y face) across the section's depth, K) and
+    /// `dt_z` (T(+z face) − T(−z face) across its width, K); the member's material gives α.
+    /// Examples: `{"op": "add_member_load", "element": "V1", "case": "Q", "kind": "point",
+    /// "q": 20000, "a": 2.5}`, `{"op": "add_member_load", "element": "V1", "case": "G", "kind":
+    /// "trapezoidal", "q": 5000, "a": 1, "b": 4}`, `{"op": "add_member_load", "element": "V1",
+    /// "case": "T", "kind": "temperature", "dt": 15, "dt_y": -10}`.
     AddMemberLoad {
         element: String,
         case: String,
-        q: f64,
-        /// gravity (default; q positive downward), x or y (q positive towards +X/+Y).
+        /// N/m, N or N·m by kind.
+        #[serde(default)]
+        q: Option<f64>,
         #[serde(default)]
         direction: LoadDirection,
+        #[serde(default)]
+        kind: MemberLoadKind,
+        #[serde(default)]
+        a: Option<f64>,
+        #[serde(default)]
+        b: Option<f64>,
+        #[serde(default)]
+        q2: Option<f64>,
+        #[serde(default)]
+        projected: bool,
+        /// Temperature: uniform change (K), positive warming.
+        #[serde(default)]
+        dt: Option<f64>,
+        /// Temperature: T(+y face) − T(−y face) across the depth (K).
+        #[serde(default)]
+        dt_y: Option<f64>,
+        /// Temperature: T(+z face) − T(−z face) across the width (K).
+        #[serde(default)]
+        dt_z: Option<f64>,
+    },
+    /// Moves a support in a load case (RFC 0008): the column base at `position` (m) moves by
+    /// `translation` (m) and turns by `rotation` (rad), global axes. On a rigid degree of
+    /// freedom of the base the support moves by the value; on a spring (RFC 0004) the spring's
+    /// ground end moves; on a free one it is ignored with a warning. Records at one base in one
+    /// case add up. Settlements are permanent indirect actions (NBR 8681 category `indirect`).
+    /// Example: `{"op": "add_imposed_displacement", "position": [6, 0, 0], "case": "R",
+    /// "translation": [0, 0, -0.01]}`.
+    AddImposedDisplacement {
+        position: [f64; 3],
+        case: String,
+        #[serde(default)]
+        translation: [f64; 3],
+        #[serde(default)]
+        rotation: [f64; 3],
+    },
+    /// A load on a slab or a wall (RFC 0008). `points` are panel coordinates in m: `[x, y]` in
+    /// plan for a slab (like its outline), `[s, z]` for a wall (`s` along its base line from
+    /// its start, `z` the elevation). `kind`: `point` (`q` N at one point), `line` (`q` N/m at
+    /// the first of two points to `q2`, default `q`, at the second), `pressure` (default; `q`
+    /// Pa over the polygon `points`, or the whole panel without points), `hydrostatic`
+    /// (p = `q` + `gamma`·(`z0` − z) at and below `z0`, 0 above; `q` Pa, default 0, `gamma`
+    /// N/m³, `z0` m required; over a polygon or the whole panel: water, or soil with γ·K and
+    /// p0 = K·surcharge) or `temperature` (`dt` uniform change and `dt_t` gradient through the
+    /// thickness, K: top minus bottom for a slab, the +z face minus the −z face for a wall).
+    /// `direction`: `normal` (default; downward on a slab, the wall's local z, to the left of
+    /// its base line looking from start to end) or the global `gravity`, `x`, `y`, `z`; a slab
+    /// takes only `normal`, `gravity` and `z`. A hydrostatic load on a slab is the uniform
+    /// pressure at its elevation. Examples: `{"op": "add_panel_load", "element": "L1", "case":
+    /// "Q", "kind": "point", "q": 10000, "points": [[2.5, 2]]}`, `{"op": "add_panel_load",
+    /// "element": "L1", "case": "Q", "q": 3000, "points": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]}`,
+    /// `{"op": "add_panel_load", "element": "PAR1", "case": "H", "kind": "hydrostatic",
+    /// "gamma": 10000, "z0": 3}`.
+    AddPanelLoad {
+        element: String,
+        case: String,
+        #[serde(default)]
+        kind: PanelLoadKind,
+        #[serde(default)]
+        direction: PanelLoadDirection,
+        /// N (point), N/m (line), Pa (pressure, p0 of hydrostatic).
+        #[serde(default)]
+        q: Option<f64>,
+        /// Line: the value at the second point (default `q`).
+        #[serde(default)]
+        q2: Option<f64>,
+        #[serde(default)]
+        points: Vec<[f64; 2]>,
+        /// Hydrostatic: unit weight (N/m³).
+        #[serde(default)]
+        gamma: Option<f64>,
+        /// Hydrostatic: the level of the free surface (m).
+        #[serde(default)]
+        z0: Option<f64>,
+        /// Temperature: uniform change (K), positive warming.
+        #[serde(default)]
+        dt: Option<f64>,
+        /// Temperature: gradient through the thickness (K).
+        #[serde(default)]
+        dt_t: Option<f64>,
     },
     /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
     AddNodalLoad {
@@ -137,14 +236,72 @@ pub enum Command {
         #[serde(default)]
         moment: [f64; 3],
     },
-    /// Creates a load case ("W1" wind, "Q2" another live load…).
+    /// Creates a load case ("W1" wind, "Q2" another live load…). `category` is its row of the
+    /// NBR 8681:2025 tables (RFC 0007), which must fit the nature: permanent
+    /// `self_weight_steel`, `equipment`, `self_weight_precast`, `self_weight_timber`,
+    /// `self_weight_cast`, `industrialized`, `industrialized_in_situ`, `general`, `indirect`,
+    /// `prestress`; variable `residential`, `commercial`, `storage`, `temperature`,
+    /// `truncated`, `silo_reservoir`, `construction`, `footbridge`, `road_bridge`,
+    /// `rail_bridge`, `crane_runway`; none for wind and accidental cases. The overrides replace
+    /// the table values in every combination type: `gamma` (unfavourable γ, ≥ 0), `gamma_fav`
+    /// (favourable γ, ≥ 0), `psi0`, `psi1`, `psi2` (0 to 1). `reverses_permanent` marks a
+    /// variable action that can reverse the permanent ones (earth or liquid pressure).
     CreateLoadCase {
         id: String,
         nature: LoadNature,
         #[serde(default)]
         description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<LoadCategory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma_fav: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi0: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi1: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi2: Option<f64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reverses_permanent: bool,
     },
-    /// Deletes a member or nodal load (UUID or prefix).
+    /// Edits a load case (its nature cannot change): the fields given are set, the fields
+    /// listed in `clear` go back to none (the table values), e.g.
+    /// `{"op": "update_load_case", "id": "Q2", "category": "storage", "psi2": 0.8}` or
+    /// `{"op": "update_load_case", "id": "Q2", "clear": ["psi2"]}`.
+    UpdateLoadCase {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category: Option<LoadCategory>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gamma_fav: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi0: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi1: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        psi2: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverses_permanent: Option<bool>,
+        /// Fields to clear.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clear: Vec<LoadCaseField>,
+    },
+    /// Changes the project's load combination settings (RFC 0007); the fields left out keep
+    /// their value, e.g. `{"op": "set_combination_settings", "nbr8681": {"approach":
+    /// "separated"}}`.
+    SetCombinationSettings {
+        #[serde(default)]
+        nbr8681: Nbr8681Patch,
+    },
+    /// Deletes a load of any family — member, nodal, imposed displacement or panel — by its id
+    /// (UUID or a prefix of at least 4 characters; `stcad load ls` and MCP `list_loads` list
+    /// them).
     DeleteLoad {
         load: String,
     },
@@ -308,6 +465,55 @@ pub enum Command {
 }
 
 impl Command {
+    /// A uniform load over a whole member (N/m), today's `add_member_load`.
+    pub fn uniform_load(element: &str, case: &str, q: f64, direction: LoadDirection) -> Command {
+        Command::member_load(element, case, MemberLoadKind::Uniform, q, direction)
+    }
+
+    /// A member load of any kind with its value; positions and the other fields unset.
+    pub fn member_load(
+        element: &str,
+        case: &str,
+        kind: MemberLoadKind,
+        q: f64,
+        direction: LoadDirection,
+    ) -> Command {
+        Command::AddMemberLoad {
+            element: element.to_string(),
+            case: case.to_string(),
+            q: Some(q),
+            direction,
+            kind,
+            a: None,
+            b: None,
+            q2: None,
+            projected: false,
+            dt: None,
+            dt_y: None,
+            dt_z: None,
+        }
+    }
+
+    /// `create_load_case` without a category or overrides.
+    pub fn create_load_case(
+        id: impl Into<String>,
+        nature: LoadNature,
+        description: impl Into<String>,
+    ) -> Command {
+        Command::CreateLoadCase {
+            id: id.into(),
+            nature,
+            description: description.into(),
+            category: None,
+            gamma: None,
+            gamma_fav: None,
+            psi0: None,
+            psi1: None,
+            psi2: None,
+            reverses_permanent: false,
+        }
+    }
+
     pub fn op_name(&self) -> &'static str {
         match self {
             Command::CreateLevel { .. } => "create_level",
@@ -328,7 +534,11 @@ impl Command {
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::AddNodalLoad { .. } => "add_nodal_load",
+            Command::AddImposedDisplacement { .. } => "add_imposed_displacement",
+            Command::AddPanelLoad { .. } => "add_panel_load",
             Command::CreateLoadCase { .. } => "create_load_case",
+            Command::UpdateLoadCase { .. } => "update_load_case",
+            Command::SetCombinationSettings { .. } => "set_combination_settings",
             Command::DeleteLoad { .. } => "delete_load",
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
@@ -366,6 +576,111 @@ impl Command {
             _ => {}
         }
         c
+    }
+}
+
+/// A load case field that `update_load_case` can clear.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoadCaseField {
+    Category,
+    Gamma,
+    GammaFav,
+    Psi0,
+    Psi1,
+    Psi2,
+}
+
+impl LoadCaseField {
+    pub const ALL: [LoadCaseField; 6] = [
+        LoadCaseField::Category,
+        LoadCaseField::Gamma,
+        LoadCaseField::GammaFav,
+        LoadCaseField::Psi0,
+        LoadCaseField::Psi1,
+        LoadCaseField::Psi2,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            LoadCaseField::Category => "category",
+            LoadCaseField::Gamma => "gamma",
+            LoadCaseField::GammaFav => "gamma_fav",
+            LoadCaseField::Psi0 => "psi0",
+            LoadCaseField::Psi1 => "psi1",
+            LoadCaseField::Psi2 => "psi2",
+        }
+    }
+}
+
+impl std::str::FromStr for LoadCaseField {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        let key = s.trim().to_ascii_lowercase().replace('-', "_");
+        Self::ALL
+            .into_iter()
+            .find(|f| f.id() == key)
+            .ok_or_else(|| {
+                format!(
+                    "unknown load case field '{s}' (one of: {})",
+                    Self::ALL.map(LoadCaseField::id).join(", ")
+                )
+            })
+    }
+}
+
+/// The NBR 8681 settings that `set_combination_settings` changes; those left out keep their
+/// value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Nbr8681Patch {
+    /// `separated` (γ per category, Tables 1 and 4; the default) or `grouped` (one γ for the
+    /// permanent actions and one for the variable ones, Tables 2 and 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<Approach>,
+    /// Twins with favourable permanent actions: `auto` (when a reversing action leads; the
+    /// default) or `all`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favourable_twins: Option<TwinRule>,
+    /// Special (ELU-ESP) combinations even without a `construction` case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special: Option<bool>,
+    /// ψ0,ef of the companion actions of special combinations: `psi0` (default) or `psi2`
+    /// (the leading action lasts a very short time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special_companions: Option<SpecialCompanions>,
+    /// ψ0,ef of the companion actions of exceptional combinations: `psi2` (a very short
+    /// exceptional action: explosion, impact; the default), `psi0` or `fire` (0.7·ψ2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exceptional_companions: Option<ExceptionalCompanions>,
+}
+
+impl Nbr8681Patch {
+    pub fn is_empty(&self) -> bool {
+        *self == Nbr8681Patch::default()
+    }
+
+    /// `s` with the given fields changed.
+    pub fn apply(&self, mut s: core_bim::Nbr8681Settings) -> core_bim::Nbr8681Settings {
+        if let Some(v) = self.approach {
+            s.approach = v;
+        }
+        if let Some(v) = self.favourable_twins {
+            s.favourable_twins = v;
+        }
+        if let Some(v) = self.special {
+            s.special = v;
+        }
+        if let Some(v) = self.special_companions {
+            s.special_companions = v;
+        }
+        if let Some(v) = self.exceptional_companions {
+            s.exceptional_companions = v;
+        }
+        s
     }
 }
 
@@ -455,7 +770,23 @@ pub const COMMANDS: &[CommandSpec] = &[
         id: "add_member_load",
         title_key: "cmd.add_member_load",
         mutating: true,
-        aliases: &["carga", "carregamento", "load"],
+        aliases: &[
+            "carga",
+            "carregamento",
+            "carga pontual na barra",
+            "carga trapezoidal",
+            "carga triangular",
+            "carga parcial",
+            "momento na barra",
+            "temperatura",
+            "variação de temperatura",
+            "load",
+            "member point load",
+            "trapezoidal load",
+            "partial load",
+            "member moment",
+            "temperature",
+        ],
     },
     CommandSpec {
         id: "create_footing",
@@ -612,10 +943,68 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        id: "add_imposed_displacement",
+        title_key: "cmd.add_imposed_displacement",
+        mutating: true,
+        aliases: &[
+            "recalque",
+            "deslocamento imposto",
+            "deslocamento de apoio",
+            "settlement",
+            "support displacement",
+            "imposed displacement",
+        ],
+    },
+    CommandSpec {
+        id: "add_panel_load",
+        title_key: "cmd.add_panel_load",
+        mutating: true,
+        aliases: &[
+            "carga na laje",
+            "carga na parede",
+            "pressão",
+            "empuxo",
+            "panel load",
+            "slab load",
+            "wall load",
+            "pressure",
+            "hydrostatic",
+        ],
+    },
+    CommandSpec {
         id: "create_load_case",
         title_key: "cmd.create_load_case",
         mutating: true,
         aliases: &["caso de carga", "vento", "load case", "wind"],
+    },
+    CommandSpec {
+        id: "update_load_case",
+        title_key: "cmd.update_load_case",
+        mutating: true,
+        aliases: &[
+            "editar caso de carga",
+            "categoria da ação",
+            "coeficiente de ponderação",
+            "fator de combinação",
+            "edit load case",
+            "load category",
+            "partial factor",
+            "combination factor",
+        ],
+    },
+    CommandSpec {
+        id: "set_combination_settings",
+        title_key: "cmd.set_combination_settings",
+        mutating: true,
+        aliases: &[
+            "combinações",
+            "ações agrupadas",
+            "ações separadas",
+            "nbr 8681",
+            "combinations",
+            "load combinations",
+            "combination settings",
+        ],
     },
     CommandSpec {
         id: "delete_load",

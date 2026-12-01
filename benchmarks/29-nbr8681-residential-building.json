@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "name": "Residential building column (NBR 8681 categories, actions considered separately)",
+  "source": "Column 3 m, fixed base, no self-weight; every load is a vertical force at the top, so the axial force follows from statics as the sum of the factored loads (the analysis reports N with compression positive). Factors of ABNT NBR 8681:2025 as RFC 0007 section 3 transcribes its tables. Actions considered separately. G cast-in-place self-weight 100 kN (Table 1: 1.35 / 1.0), G2 masonry and finishes 50 kN (general, Table 1: 1.50 / 1.0), Q floor load 80 kN (Table 4: 1.5), W wind 40 kN of uplift (Table 4: 1.4; Table 6: 0.6 / 0.3 / 0). Q residential (Table 6: ψ0 = 0.5, ψ1 = 0.4, ψ2 = 0.3). ELU1 = 1.35·100 + 1.50·50 + 1.5·80 − 1.4·0.6·40 = 296.4 kN; ELU2 = 135 + 75 + 1.5·0.5·80 − 1.4·40 = 214 kN; ELU3 (W leading, permanent actions favourable) = 1.0·100 + 1.0·50 − 1.4·40 = 94 kN; ELS-QP = 150 + 0.3·80 = 174 kN; ELS-FREQ1 = 150 + 0.4·80 = 182 kN; ELS-FREQ2 = 150 + 0.3·80 − 0.3·40 = 162 kN; ELS-RARA2 = 150 + 0.4·80 − 40 = 142 kN. Benchmark 30 has the same loads in an office building.",
+  "workspace": "br-abnt",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "update_load_case",
+      "id": "G",
+      "category": "self_weight_cast"
+    },
+    {
+      "op": "create_load_case",
+      "id": "G2",
+      "nature": "permanent",
+      "category": "general"
+    },
+    {
+      "op": "update_load_case",
+      "id": "Q",
+      "category": "residential"
+    },
+    {
+      "op": "create_load_case",
+      "id": "W",
+      "nature": "wind"
+    },
+    {
+      "op": "set_combination_settings",
+      "nbr8681": {
+        "approach": "separated"
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -100000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G2",
+      "force": [
+        0,
+        0,
+        -50000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "Q",
+      "force": [
+        0,
+        0,
+        -80000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "W",
+      "force": [
+        0,
+        0,
+        40000
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU1:",
+      "value": 296400.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU2:",
+      "value": 214000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU3:",
+      "value": 94000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-QP:",
+      "value": 174000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-FREQ1:",
+      "value": 182000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-FREQ2:",
+      "value": 162000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-RARA2:",
+      "value": 142000,
+      "tol": 1e-06
+    }
+  ]
+}

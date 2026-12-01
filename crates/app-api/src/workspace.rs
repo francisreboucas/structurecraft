@@ -8,7 +8,7 @@
 //! its `ui.ws.<id>.*` strings to every locale. Codes that are not implemented yet are listed in
 //! `planned`, so the app says so instead of checking against the wrong standard.
 
-use core_bim::{Combination, LoadCase};
+use core_bim::{Combination, CombinationSettings, LoadCase};
 use design_codes::{combinations, nbr8681};
 use i18n::UnitSystem;
 use serde::Serialize;
@@ -29,8 +29,12 @@ pub struct Workspace {
     pub planned: &'static [&'static str],
     /// Load combination standard, for display.
     pub combinations_name: &'static str,
+    /// The load combinations of the cases under the project's settings (RFC 0007).
     #[serde(skip)]
-    pub combine: fn(&[LoadCase]) -> Vec<Combination>,
+    pub combine: fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>,
+    /// i18n keys (`note.*`) of the simplifications behind those combinations.
+    #[serde(skip)]
+    pub combination_notes: fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>,
     pub steel_grades: &'static [&'static str],
     pub concrete_classes: &'static [&'static str],
     /// Prefixes of the section catalog shown ("W", "IPE", "HE").
@@ -47,13 +51,23 @@ pub struct Workspace {
     pub rebar_grade: &'static str,
 }
 
-fn asce7(c: &[LoadCase]) -> Vec<Combination> {
+// The settings are NBR 8681 settings: the other rule sets ignore them.
+fn nbr(c: &[LoadCase], s: &CombinationSettings) -> Vec<Combination> {
+    nbr8681::combinations(c, &s.nbr8681)
+}
+fn nbr_notes(c: &[LoadCase], s: &CombinationSettings) -> Vec<&'static str> {
+    nbr8681::notes(c, &s.nbr8681)
+}
+fn no_notes(_: &[LoadCase], _: &CombinationSettings) -> Vec<&'static str> {
+    vec![]
+}
+fn asce7(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::ASCE7_LRFD)
 }
-fn en1990(c: &[LoadCase]) -> Vec<Combination> {
+fn en1990(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::EN1990)
 }
-fn is875(c: &[LoadCase]) -> Vec<Combination> {
+fn is875(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::IS875)
 }
 
@@ -67,7 +81,8 @@ pub const WORKSPACES: &[Workspace] = &[
         codes: &["nbr8800:2008", "nbr6118:2023"],
         planned: &["NBR 14762", "NBR 7190", "NBR 6122"],
         combinations_name: "ABNT NBR 8681",
-        combine: nbr8681::normal_combinations,
+        combine: nbr,
+        combination_notes: nbr_notes,
         steel_grades: &["A572-50", "A36", "AR350"],
         concrete_classes: &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
         profile_prefixes: &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
@@ -87,6 +102,7 @@ pub const WORKSPACES: &[Workspace] = &[
         planned: &["ACI 318 slender columns", "ASCE 7 wind and seismic"],
         combinations_name: "ASCE 7-22 (LRFD)",
         combine: asce7,
+        combination_notes: no_notes,
         steel_grades: &["A992", "A572-50", "A36"],
         concrete_classes: &["C21", "C28", "C35", "C42"],
         profile_prefixes: &["W"],
@@ -106,6 +122,7 @@ pub const WORKSPACES: &[Workspace] = &[
         planned: &["EN 1991 actions", "EN 1997 foundations"],
         combinations_name: "EN 1990 (6.10)",
         combine: en1990,
+        combination_notes: no_notes,
         steel_grades: &["S355", "S275", "S235"],
         concrete_classes: &[
             "C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60",
@@ -127,6 +144,7 @@ pub const WORKSPACES: &[Workspace] = &[
         planned: &["IS 1893 seismic", "IS 875 (Part 3) wind"],
         combinations_name: "IS 875 (Part 5) / IS 456",
         combine: is875,
+        combination_notes: no_notes,
         steel_grades: &["E250", "E350"],
         concrete_classes: &["M20", "M25", "M30", "M35", "M40"],
         profile_prefixes: &["ISMB", "W"],
@@ -276,7 +294,7 @@ mod tests {
                 .load_cases
                 .into_values()
                 .collect::<Vec<_>>();
-            assert!((w.combine)(&cases).len() >= 2);
+            assert!((w.combine)(&cases, &CombinationSettings::default()).len() >= 2);
             for k in [w.name_key, w.description_key] {
                 for l in i18n::Locale::ALL {
                     assert_ne!(i18n::tr(l, k, &[]), k, "missing {k}");

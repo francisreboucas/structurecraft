@@ -12,7 +12,8 @@
 //! ```
 //!
 //! `result` reads the analysis (`n`, `v_max`, `v_minor`, `m_max`, `m_pos`, `m_neg`, `m_minor`,
-//! `deflection`) of the first combination whose name starts with `combination`; `check` reads a
+//! `deflection`, and `torsion`, the largest torsion along the member) of the first combination
+//! whose name starts with `combination`; `check` reads a
 //! design check's `demand`, `capacity` or `utilization`. A joint displacement is read with
 //! `{"node": [x, y, z], "dof": "ux" | "uy" | "uz" | "rx" | "ry" | "rz", "combination": …}`
 //! (global axes; m and rad), with no `element`. `tol` is relative.
@@ -175,6 +176,11 @@ pub fn run(b: &Benchmark) -> BenchReport {
                 "m_minor" => Some(r.m_minor),
                 "v_minor" => Some(r.v_minor),
                 "deflection" => Some(r.deflection),
+                "torsion" => r
+                    .stations
+                    .iter()
+                    .map(|s| s.t)
+                    .max_by(|a, b| a.abs().total_cmp(&b.abs())),
                 _ => None,
             });
             (format!("{} {field} [{comb}]", x.element), got)

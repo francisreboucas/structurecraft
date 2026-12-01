@@ -143,6 +143,7 @@ impl StructureApp {
             }
             ui.separator();
             self.menu_cmd(ui, Action::Load);
+            self.menu_cmd(ui, Action::SupportDisplacement);
             ui.separator();
             self.menu_cmd(ui, Action::Level);
             self.menu_cmd(ui, Action::Grids);

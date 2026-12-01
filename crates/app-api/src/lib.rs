@@ -24,7 +24,8 @@ pub mod session;
 pub mod workspace;
 
 pub use command::{
-    COMMANDS, Command, CommandSpec, command_schema, grid_commands, grid_name, parse_spacing,
+    COMMANDS, Command, CommandSpec, LoadCaseField, Nbr8681Patch, command_schema, grid_commands,
+    grid_name, parse_spacing,
 };
 pub use error::ApiError;
 pub use session::{
@@ -33,7 +34,12 @@ pub use session::{
 };
 
 // Re-exports so adapters don't depend on internal crates directly.
-pub use analysis_engine::{AnalysisResults, MemberResult, PropertyResolver, Station};
+/// The slab extension with its whole-slab pressures per case (`{"G": Pa, "Q": Pa}`).
+pub use analysis_engine::grillage::LOADS_EXT as SLAB_LOADS_EXT;
+pub use analysis_engine::{
+    AnalysisResults, MemberResult, PropertyResolver, Station, element_axes, member_axes,
+    member_ends,
+};
 pub use concrete_domain;
 pub use core_bim;
 pub use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};

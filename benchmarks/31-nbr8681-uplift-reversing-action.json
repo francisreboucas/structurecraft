@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "name": "Steel column under wind uplift and a reversing liquid pressure (NBR 8681 favourable permanent actions)",
+  "source": "Column 3 m, fixed base, no self-weight; every load is a vertical force at the top, so the axial force follows from statics as the sum of the factored loads (the analysis reports N with compression positive). Factors of ABNT NBR 8681:2025 as RFC 0007 section 3 transcribes its tables. Actions considered separately. G steel self-weight 50 kN (Table 1: 1.25 unfavourable, 1.0 favourable); Q liquid pressure under the base held by a drain, 30 kN of uplift: truncated action (Table 4: 1.2) marked reverses_permanent, ψ0 = 0.7 (no row in Table 6: the RFC 0007 default); W1 wind 60 kN of uplift (Table 4: 1.4; Table 6: ψ0 = 0.6). ELU1 (Q leading) = 1.25·50 − 1.2·30 − 1.4·0.6·60 = −23.9 kN; ELU2 (W1 leading) = 62.5 − 1.2·0.7·30 − 1.4·60 = −46.7 kN; twins with the permanent action favourable and the leading action alone: ELU3 = 1.0·50 − 1.2·30 = +14 kN, ELU4 = 1.0·50 − 1.4·60 = −34 kN (34 kN of tension, as in benchmark 28).",
+  "workspace": "br-abnt",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "update_load_case",
+      "id": "G",
+      "category": "self_weight_steel"
+    },
+    {
+      "op": "update_load_case",
+      "id": "Q",
+      "category": "truncated",
+      "reverses_permanent": true
+    },
+    {
+      "op": "create_load_case",
+      "id": "W1",
+      "nature": "wind"
+    },
+    {
+      "op": "set_combination_settings",
+      "nbr8681": {
+        "approach": "separated"
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -50000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "Q",
+      "force": [
+        0,
+        0,
+        30000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "W1",
+      "force": [
+        0,
+        0,
+        60000
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU1:",
+      "value": -23900.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU2:",
+      "value": -46700.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU3:",
+      "value": 14000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU4:",
+      "value": -34000,
+      "tol": 1e-06
+    }
+  ]
+}

@@ -1,0 +1,287 @@
+{
+  "version": 1,
+  "name": "Sloped rafters: projected, per-length and normal loads",
+  "source": "Statics of a pin-ended sloped member: its moment comes from the load component normal to it. Rafter 4 m across and 3 m up (L = 5 m, cos θ = 0.8), pinned at both ends on two columns. R1: 1 kN/m of gravity per horizontal length (projected): w·Lh²/8 = 2 kN·m; R2: 1 kN/m of gravity per member length: q·L·Lh/8 = 2.5 kN·m; R3: 1 kN/m normal to it (local_y, downward side): q·L²/8 = 3.125 kN·m. RFC 0008 benchmark 6. Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        0.0,
+        0
+      ],
+      "end": [
+        4,
+        0.0,
+        6.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0.0,
+        3
+      ],
+      "end": [
+        4,
+        0.0,
+        6
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "R1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        10.0,
+        0
+      ],
+      "end": [
+        0,
+        10.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C3",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        10.0,
+        0
+      ],
+      "end": [
+        4,
+        10.0,
+        6.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C4",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        10.0,
+        3
+      ],
+      "end": [
+        4,
+        10.0,
+        6
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "R2",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        20.0,
+        0
+      ],
+      "end": [
+        0,
+        20.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C5",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        20.0,
+        0
+      ],
+      "end": [
+        4,
+        20.0,
+        6.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C6",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        20.0,
+        3
+      ],
+      "end": [
+        4,
+        20.0,
+        6
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "R3",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "R1",
+      "case": "G",
+      "q": 1000.0,
+      "projected": true
+    },
+    {
+      "op": "add_member_load",
+      "element": "R2",
+      "case": "G",
+      "q": 1000.0
+    },
+    {
+      "op": "add_member_load",
+      "element": "R3",
+      "case": "G",
+      "q": -1000.0,
+      "direction": "local_y"
+    }
+  ],
+  "expect": [
+    {
+      "element": "R1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 2000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "R2",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 2500.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "R3",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 3125.0,
+      "tol": 1e-06
+    }
+  ]
+}

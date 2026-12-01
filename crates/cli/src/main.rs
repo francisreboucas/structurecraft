@@ -2162,14 +2162,24 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(&cli) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("error: {e}");
-            ExitCode::from(1)
-        }
-    }
+    // The derived parser of the whole command tree and `run` need more stack than the 1 MB of
+    // the Windows main thread in debug builds, so the CLI runs on a thread with a larger one.
+    std::thread::Builder::new()
+        .name("stcad".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let cli = Cli::parse();
+            match run(&cli) {
+                Ok(code) => code,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(1)
+                }
+            }
+        })
+        .expect("cannot start the CLI thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 #[cfg(test)]

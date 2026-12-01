@@ -445,6 +445,7 @@ impl StructureApp {
     }
 
     pub(crate) fn ribbon(&mut self, ui: &mut Ui) {
+        let logo = self.logo_texture(ui.ctx()).id();
         let (proposals, issues) = self
             .session
             .as_ref()
@@ -508,6 +509,8 @@ impl StructureApp {
                 })
                 .unwrap_or_default(),
             placing: matches!(self.tool, Tool::Place(_)),
+            title: &self.title,
+            logo: Some(logo),
         };
         if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
             let ctx = ui.ctx().clone();

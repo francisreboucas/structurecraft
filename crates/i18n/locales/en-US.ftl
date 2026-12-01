@@ -1096,6 +1096,10 @@ ui.report.copied = Calculation record copied.
 ui.ribbon.group.camera = Camera
 ui.ribbon.group.results = Results
 ui.ribbon.group.window = Window
+ui.window.minimize = Minimize
+ui.window.maximize = Maximize
+ui.window.restore = Restore
+ui.window.close = Close
 ui.ribbon.search = Search commands
 
 ## Levels manager

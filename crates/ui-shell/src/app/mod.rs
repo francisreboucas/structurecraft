@@ -867,6 +867,7 @@ impl eframe::App for StructureApp {
             });
         self.backstage(&ctx, tabs_bottom);
         self.windows(&ctx);
+        crate::title_bar::resize_edges(&ctx);
         // follow changes made by CLI/MCP to the same file
         ctx.request_repaint_after(Duration::from_secs(1));
     }

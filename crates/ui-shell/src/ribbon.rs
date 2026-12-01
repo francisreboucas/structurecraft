@@ -1,4 +1,5 @@
-//! Ribbon: quick access toolbar, File menu, tabs and groups of commands.
+//! Ribbon: the title row (app icon, quick access toolbar, window title, window buttons), then
+//! the File button, the tabs and the command search, then the groups of the active tab.
 //!
 //! Conventions (so every tab reads the same way):
 //! - **Large buttons** (32 px icon over the label) are the main actions of a group; **stacks**
@@ -80,6 +81,10 @@ pub struct State<'a> {
     pub grids: Vec<(Id, String)>,
     /// A placement tool is active (member buttons start click placement in 2D views).
     pub placing: bool,
+    /// The window title, centered in the title row.
+    pub title: &'a str,
+    /// The app icon at the start of the title row.
+    pub logo: Option<egui::TextureId>,
 }
 
 const BIG_H: f32 = 68.0;
@@ -607,31 +612,49 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
     let t = |k: &str| tr(l, k);
     let mut out = None;
 
-    // ---- quick access toolbar · File · tabs · search, help, collapse
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 1.0;
-        let defaults = [
+    // ---- title row: icon · quick access toolbar · title (centered) · window buttons
+    crate::title_bar::row(ui, l, st.logo, st.title, |ui| {
+        let divider = |ui: &mut Ui| {
+            let (div, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
+            ui.painter().vline(
+                div.center().x,
+                div.y_range(),
+                Stroke::new(1.0, crate::theme::of(ui).border),
+            );
+        };
+        for (icon, action) in [
             (Icon::New, Action::New),
             (Icon::Open, Action::Open),
             (Icon::SaveAs, Action::SaveAs),
-            (Icon::Undo, Action::Undo),
-            (Icon::Redo, Action::Redo),
-        ];
-        for (icon, action) in defaults {
+        ] {
+            let enabled = commands::get(&action).is_none_or(|s| s.available(&st.cmd).is_ok());
+            fire(quick(ui, icon, enabled), action, &mut out);
+        }
+        divider(ui);
+        for (icon, action) in [(Icon::Undo, Action::Undo), (Icon::Redo, Action::Redo)] {
             let enabled = commands::get(&action).is_none_or(|s| s.available(&st.cmd).is_ok());
             fire(quick(ui, icon, enabled), action, &mut out);
         }
         // commands the user added (right click a ribbon button → Add to quick access)
-        for key in st.quick_access {
-            let Some(spec) = commands::by_label(key) else {
-                continue;
-            };
-            let Some(icon) = spec.icon else { continue };
+        let added: Vec<_> = st
+            .quick_access
+            .iter()
+            .filter_map(|key| commands::by_label(key))
+            .filter_map(|spec| spec.icon.map(|icon| (icon, spec)))
+            .collect();
+        if !added.is_empty() {
+            divider(ui);
+        }
+        for (icon, spec) in added {
             let enabled = spec.available(&st.cmd).is_ok();
             fire(quick(ui, icon, enabled), spec.action.clone(), &mut out);
         }
-        ui.add_space(12.0);
+    });
+
+    // ---- File · tabs · search, help, collapse
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        ui.add_space(4.0);
         file_button(ui, st, &mut out);
         ui.add_space(6.0);
         for (tb, key, count) in [

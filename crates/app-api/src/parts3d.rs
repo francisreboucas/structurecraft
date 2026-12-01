@@ -182,7 +182,7 @@ pub fn sizes(e: &Element) -> Sizes {
 
 /// How far the support's face stands from the supported member's end point along `u`: half
 /// the support's section measured along that direction (0 without a support).
-fn face_offset(support: Option<&Element>, f: &Frame) -> f64 {
+pub(crate) fn face_offset(support: Option<&Element>, f: &Frame) -> f64 {
     let Some(s) = support else { return 0.0 };
     let Some(sf) = member_frame(s, MemberEnd::Start) else {
         return 0.0;

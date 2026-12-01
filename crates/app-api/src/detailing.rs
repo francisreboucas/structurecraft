@@ -232,7 +232,9 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                 Some(MemberKind::Column),
             ) => {
                 let key = concrete_domain::reinforcement::COLUMN_EXT_KEY;
-                let cover = concrete_domain::reinforcement::column(e).map_or(0.03, |c| c.cover);
+                let old = concrete_domain::reinforcement::column(e);
+                let cover = old.as_ref().map_or(0.03, |c| c.cover);
+                let through = old.as_ref().is_none_or(|c| c.ties_through_joint);
                 let face = b.max(*h);
                 let mut cands: Vec<ColumnReinforcement> = vec![];
                 for d in BARS.iter().copied().filter(|d| *d >= 0.0125) {
@@ -253,6 +255,7 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                                 tie_diameter: tie,
                                 tie_spacing: (12.0 * d).min(b.min(*h)).min(0.20),
                                 cover,
+                                ties_through_joint: through,
                             });
                         }
                     }

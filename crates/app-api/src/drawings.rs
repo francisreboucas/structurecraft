@@ -32,19 +32,85 @@ fn kg_per_m(d: f64) -> f64 {
     std::f64::consts::PI * d * d / 4.0 * STEEL_DENSITY
 }
 
-/// Bars at `spacing` over `length`, both ends included. The tolerance keeps a spacing that
-/// divides the length exactly from losing a bar to rounding (12ϕ12.5 is stored as
-/// 0.15000000000000002 m, and 3.0 / that is 19.999…).
+/// Bars at no more than `spacing` over `length`, both ends included: a length the spacing does
+/// not divide takes one more gap, so the spacing as built is never wider than designed (5.60 m
+/// at 300 mm → 19 gaps, 20 bars; issue #4). The tolerance keeps a spacing that divides the
+/// length exactly from gaining a bar to rounding (12ϕ12.5 is stored as 0.15000000000000002 m,
+/// and 3.0 / that is 19.999…; issue #2).
 fn count_at(length: f64, spacing: f64) -> u32 {
-    (length / spacing + 1e-9).floor().max(0.0) as u32 + 1
+    (length / spacing - 1e-9).ceil().max(0.0) as u32 + 1
 }
 
 fn hooks(d: f64) -> f64 {
     2.0 * (10.0 * d).max(0.075)
 }
 
-/// The bars of one element, numbered N1, N2…
-pub fn element_bars(e: &Element) -> Vec<BarMark> {
+/// How far a point may stand off another member's axis and still be on it (m).
+const ON_AXIS: f64 = 1e-3;
+
+/// Whether `p` lies on the axis of `m` (at an end or along it).
+fn on_axis(m: &Element, p: &core_bim::Point3) -> bool {
+    let Some(a) = m.axis() else { return false };
+    let d = [
+        a.end.x - a.start.x,
+        a.end.y - a.start.y,
+        a.end.z - a.start.z,
+    ];
+    let w = [p.x - a.start.x, p.y - a.start.y, p.z - a.start.z];
+    let ll = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if ll < 1e-18 {
+        return false;
+    }
+    let t = ((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / ll).clamp(0.0, 1.0);
+    let q = [w[0] - t * d[0], w[1] - t * d[1], w[2] - t * d[2]];
+    (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt() <= ON_AXIS
+}
+
+/// The stretch of a concrete member's axis that takes stirrups or ties, as the lengths left out
+/// at its start and end (m). A beam's stirrups run over the clear span between the faces of the
+/// columns it frames into; a column's ties stop at the faces of the beams framing into its ends
+/// when its reinforcement says `ties_through_joint: false`, and otherwise run its whole length
+/// (issue #4). Other elements use their whole length.
+pub fn transverse_zone(model: &Model, e: &Element) -> (f64, f64) {
+    use steel_domain::connection::MemberEnd;
+    let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
+        return (0.0, 0.0);
+    };
+    let supports = match kind {
+        MemberKind::Beam => MemberKind::Column,
+        MemberKind::Column
+            if concrete_domain::reinforcement::column(e).is_some_and(|c| !c.ties_through_joint) =>
+        {
+            MemberKind::Beam
+        }
+        _ => return (0.0, 0.0),
+    };
+    let face = |p: &core_bim::Point3, end: MemberEnd| {
+        let Some(f) = crate::parts3d::member_frame(e, end) else {
+            return 0.0;
+        };
+        model
+            .elements
+            .values()
+            .filter(|s| s.id != e.id && s.member_kind() == Some(supports) && on_axis(s, p))
+            .map(|s| crate::parts3d::face_offset(Some(s), &f))
+            .fold(0.0, f64::max)
+    };
+    let out = (
+        face(&axis.start, MemberEnd::Start),
+        face(&axis.end, MemberEnd::End),
+    );
+    // never more than the member is long
+    if out.0 + out.1 > 0.9 * axis.length() {
+        return (0.0, 0.0);
+    }
+    out
+}
+
+/// The bars of one element, numbered N1, N2…; stirrups and ties are counted over the
+/// element's [`transverse_zone`] in `model`.
+pub fn element_bars(model: &Model, e: &Element) -> Vec<BarMark> {
+    let (z0, z1) = transverse_zone(model, e);
     let mut v: Vec<(String, String, f64, u32, f64)> = vec![];
     match &e.kind {
         ElementKind::Member {
@@ -76,7 +142,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                         l,
                     )),
                 }
-                let n = count_at(l, r.stirrup_spacing);
+                let n = count_at(l - z0 - z1, r.stirrup_spacing);
                 let per = 2.0 * ((b - 2.0 * r.cover).max(0.0) + (h - 2.0 * r.cover).max(0.0));
                 v.push((
                     "stirrup".into(),
@@ -116,7 +182,7 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                     c.bars.count,
                     l,
                 ));
-                let n = count_at(l, c.tie_spacing);
+                let n = count_at(l - z0 - z1, c.tie_spacing);
                 let per = 2.0 * ((b - 2.0 * c.cover).max(0.0) + (h - 2.0 * c.cover).max(0.0));
                 v.push((
                     "tie".into(),
@@ -205,7 +271,9 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
 pub fn bar_schedule(model: &Model) -> Vec<BarMark> {
     let mut els: Vec<&Element> = model.elements.values().collect();
     els.sort_by_key(|e| e.label());
-    els.into_iter().flat_map(element_bars).collect()
+    els.into_iter()
+        .flat_map(|e| element_bars(model, e))
+        .collect()
 }
 
 /// Plain-text schedule for the terminal.
@@ -254,7 +322,8 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
     if e.material.family == core_bim::MaterialFamily::Steel {
         return shop_dxf(model, e);
     }
-    let bars = element_bars(e);
+    let bars = element_bars(model, e);
+    let (z0, z1) = transverse_zone(model, e);
     if bars.is_empty() {
         return Err(format!("{} has no reinforcement to draw", e.label()));
     }
@@ -294,10 +363,12 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     d.line("REBAR", [r.cover, yt], [l - r.cover, yt]);
                     d.text("TEXT", [l / 2.0, h + 0.08], th, &label(m), true);
                 }
-                let mut x = r.stirrup_spacing / 2.0;
-                while x < l {
-                    d.line("STIRRUPS", [x, r.cover], [x, h - r.cover]);
-                    x += r.stirrup_spacing;
+                // the scheduled stirrups, from the face of one support towards the other
+                if let Some(m) = bars.iter().find(|m| m.role == "stirrups") {
+                    for i in 0..m.count {
+                        let x = (z0 + f64::from(i) * r.stirrup_spacing).min(l - z1);
+                        d.line("STIRRUPS", [x, r.cover], [x, h - r.cover]);
+                    }
                 }
                 if let Some(m) = bars.iter().find(|m| m.role == "stirrups") {
                     d.text(
@@ -964,11 +1035,12 @@ mod tests {
         s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
             .unwrap();
         let rows = bar_schedule(s.model());
-        // B1 (5 m): 3 ϕ12.5 bottom, 3 top, ϕ5 @ 150 → 34 stirrups
+        // B1 (5 m between the axes of 25×40 columns, 4.75 m clear): 3 ϕ12.5 bottom, 3 top,
+        // ϕ5 @ 150 → 33 stirrups
         let b1: Vec<_> = rows.iter().filter(|r| r.element == "B1").collect();
         assert_eq!(b1.len(), 3);
         assert_eq!((b1[0].count, b1[0].length), (3, 5.0));
-        assert_eq!(b1[2].count, 34);
+        assert_eq!(b1[2].count, 33);
         assert!((b1[2].length - (2.0 * (0.14 + 0.44) + 0.15)).abs() < 1e-9);
         for name in ["B1", "C1", "S1", "F1"] {
             let e = s
@@ -990,8 +1062,92 @@ mod tests {
         // ties at 12ϕ12.5 over a 3 m column: 3.0 / 0.15 + 1 = 21, not 20
         assert_eq!(count_at(3.0, 12.0 * 0.0125), 21);
         assert_eq!(count_at(6.0, 0.30), 21);
-        assert_eq!(count_at(5.0, 0.15), 34);
+        assert_eq!(count_at(5.0, 0.15), 35);
+        assert_eq!(count_at(5.6, 0.30), 20);
+        assert_eq!(count_at(2.5, 0.15), 18);
         assert_eq!(count_at(0.0, 0.15), 1);
+    }
+
+    /// The portal of issues #1 and #4: columns 20×40 turned 90° (40 cm in the frame's plane),
+    /// beam 20×50, 6.00 m axis to axis, storey 3.00 m; the columns' reinforcement is `column`.
+    fn portal(column: &serde_json::Value) -> Session {
+        let mut s = Session::new("t", "en-US");
+        let member = |kind: &str, name: &str, a: [f64; 3], b: [f64; 3], h: f64| {
+            serde_json::json!({
+                "op": "create_member", "kind": kind, "start": a, "end": b, "material": "C30",
+                "section": { "type": "rectangular", "b": 0.20, "h": h }, "name": name,
+                "rotation": if kind == "column" { 90.0 } else { 0.0 }
+            })
+        };
+        let mut cmds = vec![
+            member("column", "P1", [0.0, 0.0, 0.0], [0.0, 0.0, 3.0], 0.40),
+            member("column", "P2", [6.0, 0.0, 0.0], [6.0, 0.0, 3.0], 0.40),
+            member("beam", "V1", [0.0, 0.0, 3.0], [6.0, 0.0, 3.0], 0.50),
+            serde_json::json!({
+                "op": "set_extension", "element": "V1", "key": "concrete.reinforcement",
+                "value": { "bottom": { "count": 3, "diameter": 0.0125 },
+                           "stirrup_diameter": 0.0063, "stirrup_spacing": 0.30, "cover": 0.03 }
+            }),
+        ];
+        for p in ["P1", "P2"] {
+            cmds.push(serde_json::json!({
+                "op": "set_extension", "element": p,
+                "key": "concrete.column_reinforcement", "value": column
+            }));
+        }
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::Value::Array(cmds)).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        s
+    }
+
+    fn scheduled(s: &Session, element: &str, role: &str) -> u32 {
+        bar_schedule(s.model())
+            .into_iter()
+            .find(|r| r.element == element && r.role == role)
+            .unwrap()
+            .count
+    }
+
+    /// Issue #4: beam stirrups over the clear span between the columns' faces
+    /// (6.00 − 2 × 0.20 = 5.60 m → 20); column ties through the joint by default
+    /// (3.00 / 0.15 + 1 = 21) or, on request, up to the beam's soffit (3.00 − 0.25 = 2.75 m →
+    /// 20: the beam's axis is its centroid, so half its depth lies below the node).
+    #[test]
+    fn stirrups_stop_at_the_column_faces_and_ties_at_the_beam_on_request() {
+        let mut ties = serde_json::json!({
+            "bars": { "count": 4, "diameter": 0.0125 },
+            "tie_diameter": 0.005, "tie_spacing": 0.15, "cover": 0.03
+        });
+        let s = portal(&ties);
+        assert_eq!(scheduled(&s, "V1", "stirrups"), 20);
+        assert_eq!(scheduled(&s, "P1", "ties"), 21);
+        let m = s.model();
+        let v1 = m.elements.values().find(|e| e.label() == "V1").unwrap();
+        let (z0, z1) = transverse_zone(m, v1);
+        assert!((z0 - 0.20).abs() < 1e-9 && (z1 - 0.20).abs() < 1e-9);
+        assert!(detail_dxf(m, v1).is_ok());
+
+        ties["ties_through_joint"] = serde_json::json!(false);
+        let s = portal(&ties);
+        assert_eq!(scheduled(&s, "V1", "stirrups"), 20);
+        assert_eq!(scheduled(&s, "P1", "ties"), 20);
+        assert_eq!(scheduled(&s, "P2", "ties"), 20);
+        // the option survives a round trip, and the default is not written out
+        let p1 = s
+            .model()
+            .elements
+            .values()
+            .find(|e| e.label() == "P1")
+            .unwrap();
+        let c = concrete_domain::reinforcement::column(p1).unwrap();
+        assert!(!c.ties_through_joint);
+        let back = serde_json::to_value(concrete_domain::reinforcement::ColumnReinforcement {
+            ties_through_joint: true,
+            ..c
+        })
+        .unwrap();
+        assert!(back.get("ties_through_joint").is_none());
     }
 
     /// A beam without top bars by design gets two hanger bars of the stirrup's diameter in its

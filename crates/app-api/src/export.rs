@@ -178,7 +178,7 @@ struct BarRun {
 /// the stirrup legs; stirrups and ties are closed rectangles through their centreline, bent round
 /// a centreline radius of 2.5 ϕ (a 4 ϕ mandrel; hooks are in `BarLength` but not drawn), centred
 /// along the member at their spacing.
-fn member_bar_runs(e: &Element) -> Vec<BarRun> {
+fn member_bar_runs(model: &Model, e: &Element) -> Vec<BarRun> {
     let core_bim::ElementKind::Member {
         axis,
         section: SectionRef::Rectangular { b, h },
@@ -189,7 +189,8 @@ fn member_bar_runs(e: &Element) -> Vec<BarRun> {
         return vec![];
     };
     let (b, h, l) = (*b, *h, axis.length());
-    let marks = crate::drawings::element_bars(e);
+    let marks = crate::drawings::element_bars(model, e);
+    let (z0, z1) = crate::drawings::transverse_zone(model, e);
     let find = |role: &str| marks.iter().find(|m| m.role == role).cloned();
     // `n` bars across the width at height `y`, their centres `inset` from the side faces
     let row = |n: u32, inset: f64, y: f64| -> Vec<V3> {
@@ -244,18 +245,19 @@ fn member_bar_runs(e: &Element) -> Vec<BarRun> {
         ];
         Centreline { points, segments }
     };
-    // `n` hoops of diameter `d` at `spacing`, the group centred on the member; when the
-    // schedule's count (both ends included, issue #4) does not fit within the length, the
-    // spacing closes up so that every hoop stays inside the concrete
+    // `n` hoops of diameter `d` at `spacing`, the group centred on the member's transverse
+    // zone (a beam's clear span, issue #4); when the schedule's count (both ends included)
+    // does not fit within the zone, the spacing closes up so that every hoop stays inside it
     let along = |n: u32, spacing: f64, d: f64| -> Vec<V3> {
         let gaps = f64::from(n.saturating_sub(1));
-        let room = (l - d).max(0.0);
+        let zone = (l - z0 - z1).max(0.0);
+        let room = (zone - d).max(0.0);
         let step = if gaps * spacing > room {
             room / gaps.max(1.0)
         } else {
             spacing
         };
-        let start = (l - gaps * step) / 2.0;
+        let start = z0 + (zone - gaps * step) / 2.0;
         (0..n)
             .map(|i| [0.0, 0.0, start + f64::from(i) * step])
             .collect()
@@ -561,7 +563,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
     let rebar_grade = crate::workspace::workspace(&model.info.workspace).rebar_grade;
     for (host, host_plc, e) in &hosts {
         let mut parts = vec![];
-        for run in member_bar_runs(e) {
+        for run in member_bar_runs(model, e) {
             let m = &run.mark;
             let c = &run.centreline;
             let pts: Vec<String> = c
@@ -1469,7 +1471,7 @@ mod tests {
                 continue;
             };
             let l = axis.length();
-            for run in member_bar_runs(e) {
+            for run in member_bar_runs(s.model(), e) {
                 assert_eq!(run.origins.len(), run.mark.count as usize);
                 let r = run.mark.diameter / 2.0;
                 for o in &run.origins {

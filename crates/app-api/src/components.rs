@@ -1218,11 +1218,11 @@ pub fn expand(
             });
             parts.push(n);
             if !m.load_cases.contains_key("G") {
-                cmds.push(Command::CreateLoadCase {
-                    id: "G".into(),
-                    nature: LoadNature::Permanent,
-                    description: String::new(),
-                });
+                cmds.push(Command::create_load_case(
+                    "G",
+                    LoadNature::Permanent,
+                    String::new(),
+                ));
             }
             for (i, (t, s)) in pos.iter().enumerate() {
                 let before = if i == 0 {

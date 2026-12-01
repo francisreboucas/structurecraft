@@ -23,7 +23,9 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///    drop.
 /// 8: parametric steel sections (`SectionRef::Parametric`), which older builds cannot read.
 /// 9: walls, strip footings, pile caps and piles (RFC 0006), which older builds cannot read.
-pub const FORMAT_VERSION: u32 = 9;
+/// 10: load case categories and overrides, combination settings (RFC 0007), which older
+///     builds would drop.
+pub const FORMAT_VERSION: u32 = 10;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -538,7 +540,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 9,
+  format_version: 10,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -598,12 +600,160 @@ mod tests {
         assert_eq!(back.to_ron().unwrap(), text);
     }
 
+    /// A version 9 file (before RFC 0007) opens with every case uncategorized, no overrides
+    /// and the default combination settings, and is saved as version 10.
+    #[test]
+    fn version_9_files_load_with_default_categories_and_settings() {
+        let v9 = r#"(
+  format_version: 9,
+  generator: "StructureCraft 0.1.0",
+  project: (
+    model: (
+      info: (
+        name: "t",
+        locale: "en-US",
+        workspace: "br-abnt",
+      ),
+      revision: 0,
+      levels: {},
+      elements: {},
+      load_cases: {
+        "G": (
+          id: "G",
+          nature: permanent,
+          description: "Permanent (incl. self-weight)",
+        ),
+        "W1": (
+          id: "W1",
+          nature: wind,
+          description: "",
+        ),
+      },
+      member_loads: {},
+      nodal_loads: {},
+      grids: {},
+      member_types: {},
+    ),
+    journal: [],
+    undo_stack: [],
+    redo_stack: [],
+  ),
+)"#;
+        let doc = Document::from_ron(v9).unwrap();
+        let m = &doc.model;
+        assert_eq!(m.load_cases.len(), 2);
+        assert_eq!(
+            m.load_cases["W1"],
+            crate::LoadCase::new("W1", crate::LoadNature::Wind, "")
+        );
+        assert_eq!(
+            m.combination_settings,
+            crate::CombinationSettings::default()
+        );
+        let text = doc.to_ron().unwrap();
+        assert!(text.contains("format_version: 10,"));
+        assert!(
+            !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0"),
+            "uncategorized cases are written as before"
+        );
+        assert_eq!(Document::from_ron(&text).unwrap().model, doc.model);
+    }
+
+    /// Categories, overrides and combination settings survive saving, opening and the JSON
+    /// journal; changing the settings is journaled and undone like any entity.
+    #[test]
+    fn load_case_categories_and_combination_settings_round_trip_and_undo() {
+        use crate::{
+            Approach, CombinationSettings, ExceptionalPsi2, LoadCase, LoadCategory, LoadNature,
+            Nbr8681Settings, StructureType, TwinRule,
+        };
+        let mut doc = Document::new(Model::new("t", "en-US"));
+        let mut q2 = LoadCase::new("Q2", LoadNature::Variable, "storage");
+        q2.category = Some(LoadCategory::Storage);
+        q2.gamma = Some(1.6);
+        q2.gamma_fav = Some(0.0);
+        q2.psi0 = Some(0.8);
+        q2.psi1 = Some(0.7);
+        q2.psi2 = Some(0.6);
+        q2.reverses_permanent = true;
+        let settings = CombinationSettings {
+            nbr8681: Nbr8681Settings {
+                approach: Approach::Separated,
+                structure: StructureType::LargeBridge,
+                favourable_twins: TwinRule::All,
+                special: true,
+                exceptional_psi2: ExceptionalPsi2::Fire,
+            },
+        };
+        let m = meta(&doc);
+        doc.commit(
+            m,
+            vec![
+                Op::Insert {
+                    after: Entity::LoadCase(q2.clone()),
+                },
+                Op::Update {
+                    before: Entity::CombinationSettings(CombinationSettings::default()),
+                    after: Entity::CombinationSettings(settings),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(doc.model.combination_settings, settings);
+        let text = doc.to_ron().unwrap();
+        for word in [
+            "category: Some(storage)",
+            "reverses_permanent: true",
+            "approach: separated",
+            "structure: large_bridge",
+            "favourable_twins: all",
+            "exceptional_psi2: fire",
+        ] {
+            assert!(
+                text.contains(word),
+                "{word} missing in
+{text}"
+            );
+        }
+        let back = Document::from_ron(&text).unwrap();
+        assert_eq!(back.model, doc.model);
+        assert_eq!(back.journal, doc.journal);
+        assert_eq!(back.to_ron().unwrap(), text, "stable");
+        // the sidecar journal is JSON
+        let line = serde_json::to_string(&doc.journal[0]).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Transaction>(&line).unwrap(),
+            doc.journal[0]
+        );
+        doc.undo(human(), Origin::Cli).unwrap();
+        assert_eq!(
+            doc.model.combination_settings,
+            CombinationSettings::default()
+        );
+        assert!(!doc.model.load_cases.contains_key("Q2"));
+        doc.redo(human(), Origin::Cli).unwrap();
+        assert_eq!(doc.model.combination_settings, settings);
+        assert_eq!(doc.model.load_cases["Q2"], q2);
+        // a stale `before` is refused like for any entity
+        let m = meta(&doc);
+        assert!(matches!(
+            doc.commit(
+                m,
+                vec![Op::Update {
+                    before: Entity::CombinationSettings(CombinationSettings::default()),
+                    after: Entity::CombinationSettings(settings),
+                }],
+            ),
+            Err(BimError::Conflict(_))
+        ));
+    }
+
     #[test]
     fn newer_format_versions_are_refused() {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 9,", "format_version: 99,");
+            .replace("format_version: 10,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))

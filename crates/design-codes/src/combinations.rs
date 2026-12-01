@@ -166,16 +166,8 @@ mod tests {
 
     fn cases() -> Vec<LoadCase> {
         vec![
-            LoadCase {
-                id: "G".into(),
-                nature: LoadNature::Permanent,
-                description: String::new(),
-            },
-            LoadCase {
-                id: "Q".into(),
-                nature: LoadNature::Variable,
-                description: String::new(),
-            },
+            LoadCase::new("G", LoadNature::Permanent, ""),
+            LoadCase::new("Q", LoadNature::Variable, ""),
         ]
     }
 

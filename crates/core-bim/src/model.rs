@@ -5,8 +5,8 @@ use geom_kernel::Tolerance;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    BimError, Element, ElementKind, Id, LoadCase, LoadNature, MaterialRef, MemberKind, MemberLoad,
-    NodalLoad, SectionRef,
+    BimError, CombinationSettings, Element, ElementKind, Id, LoadCase, LoadNature, MaterialRef,
+    MemberKind, MemberLoad, NodalLoad, SectionRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +55,9 @@ pub struct Model {
     /// Member types. Older files have none (their members are untyped).
     #[serde(default)]
     pub member_types: BTreeMap<Id, MemberType>,
+    /// Load combination settings (RFC 0007). Older files have the defaults.
+    #[serde(default)]
+    pub combination_settings: CombinationSettings,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -103,6 +106,8 @@ pub enum Entity {
     NodalLoad(NodalLoad),
     Grid(GridLine),
     MemberType(MemberType),
+    /// The project's load combination settings (a singleton: only updated).
+    CombinationSettings(CombinationSettings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -115,6 +120,7 @@ pub enum EntityKey {
     NodalLoad(Id),
     Grid(Id),
     MemberType(Id),
+    CombinationSettings,
 }
 
 impl fmt::Display for EntityKey {
@@ -127,6 +133,7 @@ impl fmt::Display for EntityKey {
             EntityKey::NodalLoad(id) => write!(f, "nodal_load:{}", id.short()),
             EntityKey::Grid(id) => write!(f, "grid:{}", id.short()),
             EntityKey::MemberType(id) => write!(f, "member_type:{}", id.short()),
+            EntityKey::CombinationSettings => write!(f, "combination_settings"),
         }
     }
 }
@@ -141,6 +148,7 @@ impl Entity {
             Entity::NodalLoad(l) => EntityKey::NodalLoad(l.id),
             Entity::Grid(g) => EntityKey::Grid(g.id),
             Entity::MemberType(t) => EntityKey::MemberType(t.id),
+            Entity::CombinationSettings(_) => EntityKey::CombinationSettings,
         }
     }
 }
@@ -219,14 +227,7 @@ impl Model {
             ("G", LoadNature::Permanent, "Permanent (incl. self-weight)"),
             ("Q", LoadNature::Variable, "Live load"),
         ] {
-            load_cases.insert(
-                id.to_string(),
-                LoadCase {
-                    id: id.to_string(),
-                    nature,
-                    description: desc.to_string(),
-                },
-            );
+            load_cases.insert(id.to_string(), LoadCase::new(id, nature, desc));
         }
         Model {
             info: ProjectInfo {
@@ -242,6 +243,7 @@ impl Model {
             nodal_loads: BTreeMap::new(),
             grids: BTreeMap::new(),
             member_types: BTreeMap::new(),
+            combination_settings: CombinationSettings::default(),
         }
     }
 
@@ -254,6 +256,9 @@ impl Model {
             EntityKey::NodalLoad(id) => self.nodal_loads.get(id).cloned().map(Entity::NodalLoad),
             EntityKey::Grid(id) => self.grids.get(id).cloned().map(Entity::Grid),
             EntityKey::MemberType(id) => self.member_types.get(id).cloned().map(Entity::MemberType),
+            EntityKey::CombinationSettings => {
+                Some(Entity::CombinationSettings(self.combination_settings))
+            }
         }
     }
 
@@ -280,6 +285,7 @@ impl Model {
             Entity::MemberType(t) => {
                 self.member_types.insert(t.id, t);
             }
+            Entity::CombinationSettings(c) => self.combination_settings = c,
         }
     }
 
@@ -305,6 +311,10 @@ impl Model {
             }
             EntityKey::MemberType(id) => {
                 self.member_types.remove(id);
+            }
+            // a singleton: deleting it restores the defaults
+            EntityKey::CombinationSettings => {
+                self.combination_settings = CombinationSettings::default();
             }
         }
     }

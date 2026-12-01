@@ -59,6 +59,8 @@ report.summary = { $total } checks, { $fail } failing.
 ## Commands (command palette)
 cmd.add_nodal_load = Nodal load
 cmd.create_load_case = Create load case
+cmd.update_load_case = Edit load case
+cmd.set_combination_settings = Load combination settings
 cmd.delete_load = Delete load
 cmd.set_rotation = Rotate member section
 cmd.set_releases = Set member end releases

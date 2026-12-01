@@ -136,6 +136,28 @@ enum Cmd {
     Member(MemberCmd),
     #[command(subcommand)]
     Load(LoadCmd),
+    /// Load combinations (RFC 0007): shows the project's combination settings, its load cases
+    /// with their NBR 8681 categories and the combinations generated; the options change the
+    /// settings first (the others keep their value).
+    Combinations {
+        file: PathBuf,
+        /// separated (γ per category, NBR 8681 Tables 1 and 4) | grouped (one γ per structure
+        /// type, Tables 2 and 5).
+        #[arg(long)]
+        approach: Option<String>,
+        /// Structure type of the grouped approach: large_bridge | type1 | type2.
+        #[arg(long)]
+        structure: Option<String>,
+        /// Twins with favourable permanent actions: auto (when a reversing action leads) | all.
+        #[arg(long)]
+        favourable_twins: Option<String>,
+        /// Special (ELU-ESP) combinations even without a construction case: true | false.
+        #[arg(long)]
+        special: Option<bool>,
+        /// ψ2 of the exceptional combinations: table | earthquake | fire.
+        #[arg(long)]
+        exceptional_psi2: Option<String>,
+    },
     /// Isolated footings under columns.
     #[command(subcommand)]
     Footing(FootingCmd),
@@ -570,14 +592,45 @@ enum LoadCmd {
         #[arg(long, default_value_t = 0.0)]
         mz: f64,
     },
-    /// Creates a load case: nature permanent | variable | wind | accidental.
+    /// Creates a load case: nature permanent | variable | wind | accidental, with an optional
+    /// NBR 8681 category and overrides of the table factors (RFC 0007). With --update, edits an
+    /// existing case instead (its nature cannot change).
     Case {
         file: PathBuf,
         id: String,
-        #[arg(long, default_value = "variable")]
-        nature: String,
-        #[arg(long, default_value = "")]
-        description: String,
+        /// permanent | variable (default) | wind | accidental.
+        #[arg(long)]
+        nature: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        /// Row of the NBR 8681 tables. Permanent: self_weight_steel, self_weight_precast,
+        /// self_weight_cast, industrialized, industrialized_in_situ, general, indirect.
+        /// Variable: residential, commercial, storage, temperature, truncated, construction,
+        /// footbridge, road_bridge, rail_bridge, rail_bridge_specialized, crane_runway.
+        #[arg(long)]
+        category: Option<String>,
+        /// Override of the unfavourable γ (≥ 0).
+        #[arg(long)]
+        gamma: Option<f64>,
+        /// Override of the favourable γ of a permanent action (≥ 0).
+        #[arg(long)]
+        gamma_fav: Option<f64>,
+        /// Overrides of the combination factors ψ0, ψ1, ψ2 (0 to 1).
+        #[arg(long)]
+        psi0: Option<f64>,
+        #[arg(long)]
+        psi1: Option<f64>,
+        #[arg(long)]
+        psi2: Option<f64>,
+        /// A variable action that can reverse the permanent ones (earth or liquid pressure).
+        #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
+        reverses_permanent: Option<bool>,
+        /// Edits the existing case instead of creating one.
+        #[arg(long)]
+        update: bool,
+        /// With --update: fields to clear (category, gamma, gamma_fav, psi0, psi1, psi2).
+        #[arg(long, value_delimiter = ',', requires = "update")]
+        clear: Vec<String>,
     },
     /// Deletes a member or nodal load by id (at least 4 characters).
     Rm { file: PathBuf, load: String },
@@ -607,6 +660,21 @@ enum ProposalCmd {
 enum I18nCmd {
     /// Checks key parity across languages.
     Check,
+}
+
+/// A snake_case setting value ("separated", "large-bridge") of a `combinations` option.
+fn parse_setting<T: serde::de::DeserializeOwned>(
+    option: &str,
+    value: &Option<String>,
+) -> Result<Option<T>, ApiError> {
+    value
+        .as_deref()
+        .map(|v| {
+            let key = v.trim().to_ascii_lowercase().replace('-', "_");
+            serde_json::from_value(serde_json::Value::String(key))
+                .map_err(|e| ApiError::Other(format!("invalid --{option} '{v}': {e}")))
+        })
+        .transpose()
 }
 
 fn parse_point(s: &str) -> Result<[f64; 3], ApiError> {
@@ -1556,28 +1624,154 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             id,
             nature,
             description,
+            category,
+            gamma,
+            gamma_fav,
+            psi0,
+            psi1,
+            psi2,
+            reverses_permanent,
+            update,
+            clear,
         }) => {
-            use app_api::core_bim::LoadNature;
-            let nature = match nature.to_ascii_lowercase().as_str() {
-                "permanent" | "g" => LoadNature::Permanent,
-                "variable" | "q" | "live" => LoadNature::Variable,
-                "wind" | "w" => LoadNature::Wind,
-                "accidental" => LoadNature::Accidental,
-                other => return Err(ApiError::Other(format!("unknown nature '{other}'"))),
+            use app_api::core_bim::{LoadCategory, LoadNature};
+            let category = category
+                .as_deref()
+                .map(str::parse::<LoadCategory>)
+                .transpose()
+                .map_err(ApiError::Other)?;
+            let (cmd, intent) = if *update {
+                if nature.is_some() {
+                    return Err(ApiError::Other(
+                        "the nature of a load case cannot change: delete the case and create it \
+                         again"
+                            .into(),
+                    ));
+                }
+                let clear = clear
+                    .iter()
+                    .map(|f| f.parse::<app_api::LoadCaseField>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(ApiError::Other)?;
+                let cmd = Command::UpdateLoadCase {
+                    id: id.clone(),
+                    description: description.clone(),
+                    category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: *reverses_permanent,
+                    clear,
+                };
+                (cmd, format!("update load case {id}"))
+            } else {
+                let nature = match nature
+                    .as_deref()
+                    .unwrap_or("variable")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "permanent" | "g" => LoadNature::Permanent,
+                    "variable" | "q" | "live" => LoadNature::Variable,
+                    "wind" | "w" => LoadNature::Wind,
+                    "accidental" => LoadNature::Accidental,
+                    other => return Err(ApiError::Other(format!("unknown nature '{other}'"))),
+                };
+                let cmd = Command::CreateLoadCase {
+                    id: id.clone(),
+                    nature,
+                    description: description.clone().unwrap_or_default(),
+                    category,
+                    gamma: *gamma,
+                    gamma_fav: *gamma_fav,
+                    psi0: *psi0,
+                    psi1: *psi1,
+                    psi2: *psi2,
+                    reverses_permanent: reverses_permanent.unwrap_or(false),
+                };
+                (cmd, format!("create load case {id}"))
             };
             let (mut s, out) = open(cli, file)?;
-            let cmd = Command::CreateLoadCase {
-                id: id.clone(),
-                nature,
-                description: description.clone(),
+            run_commands(&mut s, &out, vec![cmd], &intent, false)?;
+        }
+        Cmd::Combinations {
+            file,
+            approach,
+            structure,
+            favourable_twins,
+            special,
+            exceptional_psi2,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let patch = app_api::Nbr8681Patch {
+                approach: parse_setting("approach", approach)?,
+                structure: parse_setting("structure", structure)?,
+                favourable_twins: parse_setting("favourable-twins", favourable_twins)?,
+                special: *special,
+                exceptional_psi2: parse_setting("exceptional-psi2", exceptional_psi2)?,
             };
-            run_commands(
-                &mut s,
-                &out,
-                vec![cmd],
-                &format!("create load case {id}"),
-                false,
-            )?;
+            let change = if patch.is_empty() {
+                None
+            } else {
+                let ctx = ExecContext::local_human(Origin::Cli, "set combination settings");
+                Some(s.execute(&[Command::SetCombinationSettings { nbr8681: patch }], &ctx)?)
+            };
+            let settings = s.model().combination_settings;
+            let cases: Vec<_> = s.model().load_cases.values().cloned().collect();
+            let combinations = s.combinations();
+            let value = serde_json::json!({
+                "change": change,
+                "rule_set": s.workspace().combinations_name,
+                "settings": settings,
+                "load_cases": cases,
+                "combinations": combinations,
+            });
+            out.print(&value, || {
+                let mut t = String::new();
+                if let Some(r) = &change {
+                    t += &format!("rev {} · {}\n{}\n", r.revision, r.author, r.diff.join("\n"));
+                }
+                let n = &settings.nbr8681;
+                let id = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+                t += &format!(
+                    "{} · NBR 8681 settings: approach {} · structure {} · favourable twins {} · \
+                     special {} · exceptional ψ2 {}\n",
+                    s.workspace().combinations_name,
+                    id(serde_json::json!(n.approach)),
+                    id(serde_json::json!(n.structure)),
+                    id(serde_json::json!(n.favourable_twins)),
+                    n.special,
+                    id(serde_json::json!(n.exceptional_psi2)),
+                );
+                for c in &cases {
+                    let mut extra = vec![c.nature.id().to_string()];
+                    extra.push(
+                        c.category
+                            .map_or("no category".into(), |c| c.id().to_string()),
+                    );
+                    for (k, v) in [
+                        ("γ", c.gamma),
+                        ("γfav", c.gamma_fav),
+                        ("ψ0", c.psi0),
+                        ("ψ1", c.psi1),
+                        ("ψ2", c.psi2),
+                    ] {
+                        if let Some(v) = v {
+                            extra.push(format!("{k}={v}"));
+                        }
+                    }
+                    if c.reverses_permanent {
+                        extra.push("reverses permanent".into());
+                    }
+                    t += &format!("  case {}: {}\n", c.id, extra.join(", "));
+                }
+                for c in &combinations {
+                    t += &format!("  {:<15} {}\n", format!("{:?}", c.limit_state), c.name);
+                }
+                t
+            });
         }
         Cmd::Load(LoadCmd::Rm { file, load }) => {
             let (mut s, out) = open(cli, file)?;
@@ -1894,5 +2088,97 @@ mod tests {
             parse_section(Some("A572-50"), "W250x25.3").unwrap(),
             SectionRef::Catalog { .. }
         ));
+    }
+
+    /// The load case and combinations options of RFC 0007.
+    #[test]
+    fn parses_load_case_categories_and_combination_settings() {
+        let cli = Cli::try_parse_from([
+            "stcad",
+            "load",
+            "case",
+            "p.stcad",
+            "E1",
+            "--category",
+            "storage",
+            "--psi2",
+            "0.8",
+            "--gamma-fav",
+            "0.9",
+            "--reverses-permanent",
+        ])
+        .unwrap();
+        let Cmd::Load(LoadCmd::Case {
+            category,
+            psi2,
+            gamma_fav,
+            reverses_permanent,
+            update,
+            ..
+        }) = cli.cmd
+        else {
+            panic!("not load case")
+        };
+        assert_eq!(category.as_deref(), Some("storage"));
+        assert_eq!((psi2, gamma_fav), (Some(0.8), Some(0.9)));
+        assert_eq!(reverses_permanent, Some(true));
+        assert!(!update);
+        let cli = Cli::try_parse_from([
+            "stcad",
+            "load",
+            "case",
+            "p.stcad",
+            "E1",
+            "--update",
+            "--clear",
+            "psi2,gamma",
+            "--reverses-permanent",
+            "false",
+        ])
+        .unwrap();
+        let Cmd::Load(LoadCmd::Case {
+            clear,
+            reverses_permanent,
+            ..
+        }) = cli.cmd
+        else {
+            panic!("not load case")
+        };
+        assert_eq!(clear, ["psi2", "gamma"]);
+        assert_eq!(reverses_permanent, Some(false));
+        assert!(
+            Cli::try_parse_from(["stcad", "load", "case", "p.stcad", "E1", "--clear", "psi2"])
+                .is_err(),
+            "--clear needs --update"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "stcad",
+                "combinations",
+                "p.stcad",
+                "--approach",
+                "separated",
+                "--special",
+                "true"
+            ])
+            .is_ok()
+        );
+        use app_api::core_bim::{Approach, StructureType};
+        assert_eq!(
+            parse_setting::<Approach>("approach", &Some("Separated".into())).unwrap(),
+            Some(Approach::Separated)
+        );
+        assert_eq!(
+            parse_setting::<StructureType>("structure", &Some("large-bridge".into())).unwrap(),
+            Some(StructureType::LargeBridge)
+        );
+        assert_eq!(parse_setting::<Approach>("approach", &None).unwrap(), None);
+        let e = parse_setting::<Approach>("approach", &Some("mixed".into()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("invalid --approach 'mixed'") && e.contains("separated"),
+            "{e}"
+        );
     }
 }

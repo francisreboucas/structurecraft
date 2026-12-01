@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "name": "Column under permanent load and wind uplift (NBR 8681 favourable permanent action)",
+  "source": "ABNT NBR 8681 Table 1 (normal combinations): γg = 1.4 when the permanent action is unfavourable and 1.0 when it is favourable, γq = 1.4, wind ψ0 = 0.6 (Table 2). Column 3 m, fixed base, G = 50 kN of compression and W1 = 60 kN of uplift at the top, no other load; axial force by statics (tension positive): ELU1 = 1.4G + 0.84W1 → −70 + 50.4 = −19.6 kN; ELU2 = 1.4G + 1.4W1 → −70 + 84 = +14 kN; ELU3 = 1.0G + 1.4W1 (permanent action favourable, no other variable action) → −50 + 84 = +34 kN of tension. The analysis reports N with compression positive, so the expected values below carry the opposite sign.",
+  "workspace": "br-abnt",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_load_case",
+      "id": "W1",
+      "nature": "wind"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -50000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "W1",
+      "force": [
+        0,
+        0,
+        60000
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU3",
+      "value": -34000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU2",
+      "value": -14000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU1",
+      "value": 19600,
+      "tol": 1e-06
+    }
+  ]
+}

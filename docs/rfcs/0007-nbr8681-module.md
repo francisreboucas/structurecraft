@@ -1,7 +1,7 @@
 # RFC 0007: A complete NBR 8681 module
 
 - Status: accepted (discussed in #21)
-- Date: 2026-11-30
+- Date: 2026-11-30; amended 2026-12-01 for ABNT NBR 8681:2025 (review in #31)
 - Touches: `core_bim::{LoadCase, Model, Entity, EntityKey}` (new fields with serde defaults),
   the `.stcad` format (version 10), `design_codes::nbr8681`, `app_api::{Command, session,
   workspace, report}` (`create_load_case`, new `update_load_case` and
@@ -14,7 +14,7 @@
 
 `design_codes::nbr8681` is the MVP subset of ABNT NBR 8681: one γg = γq = 1.4 for everything
 and one value of each ψ for every non-wind variable action. This RFC makes it the whole
-standard for buildings and bridges: each load case gets an optional **category** that selects
+standard for buildings and bridges, in its **2025 edition**: each load case gets an optional **category** that selects
 its row of the NBR 8681 tables, the project chooses between actions **considered separately**
 and **grouped**, permanent actions are taken **favourable** where that governs, and every
 combination type is generated (normal, special or construction, exceptional; quasi-permanent,
@@ -24,8 +24,32 @@ frequent and rare). Defaults keep today's results.
 {"op": "create_load_case", "id": "G1", "nature": "permanent", "category": "self_weight_cast"}
 {"op": "create_load_case", "id": "Q", "nature": "variable", "category": "residential"}
 {"op": "update_load_case", "id": "Q2", "category": "storage", "psi2": 0.8}
-{"op": "set_combination_settings", "nbr8681": {"approach": "separated"}}
+{"op": "set_combination_settings", "nbr8681": {"approach": "grouped"}}
 ```
+
+## Edition
+
+ABNT NBR 8681:2025 (published 2025-09-29) cancels and replaces the 2003 edition, which its
+preface keeps only for projects filed for approval up to 180 days after publication. The
+module follows the 2025 edition only; the 2003 tables are not kept. The changes from 2003 that
+matter here (review of this RFC in #31):
+
+- Table 1 regroups its rows: equipment joins steel structures (1.25); timber and
+  industrialized elements join precast structures (1.30); `general` keeps masonry, finishes and
+  screeds (1.50).
+- Tables 2 and 5 have a single row (1.35 for the permanent actions, 1.5 for the variable ones):
+  the large bridge, type 1 and type 2 rows are gone.
+- Table 3 adds prestressing (1.20 unfavourable, 0.90 favourable in every combination type).
+- Table 6: roofs join the storage row; railway bridges have one row (1.0 / 1.0 / 0.6); the
+  earthquake note (ψ2 = 0) is removed, the fire note (0.7·ψ2) stays; a new note d gives silos
+  and reservoirs ψ0 = ψ1 = ψ2 = 1.0.
+- The exceptional combinations (5.1.3.3) use ψ0,ef like the special ones: ψ0, or ψ2 when the
+  action lasts a very short time.
+- 5.3.3 and 5.3.4 add the adjustment factor γn and the importance factor I (out of scope).
+
+The 1.4 of the MVP is no longer an NBR 8681 value (it was the grouped type 2 row). It stays
+the factor of uncategorized cases because NBR 6118 Table 11.1 prescribes it for concrete
+structures, which NBR 8681 5.1.4 allows.
 
 ## Motivation
 
@@ -43,7 +67,7 @@ ultimate combination led by wind gets a twin `1.0G + 1.4W` (Table 1) with no oth
 action, numbered after the regular ultimate combinations. This RFC generalises that twin:
 
 - the favourable factor comes from the category of each permanent case (Table 1: 1.0 for every
-  row; Table 3: 0 for indirect actions) instead of one 1.0 for all;
+  row; Table 3: 0 for indirect actions, 0.9 for prestressing) instead of one 1.0 for all;
 - twins are also generated when another reversing variable action leads (a case marked
   `reverses_permanent`: earth or liquid pressure), or for every leading action on request
   (`favourable_twins: "all"`);
@@ -62,9 +86,9 @@ behaviour, with a note in the combinations.
 
 | nature | category | table row |
 |---|---|---|
-| permanent | `self_weight_steel`, `self_weight_precast`, `self_weight_cast` (cast in place), `industrialized` (precast walls and façades, drywall), `industrialized_in_situ` (industrialized elements with in-situ additions), `general` (masonry and finishes, screeds, equipment) | Table 1 |
-| permanent | `indirect` (support settlements, shrinkage) | Table 3 |
-| variable | `residential` (restricted access), `commercial` (offices, shops, public access), `storage` (libraries, archives, warehouses, workshops, garages), `temperature`, `truncated` (limited by a physical device: water in a rooftop tank or a swimming pool held by its overflow, ponding on a roof or terrace held by the parapet scuppers), `construction`; moving loads: `footbridge`, `road_bridge`, `rail_bridge`, `rail_bridge_specialized`, `crane_runway` | Tables 4 and 6 |
+| permanent | `self_weight_steel`, `equipment` (row of steel structures and equipment); `self_weight_precast`, `self_weight_timber`, `industrialized` (precast walls and façades, drywall) (row of precast, timber and industrialized elements); `self_weight_cast` (cast in place); `industrialized_in_situ` (industrialized elements with in-situ additions); `general` (masonry, finishes, screeds) | Table 1 |
+| permanent | `indirect` (support settlements, shrinkage), `prestress` | Table 3 |
+| variable | `residential` (restricted access), `commercial` (offices, shops, public access), `storage` (libraries, archives, warehouses, workshops, garages, roofs), `temperature`, `truncated` (limited by a physical device: water in a rooftop tank or a swimming pool held by its overflow, ponding on a roof or terrace held by the parapet scuppers), `silo_reservoir` (contents of silos and reservoirs: γ of truncated actions, ψ of Table 6 note d), `construction`; moving loads: `footbridge`, `road_bridge`, `rail_bridge`, `crane_runway` | Tables 4 and 6 |
 | wind | — | Tables 4 and 6 |
 | accidental | — | exceptional combinations |
 
@@ -73,34 +97,37 @@ rejected when the command is validated.
 
 ### 2. Project settings
 
-- **Approach for γ**: actions *considered separately* (γ per category, Tables 1 and 4) or
-  *grouped* (one γ per structure type, Tables 2 and 5). Structure types for the grouped
-  approach: large bridges (self-weight above 75 % of all actions), type 1 buildings and
-  bridges in general (variable loads above 5 kN/m²), type 2 buildings (not above 5 kN/m²).
-- Default: grouped, type 2 building (γg = γq = 1.4, today's ULS factors), so existing models
-  keep their ULS results.
-- As Table 5 note 1 allows, with grouped actions the indirect actions keep Table 3 and
-  temperature keeps Table 4.
+- **Approach for γ**: actions *considered separately* (γ per category, Tables 1 and 4; the
+  default) or *grouped* (one γ for the permanent actions, Table 2, and one for the variable
+  ones, Table 5). The 2025 edition has a single grouped row, so there is no structure type.
+- With the default (separated), wind takes 1.4 (Table 4) and uncategorized cases take 1.4, so
+  existing models keep their ULS results; the grouped approach gives wind 1.5.
+- As the note of Table 5 allows, with grouped actions the indirect actions and prestressing
+  keep Table 3 and temperature keeps Table 4.
+- **ψ0,ef of the companion actions**: in special combinations ψ0 (default) or ψ2 when the
+  leading action lasts a very short time (`special_companions`, 5.1.3.2); in exceptional
+  combinations ψ2 (default: explosions and impacts last a very short time), ψ0, or 0.7·ψ2
+  when fire leads (`exceptional_companions`, 5.1.3.3 and the note of Table 6).
 
 ### 3. Factors
 
 γ of permanent actions (unfavourable / favourable):
 
-| combination | steel s.w. | precast s.w. | cast in place s.w. | industrialized | industrialized + in situ | general and equipment | grouped: large bridges / type 1 / type 2 |
-|---|---|---|---|---|---|---|---|
-| normal | 1.25 / 1.0 | 1.30 / 1.0 | 1.35 / 1.0 | 1.35 / 1.0 | 1.40 / 1.0 | 1.50 / 1.0 | 1.30 / 1.35 / 1.40 (fav. 1.0) |
-| special or construction | 1.15 / 1.0 | 1.20 / 1.0 | 1.25 / 1.0 | 1.25 / 1.0 | 1.30 / 1.0 | 1.40 / 1.0 | 1.20 / 1.25 / 1.30 (fav. 1.0) |
-| exceptional | 1.10 / 1.0 | 1.15 / 1.0 | 1.15 / 1.0 | 1.15 / 1.0 | 1.20 / 1.0 | 1.30 / 1.0 | 1.10 / 1.15 / 1.20 (fav. 1.0) |
+| combination | steel s.w. and equipment | precast and timber s.w., industrialized | cast in place s.w. | industrialized + in situ | masonry, finishes, screeds (`general`) | grouped |
+|---|---|---|---|---|---|---|
+| normal | 1.25 / 1.0 | 1.30 / 1.0 | 1.35 / 1.0 | 1.40 / 1.0 | 1.50 / 1.0 | 1.35 / 1.0 |
+| special or construction | 1.15 / 1.0 | 1.20 / 1.0 | 1.25 / 1.0 | 1.30 / 1.0 | 1.40 / 1.0 | 1.25 / 1.0 |
+| exceptional | 1.10 / 1.0 | 1.15 / 1.0 | 1.15 / 1.0 | 1.20 / 1.0 | 1.30 / 1.0 | 1.15 / 1.0 |
 
-Indirect actions (Table 3): γε = 1.2 unfavourable, 0 favourable; 0 in exceptional
-combinations.
+Table 3: indirect actions γε = 1.2 unfavourable, 0 favourable; 0 in exceptional combinations.
+Prestressing γp = 1.20 unfavourable, 0.90 favourable in every combination type.
 
 γ of variable actions:
 
-| combination | truncated | temperature | wind | variable in general | grouped: bridges and type 1 / type 2 |
+| combination | truncated, silos and reservoirs | temperature | wind | variable in general | grouped |
 |---|---|---|---|---|---|
-| normal | 1.2 | 1.2 | 1.4 | 1.5 | 1.5 / 1.4 |
-| special or construction | 1.1 | 1.0 | 1.2 | 1.3 | 1.3 / 1.2 |
+| normal | 1.2 | 1.2 | 1.4 | 1.5 | 1.5 |
+| special or construction | 1.1 | 1.0 | 1.2 | 1.3 | 1.3 |
 | exceptional | 1.0 | 1.0 | 1.0 | 1.0 | 1.0 |
 
 ψ0, ψ1, ψ2 per category (Table 6):
@@ -109,27 +136,27 @@ combinations.
 |---|---|---|---|
 | residential | 0.5 | 0.4 | 0.3 |
 | commercial | 0.7 | 0.6 | 0.4 |
-| storage | 0.8 | 0.7 | 0.6 |
+| storage (and roofs) | 0.8 | 0.7 | 0.6 |
 | wind | 0.6 | 0.3 | 0 |
 | temperature | 0.6 | 0.5 | 0.3 |
+| silo_reservoir (note d) | 1.0 | 1.0 | 1.0 |
 | footbridge | 0.6 | 0.4 | 0.3 |
 | road_bridge | 0.7 | 0.5 | 0.3 |
-| rail_bridge | 0.8 | 0.7 | 0.5 |
-| rail_bridge_specialized | 1.0 | 1.0 | 0.6 |
+| rail_bridge | 1.0 | 1.0 | 0.6 |
 | crane_runway | 1.0 | 0.8 | 0.5 |
 
-With the notes of Table 6: in exceptional combinations led by an earthquake ψ2 may be taken
-as 0, and led by fire ψ2 may be multiplied by 0.7 (both as options of the exceptional
-combination, `exceptional_psi2` below).
+Truncated and construction actions have no row: they take 0.7 / 0.4 / 0.3 with a note, and the
+note points water in silos and reservoirs to `silo_reservoir`.
 
 A per-case override (`gamma`, `gamma_fav`, `psi0`, `psi1`, `psi2`) covers what the tables do
 not, or where another code prescribes its own factor. It replaces the table value in every
 combination type where that factor is used, and it is recorded in the combination name and in
 the report.
 
-Uncategorized cases keep today's factors in both approaches (γ 1.4 unfavourable, 1.0
-favourable for permanent actions; ψ0/ψ1/ψ2 = 0.7/0.4/0.3, wind 0.6/0.3/0), so a model without
-categories gives today's combinations.
+Uncategorized cases keep today's factors in both approaches, those of NBR 6118 Table 11.1 (γ
+1.4 unfavourable, 1.0 favourable for permanent actions; 1.3 / 1.2 permanent and 1.2 / 1.0
+variable in special and exceptional combinations; ψ0/ψ1/ψ2 = 0.7/0.4/0.3, wind 0.6/0.3/0), so a
+model without categories gives today's combinations.
 
 ### 4. Data model
 
@@ -143,7 +170,7 @@ pub struct LoadCase {
     /// Row of the NBR 8681 tables (RFC 0007). None: the MVP factors.
     pub category: Option<LoadCategory>,
     /// Per-case overrides of the table values.
-    pub gamma: Option<f64>,      // unfavourable γ, normal combinations
+    pub gamma: Option<f64>,      // unfavourable γ, every combination type
     pub gamma_fav: Option<f64>,  // favourable γ (permanent actions)
     pub psi0: Option<f64>,
     pub psi1: Option<f64>,
@@ -177,11 +204,11 @@ pub struct CombinationSettings {
 }
 
 pub struct Nbr8681Settings {
-    pub approach: Approach,               // separated | grouped (default)
-    pub structure: StructureType,         // large_bridge | type1 | type2 (default)
-    pub favourable_twins: TwinRule,       // auto (default) | all
-    pub special: bool,                    // ELU-ESP without a `construction` case (default false)
-    pub exceptional_psi2: ExceptionalPsi2, // table (default) | earthquake | fire
+    pub approach: Approach,                           // separated (default) | grouped
+    pub favourable_twins: TwinRule,                   // auto (default) | all
+    pub special: bool,                                // ELU-ESP without a `construction` case
+    pub special_companions: SpecialCompanions,        // psi0 (default) | psi2
+    pub exceptional_companions: ExceptionalCompanions, // psi2 (default) | psi0 | fire
 }
 ```
 
@@ -218,8 +245,8 @@ check.
 | Limit state | Combination | Expression |
 |---|---|---|
 | ULS normal | ELU | γg·G + γq·Q1 + Σ γq·ψ0j·Qj, every variable action leading in turn, with the permanent actions unfavourable and favourable |
-| ULS special / construction | ELU-ESP | same, with the factors of the special combinations and ψ0 or ψ2 as the code says |
-| ULS exceptional | ELU-EXC | γg·G + Fexc + Σ γq·ψ2j·Qj (accidental cases) |
+| ULS special / construction | ELU-ESP | same, with the factors of the special combinations and ψ0,ef = ψ0 or ψ2 (`special_companions`) |
+| ULS exceptional | ELU-EXC | γg·G + Fexc + Σ γq·ψ0j,ef·Qj (accidental cases; ψ0,ef = ψ2, ψ0 or 0.7·ψ2, `exceptional_companions`) |
 | SLS quasi-permanent | ELS-QP | G + Σ ψ2j·Qj |
 | SLS frequent | ELS-FREQ | G + ψ1·Q1 + Σ ψ2j·Qj (#19) |
 | SLS rare | ELS-RARA | G + Q1 + Σ ψ1j·Qj |
@@ -251,8 +278,8 @@ Separated approach (Tables 1, 4, 6):
   1.0·G1 + 1.0·G2 + 1.4·W
 - ELS-QP: G1 + G2 + 0.3·Q; ELS-FREQ1: G1 + G2 + 0.4·Q; ELS-FREQ2: G1 + G2 + 0.3·W + 0.3·Q
 
-Grouped approach, type 2 building (Tables 2, 5): 1.4·(G1 + G2) + 1.4·Q + 1.4·0.6·W and
-1.4·(G1 + G2) + 1.4·W + 1.4·0.5·Q, plus 1.0·(G1 + G2) + 1.4·W.
+Grouped approach (Tables 2, 5): 1.35·(G1 + G2) + 1.5·Q + 1.5·0.6·W and
+1.35·(G1 + G2) + 1.5·W + 1.5·0.5·Q, plus 1.0·(G1 + G2) + 1.5·W.
 
 The same building used as offices (`commercial`) changes only ψ: 1.5·0.7·Q in ELU2, 0.4·Q in
 ELS-QP, 0.6·Q in ELS-FREQ1; a parking floor (`storage`) uses 0.8 / 0.7 / 0.6. Today every case
@@ -262,10 +289,18 @@ gets ψ0 = 0.7, ψ1 = 0.4 and ψ2 = 0.3 whatever the occupancy.
 
 The `cladding` component adds the panels' weight as member loads on its supports, by
 tributary width, today into case `G`. With categories it writes them to a permanent case of
-their own with category `industrialized` (Table 1: 1.35 unfavourable / 1.0 favourable in
+their own with category `industrialized` (Table 1: 1.30 unfavourable / 1.0 favourable in
 normal combinations), so they do not inherit the self-weight's factors; the component records
 which case it wrote to, as it does today. In a steel building with the separated approach:
-ELU1 = 1.25·G + 1.35·GC + 1.5·Q + 1.4·0.6·W, and the wind twin 1.0·G + 1.0·GC + 1.4·W.
+ELU1 = 1.25·G + 1.30·GC + 1.5·Q + 1.4·0.6·W, and the wind twin 1.0·G + 1.0·GC + 1.4·W.
+
+### A water reservoir
+
+The water in a reservoir is a variable case of category `silo_reservoir`: γ 1.2 (truncated
+actions, Table 4; NBR 6118 11.4.1.3 also gives 1.2 for water) and ψ0 = ψ1 = ψ2 = 1.0 (Table 6
+note d). The quasi-permanent combination takes the full water load, which governs crack widths
+in water-retaining structures; with the ψ2 = 0.3 of an uncategorized or `truncated` case it
+would take 30 % of it.
 
 ### Stairs and guardrails
 
@@ -276,7 +311,8 @@ of category `self_weight_steel` (1.25 / 1.0 in normal combinations).
 ## Compatibility
 
 - Files: version 10. Older files load with every case uncategorized, no overrides and the
-  default settings (grouped, type 2 building, automatic twins, no special combinations).
+  default settings (separated approach, automatic twins, no special combinations, ψ0,ef = ψ0
+  in special and ψ2 in exceptional combinations).
 - Results: a model without categories keeps its ULS, quasi-permanent, frequent and rare
   combinations and the wind twins of #30, names included. The one change for such a model:
   accidental cases, accepted but ignored until now, produce ELU-EXC combinations, which the
@@ -288,8 +324,13 @@ of category `self_weight_steel` (1.25 / 1.0 in normal combinations).
 
 - The frequent fatigue combination with ψ1,fad of Table 7 (bridges and crane runways, with
   the number of cycles N); the categories keep room for it.
-- Seismic actions as a nature of their own (the earthquake option only changes ψ2 in ELU-EXC).
-- Deriving the structure type of the grouped approach from the loads (the user chooses it).
+- Seismic actions (NBR 15421); the 2025 edition of NBR 8681 has no earthquake ψ2 note.
+- The adjustment factor γn and the importance factor I of 5.3.3 and 5.3.4 (Sd = γn·I·S(γf·Fk)),
+  whose values come from the specific standards: a later project-level factor.
+- Mutually exclusive variable cases (two wind directions, tank cells full or empty) and
+  leaving out a favourable companion (5.1.4.2): today every variable case accompanies every
+  other one. A follow-up.
+- The 2003 edition.
 - Categories for the other regions' rule sets (ASCE 7 L vs Lr, EN 1990 categories A–H).
 
 ## Verification
@@ -301,9 +342,10 @@ Benchmarks built from the tables with hand-written expected combinations (number
   ELS-FREQ);
 - a model with wind uplift (favourable γg = 1.0, #18) and one with a `reverses_permanent`
   earth-pressure case;
-- a model with an accidental case (ELU-EXC, with the earthquake and fire options of ψ2);
+- a model with an accidental case (ELU-EXC, ψ0,ef = ψ2) and one led by fire (0.7·ψ2);
 - the separated approach (steel self-weight 1.25, temperature and truncated actions 1.2, wind
-  1.4) and the grouped one for type 1 and type 2 buildings;
+  1.4) and the grouped one (1.35 / 1.5, temperature 1.2);
+- a water reservoir (`silo_reservoir`, ψ = 1.0);
 - a model without categories whose combinations equal today's, names included.
 
 Unit tests: serde round-trip of a version 9 file (defaults) and of every new field; the

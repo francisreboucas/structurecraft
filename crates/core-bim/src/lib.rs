@@ -28,9 +28,9 @@ pub use element::{
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};
 pub use loads::{
-    Approach, Combination, CombinationSettings, ExceptionalPsi2, LimitState, LoadCase,
-    LoadCategory, LoadDirection, LoadNature, MemberLoad, Nbr8681Settings, NodalLoad, StructureType,
-    TwinRule,
+    Approach, Combination, CombinationSettings, ExceptionalCompanions, LimitState, LoadCase,
+    LoadCategory, LoadDirection, LoadNature, MemberLoad, Nbr8681Settings, NodalLoad,
+    SpecialCompanions, TwinRule,
 };
 pub use model::{
     DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, MemberType, Model,

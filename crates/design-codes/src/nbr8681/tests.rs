@@ -3,8 +3,8 @@
 //! without categories.
 
 use core_bim::{
-    Approach, ExceptionalPsi2, LimitState, LoadCase, LoadCategory as Cat, LoadNature,
-    Nbr8681Settings, StructureType, TwinRule,
+    Approach, ExceptionalCompanions, LimitState, LoadCase, LoadCategory as Cat, LoadNature,
+    Nbr8681Settings, SpecialCompanions, TwinRule,
 };
 
 use super::{combinations, normal_combinations, notes};
@@ -34,6 +34,13 @@ fn uls(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<String> {
 fn separated() -> Nbr8681Settings {
     Nbr8681Settings {
         approach: Approach::Separated,
+        ..Default::default()
+    }
+}
+
+fn grouped() -> Nbr8681Settings {
+    Nbr8681Settings {
+        approach: Approach::Grouped,
         ..Default::default()
     }
 }
@@ -218,14 +225,8 @@ fn uncategorized_models_keep_the_mvp_combinations() {
             mvp::normal_combinations(cases),
             "{cases:?}"
         );
-        // the approach and the structure type do not change uncategorized cases
-        for s in [
-            separated(),
-            Nbr8681Settings {
-                structure: StructureType::Type1,
-                ..Default::default()
-            },
-        ] {
+        // the approach does not change uncategorized cases (but grouped wind takes Table 5)
+        for s in [separated(), grouped()] {
             let wind_grouped = s.approach == Approach::Grouped
                 && cases.iter().any(|c| c.nature == LoadNature::Wind);
             if !wind_grouped {
@@ -239,7 +240,8 @@ fn uncategorized_models_keep_the_mvp_combinations() {
     }
 }
 
-/// NBR 8681 Table 1: γg = 1.4 unfavourable, 1.0 favourable; γq = 1.4; wind ψ0 = 0.6.
+/// Uncategorized cases (NBR 6118 Table 11.1): γg = 1.4 unfavourable, 1.0 favourable; γq = 1.4;
+/// wind (NBR 8681 Table 4, separated) 1.4, ψ0 = 0.6.
 #[test]
 fn wind_led_combination_has_a_favourable_permanent_twin() {
     let cases = [
@@ -323,43 +325,89 @@ fn office_building_separated() {
     assert_eq!(c[4], "ELS-FREQ1: 1.00G1+1.00G2+0.70Q");
 }
 
-/// The residential building with grouped actions, type 2 (Tables 2 and 5: 1.4 / 1.4) and type 1
-/// (1.35 / 1.5).
+/// The residential building with grouped actions: one row in Tables 2 and 5 (2025 edition),
+/// 1.35 for the permanent actions and 1.5 for the variable ones, wind included.
 #[test]
 fn residential_building_grouped() {
     let cases = residential_building(Cat::Residential);
     assert_eq!(
-        uls(&cases, &Nbr8681Settings::default()),
-        [
-            "ELU1: 1.40G1+1.40G2+1.40Q+0.84W",
-            "ELU2: 1.40G1+1.40G2+0.70Q+1.40W",
-            "ELU3: 1.00G1+1.00G2+1.40W",
-        ]
-    );
-    let type1 = Nbr8681Settings {
-        structure: StructureType::Type1,
-        ..Default::default()
-    };
-    assert_eq!(
-        uls(&cases, &type1),
+        uls(&cases, &grouped()),
         [
             "ELU1: 1.35G1+1.35G2+1.50Q+0.90W",
             "ELU2: 1.35G1+1.35G2+0.75Q+1.50W",
             "ELU3: 1.00G1+1.00G2+1.50W",
         ]
     );
-    let large_bridge = Nbr8681Settings {
-        structure: StructureType::LargeBridge,
-        ..Default::default()
-    };
+}
+
+/// Table 1 of the 2025 edition: equipment joins the steel row (1.25 / 1.15 / 1.10); timber
+/// and industrialized elements join the precast row (1.30 / 1.20 / 1.15); industrialized
+/// elements with in-situ additions 1.40 / 1.30 / 1.20; masonry and finishes 1.50 / 1.40 / 1.30.
+#[test]
+fn table_1_rows_of_the_2025_edition() {
+    let cases = [
+        cat("S", Cat::SelfWeightSteel),
+        cat("E", Cat::Equipment),
+        cat("P", Cat::SelfWeightPrecast),
+        cat("T", Cat::SelfWeightTimber),
+        cat("I", Cat::Industrialized),
+        cat("J", Cat::IndustrializedInSitu),
+        cat("C", Cat::SelfWeightCast),
+        cat("M", Cat::General),
+        cat("Q", Cat::Construction),
+        case("A", LoadNature::Accidental),
+    ];
     assert_eq!(
-        uls(&cases, &large_bridge)[0],
-        "ELU1: 1.30G1+1.30G2+1.50Q+0.90W"
+        uls(&cases, &separated()),
+        [
+            "ELU1: 1.25S+1.25E+1.30P+1.30T+1.30I+1.40J+1.35C+1.50M+1.50Q",
+            "ELU-ESP2: 1.15S+1.15E+1.20P+1.20T+1.20I+1.30J+1.25C+1.40M+1.30Q",
+            "ELU-EXC3: 1.10S+1.10E+1.15P+1.15T+1.15I+1.20J+1.15C+1.30M+1.00A+0.30Q",
+        ]
     );
 }
 
+/// Silos and reservoirs (Table 6 note d): ψ0 = ψ1 = ψ2 = 1.0, γ of truncated actions (Table 4:
+/// 1.2 / 1.1 / 1.0) when separated, Table 5 (1.5) when grouped.
+#[test]
+fn silos_and_reservoirs() {
+    let cases = [
+        cat("G", Cat::SelfWeightCast),
+        cat("R", Cat::SiloReservoir),
+        cat("Q", Cat::Residential),
+    ];
+    assert_eq!(
+        names(&cases, &separated()),
+        [
+            "ELU1: 1.35G+1.20R+0.75Q",
+            "ELU2: 1.35G+1.20R+1.50Q",
+            "ELS-QP: 1.00G+1.00R+0.30Q",
+            "ELS-FREQ1: 1.00G+1.00R+0.30Q",
+            "ELS-FREQ2: 1.00G+1.00R+0.40Q",
+            "ELS-RARA1: 1.00G+1.00R+0.40Q",
+            "ELS-RARA2: 1.00G+1.00R+1.00Q",
+        ]
+    );
+    assert_eq!(uls(&cases, &grouped())[0], "ELU1: 1.35G+1.50R+0.75Q");
+    assert!(notes(&cases, &separated()).is_empty());
+}
+
+/// Railway bridges have one row in Table 6 of the 2025 edition: 1.0 / 1.0 / 0.6.
+#[test]
+fn railway_bridges() {
+    let cases = [
+        cat("G", Cat::SelfWeightCast),
+        cat("L", Cat::RailBridge),
+        case("W", LoadNature::Wind),
+    ];
+    let n = names(&cases, &separated());
+    assert_eq!(n[1], "ELU2: 1.35G+1.50L+1.40W");
+    assert_eq!(n[3], "ELS-QP: 1.00G+0.60L");
+    assert_eq!(n[4], "ELS-FREQ1: 1.00G+1.00L");
+}
+
 /// RFC 0007 example "Cladding panels": a steel building with the panels in a case of their
-/// own (`industrialized`, 1.35 / 1.0), separated approach.
+/// own (`industrialized`, 1.30 / 1.0 in the 2025 edition), separated approach.
 #[test]
 fn cladding_panels_industrialized() {
     let cases = [
@@ -371,8 +419,8 @@ fn cladding_panels_industrialized() {
     assert_eq!(
         names(&cases, &separated()),
         [
-            "ELU1: 1.25G+1.35GC+1.50Q+0.84W",
-            "ELU2: 1.25G+1.35GC+1.05Q+1.40W",
+            "ELU1: 1.25G+1.30GC+1.50Q+0.84W",
+            "ELU2: 1.25G+1.30GC+1.05Q+1.40W",
             "ELU3: 1.00G+1.00GC+1.40W",
             "ELS-QP: 1.00G+1.00GC+0.40Q",
             "ELS-FREQ1: 1.00G+1.00GC+0.60Q",
@@ -431,39 +479,59 @@ fn separated_truncated_and_temperature() {
             "ELU4: 1.00G+1.40W",
         ]
     );
-    // grouped (type 1): temperature keeps Table 4 (Table 5 note 1), the rest 1.5, G 1.35
-    let type1 = Nbr8681Settings {
-        structure: StructureType::Type1,
-        ..Default::default()
-    };
-    assert_eq!(uls(&cases, &type1)[0], "ELU1: 1.35G+1.20T+1.05R+0.90W");
+    // grouped: temperature keeps Table 4 (Table 5 note), the rest 1.5, G 1.35
+    assert_eq!(uls(&cases, &grouped())[0], "ELU1: 1.35G+1.20T+1.05R+0.90W");
 }
 
-/// Indirect actions (Table 3): 1.2 unfavourable, 0 favourable and in exceptional combinations,
-/// with both approaches.
+/// Indirect actions (Table 3): 1.2 unfavourable, 0 favourable and in exceptional
+/// combinations; prestressing (Table 3, 2025 edition): 1.2 unfavourable, 0.9 favourable in
+/// every combination type. Both keep Table 3 with grouped actions.
 #[test]
-fn indirect_actions_keep_table_3() {
+fn indirect_actions_and_prestress_keep_table_3() {
     let cases = [
         cat("G", Cat::SelfWeightCast),
         cat("S", Cat::Indirect),
+        cat("P", Cat::Prestress),
         case("W", LoadNature::Wind),
         case("A", LoadNature::Accidental),
     ];
-    for s in [separated(), Nbr8681Settings::default()] {
-        let g = if s.approach == Approach::Separated {
-            ["1.35", "1.15"]
-        } else {
-            ["1.40", "1.20"]
-        };
+    // cast in place 1.35 / 1.15 in both approaches; wind 1.4 separated, 1.5 grouped
+    for (s, w) in [(separated(), "1.40"), (grouped(), "1.50")] {
         assert_eq!(
             uls(&cases, &s),
             [
-                format!("ELU1: {}G+1.20S+1.40W", g[0]),
-                "ELU2: 1.00G+1.40W".to_string(),
-                format!("ELU-EXC3: {}G+1.00A", g[1]),
+                format!("ELU1: 1.35G+1.20S+1.20P+{w}W"),
+                format!("ELU2: 1.00G+0.90P+{w}W"),
+                "ELU-EXC3: 1.15G+1.20P+1.00A".to_string(),
             ]
         );
     }
+}
+
+/// An override replaces the table value in every combination type (RFC 0007 §3): water at
+/// γ = 1.2 (NBR 6118 11.4.1.3) in normal, special and exceptional combinations.
+#[test]
+fn overrides_apply_to_every_combination_type() {
+    let mut w = cat("H", Cat::Truncated);
+    w.gamma = Some(1.2);
+    let mut g = cat("G", Cat::SelfWeightCast);
+    g.gamma_fav = Some(0.9);
+    let cases = [g, w, case("A", LoadNature::Accidental)];
+    let s = Nbr8681Settings {
+        special: true,
+        favourable_twins: TwinRule::All,
+        ..Default::default()
+    };
+    assert_eq!(
+        uls(&cases, &s),
+        [
+            "ELU1: 1.35G+1.20H*",
+            "ELU2: 0.90G*+1.20H*",
+            "ELU-ESP3: 1.25G+1.20H*",
+            "ELU-ESP4: 0.90G*+1.20H*",
+            "ELU-EXC5: 1.15G+1.00A+0.36H*",
+        ]
+    );
 }
 
 /// A `reverses_permanent` case (earth pressure) gets a twin like wind; overrides are marked.
@@ -490,9 +558,9 @@ fn reversing_case_and_overrides() {
     );
 }
 
-/// ELU-EXC (5.1.3.3): γg of exceptional combinations (grouped type 2: 1.2; uncategorized cases
-/// take that column too), Fexc, and γq = 1.0 with ψ2; the earthquake (ψ2 = 0) and fire
-/// (0.7·ψ2) options of Table 6. Numbered after the ELU combinations and their twins.
+/// ELU-EXC (5.1.3.3): γg of exceptional combinations (uncategorized: 1.2, NBR 6118 Table
+/// 11.1), Fexc, and γq = 1.0 with ψ0,ef = ψ2 (default), ψ0, or 0.7·ψ2 when fire leads (Table 6
+/// note). Numbered after the ELU combinations and their twins.
 #[test]
 fn exceptional_combinations() {
     let cases = [
@@ -505,15 +573,15 @@ fn exceptional_combinations() {
     assert_eq!(
         uls(&cases, &s),
         [
-            "ELU1: 1.40G+1.40Q+0.84W",
-            "ELU2: 1.40G+0.98Q+1.40W",
+            "ELU1: 1.40G+1.50Q+0.84W",
+            "ELU2: 1.40G+1.05Q+1.40W",
             "ELU3: 1.00G+1.40W",
             "ELU-EXC4: 1.20G+1.00A+0.40Q",
         ]
     );
-    s.exceptional_psi2 = ExceptionalPsi2::Earthquake;
-    assert_eq!(uls(&cases, &s)[3], "ELU-EXC4: 1.20G+1.00A");
-    s.exceptional_psi2 = ExceptionalPsi2::Fire;
+    s.exceptional_companions = ExceptionalCompanions::Psi0;
+    assert_eq!(uls(&cases, &s)[3], "ELU-EXC4: 1.20G+1.00A+0.70Q+0.60W");
+    s.exceptional_companions = ExceptionalCompanions::Fire;
     assert_eq!(uls(&cases, &s)[3], "ELU-EXC4: 1.20G+1.00A+0.28Q");
     // an uncategorized model only gains the ELU-EXC combinations
     let plain = [
@@ -546,6 +614,12 @@ fn construction_cases_lead_special_combinations() {
             "ELU-ESP3: 1.15G+0.65Q+1.30C",
         ]
     );
+    // a construction action of very short duration: ψ0,ef = ψ2
+    let s = Nbr8681Settings {
+        special_companions: SpecialCompanions::Psi2,
+        ..Default::default()
+    };
+    assert_eq!(uls(&cases, &s)[2], "ELU-ESP3: 1.15G+0.39Q+1.30C");
 }
 
 #[test]
@@ -567,4 +641,9 @@ fn notes_report_mvp_factors_and_untabulated_psi() {
         notes(&residential_building(Cat::Residential), &special),
         ["note.nbr8681_special_psi0"]
     );
+    let chosen = Nbr8681Settings {
+        special_companions: SpecialCompanions::Psi2,
+        ..special
+    };
+    assert!(notes(&residential_building(Cat::Residential), &chosen).is_empty());
 }

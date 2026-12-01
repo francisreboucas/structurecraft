@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "name": "Column under a water reservoir (NBR 8681:2025, silos and reservoirs)",
+  "source": "Column 3 m, fixed base, no self-weight; every load is a vertical force at the top, so the axial force follows from statics as the sum of the factored loads (the analysis reports N with compression positive). Factors of ABNT NBR 8681:2025 as RFC 0007 section 3 transcribes its tables. Actions considered separately. G cast-in-place self-weight 100 kN (Table 1: 1.35 / 1.0), R water in the reservoir 60 kN (silo_reservoir: γ of truncated actions, Table 4: 1.2; Table 6 note d: ψ0 = ψ1 = ψ2 = 1.0), Q residential floor load 40 kN (Table 4: 1.5; Table 6: 0.5 / 0.4 / 0.3). ELU1 (Q leading) = 1.35·100 + 1.2·1.0·60 + 1.5·40 = 267 kN; ELU2 (R leading) = 135 + 1.2·60 + 1.5·0.5·40 = 237 kN; ELS-QP = 100 + 1.0·60 + 0.3·40 = 172 kN; ELS-FREQ1 (Q leading) = 100 + 1.0·60 + 0.4·40 = 176 kN. With the ψ of the MVP (0.7 / 0.4 / 0.3) the quasi-permanent combination would take 0.3·60 = 18 kN of water instead of 60 kN.",
+  "workspace": "br-abnt",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "update_load_case",
+      "id": "G",
+      "category": "self_weight_cast"
+    },
+    {
+      "op": "create_load_case",
+      "id": "R",
+      "nature": "variable",
+      "category": "silo_reservoir"
+    },
+    {
+      "op": "update_load_case",
+      "id": "Q",
+      "category": "residential"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -100000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "R",
+      "force": [
+        0,
+        0,
+        -60000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        3.0
+      ],
+      "case": "Q",
+      "force": [
+        0,
+        0,
+        -40000
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU1:",
+      "value": 267000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELU2:",
+      "value": 237000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-QP:",
+      "value": 172000,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-FREQ1:",
+      "value": 176000,
+      "tol": 1e-06
+    }
+  ]
+}

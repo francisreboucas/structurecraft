@@ -701,6 +701,9 @@ bom.manufacturer = Manufacturer
 ## Applications and components
 cmd.create_component = Create component
 cmd.delete_component = Delete component
+comp.disc.steel = Steel structure
+comp.disc.concrete = Concrete structure
+comp.disc.general = Building extras
 comp.cat.beam_beam = Beam to beam
 comp.cat.beam_column = Beam to column
 comp.cat.bases = Bases and anchorage

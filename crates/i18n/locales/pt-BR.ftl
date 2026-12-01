@@ -700,6 +700,9 @@ bom.manufacturer = Fabricante
 ## Aplicações e componentes
 cmd.create_component = Criar componente
 cmd.delete_component = Excluir componente
+comp.disc.steel = Estrutura metálica
+comp.disc.concrete = Estrutura de concreto
+comp.disc.general = Complementos da edificação
 comp.cat.beam_beam = Viga-viga
 comp.cat.beam_column = Viga-pilar
 comp.cat.bases = Bases e ancoragens

@@ -117,6 +117,8 @@ pub enum Quantity {
     LinearLoad,
     /// Area loads (slab loads, pressures).
     Pressure,
+    /// Unit weights (of water or soil in hydrostatic loads).
+    UnitWeight,
     Deflection,
     /// Crack widths (tenths of a millimetre matter).
     CrackWidth,
@@ -169,11 +171,13 @@ impl UnitSystem {
             (Self::SiKn, Stress) => ("MPa", 1e-6, 1),
             (Self::SiKn, LinearLoad) => ("kN/m", 1e-3, 2),
             (Self::SiKn, Pressure) => ("kPa", 1e-3, 2),
+            (Self::SiKn, UnitWeight) => ("kN/m³", 1e-3, 2),
             (Self::MksTf, Force) => ("tf", 1.0 / TF, 2),
             (Self::MksTf, Moment) => ("tf·m", 1.0 / TF, 2),
             (Self::MksTf, Stress) => ("kgf/cm²", 1.0 / (TF * 10.0), 1),
             (Self::MksTf, LinearLoad) => ("tf/m", 1.0 / TF, 3),
             (Self::MksTf, Pressure) => ("tf/m²", 1.0 / TF, 3),
+            (Self::MksTf, UnitWeight) => ("tf/m³", 1.0 / TF, 3),
             (Self::Imperial, Length) => ("ft", 1.0 / FT, 2),
             (Self::Imperial, SectionLength) => ("in", 1.0 / IN, 2),
             (Self::Imperial, Area) => ("in²", 1.0 / (IN * IN), 2),
@@ -184,6 +188,7 @@ impl UnitSystem {
             (Self::Imperial, Stress) => ("ksi", 1.0 / 6.894_757e6, 2),
             (Self::Imperial, LinearLoad) => ("kip/ft", FT / KIP, 3),
             (Self::Imperial, Pressure) => ("psf", FT * FT / (KIP / 1000.0), 1),
+            (Self::Imperial, UnitWeight) => ("pcf", FT * FT * FT / (KIP / 1000.0), 1),
         }
     }
 }
@@ -258,6 +263,9 @@ mod tests {
             "20.0 psf"
         );
         assert_eq!(br.quantity(Quantity::Pressure, 1_500.0), "1,50 kPa");
+        assert_eq!(br.quantity(Quantity::UnitWeight, 10_000.0), "10,00 kN/m³");
+        // water: 62.4 lb/ft³
+        assert_eq!(us.quantity(Quantity::UnitWeight, 9_806.65), "62.4 pcf");
         // a difference of 1 K is 1.8 °F
         assert_eq!(
             br.quantity(Quantity::TemperatureDifference, -15.0),

@@ -864,6 +864,206 @@ pub fn show(
                 }
             }
         }
+        // panel loads (RFC 0008): an arrow at a point, a row of arrows along a line, a
+        // translucent fill of the loaded area with a few arrows, a triangle of arrows growing
+        // with depth for water or soil on a wall, "ΔT" at the panel's centre
+        for l in shown.panel_loads.values() {
+            use app_api::core_bim::{ElementKind, PanelLoadDirection, PanelLoadKind, WallFrame};
+            let Some(e) = shown.elements.get(&l.element) else {
+                continue;
+            };
+            // the global point of panel coordinates and the direction of `normal`
+            let (slab_z, wall) = match &e.kind {
+                ElementKind::Slab { outline, .. } => (outline.first().map(|p| p.z), None),
+                _ => (None, WallFrame::of(e)),
+            };
+            let to3 = |p: [f64; 2]| -> V3 {
+                match (slab_z, wall) {
+                    (Some(z), _) => V3::new(p[0], p[1], z),
+                    (_, Some(w)) => {
+                        let q = w.point(p);
+                        V3::new(q.x, q.y, q.z)
+                    }
+                    _ => V3::new(p[0], p[1], 0.0),
+                }
+            };
+            let normal = match wall {
+                Some(w) => {
+                    let n = w.normal();
+                    V3::new(n[0], n[1], n[2])
+                }
+                None if slab_z.is_some() => V3::new(0.0, 0.0, -1.0),
+                None => continue,
+            };
+            let dir = match l.direction {
+                PanelLoadDirection::Normal => normal,
+                PanelLoadDirection::Gravity => V3::new(0.0, 0.0, -1.0),
+                PanelLoadDirection::X => X,
+                PanelLoadDirection::Y => V3::new(0.0, 1.0, 0.0),
+                PanelLoadDirection::Z => V3::new(0.0, 0.0, 1.0),
+            };
+            let col = case_color(&l.case);
+            let s = Stroke::new(1.2, col);
+            let text = |p: Pos2, label: String| {
+                painter.text(
+                    p + Vec2::new(0.0, -3.0),
+                    Align2::CENTER_BOTTOM,
+                    format!("{} {label}", l.case),
+                    FontId::proportional(11.0),
+                    col,
+                );
+            };
+            // an arrow ending at `p` along the load, `len` long; its tail on screen
+            let arrow = |p: V3, q: f64, len: f64, stroke: Stroke| -> Option<Pos2> {
+                let d = dir.mul(if q < 0.0 { -1.0 } else { 1.0 });
+                let (tail, head) = (pr.project(p.sub(d.mul(len)))?, pr.project(p)?);
+                if len > 0.05 {
+                    painter.arrow(tail.0, head.0 - tail.0, stroke);
+                }
+                Some(tail.0)
+            };
+            let outline: Vec<[f64; 2]> = if l.points.is_empty() {
+                app_api::core_bim::panel_outline(e).unwrap_or_default()
+            } else {
+                l.points.clone()
+            };
+            let centre = {
+                let n = outline.len().max(1) as f64;
+                outline
+                    .iter()
+                    .fold([0.0, 0.0], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n])
+            };
+            let lift = if l.case == "G" { 0.45 } else { 0.85 };
+            match l.kind {
+                PanelLoadKind::Point => {
+                    if let Some(p) = l.points.first()
+                        && let Some(t) = arrow(to3(*p), l.q, 1.2, Stroke::new(2.2, col))
+                    {
+                        text(t, scene.fmt.quantity(Quantity::Force, l.q.abs()));
+                    }
+                }
+                PanelLoadKind::Line => {
+                    let (Some(a), Some(b)) = (l.points.first(), l.points.get(1)) else {
+                        continue;
+                    };
+                    let (q1, q2) = (l.q, l.q2.unwrap_or(l.q));
+                    let qmax = q1.abs().max(q2.abs());
+                    if qmax <= 0.0 {
+                        continue;
+                    }
+                    let n = 6;
+                    let mut tails = vec![];
+                    for k in 0..=n {
+                        let u = k as f64 / n as f64;
+                        let q = q1 + (q2 - q1) * u;
+                        let p = to3([a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]);
+                        tails.extend(arrow(p, q, 0.18 + (lift - 0.18) * q.abs() / qmax, s));
+                    }
+                    if tails.len() == n + 1 {
+                        painter.add(Shape::line(tails.clone(), s));
+                        let label = if q1 == q2 {
+                            scene.fmt.quantity(Quantity::LinearLoad, q1)
+                        } else {
+                            format!(
+                                "{} → {}",
+                                scene.fmt.quantity(Quantity::LinearLoad, q1),
+                                scene.fmt.quantity(Quantity::LinearLoad, q2)
+                            )
+                        };
+                        text(tails[n / 2], label);
+                    }
+                }
+                PanelLoadKind::Hydrostatic if wall.is_some() => {
+                    // arrows down the face at the area's centre, growing with depth below z0
+                    let (lo, hi) = outline.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+                        (lo.min(p[1]), hi.max(p[1]))
+                    });
+                    let top = l.z0.unwrap_or(hi).min(hi);
+                    if top <= lo {
+                        continue;
+                    }
+                    let pmax = l.pressure_at(lo).abs().max(l.pressure_at(top).abs());
+                    if pmax <= 0.0 {
+                        continue;
+                    }
+                    let n = 6;
+                    let mut tails = vec![];
+                    for k in 0..=n {
+                        let z = top - (top - lo) * k as f64 / n as f64;
+                        let p = l.pressure_at(z);
+                        tails.extend(arrow(
+                            to3([centre[0], z]),
+                            p,
+                            (lift + 0.4) * p.abs() / pmax,
+                            s,
+                        ));
+                    }
+                    if tails.len() == n + 1 {
+                        painter.add(Shape::line(tails.clone(), s));
+                        if let Some(edge) = pr.project(to3([centre[0], lo])) {
+                            painter.line_segment([tails[n], edge.0], s);
+                        }
+                        text(
+                            tails[0],
+                            format!(
+                                "γ {}",
+                                scene
+                                    .fmt
+                                    .quantity(Quantity::UnitWeight, l.gamma.unwrap_or(0.0))
+                            ),
+                        );
+                    }
+                }
+                PanelLoadKind::Pressure | PanelLoadKind::Hydrostatic => {
+                    // the loaded area filled in the load colour, outlined, with a few arrows
+                    let p = l.pressure_at(slab_z.unwrap_or(0.0));
+                    let screen: Option<Vec<Pos2>> = outline
+                        .iter()
+                        .map(|q| pr.project(to3(*q)).map(|x| x.0))
+                        .collect();
+                    if let Some(pts) = screen {
+                        let flat: Vec<solids::DVec2> = outline
+                            .iter()
+                            .map(|q| solids::DVec2::new(q[0], q[1]))
+                            .collect();
+                        let mut mesh = egui::Mesh::default();
+                        let fill = col.gamma_multiply(0.22);
+                        for q in &pts {
+                            mesh.colored_vertex(*q, fill);
+                        }
+                        for t in solids::polygon::triangulate(&flat) {
+                            mesh.add_triangle(t[0] as u32, t[1] as u32, t[2] as u32);
+                        }
+                        painter.add(Shape::mesh(mesh));
+                        painter.add(Shape::closed_line(pts, s));
+                    }
+                    let mut first = None;
+                    for q in std::iter::once(centre).chain(
+                        outline
+                            .iter()
+                            .take(4)
+                            .map(|v| [(v[0] + centre[0]) / 2.0, (v[1] + centre[1]) / 2.0]),
+                    ) {
+                        let t = arrow(to3(q), p, lift, s);
+                        first = first.or(t);
+                    }
+                    if let Some(t) = first {
+                        text(t, scene.fmt.quantity(Quantity::Pressure, p.abs()));
+                    }
+                }
+                PanelLoadKind::Temperature => {
+                    if let Some((p, _)) = pr.project(to3(centre)) {
+                        painter.text(
+                            p + Vec2::new(0.0, -4.0),
+                            Align2::CENTER_BOTTOM,
+                            format!("{} ΔT", l.case),
+                            FontId::proportional(11.0),
+                            col,
+                        );
+                    }
+                }
+            }
+        }
         // support movements: a short double-headed arrow at the base, along the translation
         // (or the rotation's axis when it only turns)
         for d in shown.imposed_displacements.values() {
@@ -1634,6 +1834,100 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Panel loads (RFC 0008) are drawn on their slab or wall with their values: an arrow at a
+    /// point, a row along a line, a filled area, water against a wall, "ΔT".
+    #[test]
+    fn panel_loads_are_drawn() {
+        use app_api::{Command, ExecContext, Session};
+        struct NoSolids;
+        impl SolidsView for NoSolids {
+            fn image(&mut self, _: Rect, _: &Camera) -> Option<egui::TextureId> {
+                None
+            }
+            fn pick(&self, _: solids::Ray) -> Option<Id> {
+                None
+            }
+        }
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_level", "name": "L1", "elevation": 3.0},
+            {"op": "create_slab", "level": "L1", "name": "L1A", "thickness": 0.12,
+             "outline": [[0, 0], [6, 0], [6, 5], [0, 5]], "material": "C30"},
+            {"op": "create_wall", "start": [10, 0], "end": [14, 0], "base": 0, "top": 3,
+             "thickness": 0.2, "material": "C30", "name": "PAR1"},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "kind": "point",
+             "q": 10000, "points": [[2.5, 2]]},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "kind": "line",
+             "q": 5000, "points": [[0, 4], [6, 4]]},
+            {"op": "add_panel_load", "element": "L1A", "case": "Q", "q": 3000,
+             "points": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]},
+            {"op": "add_panel_load", "element": "PAR1", "case": "Q", "kind": "hydrostatic",
+             "gamma": 10000, "z0": 3},
+            {"op": "add_panel_load", "element": "PAR1", "case": "Q", "kind": "temperature",
+             "dt": 10}
+        ]))
+        .unwrap();
+        s.execute(
+            &cmds,
+            &ExecContext::local_human(app_api::core_bim::Origin::Cli, "t"),
+        )
+        .unwrap();
+        let m = s.model();
+        let mut cam = Camera::default();
+        cam.fit(V3::new(0.0, 0.0, 0.0), V3::new(14.0, 5.0, 3.0));
+        let fmt = Formatter::new(app_api::i18n::Locale::EnUs, app_api::i18n::UnitSystem::SiKn);
+        let (u, sel, err) = (HashMap::new(), BTreeSet::new(), BTreeSet::new());
+        let scene = Scene {
+            model: m,
+            ghost: None,
+            utilization: &u,
+            selection: &sel,
+            errors: &err,
+            results: None,
+            fmt: &fmt,
+            legend: Legend::default(),
+            place: None,
+        };
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+            ..Default::default()
+        };
+        let mut full = ctx.run_ui(input, |ui| {
+            show(
+                ui,
+                &mut cam,
+                &ViewOptions::default(),
+                &scene,
+                &mut None,
+                &mut NoSolids,
+            );
+        });
+        full.textures_delta.clear();
+        fn collect(s: &Shape, out: &mut Vec<String>, meshes: &mut usize) {
+            match s {
+                Shape::Text(t) => out.push(t.galley.text().to_string()),
+                Shape::Mesh(_) => *meshes += 1,
+                Shape::Vec(v) => v.iter().for_each(|s| collect(s, out, meshes)),
+                _ => {}
+            }
+        }
+        let (mut texts, mut meshes) = (vec![], 0);
+        for c in &full.shapes {
+            collect(&c.shape, &mut texts, &mut meshes);
+        }
+        for want in [
+            "Q 10.00 kN",
+            "Q 5.00 kN/m",
+            "Q 3.00 kPa",
+            "Q γ 10.00 kN/m³",
+            "Q ΔT",
+        ] {
+            assert!(texts.iter().any(|t| t == want), "{want} not in {texts:?}");
+        }
+        assert!(meshes >= 1, "the loaded area is filled");
+    }
 
     /// The pointer snaps to a grid crossing on any level, else along a grid line of a level
     /// (to 5 cm), and to nothing away from the guides.

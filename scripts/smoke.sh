@@ -106,6 +106,26 @@ sf="$OUT/slab-cli.stcad"
 "$STCAD" member add "$sf" --kind column --from 0,0,0 --to 0,0,3 --material C25 --section 20x30 --name P9
 "$STCAD" footing add "$sf" --column P9 --b 1.0 --l 1.0 --h 0.4 --material C25 --soil 200 --name F9
 "$STCAD" validate "$sf"
+# panel loads of RFC 0008 on the slab and on a wall: listed in words, analysed, deleted by id
+"$STCAD" wall add "$sf" --from 6,0 --to 10,0 --base 0 --top 3 --t 0.2 --material C25 --name PAR9
+"$STCAD" load case "$sf" H --nature variable
+"$STCAD" load panel "$sf" --element S9 --case Q --kind point --at 2,1.5 --q 10
+"$STCAD" load panel "$sf" --element S9 --case Q --kind line --polygon "0,1 4,1" --q 3 --q2 1
+"$STCAD" load panel "$sf" --element S9 --case Q --polygon "0,0 2,0 2,1.5 0,1.5" --q 2.5
+"$STCAD" load panel "$sf" --element PAR9 --case H --kind hydrostatic --gamma 10 --z0 3
+"$STCAD" load panel "$sf" --element S9 --case Q --kind temperature --dt 10 --dt-t 5
+if "$STCAD" load panel "$sf" --element S9 --case Q --kind point --at 9,9 --q 1 2>/dev/null; then
+  echo "error: a point load outside the slab was accepted" >&2
+  exit 1
+fi
+"$STCAD" load ls "$sf" > "$OUT/panel-loads.txt"
+test "$(grep -cE ' (point|line|pressure|hydrostatic|temperature) ' "$OUT/panel-loads.txt")" -eq 5
+grep -q "kN/m³" "$OUT/panel-loads.txt"
+"$STCAD" analyze "$sf" > "$OUT/panel-analysis.txt"
+for id in $(awk '/ (point|line|hydrostatic) / {print $1}' "$OUT/panel-loads.txt"); do
+  "$STCAD" load rm "$sf" "$id"
+done
+test "$("$STCAD" load ls "$sf" | grep -cE ' (point|line|hydrostatic) ')" -eq 0
 # automatic reinforcement design from scratch, then every check passes
 "$STCAD" design "$OUT/flat-us.stcad" --code aci318
 "$STCAD" check "$OUT/flat-us.stcad" --code aci318 --fail-on-error > "$OUT/flat-designed.txt"

@@ -11,6 +11,7 @@ impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
         self.level_window(ctx);
         self.load_window(ctx);
+        self.panel_load_window(ctx);
         self.imposed_window(ctx);
         self.case_edit_window(ctx);
         self.combo_window(ctx);
@@ -32,6 +33,7 @@ impl StructureApp {
     pub(crate) fn dialog_open(&self) -> bool {
         self.level_form.open
             || self.load_form.open
+            || self.panel_form.open
             || self.imposed_form.open
             || self.case_form.case.is_some()
             || self.combo_form.open

@@ -1873,7 +1873,7 @@ impl Session {
                 let e = el(element)?;
                 let Some(axis) = e.axis().filter(|_| e.member_kind().is_some()) else {
                     return Err(format!(
-                        "{} is not a member: member loads go on beams, columns, braces and walls (slab loads go in slab.loads)",
+                        "{} is not a member: member loads go on beams, columns, braces and walls (loads on slabs, and over a wall's face, with add_panel_load)",
                         e.label()
                     ));
                 };
@@ -1934,6 +1934,41 @@ impl Session {
                         translation: *translation,
                         rotation: *rotation,
                     }),
+                }]
+            }
+            Command::AddPanelLoad {
+                element,
+                case,
+                kind,
+                direction,
+                q,
+                q2,
+                points,
+                gamma,
+                z0,
+                dt,
+                dt_t,
+            } => {
+                let e = el(element)?;
+                if !m.load_cases.contains_key(case) {
+                    return Err(format!("unknown load case '{case}'"));
+                }
+                let load = check_panel_load(
+                    &e,
+                    core_bim::PanelLoad {
+                        direction: *direction,
+                        q2: *q2,
+                        points: points.clone(),
+                        gamma: *gamma,
+                        z0: *z0,
+                        dt: dt.unwrap_or(0.0),
+                        dt_t: dt_t.unwrap_or(0.0),
+                        ..core_bim::PanelLoad::new(e.id, case, *kind, q.unwrap_or(0.0))
+                    },
+                    (q.is_some(), dt.is_some() || dt_t.is_some()),
+                )?;
+                vec![Op::Insert {
+                    after: Entity::PanelLoad(load),
                 }]
             }
             Command::AddNodalLoad {
@@ -3375,6 +3410,159 @@ fn check_member_load(
     Ok(q)
 }
 
+/// The fields each panel load kind takes, for error messages (RFC 0008).
+fn panel_load_shape(kind: core_bim::PanelLoadKind) -> &'static str {
+    use core_bim::PanelLoadKind::*;
+    match kind {
+        Point => {
+            "a point load takes q (N) and one point, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"Q\", \"kind\": \"point\", \"q\": 10000, \"points\": [[2.5, 2]]}"
+        }
+        Line => {
+            "a line load takes q (N/m) at the first of two points and optionally q2 at the second, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"G\", \"kind\": \"line\", \"q\": 5000, \"points\": [[0, 2], [6, 2]]}"
+        }
+        Pressure => {
+            "a pressure takes q (Pa) and a polygon of points, or none for the whole panel, e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"Q\", \"q\": 3000, \"points\": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]}"
+        }
+        Hydrostatic => {
+            "a hydrostatic load takes gamma (N/m³), z0 (m), optionally q = p0 (Pa) and a polygon of points, or none for the whole panel, e.g. {\"op\": \"add_panel_load\", \"element\": \"PAR1\", \"case\": \"H\", \"kind\": \"hydrostatic\", \"gamma\": 10000, \"z0\": 3}"
+        }
+        Temperature => {
+            "a panel temperature takes dt (uniform change, K) and dt_t (gradient through the thickness, K), e.g. {\"op\": \"add_panel_load\", \"element\": \"L1\", \"case\": \"T\", \"kind\": \"temperature\", \"dt\": 15, \"dt_t\": 10}"
+        }
+    }
+}
+
+/// Checks a panel load on element `e` (RFC 0008): a slab or a wall; the fields of its kind
+/// (`given` says whether `q` and a temperature were typed); the number of points, on the
+/// panel; a polygon with an area; a direction a slab takes. Returns the load to insert.
+fn check_panel_load(
+    e: &Element,
+    l: core_bim::PanelLoad,
+    (q_given, t_given): (bool, bool),
+) -> Result<core_bim::PanelLoad, String> {
+    use core_bim::{PanelLoadDirection as D, PanelLoadKind::*};
+    let shape = panel_load_shape(l.kind);
+    let slab = matches!(e.kind, ElementKind::Slab { .. });
+    let Some(outline) = core_bim::panel_outline(e) else {
+        return Err(format!(
+            "{} is not a slab or a wall: panel loads go on slabs and walls (loads on beams, columns and braces with add_member_load)",
+            e.label()
+        ));
+    };
+    let values = [Some(l.q), l.q2, l.gamma, l.z0, Some(l.dt), Some(l.dt_t)];
+    if values.iter().flatten().any(|v| !v.is_finite())
+        || l.points.iter().flatten().any(|v| !v.is_finite())
+    {
+        return Err("values must be finite".into());
+    }
+    let mut extra: Vec<&str> = vec![];
+    let mut not = |name: &'static str, set: bool| {
+        if set {
+            extra.push(name);
+        }
+    };
+    let kind = l.kind;
+    not("q", kind == Temperature && q_given);
+    not("q2", l.q2.is_some() && kind != Line);
+    not("points", !l.points.is_empty() && kind == Temperature);
+    not("gamma", l.gamma.is_some() && kind != Hydrostatic);
+    not("z0", l.z0.is_some() && kind != Hydrostatic);
+    not("dt, dt_t", t_given && kind != Temperature);
+    not("direction", kind == Temperature && l.direction != D::Normal);
+    if !extra.is_empty() {
+        return Err(format!(
+            "{} do(es) not belong to a {} load: {shape}",
+            extra.join(", "),
+            kind.name()
+        ));
+    }
+    match kind {
+        Temperature => {
+            if l.dt == 0.0 && l.dt_t == 0.0 {
+                return Err(format!(
+                    "a temperature load needs a non-zero dt or dt_t: {shape}"
+                ));
+            }
+            return Ok(l);
+        }
+        Hydrostatic => {
+            if l.z0.is_none() {
+                return Err(format!("z0 is required: {shape}"));
+            }
+            if l.q == 0.0 && l.gamma.unwrap_or(0.0) == 0.0 {
+                return Err(format!("a hydrostatic load needs gamma or q: {shape}"));
+            }
+        }
+        _ if !q_given => return Err(format!("q is required: {shape}")),
+        _ => {}
+    }
+    if slab && matches!(l.direction, D::X | D::Y) {
+        return Err(format!(
+            "a slab takes loads normal to it (normal, gravity or z), not along {}: the grillage has no in-plane stiffness",
+            l.direction.name()
+        ));
+    }
+    let n = l.points.len();
+    let count_ok = match kind {
+        Point => n == 1,
+        Line => n == 2,
+        _ => n == 0 || n >= 3,
+    };
+    if !count_ok {
+        return Err(format!(
+            "a {} load has {} point(s): {shape}",
+            kind.name(),
+            n
+        ));
+    }
+    let tol = Tolerance::default();
+    if let Some(p) = l.points.iter().find(|p| !core_bim::on_panel(e, **p, &tol)) {
+        let (lo, hi) = outline
+            .iter()
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| {
+                (
+                    [lo[0].min(q[0]), lo[1].min(q[1])],
+                    [hi[0].max(q[0]), hi[1].max(q[1])],
+                )
+            });
+        let coords = if slab {
+            "points are [x, y] in plan inside the slab's outline"
+        } else {
+            "points are [s, z]: s along the wall's base line from its start, z the elevation"
+        };
+        return Err(format!(
+            "point [{}, {}] is outside {} ({coords}, from [{:.3}, {:.3}] to [{:.3}, {:.3}])",
+            p[0],
+            p[1],
+            e.label(),
+            lo[0],
+            lo[1],
+            hi[0],
+            hi[1]
+        ));
+    }
+    if kind == Line {
+        let (a, b) = (l.points[0], l.points[1]);
+        if (b[0] - a[0]).hypot(b[1] - a[1]) <= tol.length {
+            return Err(format!("the two points of a line load coincide: {shape}"));
+        }
+    }
+    if n >= 3 {
+        let area = (0..n)
+            .map(|i| {
+                let (a, b) = (l.points[i], l.points[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>()
+            .abs()
+            / 2.0;
+        if area <= tol.length * tol.length {
+            return Err(format!("the polygon has no area: {shape}"));
+        }
+    }
+    Ok(l)
+}
+
 fn check_plate_thickness(t: f64) -> Result<(), String> {
     if t.is_finite() && t > 0.0 && t < 0.5 {
         Ok(())
@@ -4811,6 +4999,160 @@ mod tests {
             "{:?}",
             r.warnings
         );
+    }
+
+    /// RFC 0008 phase 3 planning: panel loads go on slabs and walls only, with the fields of
+    /// their kind, the right number of points on the panel, a polygon with an area, a direction
+    /// a slab takes and z0 for hydrostatic loads; valid loads are stored as given and deleting
+    /// the panel deletes them.
+    #[test]
+    fn panel_loads_are_checked_at_planning() {
+        use serde_json::json;
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "loads");
+        s.execute(
+            &[
+                beam_cmd("B1"),
+                load_cmd(json!({"op": "create_level", "name": "L1", "elevation": 3.0})),
+                load_cmd(json!({"op": "create_slab", "level": "L1", "name": "L1A",
+                    "outline": [[0, 0], [6, 0], [6, 5], [0, 5]], "thickness": 0.12,
+                    "material": "C30"})),
+                load_cmd(
+                    json!({"op": "create_wall", "start": [10, 0], "end": [14, 0],
+                    "base": 0, "top": 3, "thickness": 0.2, "material": "C30", "name": "PAR1"}),
+                ),
+                load_cmd(json!({"op": "create_load_case", "id": "H", "nature": "variable"})),
+                load_cmd(json!({"op": "create_load_case", "id": "T", "nature": "variable"})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let refused = |s: &mut Session, v: serde_json::Value, needle: &str| {
+            let err = s.execute(&[load_cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        };
+        let on = |element: &str, extra: serde_json::Value| {
+            let mut v = json!({"op": "add_panel_load", "element": element, "case": "Q"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let slab = |extra| on("L1A", extra);
+        let wall = |extra| on("PAR1", extra);
+        refused(&mut s, on("B1", json!({"q": 1000})), "not a slab or a wall");
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "points": [[1, 1]]})),
+            "q is required",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "q": 1, "points": [[1, 1], [2, 2]]})),
+            "has 2 point(s)",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "point", "q": 1, "points": [[7, 1]]})),
+            "outside L1A",
+        );
+        refused(
+            &mut s,
+            wall(json!({"kind": "point", "q": 1, "points": [[4.5, 1]]})),
+            "s along the wall's base line",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "points": [[1, 1], [2, 2], [3, 3]]})),
+            "no area",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "line", "q": 1, "points": [[1, 1], [1, 1]]})),
+            "coincide",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "direction": "x"})),
+            "normal to it",
+        );
+        refused(
+            &mut s,
+            wall(json!({"kind": "hydrostatic", "gamma": 10000})),
+            "z0 is required",
+        );
+        refused(
+            &mut s,
+            wall(json!({"q": 1, "gamma": 10000})),
+            "gamma do(es) not belong",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "temperature", "q": 1, "dt": 10})),
+            "q do(es) not belong",
+        );
+        refused(
+            &mut s,
+            slab(json!({"kind": "temperature"})),
+            "non-zero dt or dt_t",
+        );
+        refused(
+            &mut s,
+            slab(json!({"q": 1, "dt": 10})),
+            "dt, dt_t do(es) not belong",
+        );
+        refused(
+            &mut s,
+            on("L1A", json!({"case": "X", "q": 1})),
+            "unknown load case",
+        );
+        let ok = [
+            slab(json!({"kind": "point", "q": 10000, "points": [[2.5, 2]]})),
+            slab(json!({"kind": "line", "q": 5000, "q2": 2000, "points": [[0, 2], [6, 2]]})),
+            slab(json!({"q": 3000, "points": [[0, 0], [2, 0], [2, 1.5], [0, 1.5]]})),
+            slab(json!({"q": 1500})),
+            on(
+                "L1A",
+                json!({"case": "T", "kind": "temperature", "dt": 15, "dt_t": 10}),
+            ),
+            wall(json!({"case": "H", "kind": "hydrostatic", "gamma": 10000, "z0": 3})),
+            wall(json!({"kind": "point", "q": 1000, "points": [[3, 1]], "direction": "gravity"})),
+        ];
+        s.execute(&ok.map(load_cmd), &h).unwrap();
+        let m = s.model();
+        assert_eq!(m.panel_loads.len(), 7);
+        let water = m
+            .panel_loads
+            .values()
+            .find(|l| l.kind == core_bim::PanelLoadKind::Hydrostatic)
+            .unwrap();
+        assert_eq!(
+            (water.gamma, water.z0, water.q),
+            (Some(10000.0), Some(3.0), 0.0)
+        );
+        assert!(
+            m.validate(&Tolerance::default())
+                .iter()
+                .all(|i| i.code != "issue.panel_load_outside")
+        );
+        assert_eq!(s.summary().panel_loads, 7);
+        // the analysis takes them without warnings about panel loads
+        let r = s.analyze().clone();
+        assert!(
+            !r.warnings
+                .iter()
+                .any(|w| w.contains("panel") || w.contains("ignored")),
+            "{:?}",
+            r.warnings
+        );
+        s.execute(
+            &[Command::DeleteElement {
+                element: "PAR1".into(),
+            }],
+            &h,
+        )
+        .unwrap();
+        assert_eq!(s.model().panel_loads.len(), 5);
     }
 
     /// `delete_load` takes any family by id; deleting a member, slab or wall deletes its loads;

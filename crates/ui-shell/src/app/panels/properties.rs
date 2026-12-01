@@ -661,6 +661,26 @@ impl StructureApp {
                 }
             }
         }
+        // a slab's or a wall's panel loads (RFC 0008), and a slab's whole-slab pressures
+        for ld in m.panel_loads.values().filter(|ld| ld.element == id) {
+            loads.push((ld.case.clone(), app_api::report::panel_load_text(ld, &f)));
+        }
+        if let Some(o) = e
+            .ext
+            .get(app_api::SLAB_LOADS_EXT)
+            .and_then(|v| v.as_object())
+        {
+            for (case, q) in o.iter().filter_map(|(c, v)| v.as_f64().map(|q| (c, q))) {
+                loads.push((
+                    case.clone(),
+                    tra(
+                        l,
+                        "report.slab_pressure",
+                        &[("q", &f.quantity(Quantity::Pressure, q))],
+                    ),
+                ));
+            }
+        }
         loads.sort();
         let cases: Vec<String> = m.load_cases.keys().cloned().collect();
         let connects: Vec<String> = match &e.kind {
@@ -1363,7 +1383,9 @@ impl StructureApp {
 
                 // ---- loads
                 let cat = tr(l, "ui.props.loads");
-                if e.axis().is_some() && filter.shows(&cat, &[]) {
+                if (e.axis().is_some() || matches!(e.kind, ElementKind::Slab { .. }))
+                    && filter.shows(&cat, &[])
+                {
                     category(ui, "loads", &cat, false, filter.active(), |ui| {
                         if loads.is_empty() {
                             label(ui, "");

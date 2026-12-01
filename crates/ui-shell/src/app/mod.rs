@@ -138,6 +138,33 @@ struct LoadForm {
     keep_open: bool,
 }
 
+/// The panel load dialog (RFC 0008): a load on a slab or a wall. Values in user units;
+/// points and levels in SI (m), panel coordinates: [x, y] on a slab, [s, z] on a wall.
+#[derive(Default)]
+struct PanelForm {
+    open: bool,
+    element: Option<Id>,
+    case: String,
+    kind: app_api::core_bim::PanelLoadKind,
+    /// P (point), q (line), p (pressure) or p0 (hydrostatic), in user units.
+    q: f64,
+    /// Point: its position; line: its two ends.
+    at: [f64; 2],
+    from: [f64; 2],
+    to: [f64; 2],
+    /// Pressure and hydrostatic: the polygon as typed, "x,y x,y …" in user length units, used
+    /// when `partial` (the "Whole panel" box unticked).
+    polygon: String,
+    partial: bool,
+    /// Hydrostatic: unit weight (user units) and the level of the free surface (m).
+    gamma: f64,
+    z0: f64,
+    /// Temperature: uniform change and gradient through the thickness (user units).
+    dt: [f64; 2],
+    /// Stay open after applying.
+    keep_open: bool,
+}
+
 /// The support displacement dialog (RFC 0008): a settlement or rotation of a column base.
 #[derive(Default)]
 struct ImposedForm {
@@ -240,6 +267,7 @@ pub struct StructureApp {
     user_profiles: Vec<String>,
     level_form: LevelForm,
     load_form: LoadForm,
+    panel_form: PanelForm,
     imposed_form: ImposedForm,
     /// The Edit load case dialog.
     case_form: windows::cases::CaseEditForm,
@@ -409,6 +437,7 @@ impl StructureApp {
                 .unwrap_or_default(),
             level_form: LevelForm::default(),
             load_form: LoadForm::default(),
+            panel_form: PanelForm::default(),
             imposed_form: ImposedForm::default(),
             case_form: Default::default(),
             combo_form: Default::default(),

@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "name": "Cantilever wall retaining water, with and without a surcharge",
+  "source": "Hydrostatic pressure on a cantilever wall (e.g. Hibbeler, Structural Analysis, ch. 1, or any retaining wall text): water to the top of a wall H = 3 m high and B = 4 m long, gamma = 10 kN/m³, gives a base shear gamma·H²·B/2 = 180 kN and a base moment gamma·H³·B/6 = 180 kN·m; a uniform surcharge p0 = 5 kPa (p0 = K·q for soil) adds p0·H·B = 60 kN and p0·H²·B/2 = 90 kN·m. RFC 0008 benchmark 19: hydrostatic panel loads (add_panel_load) on walls fixed at their base, analysed as columns at their centre line with the load p(z)·B as trapezoidal pieces. The shear and moment are about the wall's weak axis (normal to its face); the moment is negative in the solver's sign convention (water on the wall's +z side, to the left of its base line). Case H alone, read in the rare combination ELS-RARA1 where it leads with factor 1.0 (no self-weight).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_load_case",
+      "id": "H",
+      "nature": "variable"
+    },
+    {
+      "op": "create_wall",
+      "start": [
+        0.0,
+        0
+      ],
+      "end": [
+        4.0,
+        0
+      ],
+      "base": 0.0,
+      "top": 3.0,
+      "thickness": 0.2,
+      "material": "C30",
+      "name": "PAR1"
+    },
+    {
+      "op": "create_wall",
+      "start": [
+        10.0,
+        0
+      ],
+      "end": [
+        14.0,
+        0
+      ],
+      "base": 0.0,
+      "top": 3.0,
+      "thickness": 0.2,
+      "material": "C30",
+      "name": "PAR2"
+    },
+    {
+      "op": "add_panel_load",
+      "element": "PAR1",
+      "case": "H",
+      "kind": "hydrostatic",
+      "gamma": 10000.0,
+      "z0": 3.0
+    },
+    {
+      "op": "add_panel_load",
+      "element": "PAR2",
+      "case": "H",
+      "kind": "hydrostatic",
+      "q": 5000.0,
+      "gamma": 10000.0,
+      "z0": 3.0
+    }
+  ],
+  "expect": [
+    {
+      "element": "PAR1",
+      "result": "v_minor",
+      "combination": "ELS-RARA1",
+      "value": 180000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "PAR1",
+      "result": "m_minor",
+      "combination": "ELS-RARA1",
+      "value": -180000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "PAR2",
+      "result": "v_minor",
+      "combination": "ELS-RARA1",
+      "value": 240000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "PAR2",
+      "result": "m_minor",
+      "combination": "ELS-RARA1",
+      "value": -270000.0,
+      "tol": 1e-06
+    }
+  ]
+}

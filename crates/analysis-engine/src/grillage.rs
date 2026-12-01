@@ -4,11 +4,16 @@
 //! Y inside the outline. Each strip is a bar of width equal to its share of the slab (half at the edges) and
 //! the slab thickness; the frame solver splits strips and the supporting beams at the grid
 //! nodes, so they work together. Self-weight and area loads (`slab.loads` = {case: Pa}) are
-//! applied at the nodes by tributary area. After solving, the strip results are folded into two
+//! applied at the nodes by tributary area. Panel loads (RFC 0008) are lumped onto the nodes:
+//! the grid snaps to point loads and to the ends of line loads, a point elsewhere is shared
+//! among the corners of its cell with bilinear weights, a line load is cut at the grid lines
+//! and applied at two Gauss points per part, and a pressure loads each node with the part of
+//! its tributary cell inside its polygon. After solving, the strip results are folded into two
 //! rows per combination (X and Y) with moments and shears per metre of width.
 
 use core_bim::{
-    Element, ElementKind, Id, MemberKind, MemberProperties, Point3, SectionProperties, Tolerance,
+    Element, ElementKind, Id, MemberKind, MemberProperties, PanelLoad, PanelLoadDirection,
+    PanelLoadKind, Point3, SectionProperties, Tolerance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,13 +43,230 @@ pub struct StripInfo {
     pub offset: f64,
 }
 
-/// The grid of one slab: its nodes with their tributary areas, for loading.
+/// The grid of one slab: its nodes with their tributary areas, for loading, and its grid
+/// lines and outline, to place panel loads in its cells (RFC 0008).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlabGrid {
     pub element: Id,
     pub thickness: f64,
     pub unit_weight: f64,
     pub nodes: Vec<(Point3, f64)>,
+    /// Grid line coordinates in X and in Y, ascending.
+    #[serde(default)]
+    pub xs: Vec<f64>,
+    #[serde(default)]
+    pub ys: Vec<f64>,
+    /// The node of each grid point (`j * xs.len() + i`), `None` outside the slab.
+    #[serde(default)]
+    pub at: Vec<Option<usize>>,
+    /// Plan outline and elevation of the slab.
+    #[serde(default)]
+    pub outline: Vec<(f64, f64)>,
+    #[serde(default)]
+    pub z: f64,
+}
+
+impl SlabGrid {
+    /// The tributary cell of grid point (i, j): halfway to its neighbours.
+    fn cell(&self, i: usize, j: usize) -> (f64, f64, f64, f64) {
+        let lo = |c: &[f64], k: usize| {
+            if k == 0 {
+                c[0]
+            } else {
+                (c[k - 1] + c[k]) / 2.0
+            }
+        };
+        let hi = |c: &[f64], k: usize| {
+            if k + 1 == c.len() {
+                c[k]
+            } else {
+                (c[k] + c[k + 1]) / 2.0
+            }
+        };
+        (
+            lo(&self.xs, i),
+            lo(&self.ys, j),
+            hi(&self.xs, i),
+            hi(&self.ys, j),
+        )
+    }
+
+    /// The node nearest to a plan point (the first of equals).
+    fn nearest(&self, q: (f64, f64)) -> usize {
+        self.nodes
+            .iter()
+            .enumerate()
+            .min_by(|(_, m), (_, n)| {
+                let dm = (m.0.x - q.0).powi(2) + (m.0.y - q.1).powi(2);
+                let dn = (n.0.x - q.0).powi(2) + (n.0.y - q.1).powi(2);
+                dm.total_cmp(&dn)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    /// The node at grid point (i, j), or the nearest one when the point lies outside the slab.
+    fn node(&self, i: usize, j: usize) -> usize {
+        self.at
+            .get(j * self.xs.len() + i)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| self.nearest((self.xs[i], self.ys[j])))
+    }
+
+    /// The area of `poly` each node takes: the part of its tributary cell inside the polygon;
+    /// a cell whose grid point lies outside the slab gives its part to the nearest node. With
+    /// the slab's own outline these are the nodes' tributary areas.
+    pub fn areas(&self, poly: &[(f64, f64)]) -> Vec<f64> {
+        let mut out = vec![0.0; self.nodes.len()];
+        let nx = self.xs.len();
+        for j in 0..self.ys.len() {
+            for i in 0..nx {
+                let (x0, y0, x1, y1) = self.cell(i, j);
+                let a = clipped_area(poly, x0, y0, x1, y1);
+                match self.at.get(j * nx + i).copied().flatten() {
+                    Some(k) => out[k] += a,
+                    None if a > 0.0 => out[self.nearest((self.xs[i], self.ys[j]))] += a,
+                    None => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// The shares of a force at a plan point among the nodes: the corners of its grid cell with
+    /// bilinear weights, which keep the force and its moments (a corner outside the slab hands
+    /// its share to the nearest node); all of it on the node when the point is one.
+    pub fn point_shares(&self, p: (f64, f64)) -> Vec<(usize, f64)> {
+        fn locate(c: &[f64], v: f64) -> (usize, f64) {
+            if c.len() < 2 {
+                return (0, 0.0);
+            }
+            let k = c
+                .partition_point(|g| *g <= v)
+                .saturating_sub(1)
+                .min(c.len() - 2);
+            let t = ((v - c[k]) / (c[k + 1] - c[k])).clamp(0.0, 1.0);
+            // on a grid line (within the model tolerance): no share across it
+            let snap = 1e-4 / (c[k + 1] - c[k]);
+            let t = if t <= snap {
+                0.0
+            } else if t >= 1.0 - snap {
+                1.0
+            } else {
+                t
+            };
+            (k, t)
+        }
+        let (i, u) = locate(&self.xs, p.0);
+        let (j, v) = locate(&self.ys, p.1);
+        let mut out: Vec<(usize, f64)> = vec![];
+        for (di, dj, w) in [
+            (0, 0, (1.0 - u) * (1.0 - v)),
+            (1, 0, u * (1.0 - v)),
+            (0, 1, (1.0 - u) * v),
+            (1, 1, u * v),
+        ] {
+            if w <= 0.0 || i + di >= self.xs.len() || j + dj >= self.ys.len() {
+                continue;
+            }
+            let k = self.node(i + di, j + dj);
+            match out.iter_mut().find(|x| x.0 == k) {
+                Some(x) => x.1 += w,
+                None => out.push((k, w)),
+            }
+        }
+        out
+    }
+
+    /// The nodal forces of a line load from `p1` (intensity `q1`, per metre of the segment) to
+    /// `p2` (`q2`): the segment is cut at the grid lines it crosses and each part applied at
+    /// its two Gauss points, exact in force and moments for a linear intensity.
+    pub fn line_forces(&self, p1: (f64, f64), p2: (f64, f64), q1: f64, q2: f64) -> Vec<f64> {
+        let mut out = vec![0.0; self.nodes.len()];
+        let d = (p2.0 - p1.0, p2.1 - p1.1);
+        let len = d.0.hypot(d.1);
+        if len <= 0.0 {
+            return out;
+        }
+        let mut ts = vec![0.0, 1.0];
+        for (lines, o, dd) in [(&self.xs, p1.0, d.0), (&self.ys, p1.1, d.1)] {
+            if dd.abs() > 1e-12 {
+                ts.extend(
+                    lines
+                        .iter()
+                        .map(|c| (c - o) / dd)
+                        .filter(|t| *t > 0.0 && *t < 1.0),
+                );
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        let g = 1.0 / 3f64.sqrt();
+        for w in ts.windows(2) {
+            let (m, h) = ((w[0] + w[1]) / 2.0, (w[1] - w[0]) / 2.0);
+            for t in [m - g * h, m + g * h] {
+                let f = (q1 + (q2 - q1) * t) * len * h;
+                for (k, s) in self.point_shares((p1.0 + t * d.0, p1.1 + t * d.1)) {
+                    out[k] += f * s;
+                }
+            }
+        }
+        out
+    }
+
+    /// The vertical nodal forces (N, global +Z) of a panel load on this slab (RFC 0008):
+    /// `normal` and `gravity` act downward, `z` upward; a `hydrostatic` load is the uniform
+    /// pressure at the slab's elevation. `Err` says why a load is left out (in-plane
+    /// directions; temperature is not a force).
+    pub fn panel_forces(&self, l: &PanelLoad) -> Result<Vec<(Point3, f64)>, String> {
+        let sign = match l.direction {
+            PanelLoadDirection::Normal | PanelLoadDirection::Gravity => -1.0,
+            PanelLoadDirection::Z => 1.0,
+            PanelLoadDirection::X | PanelLoadDirection::Y => {
+                return Err(
+                    "a load in the slab's plane is not analysed (the grillage has no in-plane stiffness)"
+                        .into(),
+                );
+            }
+        };
+        let pt = |k: usize| -> Result<(f64, f64), String> {
+            l.points
+                .get(k)
+                .map(|p| (p[0], p[1]))
+                .ok_or_else(|| format!("a {} load needs its points", l.kind.name()))
+        };
+        let forces: Vec<f64> = match l.kind {
+            PanelLoadKind::Point => {
+                let mut f = vec![0.0; self.nodes.len()];
+                for (k, s) in self.point_shares(pt(0)?) {
+                    f[k] += l.q * s;
+                }
+                f
+            }
+            PanelLoadKind::Line => self.line_forces(pt(0)?, pt(1)?, l.q, l.q2.unwrap_or(l.q)),
+            PanelLoadKind::Pressure | PanelLoadKind::Hydrostatic => {
+                let p = l.pressure_at(self.z);
+                let areas: Vec<f64> = if l.points.is_empty() {
+                    self.nodes.iter().map(|n| n.1).collect()
+                } else {
+                    let poly: Vec<(f64, f64)> = l.points.iter().map(|p| (p[0], p[1])).collect();
+                    self.areas(&poly)
+                };
+                areas.into_iter().map(|a| p * a).collect()
+            }
+            PanelLoadKind::Temperature => {
+                return Err("a temperature load is not a force".into());
+            }
+        };
+        Ok(self
+            .nodes
+            .iter()
+            .zip(forces)
+            .filter(|(_, f)| *f != 0.0)
+            .map(|(n, f)| (n.0, sign * f))
+            .collect())
+    }
 }
 
 /// Rectangular, horizontal, axis-aligned outline → (x0, y0, x1, y1, z).
@@ -98,7 +320,7 @@ pub fn polygon(outline: &[Point3], tol: &Tolerance) -> Option<(Vec<(f64, f64)>, 
     (area(&pts) > tol.length * tol.length).then_some((pts, z))
 }
 
-fn area(p: &[(f64, f64)]) -> f64 {
+pub(crate) fn area(p: &[(f64, f64)]) -> f64 {
     let n = p.len();
     (0..n)
         .map(|i| p[i].0 * p[(i + 1) % n].1 - p[(i + 1) % n].0 * p[i].1)
@@ -132,7 +354,7 @@ pub fn inside(q: (f64, f64), poly: &[(f64, f64)]) -> bool {
 }
 
 /// Parts of the line `y = c` (`along_x`) or `x = c` inside the polygon, as (from, to) intervals.
-fn intervals(poly: &[(f64, f64)], c: f64, along_x: bool) -> Vec<(f64, f64)> {
+pub(crate) fn intervals(poly: &[(f64, f64)], c: f64, along_x: bool) -> Vec<(f64, f64)> {
     let u = |p: (f64, f64)| if along_x { p.0 } else { p.1 };
     let v = |p: (f64, f64)| if along_x { p.1 } else { p.0 };
     let n = poly.len();
@@ -290,61 +512,36 @@ pub fn add_slab(
     let xs = grid_lines(x0, x1, &sx);
     let ys = grid_lines(y0, y1, &sy);
     let (wx, wy) = (widths(&xs), widths(&ys));
+    // nodes at the grid points inside the slab; each takes the slab area of its cell, and cells
+    // whose point falls outside give their area to the nearest node (the load is conserved)
+    let mut at = vec![None; xs.len() * ys.len()];
+    let mut nodes: Vec<(Point3, f64)> = vec![];
+    for (j, y) in ys.iter().enumerate() {
+        for (i, x) in xs.iter().enumerate() {
+            if inside((*x, *y), &poly) {
+                at[j * xs.len() + i] = Some(nodes.len());
+                nodes.push((Point3::new(*x, *y, z), 0.0));
+            }
+        }
+    }
+    if nodes.is_empty() {
+        return Err("the slab is too small for its grid".into());
+    }
     let mut grid = SlabGrid {
         element: e.id,
         thickness: *thickness,
         unit_weight: props.unit_weight,
-        nodes: vec![],
+        nodes,
+        xs: xs.clone(),
+        ys: ys.clone(),
+        at,
+        outline: poly.clone(),
+        z,
     };
-    // nodes at the grid points inside the slab; each takes the slab area of its cell, and cells
-    // whose point falls outside give their area to the nearest node (the load is conserved)
-    let mut pts: Vec<((f64, f64), f64, bool)> = vec![];
-    for (j, y) in ys.iter().enumerate() {
-        for (i, x) in xs.iter().enumerate() {
-            let cx0 = if i == 0 { xs[0] } else { (xs[i - 1] + x) / 2.0 };
-            let cx1 = if i + 1 == xs.len() {
-                *x
-            } else {
-                (x + xs[i + 1]) / 2.0
-            };
-            let cy0 = if j == 0 { ys[0] } else { (ys[j - 1] + y) / 2.0 };
-            let cy1 = if j + 1 == ys.len() {
-                *y
-            } else {
-                (y + ys[j + 1]) / 2.0
-            };
-            let a = clipped_area(&poly, cx0, cy0, cx1, cy1);
-            pts.push(((*x, *y), a, inside((*x, *y), &poly)));
-        }
-    }
-    let nodes: Vec<(f64, f64)> = pts.iter().filter(|p| p.2).map(|p| p.0).collect();
-    if nodes.is_empty() {
-        return Err("the slab is too small for its grid".into());
-    }
-    let mut load: Vec<f64> = vec![0.0; nodes.len()];
-    let mut k = 0;
-    for (q, a, is_in) in &pts {
-        if *is_in {
-            load[k] += a;
-            k += 1;
-        } else if *a > 0.0 {
-            let near = nodes
-                .iter()
-                .enumerate()
-                .min_by(|(_, m), (_, n)| {
-                    let dm = (m.0 - q.0).powi(2) + (m.1 - q.1).powi(2);
-                    let dn = (n.0 - q.0).powi(2) + (n.1 - q.1).powi(2);
-                    dm.total_cmp(&dn)
-                })
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            load[near] += a;
-        }
-    }
-    for (q, a) in nodes.iter().zip(&load) {
-        let p = Point3::new(q.0, q.1, z);
-        node_at(&mut am.nodes, p, tol);
-        grid.nodes.push((p, *a));
+    let areas = grid.areas(&poly);
+    for (n, a) in grid.nodes.iter_mut().zip(areas) {
+        n.1 = a;
+        node_at(&mut am.nodes, n.0, tol);
     }
     let strip = |width: f64| MemberProperties {
         section: scale(&props.section, width),
@@ -674,5 +871,188 @@ mod tests {
         );
         assert_eq!(intervals(&poly, 4.0, true), vec![(0.0, 3.0)]);
         assert_eq!(intervals(&poly, 3.0, true), vec![(0.0, 6.0)]);
+    }
+
+    /// The grid of a slab with this outline (z = 3 m, t = 0.12 m), snapped to `snap`.
+    fn grid_of(outline: &[(f64, f64)], snap: &[(f64, f64)]) -> (AnalyticalModel, SlabGrid) {
+        let slab = Element {
+            member_type: None,
+            id: Id::new(),
+            name: Some("L1".into()),
+            level: None,
+            material: core_bim::MaterialRef {
+                family: core_bim::MaterialFamily::Concrete,
+                grade: "C30".into(),
+            },
+            kind: ElementKind::Slab {
+                outline: outline.iter().map(|p| Point3::new(p.0, p.1, 3.0)).collect(),
+                thickness: 0.12,
+            },
+            ext: Default::default(),
+        };
+        let t: f64 = 0.12;
+        let props = MemberProperties {
+            section: SectionProperties {
+                area: t,
+                i_major: t.powi(3) / 12.0,
+                i_minor: t / 12.0,
+                w_el_major: t * t / 6.0,
+                z_pl_major: t * t / 4.0,
+                depth: t,
+                width: 1.0,
+                web_thickness: None,
+                ..Default::default()
+            },
+            e_modulus: 30e9,
+            unit_weight: 25e3,
+            thermal_expansion: 1e-5,
+        };
+        let mut am = AnalyticalModel::default();
+        add_slab(&mut am, &slab, &props, &Tolerance::default(), snap).unwrap();
+        let g = am.slabs[0].clone();
+        (am, g)
+    }
+
+    /// Resultant (downward positive) and its first moments about the axes of nodal forces.
+    fn resultant(f: &[(Point3, f64)]) -> (f64, f64, f64) {
+        f.iter().fold((0.0, 0.0, 0.0), |(s, mx, my), (p, fz)| {
+            (s - fz, mx - fz * p.x, my - fz * p.y)
+        })
+    }
+
+    fn panel(kind: PanelLoadKind, q: f64, points: &[[f64; 2]]) -> PanelLoad {
+        PanelLoad {
+            points: points.to_vec(),
+            ..PanelLoad::new(Id::new(), "Q", kind, q)
+        }
+    }
+
+    /// RFC 0008 benchmark 17: point and line loads anywhere on a slab are lumped onto the grid
+    /// nodes keeping their resultant and its moments exactly (bilinear shares, two Gauss points
+    /// per part of a line); a polygon pressure keeps its resultant, with its centroid within
+    /// the grid's resolution; a point load where the grid snapped to it falls on one node.
+    #[test]
+    fn panel_loads_on_a_slab_keep_resultant_and_moments() {
+        let rect = [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)];
+        let (_, g) = grid_of(&rect, &[]);
+        let close = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
+        // a point inside a cell
+        let (p, x, y) = (10e3, 2.37, 1.83);
+        let f = g
+            .panel_forces(&panel(PanelLoadKind::Point, p, &[[x, y]]))
+            .unwrap();
+        assert_eq!(f.len(), 4, "shared among the corners of its cell");
+        let (s, mx, my) = resultant(&f);
+        assert!(
+            close(s, p) && close(mx, p * x) && close(my, p * y),
+            "{s} {mx} {my}"
+        );
+        // a linearly varying line load across many cells
+        let ((x1, y1), (x2, y2), q1, q2): ((f64, f64), (f64, f64), f64, f64) =
+            ((0.3, 0.7), (5.1, 4.2), 1000.0, 3000.0);
+        let mut l = panel(PanelLoadKind::Line, q1, &[[x1, y1], [x2, y2]]);
+        l.q2 = Some(q2);
+        let f = g.panel_forces(&l).unwrap();
+        let len = (x2 - x1).hypot(y2 - y1);
+        let first = |c1: f64, c2: f64| {
+            len * (q1 * c1 + (q1 * (c2 - c1) + (q2 - q1) * c1) / 2.0 + (q2 - q1) * (c2 - c1) / 3.0)
+        };
+        let (s, mx, my) = resultant(&f);
+        assert!(close(s, (q1 + q2) / 2.0 * len), "{s}");
+        assert!(
+            close(mx, first(x1, x2)) && close(my, first(y1, y2)),
+            "{mx} {my}"
+        );
+        // a pressure on a triangle: resultant q·A, centroid within a tenth of the spacing
+        let tri = [[1.0, 1.0], [4.0, 1.5], [2.0, 4.0]];
+        let q = 2000.0;
+        let f = g
+            .panel_forces(&panel(PanelLoadKind::Pressure, q, &tri))
+            .unwrap();
+        let area = 0.5 * ((4.0 - 1.0) * (4.0 - 1.0) - (2.0 - 1.0) * (1.5 - 1.0));
+        let (cx, cy) = (7.0 / 3.0, 6.5 / 3.0);
+        let (s, mx, my) = resultant(&f);
+        assert!(close(s, q * area), "{s} vs {}", q * area);
+        assert!(
+            (mx / s - cx).abs() < 0.05 && (my / s - cy).abs() < 0.05,
+            "centroid ({}, {}) vs ({cx}, {cy})",
+            mx / s,
+            my / s
+        );
+        // upward (z) loads change sign; in-plane ones are refused
+        let mut up = panel(PanelLoadKind::Point, p, &[[x, y]]);
+        up.direction = PanelLoadDirection::Z;
+        assert!(close(resultant(&g.panel_forces(&up).unwrap()).0, -p));
+        up.direction = PanelLoadDirection::X;
+        assert!(g.panel_forces(&up).is_err());
+        // the grid snaps to a point load: one node takes it all
+        let (_, g) = grid_of(&rect, &[(x, y)]);
+        let f = g
+            .panel_forces(&panel(PanelLoadKind::Point, p, &[[x, y]]))
+            .unwrap();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!((f[0].0.x - x).abs() < 1e-9 && (f[0].0.y - y).abs() < 1e-9);
+        // an L-shaped slab keeps the resultant of a load near its re-entrant corner
+        let l_shape = [
+            (0.0, 0.0),
+            (6.0, 0.0),
+            (6.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 5.0),
+            (0.0, 5.0),
+        ];
+        let (_, g) = grid_of(&l_shape, &[]);
+        for load in [
+            panel(PanelLoadKind::Point, p, &[[3.1, 2.9]]),
+            panel(PanelLoadKind::Line, q1, &[[0.2, 4.8], [5.9, 0.1]]),
+        ] {
+            let s = resultant(&g.panel_forces(&load).unwrap()).0;
+            let want = if load.kind == PanelLoadKind::Point {
+                p
+            } else {
+                q1 * (5.7f64).hypot(4.7)
+            };
+            assert!(close(s, want), "{s} vs {want}");
+        }
+    }
+
+    /// RFC 0008 benchmark 18: a `pressure` without a polygon gives exactly the nodal forces of
+    /// `slab.loads` (the tributary areas), and a `hydrostatic` load on a slab equals the
+    /// pressure p0 + γ·(z0 − z) at its elevation (nothing when the slab is above z0).
+    #[test]
+    fn whole_slab_pressure_and_hydrostatic_on_a_slab() {
+        let (_, g) = grid_of(&[(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (0.0, 5.0)], &[]);
+        let q = 3500.0;
+        let f = g
+            .panel_forces(&panel(PanelLoadKind::Pressure, q, &[]))
+            .unwrap();
+        assert_eq!(f.len(), g.nodes.len());
+        for ((p, fz), (n, a)) in f.iter().zip(&g.nodes) {
+            assert_eq!(p, n);
+            assert_eq!(*fz, -q * a, "node by node, as slab.loads");
+        }
+        // water 2.5 m deep over the slab at z = 3: p0 + γ·(z0 − z)
+        let (p0, gamma, z0) = (1500.0, 10e3, 5.5);
+        let mut water = panel(
+            PanelLoadKind::Hydrostatic,
+            p0,
+            &[[1.0, 1.0], [5.0, 1.0], [5.0, 4.0]],
+        );
+        water.gamma = Some(gamma);
+        water.z0 = Some(z0);
+        let mut same = water.clone();
+        same.kind = PanelLoadKind::Pressure;
+        same.q = p0 + gamma * (z0 - 3.0);
+        same.gamma = None;
+        same.z0 = None;
+        assert_eq!(
+            g.panel_forces(&water).unwrap(),
+            g.panel_forces(&same).unwrap()
+        );
+        water.z0 = Some(2.0);
+        assert!(
+            g.panel_forces(&water).unwrap().is_empty(),
+            "the slab is above the water"
+        );
     }
 }

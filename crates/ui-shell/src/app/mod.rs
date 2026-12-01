@@ -105,14 +105,25 @@ struct LoadForm {
     open: bool,
     element: Option<Id>,
     case: String,
-    /// In user units.
+    /// What the member load is (RFC 0008).
+    kind: app_api::core_bim::MemberLoadKind,
+    /// In user units: q (uniform), P (point), M (moment) or q1 at a (trapezoidal).
     q: f64,
+    /// Trapezoidal: the value at b (user units).
+    q2: f64,
+    /// Positions along the member from its i end, as typed (user length units; empty: the
+    /// member's start or end).
+    a: String,
+    b: String,
     direction: app_api::core_bim::LoadDirection,
+    /// Per unit length of the member's projection (distributed loads in global directions).
+    projected: bool,
     /// Concentrated load at a joint instead of a member load.
     nodal: bool,
-    /// Joint position (m) and force components (user force units).
+    /// Joint position (m), force and moment components (user force and moment units).
     position: [f64; 3],
     force: [f64; 3],
+    moment: [f64; 3],
     /// New load case being created from the window.
     new_case: String,
     new_nature: Option<app_api::core_bim::LoadNature>,

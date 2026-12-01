@@ -115,6 +115,8 @@ pub enum Quantity {
     Moment,
     Stress,
     LinearLoad,
+    /// Area loads (slab loads, pressures).
+    Pressure,
     Deflection,
     /// Crack widths (tenths of a millimetre matter).
     CrackWidth,
@@ -159,10 +161,12 @@ impl UnitSystem {
             (Self::SiKn, Moment) => ("kN·m", 1e-3, 2),
             (Self::SiKn, Stress) => ("MPa", 1e-6, 1),
             (Self::SiKn, LinearLoad) => ("kN/m", 1e-3, 2),
+            (Self::SiKn, Pressure) => ("kPa", 1e-3, 2),
             (Self::MksTf, Force) => ("tf", 1.0 / TF, 2),
             (Self::MksTf, Moment) => ("tf·m", 1.0 / TF, 2),
             (Self::MksTf, Stress) => ("kgf/cm²", 1.0 / (TF * 10.0), 1),
             (Self::MksTf, LinearLoad) => ("tf/m", 1.0 / TF, 3),
+            (Self::MksTf, Pressure) => ("tf/m²", 1.0 / TF, 3),
             (Self::Imperial, Length) => ("ft", 1.0 / FT, 2),
             (Self::Imperial, SectionLength) => ("in", 1.0 / IN, 2),
             (Self::Imperial, Area) => ("in²", 1.0 / (IN * IN), 2),
@@ -172,6 +176,7 @@ impl UnitSystem {
             (Self::Imperial, Moment) => ("kip·ft", 1.0 / (KIP * FT), 2),
             (Self::Imperial, Stress) => ("ksi", 1.0 / 6.894_757e6, 2),
             (Self::Imperial, LinearLoad) => ("kip/ft", FT / KIP, 3),
+            (Self::Imperial, Pressure) => ("psf", FT * FT / (KIP / 1000.0), 1),
         }
     }
 }
@@ -240,5 +245,11 @@ mod tests {
         assert_eq!(tf.quantity(Quantity::Force, 9_806.65), "1,00 tf");
         let us = Formatter::new(Locale::EnUs, UnitSystem::Imperial);
         assert_eq!(us.quantity(Quantity::Length, 0.3048), "1.00 ft");
+        // 1 psf = 1 lbf/ft² = 47.880 Pa
+        assert_eq!(
+            us.quantity(Quantity::Pressure, 47.880_26 * 20.0),
+            "20.0 psf"
+        );
+        assert_eq!(br.quantity(Quantity::Pressure, 1_500.0), "1,50 kPa");
     }
 }

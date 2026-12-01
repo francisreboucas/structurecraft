@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "name": "Simply supported beam with a concentrated moment",
+  "source": "Statics of a simply supported beam with a couple M0 at a (e.g. AISC Steel Construction Manual, Table 3-23; Roark's Formulas for Stress and Strain, Table 8.1): M0 = 30 kN·m about global +Y at a = 2 m on L = 6 m (b = 4 m); reactions ±M0/L = ±5 kN (one column pulled, the other pushed); the moment jumps from −M0·a/L = −10 kN·m to M0·b/L = 20 kN·m under the couple. RFC 0008 benchmark 2. Combination ELS-QP of NBR 8681 (G × 1.0, the only loaded case).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 3.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0.0,
+        0
+      ],
+      "end": [
+        0,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C1",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        6,
+        0.0,
+        0
+      ],
+      "end": [
+        6,
+        0.0,
+        3.0
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W200x46.1"
+      },
+      "name": "C2",
+      "level": "L0",
+      "rotation": 0
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        3
+      ],
+      "end": [
+        6,
+        0,
+        3
+      ],
+      "material": "A572-50",
+      "section": {
+        "type": "catalog",
+        "designation": "W250x25.3"
+      },
+      "name": "B1",
+      "level": "L1",
+      "releases": {
+        "start": {
+          "major": true,
+          "minor": true
+        },
+        "end": {
+          "major": true,
+          "minor": true
+        }
+      }
+    },
+    {
+      "op": "add_member_load",
+      "element": "B1",
+      "case": "G",
+      "kind": "moment",
+      "q": 30000.0,
+      "a": 2.0,
+      "direction": "y"
+    }
+  ],
+  "expect": [
+    {
+      "element": "B1",
+      "result": "m_neg",
+      "combination": "ELS-QP",
+      "value": -10000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "B1",
+      "result": "m_pos",
+      "combination": "ELS-QP",
+      "value": 20000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C1",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": -5000.0,
+      "tol": 1e-06
+    },
+    {
+      "element": "C2",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 5000.0,
+      "tol": 1e-06
+    }
+  ]
+}

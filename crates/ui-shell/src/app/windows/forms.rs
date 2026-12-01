@@ -15,17 +15,24 @@ impl StructureApp {
         let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
             return;
         };
-        use app_api::core_bim::{LoadDirection, LoadNature};
+        use app_api::core_bim::{LoadDirection, LoadNature, MemberLoadKind};
         let l = self.locale;
         let t = |k: &str| tr(l, k);
+        let fmt = self.fmt();
         let (lu, lk) = self.unit(Quantity::LinearLoad);
         let (fu, fk) = self.unit(Quantity::Force);
+        let (mu, mk) = self.unit(Quantity::Moment);
         let (len_u, len_k) = self.unit(Quantity::Length);
         let nature_word = |n: LoadNature| match n {
             LoadNature::Permanent => t("ui.nature.permanent"),
             LoadNature::Variable => t("ui.nature.variable"),
             LoadNature::Wind => t("ui.nature.wind"),
             LoadNature::Accidental => t("ui.nature.accidental"),
+        };
+        let kind_word = |k: MemberLoadKind| t(&format!("ui.load.kind.{}", k.name()));
+        let dir_word = |d: LoadDirection| match d {
+            LoadDirection::Gravity => t("ui.load.gravity"),
+            other => t(&format!("ui.load.dir.{}", other.name())),
         };
         let mut members: Vec<_> = m
             .elements
@@ -57,8 +64,22 @@ impl StructureApp {
             width: 520.0,
             modal: false,
         };
+        // the member's length, for the positions (SI)
+        let length = self
+            .load_form
+            .element
+            .and_then(|i| m.elements.get(&i))
+            .and_then(|e| e.axis())
+            .map(|a| a.length());
         let f = &mut self.load_form;
         let choice = dialog::show(ctx, &spec, |ui| {
+            let tk = crate::theme::of(ui);
+            let inline_error = |ui: &mut Ui, e: &str| {
+                ui.horizontal(|ui| {
+                    ui.add_space(dialog::LABEL_W + 8.0);
+                    ui.label(RichText::new(e).small().color(tk.error));
+                });
+            };
             dialog::segmented(
                 ui,
                 &mut f.nodal,
@@ -133,6 +154,8 @@ impl StructureApp {
             }
 
             dialog::section(ui, &t("ui.form.sec.application"));
+            // the first problem with the input, for the footer
+            let mut problem: Option<String> = None;
             if !f.nodal {
                 dialog::field(ui, &t("ui.form.element"), None, |ui| {
                     let mut current = f
@@ -160,30 +183,174 @@ impl StructureApp {
                         f.element = selected_member;
                     }
                 });
-                dialog::field(ui, &t("ui.load.direction"), None, |ui| {
-                    dialog::segmented(
-                        ui,
-                        &mut f.direction,
-                        &[
-                            (LoadDirection::Gravity, None, t("ui.load.gravity")),
-                            (LoadDirection::X, None, "X".into()),
-                            (LoadDirection::Y, None, "Y".into()),
-                        ],
-                    );
+                dialog::field(ui, &t("ui.load.kind"), None, |ui| {
+                    egui::ComboBox::from_id_salt("lkind")
+                        .width(160.0)
+                        .selected_text(kind_word(f.kind))
+                        .show_ui(ui, |ui| {
+                            for k in [
+                                MemberLoadKind::Uniform,
+                                MemberLoadKind::Point,
+                                MemberLoadKind::Moment,
+                                MemberLoadKind::Trapezoidal,
+                            ] {
+                                ui.selectable_value(&mut f.kind, k, kind_word(k));
+                            }
+                        });
                 });
-                dialog::field(
-                    ui,
-                    &t("ui.form.load.q"),
-                    Some(&t("ui.form.load.hint")),
-                    |ui| {
-                        ui.add_sized(
-                            [120.0, 24.0],
-                            egui::DragValue::new(&mut f.q)
-                                .speed(0.1)
-                                .suffix(format!(" {lu}")),
-                        )
-                    },
-                );
+                // a moment's direction is its axis, and gravity is not one
+                if f.kind == MemberLoadKind::Moment && f.direction == LoadDirection::Gravity {
+                    f.direction = LoadDirection::LocalZ;
+                }
+                let span = length.map(|v| fmt.quantity(Quantity::Length, v));
+                let span = span.as_deref().unwrap_or("—");
+                // a position typed in display units: None when empty, Err with the reason
+                let position = |text: &str| -> Result<Option<f64>, String> {
+                    let text = text.trim();
+                    if text.is_empty() {
+                        return Ok(None);
+                    }
+                    let v: f64 = text
+                        .replace(',', ".")
+                        .parse()
+                        .map_err(|_| t("ui.load.err.number"))?;
+                    let si = v / len_k;
+                    match length {
+                        Some(len) if !(-1e-4..=len + 1e-4).contains(&si) || !v.is_finite() => {
+                            Err(tra(l, "ui.load.err.range", &[("l", span)]))
+                        }
+                        _ => Ok(Some(si)),
+                    }
+                };
+                let pos_edit = |ui: &mut Ui, text: &mut String, hint: &str, bad: bool| {
+                    let mut edit = egui::TextEdit::singleline(text).hint_text(hint);
+                    if bad {
+                        edit = edit.background_color(tk.error.gamma_multiply(0.15));
+                    }
+                    ui.add_sized([72.0, 24.0], edit);
+                    ui.label(len_u);
+                };
+                let value = |ui: &mut Ui, v: &mut f64, unit: &str| {
+                    ui.add_sized(
+                        [120.0, 24.0],
+                        egui::DragValue::new(v)
+                            .speed(0.1)
+                            .suffix(format!(" {unit}")),
+                    )
+                };
+                match f.kind {
+                    MemberLoadKind::Uniform => {
+                        dialog::field(
+                            ui,
+                            &t("ui.load.f.q"),
+                            Some(&t("ui.load.hint.uniform")),
+                            |ui| value(ui, &mut f.q, lu),
+                        );
+                        if f.q == 0.0 {
+                            problem.get_or_insert(t("ui.form.err.zero_load"));
+                        }
+                    }
+                    MemberLoadKind::Point | MemberLoadKind::Moment => {
+                        let (key, unit) = if f.kind == MemberLoadKind::Point {
+                            ("ui.load.f.p", fu)
+                        } else {
+                            ("ui.load.f.m", mu)
+                        };
+                        dialog::field(ui, &t(key), None, |ui| value(ui, &mut f.q, unit));
+                        let a = position(&f.a).and_then(|a| a.ok_or(t("ui.load.err.a_required")));
+                        let bad = a.is_err() && !f.a.trim().is_empty();
+                        dialog::field(
+                            ui,
+                            &t("ui.load.f.a"),
+                            Some(&tra(l, "ui.load.hint.a", &[("l", span)])),
+                            |ui| pos_edit(ui, &mut f.a, "", bad),
+                        );
+                        if let Err(e) = &a {
+                            if !f.a.trim().is_empty() {
+                                inline_error(ui, e);
+                            }
+                            problem.get_or_insert(e.clone());
+                        }
+                        if f.q == 0.0 {
+                            problem.get_or_insert(t("ui.form.err.zero_load"));
+                        }
+                    }
+                    MemberLoadKind::Trapezoidal | MemberLoadKind::Temperature => {
+                        let a = position(&f.a);
+                        let b = position(&f.b);
+                        dialog::field(ui, &t("ui.load.f.q1"), None, |ui| {
+                            value(ui, &mut f.q, lu);
+                            ui.label("a");
+                            pos_edit(ui, &mut f.a, "0", a.is_err());
+                        });
+                        if let Err(e) = &a {
+                            inline_error(ui, e);
+                            problem.get_or_insert(e.clone());
+                        }
+                        let order = match (&a, &b) {
+                            (Ok(a), Ok(b)) => {
+                                a.unwrap_or(0.0) < b.or(length).unwrap_or(f64::INFINITY) - 1e-4
+                            }
+                            _ => true,
+                        };
+                        dialog::field(
+                            ui,
+                            &t("ui.load.f.q2"),
+                            Some(&tra(l, "ui.load.hint.ab", &[("l", span)])),
+                            |ui| {
+                                value(ui, &mut f.q2, lu);
+                                ui.label("b");
+                                pos_edit(ui, &mut f.b, span, b.is_err() || !order);
+                            },
+                        );
+                        match &b {
+                            Err(e) => {
+                                inline_error(ui, e);
+                                problem.get_or_insert(e.clone());
+                            }
+                            Ok(_) if !order => {
+                                let e = t("ui.load.err.order");
+                                inline_error(ui, &e);
+                                problem.get_or_insert(e);
+                            }
+                            Ok(_) => {}
+                        }
+                        if f.q == 0.0 && f.q2 == 0.0 {
+                            problem.get_or_insert(t("ui.form.err.zero_load"));
+                        }
+                    }
+                }
+                let hint = if f.kind == MemberLoadKind::Moment {
+                    Some(t("ui.load.hint.axis"))
+                } else if f.direction.is_local() {
+                    Some(t("ui.load.hint.local"))
+                } else {
+                    None
+                };
+                dialog::field(ui, &t("ui.load.direction"), hint.as_deref(), |ui| {
+                    egui::ComboBox::from_id_salt("ldir")
+                        .width(160.0)
+                        .selected_text(dir_word(f.direction))
+                        .show_ui(ui, |ui| {
+                            for d in LoadDirection::ALL {
+                                if d == LoadDirection::Gravity && f.kind == MemberLoadKind::Moment {
+                                    continue;
+                                }
+                                if d == LoadDirection::LocalX {
+                                    ui.separator();
+                                }
+                                ui.selectable_value(&mut f.direction, d, dir_word(d));
+                            }
+                        });
+                });
+                if f.kind.is_distributed() && !f.direction.is_local() {
+                    dialog::field(ui, "", Some(&t("ui.load.projected_hint")), |ui| {
+                        ui.checkbox(&mut f.projected, t("ui.load.projected"))
+                    });
+                }
+                if f.element.is_none() {
+                    problem = Some(t("ui.form.err.no_member"));
+                }
             } else {
                 dialog::field(
                     ui,
@@ -191,44 +358,36 @@ impl StructureApp {
                     Some(&t("ui.load.nodal_hint")),
                     |ui| dialog::coords(ui, &mut f.position, 3, len_u, len_k),
                 );
-                dialog::field(ui, &t("ui.load.force"), None, |ui| {
-                    use crate::theme::scene::{AXIS_X, AXIS_Y, AXIS_Z};
-                    for (i, (axis, col)) in [("Fx", AXIS_X), ("Fy", AXIS_Y), ("Fz", AXIS_Z)]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        ui.label(RichText::new(axis).strong().color(col));
-                        ui.add_sized(
-                            [78.0, 24.0],
-                            egui::DragValue::new(&mut f.force[i])
-                                .speed(0.1)
-                                .suffix(format!(" {fu}")),
-                        );
-                    }
-                });
+                use crate::theme::scene::{AXIS_X, AXIS_Y, AXIS_Z};
+                for (key, values, names, unit) in [
+                    ("ui.load.force", &mut f.force, ["Fx", "Fy", "Fz"], fu),
+                    ("ui.load.moment", &mut f.moment, ["Mx", "My", "Mz"], mu),
+                ] {
+                    dialog::field(ui, &t(key), None, |ui| {
+                        for (i, (axis, col)) in
+                            names.into_iter().zip([AXIS_X, AXIS_Y, AXIS_Z]).enumerate()
+                        {
+                            ui.label(RichText::new(axis).strong().color(col));
+                            ui.add_sized(
+                                [78.0, 24.0],
+                                egui::DragValue::new(&mut values[i])
+                                    .speed(0.1)
+                                    .suffix(format!(" {unit}")),
+                            );
+                        }
+                    });
+                }
+                if f.force.iter().chain(&f.moment).all(|v| *v == 0.0) {
+                    problem = Some(t("ui.form.err.zero_force"));
+                }
             }
             ui.add_space(6.0);
             ui.checkbox(&mut f.keep_open, t("ui.form.keep_open"));
-            let ready = if f.nodal {
-                if f.force.iter().all(|v| *v == 0.0) {
-                    Err(t("ui.form.err.zero_force"))
-                } else {
-                    Ok(())
-                }
-            } else if f.element.is_none() {
-                Err(t("ui.form.err.no_member"))
-            } else if f.q == 0.0 {
-                Err(t("ui.form.err.zero_load"))
-            } else {
-                Ok(())
+            let ready = match problem {
+                Some(p) => Err(p),
+                None if !m.load_cases.contains_key(&f.case) => Err(t("ui.form.err.no_case")),
+                None => Ok(()),
             };
-            let ready = ready.and_then(|()| {
-                if m.load_cases.contains_key(&f.case) {
-                    Ok(())
-                } else {
-                    Err(t("ui.form.err.no_case"))
-                }
-            });
             Footer {
                 primary: t("ui.form.load.submit"),
                 ready,
@@ -264,18 +423,43 @@ impl StructureApp {
                     let cmd = Command::AddNodalLoad {
                         position: f.position,
                         case: f.case.clone(),
-                        force: [f.force[0] / fk, f.force[1] / fk, f.force[2] / fk],
-                        moment: [0.0; 3],
+                        force: f.force.map(|v| v / fk),
+                        moment: f.moment.map(|v| v / mk),
                     };
                     self.run(&intent, vec![cmd])
                 } else if let Some(el) = f.element {
                     let label = m.elements.get(&el).map(|e| e.label()).unwrap_or_default();
                     let intent = tra(l, "ui.intent.load", &[("element", &label)]);
+                    let pos = |s: &str| {
+                        s.trim()
+                            .replace(',', ".")
+                            .parse::<f64>()
+                            .ok()
+                            .map(|v| v / len_k)
+                    };
+                    let (q, a, b, q2) = match f.kind {
+                        MemberLoadKind::Uniform => (f.q / lk, None, None, None),
+                        MemberLoadKind::Point => (f.q / fk, pos(&f.a), None, None),
+                        MemberLoadKind::Moment => (f.q / mk, pos(&f.a), None, None),
+                        MemberLoadKind::Trapezoidal | MemberLoadKind::Temperature => {
+                            (f.q / lk, pos(&f.a), pos(&f.b), Some(f.q2 / lk))
+                        }
+                    };
                     let cmd = Command::AddMemberLoad {
                         element: el.to_string(),
                         case: f.case.clone(),
-                        q: f.q / lk,
+                        q: Some(q),
                         direction: f.direction,
+                        kind: f.kind,
+                        a,
+                        b,
+                        q2,
+                        projected: f.projected
+                            && f.kind.is_distributed()
+                            && !f.direction.is_local(),
+                        dt: None,
+                        dt_y: None,
+                        dt_z: None,
                     };
                     self.run(&intent, vec![cmd])
                 } else {
@@ -623,5 +807,95 @@ fn grid_preview(ui: &mut Ui, xs: Option<&Vec<f64>>, ys: Option<&Vec<f64>>) {
             font,
             tk.text_weak,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_api::core_bim::{LoadDirection, MemberLoadKind, Origin};
+
+    /// The texts of a few frames of the load dialog, drawn without a window.
+    fn texts(app: &mut StructureApp, ctx: &egui::Context) -> Vec<String> {
+        fn collect(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = vec![];
+        // the dialog settles its width over a couple of frames
+        for _ in 0..3 {
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| app.load_window(ui.ctx()));
+            out.clear();
+            for c in &full.shapes {
+                collect(&c.shape, &mut out);
+            }
+            // no renderer takes the font atlas here
+            full.textures_delta.clear();
+        }
+        out
+    }
+
+    /// The member load dialog of RFC 0008 shows the fields of each kind, the projected option
+    /// only for distributed loads in global directions, positions checked inline, and the
+    /// moments of a nodal load.
+    #[test]
+    fn load_dialog_shows_the_fields_of_each_kind() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = StructureApp::new(
+            &cc,
+            Args {
+                file: None,
+                lang: Some(Locale::EnUs),
+            },
+        );
+        let mut s = Session::new("t", "en-US");
+        let beam: Command = serde_json::from_value(serde_json::json!({
+            "op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [6, 0, 3],
+            "material": "A572-50", "section": {"type": "catalog", "designation": "W250x25.3"},
+            "name": "B1"}))
+        .unwrap();
+        s.execute(&[beam], &ExecContext::local_human(Origin::Gui, "beam"))
+            .unwrap();
+        app.session = Some(s);
+        app.open_load_form();
+        let has = |t: &[String], x: &str| t.iter().any(|s| s.contains(x));
+
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Intensity q") && has(&t, "Projected"), "{t:?}");
+        assert!(has(&t, "Uniform") && has(&t, "Gravity"), "{t:?}");
+
+        app.load_form.kind = MemberLoadKind::Point;
+        app.load_form.q = 20.0;
+        app.load_form.a = "7".into();
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Force P") && has(&t, "Position a"), "{t:?}");
+        assert!(!has(&t, "Projected"), "{t:?}");
+        assert!(has(&t, "Must be between 0 and 6.000 m."), "{t:?}");
+
+        app.load_form.kind = MemberLoadKind::Moment;
+        app.load_form.a = "2,5".into();
+        let t = texts(&mut app, &ctx);
+        assert_eq!(app.load_form.direction, LoadDirection::LocalZ);
+        assert!(has(&t, "Moment M") && has(&t, "Local z"), "{t:?}");
+        assert!(!has(&t, "Must be between"), "{t:?}");
+
+        app.load_form.kind = MemberLoadKind::Trapezoidal;
+        app.load_form.direction = LoadDirection::Gravity;
+        app.load_form.a = "4".into();
+        app.load_form.b = "2".into();
+        let t = texts(&mut app, &ctx);
+        assert!(
+            has(&t, "q1 at a") && has(&t, "q2 at b") && has(&t, "Projected"),
+            "{t:?}"
+        );
+        assert!(has(&t, "b must be greater than a."), "{t:?}");
+
+        app.load_form.nodal = true;
+        let t = texts(&mut app, &ctx);
+        assert!(has(&t, "Mx") && has(&t, "Mz") && has(&t, "Fx"), "{t:?}");
     }
 }

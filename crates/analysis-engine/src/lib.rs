@@ -14,8 +14,8 @@ pub mod grillage;
 use std::collections::BTreeMap;
 
 use core_bim::{
-    Combination, Element, ElementKind, Id, LimitState, MemberKind, MemberProperties, Model, Point3,
-    Releases, Tolerance,
+    Combination, Element, ElementKind, Id, LimitState, LoadDirection, MemberKind, MemberLoadKind,
+    MemberProperties, Model, Point3, Releases, Tolerance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -297,12 +297,62 @@ pub struct NodalForce {
     pub moment: [f64; 3],
 }
 
-/// Loads of every case: uniform line loads per (element, case) as a global vector (N/m) and
-/// concentrated loads at joints. Self-weight goes into case "G".
+/// The i and j ends of a member (RFC 0008): start → end for beams and braces, lower → upper for
+/// columns and walls. Positions of member loads and result stations are measured from the i end.
+pub fn member_ends(e: &Element) -> Option<(Point3, Point3)> {
+    let axis = e.axis()?;
+    Some(if e.member_kind()?.is_vertical() {
+        (axis.lower(), axis.upper())
+    } else {
+        (axis.start, axis.end)
+    })
+}
+
+/// The local axes of a member in the analysis, as rows x, y, z in global coordinates: x from
+/// the i end to the j end; y the section's depth direction (the projection of global Z for
+/// beams and braces, global Y for vertical members) turned by `rotation` (degrees,
+/// counterclockwise looking from j towards i); z = x × y. Local member loads act along them.
+pub fn member_axes(i: Point3, j: Point3, rotation: f64) -> [[f64; 3]; 3] {
+    frame3d::local_axes([i.x, i.y, i.z], [j.x, j.y, j.z], rotation)
+}
+
+/// The local axes of a member element ([`member_axes`] from its [`member_ends`]).
+pub fn element_axes(e: &Element) -> Option<[[f64; 3]; 3]> {
+    let (i, j) = member_ends(e)?;
+    (i.distance(&j) > 1e-9).then(|| member_axes(i, j, e.rotation()))
+}
+
+/// What a member action is; positions in metres from the member's i end, `a < b`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ActionKind {
+    /// A force `p` (N) at `a`.
+    Force { a: f64, p: f64 },
+    /// A moment `m` (N·m) at `a`, about the action's direction.
+    Moment { a: f64, m: f64 },
+    /// A load varying linearly from `q1` at `a` to `q2` at `b` (N/m of member length).
+    Distributed { a: f64, b: f64, q1: f64, q2: f64 },
+}
+
+/// A member load other than a whole-length uniform one in a global direction (RFC 0008):
+/// positions resolved and clipped to the member, `projected` already turned into the intensity
+/// along the member, `direction` global or local.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberAction {
+    pub element: Id,
+    pub case: String,
+    pub direction: LoadDirection,
+    pub kind: ActionKind,
+}
+
+/// Loads of every case: uniform line loads per (element, case) as a global vector (N/m), the
+/// other member loads (`member`) and concentrated loads at joints. Self-weight goes into case
+/// "G". `warnings` name the loads left out (members not analysed, positions off the member).
 #[derive(Debug, Clone, Default)]
 pub struct LoadSet {
     pub line: BTreeMap<(Id, String), [f64; 3]>,
     pub nodal: Vec<NodalForce>,
+    pub member: Vec<MemberAction>,
+    pub warnings: Vec<String>,
 }
 
 impl LoadSet {
@@ -343,12 +393,145 @@ impl LoadSet {
                 .values()
                 .any(|v| v[0].abs() > 0.0 || v[1].abs() > 0.0)
     }
+
+    /// The member actions of an element.
+    pub fn actions_of(&self, id: Id) -> impl Iterator<Item = &MemberAction> {
+        self.member.iter().filter(move |a| a.element == id)
+    }
+}
+
+/// Distance within which a load position counts as the member's end or an analysis node: the
+/// model tolerance (m).
+pub(crate) const AT: f64 = 1e-4;
+
+/// Turns a member load into the analysis's terms on a member of length `length` and unit axis
+/// `x` (i → j): positions resolved and clipped, `projected` applied. `Err` says why a load is
+/// left out.
+fn member_action(
+    l: &core_bim::MemberLoad,
+    label: &str,
+    length: f64,
+    x: [f64; 3],
+) -> Result<MemberAction, String> {
+    let m = |v: f64| format!("{v:.3} m");
+    let kind = match l.kind {
+        MemberLoadKind::Temperature => {
+            return Err(format!(
+                "{label}: temperature loads are not analysed yet; ignored"
+            ));
+        }
+        MemberLoadKind::Point | MemberLoadKind::Moment => {
+            let a = l.a.unwrap_or(0.0);
+            if !(-AT..=length + AT).contains(&a) {
+                return Err(format!(
+                    "{label}: a {} load at {} is outside the member (length {}) and was ignored",
+                    l.kind.name(),
+                    m(a),
+                    m(length)
+                ));
+            }
+            let a = a.clamp(0.0, length);
+            if l.kind == MemberLoadKind::Point {
+                ActionKind::Force { a, p: l.q }
+            } else if l.direction == LoadDirection::Gravity {
+                return Err(format!(
+                    "{label}: a moment needs an axis (gravity is not one); ignored"
+                ));
+            } else {
+                ActionKind::Moment { a, m: l.q }
+            }
+        }
+        MemberLoadKind::Uniform | MemberLoadKind::Trapezoidal => {
+            let (a, b) = l.span(length).unwrap_or((0.0, length));
+            let (q1, q2) = l.values();
+            let at = |t: f64| {
+                if b > a {
+                    q1 + (q2 - q1) * (t - a) / (b - a)
+                } else {
+                    q1
+                }
+            };
+            let (ca, cb) = (a.max(0.0), b.min(length));
+            if cb - ca <= AT {
+                return Err(format!(
+                    "{label}: a load from {} to {} is outside the member (length {}) and was ignored",
+                    m(a),
+                    m(b),
+                    m(length)
+                ));
+            }
+            // projected: per unit length of the projection on the plane normal to the load
+            let mut f = 1.0;
+            if l.projected && !l.direction.is_local() {
+                let d = l.direction.unit(&[[0.0; 3]; 3]);
+                let c = [
+                    x[1] * d[2] - x[2] * d[1],
+                    x[2] * d[0] - x[0] * d[2],
+                    x[0] * d[1] - x[1] * d[0],
+                ];
+                f = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt();
+            }
+            ActionKind::Distributed {
+                a: ca,
+                b: cb,
+                q1: at(ca) * f,
+                q2: at(cb) * f,
+            }
+        }
+    };
+    Ok(MemberAction {
+        element: l.element,
+        case: l.case.clone(),
+        direction: l.direction,
+        kind,
+    })
 }
 
 pub fn collect_loads(model: &Model, am: &AnalyticalModel, include_self_weight: bool) -> LoadSet {
     let mut set = LoadSet::new();
     for l in model.member_loads.values() {
-        set.add_line((l.element, l.case.clone()), l.direction.vector(l.q));
+        let label = model
+            .elements
+            .get(&l.element)
+            .map_or_else(|| l.element.short(), |e| e.label());
+        let Some(bar) = am
+            .bars
+            .iter()
+            .find(|b| b.element == l.element && b.strip.is_none())
+        else {
+            set.warnings.push(format!(
+                "{label}: not in the analysis; its load in case {} was ignored",
+                l.case
+            ));
+            continue;
+        };
+        // today's loads keep their path: whole-length uniform loads in global directions
+        if l.kind == MemberLoadKind::Uniform
+            && !l.projected
+            && let Some(v) = l.direction.vector(l.q)
+        {
+            set.add_line((l.element, l.case.clone()), v);
+            continue;
+        }
+        let (p, q) = (am.nodes[bar.n1].position, am.nodes[bar.n2].position);
+        let d = [q.x - p.x, q.y - p.y, q.z - p.z];
+        let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
+        match member_action(l, &label, bar.length, [d[0] / n, d[1] / n, d[2] / n]) {
+            Ok(a) => {
+                // a distributed load reaching past a shortened member keeps its part on it
+                if let (ActionKind::Distributed { a: ca, b: cb, .. }, Some((a0, b0))) =
+                    (a.kind, l.span(bar.length))
+                    && (ca > a0 + AT || cb < b0 - AT)
+                {
+                    set.warnings.push(format!(
+                        "{label}: the part of a load beyond the member's length ({:.3} m) was ignored",
+                        bar.length
+                    ));
+                }
+                set.member.push(a);
+            }
+            Err(w) => set.warnings.push(w),
+        }
     }
     for l in model.nodal_loads.values() {
         set.nodal.push(NodalForce {
@@ -490,10 +673,163 @@ pub trait Solver {
     ) -> AnalysisResults;
 }
 
-/// Didactic solver. Explicit assumptions: simply supported beams under uniform load;
-/// columns receive the reactions of the beams framing into their top node and carry them
-/// down. No bending in columns, no braces, no second-order effects.
+/// Didactic solver. Explicit assumptions: simply supported beams; columns receive the reactions
+/// of the beams framing into their top node and carry them down. No bending in columns, no
+/// braces, no second-order effects. Member loads (RFC 0008): beams take the vertical components
+/// of forces and distributed loads and the moments about the horizontal axis across them;
+/// columns carry vertical forces down. Other components are ignored with a warning.
 pub struct SimpleSpanSolver;
+
+/// Vertical loads on a simply supported span, along the member from its i end: forces (N,
+/// positive down), moments (N·m, positive clockwise seen with the span to the right, i.e.
+/// increasing the sagging moment beyond them) and linear loads (N/m, positive down).
+#[derive(Default)]
+struct SpanLoads {
+    forces: Vec<(f64, f64)>,
+    moments: Vec<(f64, f64)>,
+    dists: Vec<(f64, f64, f64, f64)>,
+}
+
+impl SpanLoads {
+    /// Force and moment about `x` of the loads on `[0, x]` (`right`: a concentrated load at `x`
+    /// is passed). Returns (Σ downward force, Σ moment of the forces about x, Σ moments).
+    fn left_of(&self, x: f64, right: bool) -> (f64, f64, f64) {
+        let mut f = 0.0;
+        let mut m = 0.0;
+        let mut c = 0.0;
+        for (a, p) in &self.forces {
+            if a < &(x - 1e-9) || (right && *a <= x + 1e-9) {
+                f += p;
+                m += p * (x - a);
+            }
+        }
+        for (a, cm) in &self.moments {
+            if a < &(x - 1e-9) || (right && *a <= x + 1e-9) {
+                c += cm;
+            }
+        }
+        for (a, b, q1, q2) in &self.dists {
+            if *a >= x {
+                continue;
+            }
+            let xe = b.min(x);
+            let qe = q1 + (q2 - q1) * if b > a { (xe - a) / (b - a) } else { 0.0 };
+            let len = xe - a;
+            let fr = (q1 + qe) / 2.0 * len;
+            f += fr;
+            m += fr * (x - a) - len * len * (q1 + 2.0 * qe) / 6.0;
+        }
+        (f, m, c)
+    }
+
+    fn breaks(&self, l: f64) -> Vec<f64> {
+        let mut b = vec![0.0, l];
+        b.extend(self.forces.iter().map(|x| x.0));
+        b.extend(self.moments.iter().map(|x| x.0));
+        for (a, e, _, _) in &self.dists {
+            b.push(*a);
+            b.push(*e);
+        }
+        b.retain(|x| (0.0..=l).contains(x));
+        b.sort_by(f64::total_cmp);
+        b.dedup_by(|a, b| (*a - *b).abs() <= 1e-9);
+        b
+    }
+}
+
+/// A simply supported span of length `l` and stiffness `ei` under `loads`: the end reactions
+/// (upward), the stations (shear, sagging moment and deflection by integrating M/EI) and the
+/// largest deflection.
+fn simple_span(l: f64, ei: f64, loads: &SpanLoads) -> (f64, f64, Vec<Station>, f64) {
+    let (ft, mt, ct) = loads.left_of(l, true);
+    // M(l) = R1·l − (moment of the loads about l) + Σ moments = 0
+    let r1 = (mt - ct) / l;
+    let r2 = ft - r1;
+    let moment = |x: f64, right: bool| {
+        let (_, m, c) = loads.left_of(x, right);
+        r1 * x - m + c
+    };
+    let shear = |x: f64, right: bool| r1 - loads.left_of(x, right).0;
+    let breaks = loads.breaks(l);
+    // ∫₀ˣ (x − s)·M(s) ds, exact by Gauss between the loads' break points
+    let first_moment = |x: f64| {
+        let mut sum = 0.0;
+        for w in breaks.windows(2) {
+            let (s0, s1) = (w[0], w[1].min(x));
+            if s1 <= s0 {
+                break;
+            }
+            let h = (s1 - s0) / 2.0;
+            for (g, wt) in frame3d::GAUSS3 {
+                let s = s0 + h * (1.0 + g);
+                sum += wt * h * (x - s) * moment(s, true);
+            }
+        }
+        sum
+    };
+    let whole = first_moment(l);
+    // downward deflection: δ'' = −M/EI with δ(0) = δ(l) = 0
+    let deflection = |x: f64| (x / l * whole - first_moment(x)) / ei;
+    // stations: even ones, both sides of concentrated loads, ends of distributed ones and the
+    // points of zero shear
+    let mut xs: Vec<(f64, bool)> = (0..9).map(|s| (l * s as f64 / 8.0, s < 8)).collect();
+    for (a, _) in loads.forces.iter().chain(&loads.moments) {
+        if *a > 1e-9 && *a < l - 1e-9 {
+            xs.push((*a, false));
+            xs.push((*a, true));
+        }
+    }
+    for w in breaks.windows(2) {
+        let (s0, s1) = (w[0], w[1]);
+        xs.push((s0, true));
+        for x in frame3d::quadratic_roots(
+            s0,
+            s1,
+            shear(s0, true),
+            shear((s0 + s1) / 2.0, true),
+            shear(s1, false),
+        ) {
+            xs.push((x, true));
+        }
+    }
+    xs.retain(|x| x.0 >= 0.0 && x.0 <= l);
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    xs.dedup_by(|a, b| (a.0 - b.0).abs() <= 1e-9 && a.1 == b.1);
+    let stations: Vec<Station> = xs
+        .iter()
+        .map(|&(x, right)| Station {
+            x,
+            n: 0.0,
+            vy: shear(x, right),
+            vz: 0.0,
+            my: 0.0,
+            mz: moment(x, right),
+            t: 0.0,
+            dy: -deflection(x),
+            dz: 0.0,
+        })
+        .collect();
+    // the largest deflection: a fine scan, then golden-section search around the best point
+    let n = 64;
+    let best = (0..=n)
+        .map(|i| l * i as f64 / n as f64)
+        .max_by(|a, b| deflection(*a).abs().total_cmp(&deflection(*b).abs()))
+        .unwrap_or(0.0);
+    let (mut lo, mut hi) = ((best - l / n as f64).max(0.0), (best + l / n as f64).min(l));
+    let g = (5f64.sqrt() - 1.0) / 2.0;
+    for _ in 0..60 {
+        let (x1, x2) = (hi - g * (hi - lo), lo + g * (hi - lo));
+        if deflection(x1).abs() > deflection(x2).abs() {
+            hi = x2;
+        } else {
+            lo = x1;
+        }
+    }
+    let dmax = deflection((lo + hi) / 2.0)
+        .abs()
+        .max(deflection(best).abs());
+    (r1, r2, stations, dmax)
+}
 
 impl Solver for SimpleSpanSolver {
     fn name(&self) -> &'static str {
@@ -508,6 +844,7 @@ impl Solver for SimpleSpanSolver {
     ) -> AnalysisResults {
         let mut members = Vec::new();
         let mut warnings = am.warnings.clone();
+        warnings.extend(loads.warnings.iter().cloned());
         if loads.has_lateral_or_nodal() {
             warnings.push("horizontal and nodal loads ignored by simple-span solver".into());
         }
@@ -529,6 +866,55 @@ impl Solver for SimpleSpanSolver {
                 .map(|(case, f)| f * loads.gravity(id, case))
                 .sum()
         };
+        // member actions in the solver's terms, per bar: vertical forces and loads (down) and
+        // moments about the horizontal axis across beams; what is left out is warned once
+        let mut other_components = false;
+        let mut column_moments = false;
+        let mut span_of = |b: &Bar, c: &Combination| -> SpanLoads {
+            let mut out = SpanLoads::default();
+            let (p, q) = (am.nodes[b.n1].position, am.nodes[b.n2].position);
+            let r = member_axes(p, q, b.rotation);
+            let x = r[0];
+            // horizontal axis across a beam (the bending axis of vertical loads)
+            let across = {
+                let v = [-x[1], x[0], 0.0];
+                let n = (v[0] * v[0] + v[1] * v[1]).sqrt();
+                (n > 1e-9).then(|| [v[0] / n, v[1] / n, 0.0])
+            };
+            for act in loads.actions_of(b.element) {
+                let f: f64 = c
+                    .factors
+                    .iter()
+                    .filter(|(case, _)| *case == act.case)
+                    .map(|x| x.1)
+                    .sum();
+                if f == 0.0 {
+                    continue;
+                }
+                let u = act.direction.unit(&r);
+                let down = -u[2];
+                let horizontal = (u[0] * u[0] + u[1] * u[1]).sqrt();
+                match act.kind {
+                    ActionKind::Force { a, p } => {
+                        other_components |= horizontal > 1e-9;
+                        out.forces.push((a, p * f * down));
+                    }
+                    ActionKind::Distributed { a, b: e, q1, q2 } => {
+                        other_components |= horizontal > 1e-9;
+                        out.dists.push((a, e, q1 * f * down, q2 * f * down));
+                    }
+                    ActionKind::Moment { a, m } => match (b.kind, across) {
+                        (MemberKind::Beam, Some(n)) => {
+                            let along = u[0] * n[0] + u[1] * n[1] + u[2] * n[2];
+                            other_components |= (1.0 - along.abs()) > 1e-9;
+                            out.moments.push((a, m * f * along));
+                        }
+                        _ => column_moments = true,
+                    },
+                }
+            }
+            out
+        };
 
         for c in combos {
             let mut node_load = vec![0.0_f64; am.nodes.len()];
@@ -540,23 +926,56 @@ impl Solver for SimpleSpanSolver {
                 let q = q_of(b.element, c);
                 let l = b.length;
                 let ei = b.props.e_modulus * b.props.section.i_major;
-                let r = q * l / 2.0;
-                node_load[b.n1] += r;
-                node_load[b.n2] += r;
+                let mut span = span_of(b, c);
+                if span.forces.is_empty() && span.moments.is_empty() && span.dists.is_empty() {
+                    let r = q * l / 2.0;
+                    node_load[b.n1] += r;
+                    node_load[b.n2] += r;
+                    members.push(MemberResult {
+                        element: b.element,
+                        combination: c.name.clone(),
+                        limit_state: c.limit_state,
+                        n: 0.0,
+                        v_max: r,
+                        m_max: q * l * l / 8.0,
+                        deflection: 5.0 * q * l.powi(4) / (384.0 * ei),
+                        length: l,
+                        m_pos: (q * l * l / 8.0).max(0.0),
+                        m_neg: (q * l * l / 8.0).min(0.0),
+                        m_minor: 0.0,
+                        v_minor: 0.0,
+                        stations: vec![],
+                        strip: None,
+                    });
+                    continue;
+                }
+                if q != 0.0 {
+                    span.dists.push((0.0, l, q, q));
+                }
+                let (r1, r2, stations, deflection) = simple_span(l, ei, &span);
+                node_load[b.n1] += r1;
+                node_load[b.n2] += r2;
+                let pick = |f: &dyn Fn(&Station) -> f64| {
+                    stations
+                        .iter()
+                        .map(f)
+                        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                        .unwrap_or(0.0)
+                };
                 members.push(MemberResult {
                     element: b.element,
                     combination: c.name.clone(),
                     limit_state: c.limit_state,
                     n: 0.0,
-                    v_max: r,
-                    m_max: q * l * l / 8.0,
-                    deflection: 5.0 * q * l.powi(4) / (384.0 * ei),
+                    v_max: pick(&|s| s.vy).abs(),
+                    m_max: pick(&|s| s.mz),
+                    deflection,
                     length: l,
-                    m_pos: (q * l * l / 8.0).max(0.0),
-                    m_neg: (q * l * l / 8.0).min(0.0),
+                    m_pos: stations.iter().map(|s| s.mz).fold(0.0, f64::max),
+                    m_neg: stations.iter().map(|s| s.mz).fold(0.0, f64::min),
                     m_minor: 0.0,
                     v_minor: 0.0,
-                    stations: vec![],
+                    stations,
                     strip: None,
                 });
             }
@@ -569,8 +988,16 @@ impl Solver for SimpleSpanSolver {
                     .total_cmp(&am.nodes[a.n2].position.z)
             });
             for b in cols {
-                // load "q" on a column = linear self-weight (N/m) along its height
-                let n = node_load[b.n2] + q_of(b.element, c) * b.length;
+                // load "q" on a column = linear self-weight (N/m) along its height, plus the
+                // vertical member loads on it
+                let span = span_of(b, c);
+                let along: f64 = span.forces.iter().map(|x| x.1).sum::<f64>()
+                    + span
+                        .dists
+                        .iter()
+                        .map(|(a, e, q1, q2)| (q1 + q2) / 2.0 * (e - a))
+                        .sum::<f64>();
+                let n = node_load[b.n2] + q_of(b.element, c) * b.length + along;
                 node_load[b.n1] += n;
                 members.push(MemberResult {
                     element: b.element,
@@ -589,6 +1016,15 @@ impl Solver for SimpleSpanSolver {
                     strip: None,
                 });
             }
+        }
+        if other_components {
+            warnings.push(
+                "member load components other than vertical forces and moments about the axis across beams ignored by simple-span solver"
+                    .into(),
+            );
+        }
+        if column_moments {
+            warnings.push("moments on columns ignored by simple-span solver".into());
         }
         AnalysisResults {
             model_revision: am.model_revision,
@@ -665,5 +1101,269 @@ mod tests {
         assert!((rb.m_max - 45_000.0).abs() < 1e-6); // qL²/8
         let rc = r.for_element(c1).next().unwrap();
         assert!((rc.n - 30_000.0).abs() < 1e-6); // qL/2
+    }
+
+    /// The beam and columns of `simply_supported_beam_and_load_takedown`, with member actions
+    /// (case Q) on the beam and the columns, solved by the simple-span solver.
+    fn simple_span_run(
+        acts: impl Fn(Id, Id) -> Vec<MemberAction>,
+    ) -> (AnalysisResults, Id, Id, Id) {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let p = |x: f64, z: f64| Point3::new(x, 0.0, z);
+        let (a0, a1) = (
+            node_at(&mut am.nodes, p(0.0, 0.0), &tol),
+            node_at(&mut am.nodes, p(0.0, 3.0), &tol),
+        );
+        let (b0, b1) = (
+            node_at(&mut am.nodes, p(6.0, 0.0), &tol),
+            node_at(&mut am.nodes, p(6.0, 3.0), &tol),
+        );
+        let (beam, c1, c2) = (Id::new(), Id::new(), Id::new());
+        let bar = |element, kind, n1, n2, length| Bar {
+            element,
+            label: String::new(),
+            kind,
+            n1,
+            n2,
+            length,
+            props: props(),
+            rotation: 0.0,
+            releases: Releases::default(),
+            strip: None,
+        };
+        am.bars.push(bar(beam, MemberKind::Beam, a1, b1, 6.0));
+        am.bars.push(bar(c1, MemberKind::Column, a0, a1, 3.0));
+        am.bars.push(bar(c2, MemberKind::Column, b0, b1, 3.0));
+        let mut loads = LoadSet::new();
+        loads.member = acts(beam, c1);
+        let combo = Combination {
+            name: "c".into(),
+            limit_state: LimitState::Uls,
+            factors: vec![("Q".into(), 1.0)],
+        };
+        (SimpleSpanSolver.solve(&am, &loads, &[combo]), beam, c1, c2)
+    }
+
+    fn act(element: Id, direction: LoadDirection, kind: ActionKind) -> MemberAction {
+        MemberAction {
+            element,
+            case: "Q".into(),
+            direction,
+            kind,
+        }
+    }
+
+    fn close(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol * b.abs().max(1.0)
+    }
+
+    /// RFC 0008 benchmark 1 with the simple-span solver (beam deflection tables, e.g. AISC Steel
+    /// Construction Manual, Table 3-23, simple beam with a concentrated load at any point):
+    /// M = P·a·b/L, reactions P·b/L and P·a/L, P·a²·b²/(3EIL) under the load and the largest
+    /// deflection P·a·b·(a + 2b)·√(3a(a + 2b))/(27EIL) with a the larger part. A moment about
+    /// the axis across the beam jumps the moment diagram; columns carry their vertical point
+    /// loads down.
+    #[test]
+    fn simple_span_member_loads() {
+        let (l, a, p) = (6.0, 2.0, 20_000.0);
+        let b = l - a;
+        let (r, beam, c1, c2) = simple_span_run(|beam, col| {
+            vec![
+                act(beam, LoadDirection::Gravity, ActionKind::Force { a, p }),
+                act(col, LoadDirection::Gravity, ActionKind::Force { a: 1.0, p }),
+            ]
+        });
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let m = r.for_element(beam).next().unwrap();
+        assert!(close(m.m_pos, p * a * b / l, 1e-12), "{}", m.m_pos);
+        assert!(close(m.v_max, p * b / l, 1e-12));
+        let n = |id| r.for_element(id).next().unwrap().n;
+        assert!(close(n(c1), p * b / l + p, 1e-12) && close(n(c2), p * a / l, 1e-12));
+        let ei = 200e9 * 1e-4;
+        let under = m.stations.iter().find(|s| (s.x - a).abs() < 1e-12).unwrap();
+        assert!(close(-under.dy, p * a * a * b * b / (3.0 * ei * l), 1e-12));
+        let (big, small) = (b, a);
+        let dmax = p * big * small * (big + 2.0 * small) * (3.0 * big * (big + 2.0 * small)).sqrt()
+            / (27.0 * ei * l);
+        assert!(
+            close(m.deflection, dmax, 1e-9),
+            "{} vs {dmax}",
+            m.deflection
+        );
+
+        // moment about global Y (the axis across a beam along X): −M0·a/L to M0·b/L
+        let m0 = 30_000.0;
+        let (r, beam, c1, _) = simple_span_run(|beam, col| {
+            vec![
+                act(beam, LoadDirection::Y, ActionKind::Moment { a, m: m0 }),
+                act(col, LoadDirection::X, ActionKind::Moment { a: 1.0, m: m0 }),
+            ]
+        });
+        let m = r.for_element(beam).next().unwrap();
+        assert!(close(m.m_neg, -m0 * a / l, 1e-12) && close(m.m_pos, m0 * b / l, 1e-12));
+        assert!(close(r.for_element(c1).next().unwrap().n, -m0 / l, 1e-12));
+        assert!(
+            r.warnings.iter().any(|w| w.contains("moments on columns")),
+            "{:?}",
+            r.warnings
+        );
+
+        // a triangle 0 → q: Mmax = qL²/(9√3); a horizontal load is warned about
+        let q = 10_000.0;
+        let (r, beam, _, _) = simple_span_run(|beam, _| {
+            vec![
+                act(
+                    beam,
+                    LoadDirection::Gravity,
+                    ActionKind::Distributed {
+                        a: 0.0,
+                        b: l,
+                        q1: 0.0,
+                        q2: q,
+                    },
+                ),
+                act(beam, LoadDirection::X, ActionKind::Force { a, p }),
+            ]
+        });
+        let m = r.for_element(beam).next().unwrap();
+        assert!(
+            close(m.m_pos, q * l * l / (9.0 * 3f64.sqrt()), 1e-12),
+            "{}",
+            m.m_pos
+        );
+        assert!(r.warnings.iter().any(|w| w.contains("other than vertical")));
+    }
+
+    struct Props;
+    impl PropertyResolver for Props {
+        fn resolve(&self, _: &Element) -> Result<MemberProperties, String> {
+            Ok(props())
+        }
+    }
+
+    /// `collect_loads` keeps today's uniform loads in `line`, resolves the others along the
+    /// member (a projected load on a rafter at θ is q·cos θ per member length, a gravity load
+    /// q·|x × d|), clips what lies beyond the member and reports the loads it leaves out.
+    #[test]
+    fn member_loads_are_resolved_along_the_member() {
+        use core_bim::{
+            Element, ElementKind, Line3, MaterialFamily, MaterialRef, MemberLoad, MemberLoadKind,
+            SectionRef,
+        };
+        let mut m = Model::new("t", "en-US");
+        let member = |a: Point3, b: Point3| Element {
+            id: Id::new(),
+            name: None,
+            level: None,
+            material: MaterialRef {
+                family: MaterialFamily::Steel,
+                grade: "A572-50".into(),
+            },
+            kind: ElementKind::Member {
+                kind: MemberKind::Beam,
+                axis: Line3::new(a, b),
+                section: SectionRef::Catalog {
+                    designation: "W250x25.3".into(),
+                },
+                rotation: 0.0,
+                releases: Default::default(),
+            },
+            member_type: None,
+            ext: Default::default(),
+        };
+        // a rafter 4 m across and 3 m up: length 5, cos θ = 0.8
+        let rafter = member(Point3::new(0.0, 0.0, 3.0), Point3::new(4.0, 0.0, 6.0));
+        let mut stair = member(Point3::new(0.0, 2.0, 3.0), Point3::new(4.0, 2.0, 3.0));
+        stair
+            .ext
+            .insert(NON_STRUCTURAL_EXT.into(), serde_json::Value::Bool(true));
+        let w = 1_000.0;
+        let load = |kind, direction, a: Option<f64>, b: Option<f64>| {
+            let mut l = MemberLoad::uniform(rafter.id, "Q", w, direction);
+            l.kind = kind;
+            l.a = a;
+            l.b = b;
+            l
+        };
+        let mut projected = load(MemberLoadKind::Uniform, LoadDirection::Gravity, None, None);
+        projected.projected = true;
+        let mut sideways = projected.clone();
+        sideways.id = Id::new();
+        sideways.direction = LoadDirection::X;
+        let mut temp = load(
+            MemberLoadKind::Temperature,
+            LoadDirection::Gravity,
+            None,
+            None,
+        );
+        temp.dt = 10.0;
+        let loads = [
+            load(MemberLoadKind::Uniform, LoadDirection::Gravity, None, None),
+            projected,
+            sideways,
+            load(MemberLoadKind::Uniform, LoadDirection::LocalY, None, None),
+            load(
+                MemberLoadKind::Point,
+                LoadDirection::Gravity,
+                Some(7.0),
+                None,
+            ),
+            load(
+                MemberLoadKind::Trapezoidal,
+                LoadDirection::Gravity,
+                Some(3.0),
+                Some(7.0),
+            ),
+            temp,
+            MemberLoad::uniform(stair.id, "Q", w, LoadDirection::Gravity),
+        ];
+        for l in loads {
+            m.member_loads.insert(l.id, l);
+        }
+        let rid = rafter.id;
+        for e in [rafter, stair] {
+            m.elements.insert(e.id, e);
+        }
+        let am = derive(&m, &Props, &Tolerance::default());
+        let set = collect_loads(&m, &am, false);
+        assert_eq!(set.vector(rid, "Q"), [0.0, 0.0, -w]);
+        let dist = |d: LoadDirection| {
+            set.member
+                .iter()
+                .filter(|a| a.direction == d)
+                .map(|a| a.kind)
+                .collect::<Vec<_>>()
+        };
+        // projected gravity: w·|x × (−Z)| = w·cos θ; projected X: w·|x × X| = w·sin θ
+        let g = dist(LoadDirection::Gravity);
+        assert!(g.iter().any(
+            |k| matches!(k, ActionKind::Distributed { a: 0.0, b: 5.0, q1, q2 }
+            if close(*q1, 0.8 * w, 1e-12) && close(*q2, 0.8 * w, 1e-12))
+        ));
+        assert!(
+            matches!(dist(LoadDirection::X)[..], [ActionKind::Distributed { q1, .. }]
+            if close(q1, 0.6 * w, 1e-12))
+        );
+        assert!(
+            matches!(dist(LoadDirection::LocalY)[..], [ActionKind::Distributed { a: 0.0, b: 5.0, q1, .. }]
+            if q1 == w)
+        );
+        // the trapezoid from 3 to 7 m keeps its part on the member; the point load is dropped
+        assert!(
+            g.iter()
+                .any(|k| matches!(k, ActionKind::Distributed { a: 3.0, b: 5.0, .. }))
+        );
+        assert!(!g.iter().any(|k| matches!(k, ActionKind::Force { .. })));
+        let warned = |s: &str| set.warnings.iter().filter(|w| w.contains(s)).count();
+        assert_eq!(warned("beyond the member"), 1, "{:?}", set.warnings);
+        assert_eq!(warned("outside the member"), 1, "{:?}", set.warnings);
+        assert_eq!(warned("temperature"), 1, "{:?}", set.warnings);
+        assert_eq!(warned("not in the analysis"), 1, "{:?}", set.warnings);
+        // the axes of the rafter: x up the slope, y the projection of Z
+        let ax = element_axes(&m.elements[&rid]).unwrap();
+        assert!(close(ax[0][0], 0.8, 1e-12) && close(ax[0][2], 0.6, 1e-12));
+        assert!(close(ax[1][0], -0.6, 1e-12) && close(ax[1][2], 0.8, 1e-12));
+        assert!(close(ax[2][1], -1.0, 1e-12));
     }
 }

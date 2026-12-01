@@ -28,11 +28,12 @@ pub use element::{
 pub use error::BimError;
 pub use geom_kernel::{Line3, Point3, Tolerance};
 pub use loads::{
-    Combination, LimitState, LoadCase, LoadDirection, LoadNature, MemberLoad, NodalLoad,
+    Combination, ImposedDisplacement, LimitState, LoadCase, LoadDirection, LoadNature, MemberLoad,
+    MemberLoadKind, NodalLoad, PanelLoad, PanelLoadDirection, PanelLoadKind,
 };
 pub use model::{
     DEFAULT_WORKSPACE, Entity, EntityKey, GridDirection, GridLine, Issue, Level, MemberType, Model,
-    Op, ProjectInfo, Severity,
+    Op, ProjectInfo, Severity, on_panel,
 };
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};

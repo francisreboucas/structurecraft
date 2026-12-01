@@ -117,6 +117,8 @@ Nothing has been released yet; everything below will make up 0.1.0.
 
 ### Fixed
 
+- ASCE 7 combinations used the pre-2010 wind factors, 1.6W leading and 0.8W as a companion (#17). Wind is strength-level since ASCE 7-10: a wind-led combination now takes 1.0W (ASCE 7-22 2.3.1 Eq. 2.3-4) and a wind companion 0.5W (Eq. 2.3-3). Rule sets gain their own leading wind factor (`gamma_w`); EN 1990 and IS 875 combinations are unchanged. A live load accompanying wind still takes 0.8L (Eq. 2.3-4 has 1.0L; roof live, snow and rain are not told apart yet). Benchmark 27: a 3 m cantilever under 10 kN of wind, base moment 30 kN·m (was 48).
+- Ultimate combinations never took permanent actions as favourable, so uplift, overturning and tension under wind were underestimated (#18). Every combination led by wind now has a twin with the permanent actions at their favourable factor and no other variable action, numbered after the other ultimate combinations: NBR 8681 1.0G + 1.4W (Table 1), ASCE 7 0.9D + 1.0W (Eq. 2.3-5), EN 1990 1.0G + 1.5W (Table A1.2(B)) and IS 875 0.9DL + 1.5WL (IS 456 Table 18, IS 800 Table 4). Benchmark 28: a column with G = 50 kN of compression and 60 kN of wind uplift gets 34 kN of tension (1.4G + 1.4W gave 14 kN).
 - The checks table's code filter compared against the versioned code id and matched nothing.
 - Recent files on Windows no longer show the `\\?\` path prefix.
 - The bar schedule lost one tie or stirrup when the spacing divided the length exactly but was stored with a rounding error (a 3 m column with ties at 12ϕ12.5 = 150 mm listed 20 instead of 21). Bar counts by spacing (stirrups, ties, slab and footing layers) now tolerate it.

@@ -44,6 +44,9 @@ pub enum Action {
     /// Show a foundation tool (the Concrete tab); it acts on the selection.
     Foundation(Foundation),
     Load,
+    /// Open the support displacement dialog (RFC 0008: settlements and rotations of column
+    /// bases).
+    SupportDisplacement,
     /// Open the load combination settings (NBR 8681 workspace).
     CombinationSettings,
     ShowAnalysis,
@@ -334,6 +337,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Load)
             .keys(&[key(Key::L)])
             .model("add_member_load"),
+        cmd(A::SupportDisplacement, "ui.action.support_displacement")
+            .icon(Icon::Load)
+            .model("add_imposed_displacement"),
         cmd(A::CombinationSettings, "ui.action.combination_settings")
             .icon(Icon::Settings)
             .model("set_combination_settings"),

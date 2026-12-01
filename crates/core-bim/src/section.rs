@@ -69,6 +69,10 @@ pub struct MemberProperties {
     pub e_modulus: f64,
     /// Unit weight (N/m³).
     pub unit_weight: f64,
+    /// Coefficient of thermal expansion α (1/K, RFC 0008); 0 when the material gives none,
+    /// and then temperature loads have no effect.
+    #[serde(default)]
+    pub thermal_expansion: f64,
 }
 
 impl MemberProperties {

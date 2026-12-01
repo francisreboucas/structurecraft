@@ -645,6 +645,22 @@ impl StructureApp {
                 )
             })
             .collect();
+        // a column's base: its settlements and rotations (RFC 0008)
+        if e.member_kind().is_some_and(|k| k.is_vertical())
+            && let Some(base) = e.axis().map(|a| a.lower())
+        {
+            let tol = app_api::core_bim::Tolerance::default();
+            for d in m
+                .imposed_displacements
+                .values()
+                .filter(|d| d.position.approx_eq(&base, &tol))
+            {
+                let entity = app_api::core_bim::Entity::ImposedDisplacement(d.clone());
+                if let Some((case, target, text)) = app_api::report::load_parts(m, &entity, &f) {
+                    loads.push((case, format!("{target} · {text}")));
+                }
+            }
+        }
         loads.sort();
         let cases: Vec<String> = m.load_cases.keys().cloned().collect();
         let connects: Vec<String> = match &e.kind {

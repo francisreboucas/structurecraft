@@ -43,6 +43,20 @@ for ws in br-abnt us eu in; do
     "$STCAD" load rm "$f" "$id"
   done
   test "$("$STCAD" load ls "$f" --element SB1 | grep -cE ' (point|moment|trapezoidal) ')" -eq 0
+  # temperature and a support settlement (RFC 0008, phase 2), analysed and taken away again
+  "$STCAD" load case "$f" T --nature variable
+  "$STCAD" load case "$f" R --nature permanent
+  "$STCAD" load temp "$f" --element SB1 --case T --dt 15 --dt-y -10
+  "$STCAD" load settle "$f" --at 0,0,0 --case R --uz -5 --ry 1
+  "$STCAD" load ls "$f" > "$OUT/$ws-loads-indirect.txt"
+  grep -q "SC1 base" "$OUT/$ws-loads-indirect.txt"
+  test "$(grep -cE ' (temperature|displacement) ' "$OUT/$ws-loads-indirect.txt")" -eq 2
+  "$STCAD" analyze "$f" > "$OUT/$ws-analysis-indirect.txt"
+  "$STCAD" --solver simple analyze "$f" > "$OUT/$ws-analysis-indirect-simple.txt"
+  grep -q "temperature loads ignored" "$OUT/$ws-analysis-indirect-simple.txt"
+  for id in $(awk '/ (temperature|displacement) / {print $1}' "$OUT/$ws-loads-indirect.txt"); do
+    "$STCAD" load rm "$f" "$id"
+  done
   "$STCAD" validate "$f"
   "$STCAD" connection ls "$f" | grep -q "steel.base_plate"
   for solver in frame frame-pinned simple; do

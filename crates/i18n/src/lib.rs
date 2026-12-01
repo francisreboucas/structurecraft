@@ -121,6 +121,10 @@ pub enum Quantity {
     /// Crack widths (tenths of a millimetre matter).
     CrackWidth,
     Ratio,
+    /// Temperature changes and differences (K; °F in imperial).
+    TemperatureDifference,
+    /// Rotations of supports (mrad).
+    Rotation,
 }
 
 /// Unit presets: `SiKn` (m, kN, MPa), `MksTf` (tf, kgf/cm² — familiar to users
@@ -152,6 +156,9 @@ impl UnitSystem {
         use Quantity::*;
         match (self, q) {
             (_, Ratio) => ("", 1.0, 3),
+            (_, Rotation) => ("mrad", 1e3, 2),
+            (Self::SiKn | Self::MksTf, TemperatureDifference) => ("K", 1.0, 1),
+            (Self::Imperial, TemperatureDifference) => ("°F", 1.8, 1),
             (Self::SiKn | Self::MksTf, Length) => ("m", 1.0, 3),
             (Self::SiKn | Self::MksTf, SectionLength) => ("cm", 100.0, 1),
             (Self::SiKn | Self::MksTf, Area) => ("cm²", 1e4, 2),
@@ -251,5 +258,15 @@ mod tests {
             "20.0 psf"
         );
         assert_eq!(br.quantity(Quantity::Pressure, 1_500.0), "1,50 kPa");
+        // a difference of 1 K is 1.8 °F
+        assert_eq!(
+            br.quantity(Quantity::TemperatureDifference, -15.0),
+            "-15,0 K"
+        );
+        assert_eq!(
+            us.quantity(Quantity::TemperatureDifference, 10.0),
+            "18.0 °F"
+        );
+        assert_eq!(br.quantity(Quantity::Rotation, 0.0025), "2,50 mrad");
     }
 }

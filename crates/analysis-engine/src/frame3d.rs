@@ -9,7 +9,12 @@
 //!   an interior split node is applied to that node. Stations are added on both sides of
 //!   concentrated loads, at the ends of distributed ones and where the shear vanishes, so peaks
 //!   and jumps are exact in the results and the diagrams.
-//! - Supports: the column bases found by [`crate::derive`], fixed or pinned.
+//! - Temperature (RFC 0008): a uniform change gives the clamped axial force E·A·α·ΔT, a
+//!   difference across the depth or width the clamped moments E·I·α·ΔT/h; they join the
+//!   fixed-end forces of every piece, so releases and supports decide what is left.
+//! - Supports: the column bases found by [`crate::derive`], fixed, pinned or on springs.
+//!   Imposed displacements (RFC 0008) move a rigid base degree of freedom by their value
+//!   (the right-hand side loses K_fr·u_r) or the ground end of a spring (k·δ is added).
 //! - A node lying inside another member splits it for analysis, so beams framing into beams
 //!   are connected; results are gathered back per physical member.
 //! - End releases (hinges) by static condensation of the element; braces are pinned by
@@ -187,6 +192,29 @@ fn fixed_end(q: V3, l: f64) -> [f64; 12] {
     f[4] = qz * l * l / 12.0;
     f[8] = -qz * l / 2.0;
     f[10] = -qz * l * l / 12.0;
+    f
+}
+
+/// Fixed-end forces (applied by the supports on a clamped element) of a temperature change:
+/// `dt` uniform, `dt_y` across the depth `h` (+y face minus −y face) and `dt_z` across the
+/// width `b` (+z face minus −z face). A clamped element warmed uniformly is compressed by
+/// N = E·A·α·dt; a linear gradient gives a constant moment, Mz = E·Iz·α·dt_y/h (sagging, the
+/// warmer +y face in compression) and My = −E·Iy·α·dt_z/b, with no shear and no deflection.
+fn thermal_fixed_end(s: Stiff, alpha: f64, (h, b): (f64, f64), dt: V3) -> [f64; 12] {
+    let mut f = [0.0; 12];
+    let n = s.ea * alpha * dt[0];
+    f[0] = n;
+    f[6] = -n;
+    if h > 0.0 {
+        let mz = s.eiz * alpha * dt[1] / h;
+        f[5] = -mz;
+        f[11] = mz;
+    }
+    if b > 0.0 {
+        let my = -s.eiy * alpha * dt[2] / b;
+        f[4] = -my;
+        f[10] = my;
+    }
     f
 }
 
@@ -387,6 +415,15 @@ fn map_actions(
         }
     }
     (out, at_nodes)
+}
+
+/// The factor of `case` in a combination.
+fn factor(c: &Combination, case: &str) -> f64 {
+    c.factors
+        .iter()
+        .filter(|(k, _)| k == case)
+        .map(|x| x.1)
+        .sum()
 }
 
 /// One analysis element: a whole member or a piece of one split at interior nodes.
@@ -876,6 +913,51 @@ impl Solver for FrameSolver {
             }
         }
 
+        // ---- imposed displacements: the base node of each, and the components that act on no
+        // restraint or spring
+        let tol = core_bim::Tolerance::default();
+        let imposed_at: Vec<Option<usize>> = loads
+            .imposed
+            .iter()
+            .map(|d| {
+                am.nodes
+                    .iter()
+                    .find(|n| n.support && used[n.index] && n.position.approx_eq(&d.position, &tol))
+                    .map(|n| n.index)
+            })
+            .collect();
+        let spring_of = |n: usize, d: usize| -> Option<f64> {
+            let node = &am.nodes[n];
+            node.base
+                .filter(|_| node.support)
+                .and_then(|b| b.spring(d))
+                .filter(|k| *k > 0.0 && eq[n][d].is_some())
+        };
+        for (d, at) in loads.imposed.iter().zip(&imposed_at) {
+            let p = d.position;
+            let Some(n) = *at else {
+                warnings.push(format!(
+                    "imposed displacement at ({:.3}, {:.3}, {:.3}) in case {} is not at a supported joint and was ignored",
+                    p.x, p.y, p.z, d.case
+                ));
+                continue;
+            };
+            let free: Vec<&str> = (0..6)
+                .filter(|&k| d.u[k] != 0.0 && eq[n][k].is_some() && spring_of(n, k).is_none())
+                .map(|k| ["ux", "uy", "uz", "rx", "ry", "rz"][k])
+                .collect();
+            if !free.is_empty() {
+                warnings.push(format!(
+                    "imposed displacement at ({:.3}, {:.3}, {:.3}) in case {}: {} on free degrees of freedom of the base, ignored",
+                    p.x,
+                    p.y,
+                    p.z,
+                    d.case,
+                    free.join(", ")
+                ));
+            }
+        }
+
         // ---- solve each combination
         let mut members = vec![];
         let mut node_results = vec![];
@@ -905,10 +987,67 @@ impl Solver for FrameSolver {
                 .zip(&extra)
                 .map(|(e, p)| fixed_end_loads(p, e.l))
                 .collect();
+            // and of temperature, kept apart: it has no clamped-span deflection
+            let mut th = vec![[0.0; 12]; elems.len()];
+            for t in &loads.thermal {
+                let f = factor(c, &t.case);
+                let Some(bi) = bar_of.get(&t.element).filter(|_| f != 0.0) else {
+                    continue;
+                };
+                let p = &am.bars[*bi].props;
+                for &pi in &pieces[*bi] {
+                    let fe = thermal_fixed_end(
+                        elems[pi].s,
+                        p.thermal_expansion,
+                        (p.section.depth, p.section.width),
+                        [t.dt * f, t.dt_y * f, t.dt_z * f],
+                    );
+                    th[pi] = add12(&th[pi], &fe);
+                }
+            }
+            // prescribed values of the rigid base degrees of freedom that move, and the
+            // movements of the ground ends of springs
+            let mut pres = vec![[0.0; 6]; nn];
+            let mut moved = vec![false; nn];
+            let mut ground = vec![];
+            for (d, at) in loads.imposed.iter().zip(&imposed_at) {
+                let (Some(n), f) = (*at, factor(c, &d.case)) else {
+                    continue;
+                };
+                for k in 0..6 {
+                    let v = d.u[k] * f;
+                    if v == 0.0 {
+                        continue;
+                    }
+                    match (eq[n][k], spring_of(n, k)) {
+                        (None, _) => {
+                            pres[n][k] += v;
+                            moved[n] = true;
+                        }
+                        // the spring's force is k·(u − δ): k·δ joins the loads
+                        (Some(e), Some(kd)) => ground.push((e, kd * v)),
+                        (Some(_), None) => {}
+                    }
+                }
+            }
+            let fe_of =
+                |i: usize, e: &Elem, q: V3| add12(&add12(&fixed_end(q, e.l), &fx[i]), &th[i]);
             let mut keep_start = vec![false; elems.len()];
             let mut rhs = vec![0.0; neq];
             for (i, ((e, q), kl)) in elems.iter().zip(&ql).zip(&kg_all).enumerate() {
-                let (_, fe) = condense(kl, &add12(&fixed_end(*q, e.l), &fx[i]), &e.rel);
+                let (kc, fe) = condense(kl, &fe_of(i, e, *q), &e.rel);
+                // a moved support: the free degrees of freedom lose K_fr·u_r
+                if moved[e.n1] || moved[e.n2] {
+                    let mut ug = [0.0; 12];
+                    ug[..6].copy_from_slice(&pres[e.n1]);
+                    ug[6..].copy_from_slice(&pres[e.n2]);
+                    let kg = transform_k(&kc, &e.r);
+                    for (i, d) in dofs(e).iter().enumerate() {
+                        if let Some(d) = d {
+                            rhs[*d] -= (0..12).map(|j| kg[i][j] * ug[j]).sum::<f64>();
+                        }
+                    }
+                }
                 let pg = transform_back(&fe, &e.r);
                 for (i, d) in dofs(e).iter().enumerate() {
                     if let Some(d) = d {
@@ -938,6 +1077,9 @@ impl Solver for FrameSolver {
                     }
                 }
             }
+            for (e, v) in ground {
+                rhs[e] += v;
+            }
             // forces and moments at interior split nodes act on the node, in global components
             for (piece, f, m) in &at_nodes {
                 let n = elems[*piece].n1;
@@ -953,7 +1095,7 @@ impl Solver for FrameSolver {
                 rhs[*w] = 0.0;
             }
             k.solve(&mut rhs);
-            let u_of = |n: usize, d: usize| eq[n][d].map(|e| rhs[e]).unwrap_or(0.0);
+            let u_of = |n: usize, d: usize| eq[n][d].map(|e| rhs[e]).unwrap_or(pres[n][d]);
             for n in am.nodes.iter().filter(|n| used[n.index]) {
                 let mut u = [0.0; 6];
                 for (d, v) in u.iter_mut().enumerate() {
@@ -975,7 +1117,7 @@ impl Solver for FrameSolver {
                     ug[6 + d] = u_of(e.n2, d);
                 }
                 let mut ul = transform_vec(&ug, &e.r);
-                let fe = add12(&fixed_end(*q, e.l), &fx[pi]);
+                let fe = fe_of(pi, e, *q);
                 recover_released(kl, &fe, &e.rel, &mut ul);
                 let mut f = [0.0; 12];
                 for i in 0..12 {
@@ -1328,6 +1470,7 @@ mod tests {
             },
             e_modulus: 200e9,
             unit_weight: 0.0,
+            thermal_expansion: 1.2e-5,
         }
     }
 
@@ -2196,6 +2339,255 @@ mod tests {
         let top = p * a * a * (3.0 * 4.0 - a) / (6.0 * ei);
         let n = r.nodes.iter().find(|n| n.position.z > 3.9).unwrap();
         assert!(close(n.u[0], top, 1e-9), "{} vs {top}", n.u[0]);
+    }
+
+    // ------------------------------------------------------------ RFC 0008, phase 2
+
+    const ALPHA: f64 = 1.2e-5;
+
+    /// A beam along X at z = 3 of length `l` whose both end joints are supports (exactly
+    /// fixed-fixed, unlike a portal), with the j end's base condition `right`, its major axis
+    /// released at the j end when `released`, under the loads that `loads` makes for it (case
+    /// Q). Local axes: y = +Z (depth 0.3 m), z = −Y (width 0.15 m).
+    fn clamped_beam(
+        l: f64,
+        released: bool,
+        right: Option<crate::BaseSupport>,
+        loads: impl FnOnce(Id) -> LoadSet,
+    ) -> (MemberResult, AnalysisResults) {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let a = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 3.0), &tol);
+        let b = node_at(&mut am.nodes, Point3::new(l, 0.0, 3.0), &tol);
+        am.nodes[a].support = true;
+        am.nodes[b].support = true;
+        am.nodes[b].base = right;
+        let beam = Id::new();
+        let mut bm = bar(beam, MemberKind::Beam, a, b, l, 1e-4);
+        if released {
+            bm.releases.end.major = true;
+        }
+        am.bars.push(bm);
+        let r = FrameSolver::default().solve(&am, &loads(beam), &[combo(LimitState::Sls)]);
+        assert!(
+            !r.warnings.iter().any(|w| w.starts_with("mechanism")),
+            "{:?}",
+            r.warnings
+        );
+        let m = r.for_element(beam).next().unwrap().clone();
+        (m, r)
+    }
+
+    fn thermal(element: Id, dt: V3) -> crate::ThermalAction {
+        crate::ThermalAction {
+            element,
+            case: "Q".into(),
+            dt: dt[0],
+            dt_y: dt[1],
+            dt_z: dt[2],
+        }
+    }
+
+    fn imposed(x: f64, z: f64, u: [f64; 6]) -> crate::ImposedAction {
+        crate::ImposedAction {
+            position: Point3::new(x, 0.0, z),
+            case: "Q".into(),
+            u,
+        }
+    }
+
+    fn joint(r: &AnalysisResults, x: f64, z: f64) -> [f64; 6] {
+        r.nodes
+            .iter()
+            .find(|n| (n.position.x - x).abs() < 1e-9 && (n.position.z - z).abs() < 1e-9)
+            .unwrap()
+            .u
+    }
+
+    /// RFC 0008 benchmarks 10 and 11 (thermal stresses of restrained members, e.g. Timoshenko
+    /// & Goodier, Theory of Elasticity, ch. 14; Ghali & Neville, Structural Analysis, the
+    /// fixed-end forces of temperature): a fixed-fixed beam warmed by ΔT carries
+    /// N = E·A·α·ΔT in compression and no moment; a difference ΔT across the depth h gives a
+    /// constant M = E·I·α·ΔT/h (sagging, the warmer top compressed) and no deflection, and
+    /// across the width b the weak-axis M = E·Iy·α·ΔT/b; a cantilever under the gradient bends
+    /// freely, tip deflection α·ΔT·L²/(2h) away from the warmer face, with no forces; propped
+    /// at the far end, the fixed end takes 3·E·I·α·ΔT/(2h).
+    #[test]
+    fn temperature_on_restrained_and_free_beams() {
+        let (l, dt) = (6.0, 25.0);
+        let (e, area, iz, iy, h, b) = (200e9, 0.01, 1e-4, 1e-5, 0.3, 0.15);
+        let set = |acts: Vec<crate::ThermalAction>| LoadSet {
+            thermal: acts,
+            ..Default::default()
+        };
+        let (m, r) = clamped_beam(l, false, None, |id| set(vec![thermal(id, [dt, 0.0, 0.0])]));
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(close(m.n, e * area * ALPHA * dt, 1e-12), "{}", m.n);
+        assert!(m.m_max.abs() < 1e-6 && m.deflection < 1e-12, "{m:?}");
+
+        let (m, _) = clamped_beam(l, false, None, |id| set(vec![thermal(id, [0.0, dt, 0.0])]));
+        let mz = e * iz * ALPHA * dt / h;
+        assert!(m.stations.iter().all(|s| close(s.mz, mz, 1e-9)), "{m:?}");
+        assert!(m.v_max < 1e-6 && m.n.abs() < 1e-6 && m.deflection < 1e-12);
+
+        let (m, _) = clamped_beam(l, false, None, |id| set(vec![thermal(id, [0.0, 0.0, dt])]));
+        assert!(
+            close(m.m_minor.abs(), e * iy * ALPHA * dt / b, 1e-9),
+            "{}",
+            m.m_minor
+        );
+        assert!(m.v_minor < 1e-6 && m.deflection < 1e-12);
+
+        // propped cantilever: the j end released
+        let (m, _) = clamped_beam(l, true, None, |id| set(vec![thermal(id, [0.0, dt, 0.0])]));
+        assert!(close(m.m_pos, 1.5 * mz, 1e-9), "{}", m.m_pos);
+        assert!(close(at(&m, 0.0, true).mz, 1.5 * mz, 1e-9));
+        assert!(at(&m, l, false).mz.abs() < 1e-6);
+
+        // cantilever: only the i end supported
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let a = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 3.0), &tol);
+        let c = node_at(&mut am.nodes, Point3::new(l, 0.0, 3.0), &tol);
+        am.nodes[a].support = true;
+        let beam = Id::new();
+        am.bars.push(bar(beam, MemberKind::Beam, a, c, l, 1e-4));
+        let r = FrameSolver::default().solve(
+            &am,
+            &set(vec![thermal(beam, [dt, dt, 0.0])]),
+            &[combo(LimitState::Sls)],
+        );
+        let m = r.for_element(beam).next().unwrap();
+        assert!(m.m_max.abs() < 1e-6 && m.n.abs() < 1e-6 && m.v_max < 1e-6);
+        let tip = joint(&r, l, 3.0);
+        assert!(
+            close(tip[2], -ALPHA * dt * l * l / (2.0 * h), 1e-9),
+            "{tip:?}"
+        );
+        assert!(close(tip[0], ALPHA * dt * l, 1e-9), "{tip:?}");
+        // the deflection relative to the chord: α·ΔT·L²/(8h) at midspan
+        assert!(close(m.deflection, ALPHA * dt * l * l / (8.0 * h), 1e-9));
+    }
+
+    /// RFC 0008 benchmarks 9 and 14: a cantilever column warmed by ΔT grows by α·ΔT·h with no
+    /// forces; a rotation θ of its base about Y tilts it, top displacement θ·h along X.
+    #[test]
+    fn cantilever_column_expands_and_tilts_freely() {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let a0 = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 0.0), &tol);
+        let a1 = node_at(&mut am.nodes, Point3::new(0.0, 0.0, 4.0), &tol);
+        am.nodes[a0].support = true;
+        let col = Id::new();
+        am.bars
+            .push(bar(col, MemberKind::Column, a0, a1, 4.0, 2e-4));
+        let (dt, theta) = (30.0, 0.002);
+        let loads = LoadSet {
+            thermal: vec![thermal(col, [dt, 0.0, 0.0])],
+            imposed: vec![imposed(0.0, 0.0, [0.0, 0.0, 0.0, 0.0, theta, 0.0])],
+            ..Default::default()
+        };
+        let r = FrameSolver::default().solve(&am, &loads, &[combo(LimitState::Sls)]);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        let c = r.for_element(col).next().unwrap();
+        assert!(
+            c.n.abs() < 1e-6 && c.m_max.abs() < 1e-6 && c.v_max < 1e-6,
+            "{c:?}"
+        );
+        let top = joint(&r, 0.0, 4.0);
+        assert!(close(top[2], ALPHA * dt * 4.0, 1e-9), "{top:?}");
+        assert!(close(top[0], theta * 4.0, 1e-9), "{top:?}");
+        assert!(close(top[4], theta, 1e-9), "{top:?}");
+        // the base joint shows the imposed rotation
+        assert!(close(joint(&r, 0.0, 0.0)[4], theta, 1e-12));
+    }
+
+    /// RFC 0008 benchmarks 12 and 13 (slope-deflection equations, e.g. Hibbeler, Structural
+    /// Analysis, ch. 11): a fixed-fixed beam whose end settles by δ has end moments 6EIδ/L² and
+    /// shear 12EIδ/L³ (3EIδ/L² with the far end released); a rotation θ imposed at one end gives
+    /// 4EIθ/L there and 2EIθ/L at the other.
+    #[test]
+    fn settlement_and_rotation_of_a_fixed_end() {
+        let (l, delta, theta) = (6.0, 0.01, 0.002);
+        let ei = 200e9 * 1e-4;
+        let settle = |_: Id| LoadSet {
+            imposed: vec![imposed(l, 3.0, [0.0, 0.0, -delta, 0.0, 0.0, 0.0])],
+            ..Default::default()
+        };
+        let (m, r) = clamped_beam(l, false, None, settle);
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(
+            close(m.m_max.abs(), 6.0 * ei * delta / (l * l), 1e-9),
+            "{}",
+            m.m_max
+        );
+        assert!(
+            close(m.v_max, 12.0 * ei * delta / l.powi(3), 1e-9),
+            "{}",
+            m.v_max
+        );
+        assert!(close(joint(&r, l, 3.0)[2], -delta, 1e-12));
+        // deflection is measured from the chord: the settlement itself is not counted
+        assert!(m.deflection < 0.1 * delta, "{}", m.deflection);
+
+        let (m, _) = clamped_beam(l, true, None, settle);
+        assert!(
+            close(m.m_max.abs(), 3.0 * ei * delta / (l * l), 1e-9),
+            "{}",
+            m.m_max
+        );
+        assert!(at(&m, l, false).mz.abs() < 1e-6);
+
+        let (m, _) = clamped_beam(l, false, None, |_| LoadSet {
+            imposed: vec![imposed(0.0, 3.0, [0.0, 0.0, 0.0, 0.0, theta, 0.0])],
+            ..Default::default()
+        });
+        assert!(close(
+            at(&m, 0.0, true).mz.abs(),
+            4.0 * ei * theta / l,
+            1e-9
+        ));
+        assert!(close(at(&m, l, false).mz.abs(), 2.0 * ei * theta / l, 1e-9));
+    }
+
+    /// RFC 0008 benchmark 15 on an exact fixed-fixed beam: the far support on a vertical spring
+    /// kz (RFC 0004) whose ground settles by δ moves by δ·kz/(kz + 12EI/L³), and the end moments
+    /// are 6EI/L² times that. Records of one base and case add up; movements on free degrees of
+    /// freedom and away from the supports are reported.
+    #[test]
+    fn settlement_under_a_spring_moves_its_ground_end() {
+        use crate::BaseSupport;
+        let (l, delta) = (6.0, 0.01);
+        let ei = 200e9 * 1e-4;
+        let kz = 5e6;
+        let spring = BaseSupport::Springs([None, None, Some(kz), None, None, Some(0.0)]);
+        let (m, r) = clamped_beam(l, false, Some(spring), |_| LoadSet {
+            imposed: vec![
+                imposed(l, 3.0, [0.0, 0.0, -delta / 2.0, 0.0, 0.0, 0.0]),
+                imposed(l, 3.0, [0.0, 0.0, -delta / 2.0, 0.0, 0.0, 0.01]),
+                imposed(3.0, 3.0, [0.0, 0.0, -delta, 0.0, 0.0, 0.0]),
+            ],
+            ..Default::default()
+        });
+        let u = delta * kz / (kz + 12.0 * ei / l.powi(3));
+        assert!(
+            close(joint(&r, l, 3.0)[2], -u, 1e-9),
+            "{:?}",
+            joint(&r, l, 3.0)
+        );
+        assert!(
+            close(m.m_max.abs(), 6.0 * ei * u / (l * l), 1e-9),
+            "{}",
+            m.m_max
+        );
+        let warned = |s: &str| r.warnings.iter().filter(|w| w.contains(s)).count();
+        assert_eq!(
+            warned("rz on free degrees of freedom"),
+            1,
+            "{:?}",
+            r.warnings
+        );
+        assert_eq!(warned("not at a supported joint"), 1, "{:?}", r.warnings);
     }
 
     #[test]

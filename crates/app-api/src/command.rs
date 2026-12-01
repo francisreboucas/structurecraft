@@ -132,9 +132,13 @@ pub enum Command {
     /// `local_z` (the member's axes: x from the i end, y the section's depth direction, z = x × y);
     /// a moment's axis cannot be `gravity`. `projected`: a global distributed load given per unit
     /// length of the member's projection (per horizontal length for gravity), e.g. snow on a
-    /// rafter. Examples: `{"op": "add_member_load", "element": "V1", "case": "Q", "kind":
-    /// "point", "q": 20000, "a": 2.5}`, `{"op": "add_member_load", "element": "V1", "case": "G",
-    /// "kind": "trapezoidal", "q": 5000, "a": 1, "b": 4}`.
+    /// rafter. `temperature` takes no `q`, positions or direction but `dt` (uniform change, K,
+    /// positive warming), `dt_y` (T(+y face) − T(−y face) across the section's depth, K) and
+    /// `dt_z` (T(+z face) − T(−z face) across its width, K); the member's material gives α.
+    /// Examples: `{"op": "add_member_load", "element": "V1", "case": "Q", "kind": "point",
+    /// "q": 20000, "a": 2.5}`, `{"op": "add_member_load", "element": "V1", "case": "G", "kind":
+    /// "trapezoidal", "q": 5000, "a": 1, "b": 4}`, `{"op": "add_member_load", "element": "V1",
+    /// "case": "T", "kind": "temperature", "dt": 15, "dt_y": -10}`.
     AddMemberLoad {
         element: String,
         case: String,
@@ -153,13 +157,30 @@ pub enum Command {
         q2: Option<f64>,
         #[serde(default)]
         projected: bool,
-        /// Temperature loads (K): refused until RFC 0008 phase 2.
+        /// Temperature: uniform change (K), positive warming.
         #[serde(default)]
         dt: Option<f64>,
+        /// Temperature: T(+y face) − T(−y face) across the depth (K).
         #[serde(default)]
         dt_y: Option<f64>,
+        /// Temperature: T(+z face) − T(−z face) across the width (K).
         #[serde(default)]
         dt_z: Option<f64>,
+    },
+    /// Moves a support in a load case (RFC 0008): the column base at `position` (m) moves by
+    /// `translation` (m) and turns by `rotation` (rad), global axes. On a rigid degree of
+    /// freedom of the base the support moves by the value; on a spring (RFC 0004) the spring's
+    /// ground end moves; on a free one it is ignored with a warning. Records at one base in one
+    /// case add up. Settlements are permanent indirect actions (NBR 8681 category `indirect`).
+    /// Example: `{"op": "add_imposed_displacement", "position": [6, 0, 0], "case": "R",
+    /// "translation": [0, 0, -0.01]}`.
+    AddImposedDisplacement {
+        position: [f64; 3],
+        case: String,
+        #[serde(default)]
+        translation: [f64; 3],
+        #[serde(default)]
+        rotation: [f64; 3],
     },
     /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
     AddNodalLoad {
@@ -466,6 +487,7 @@ impl Command {
             Command::DeleteElement { .. } => "delete_element",
             Command::AddMemberLoad { .. } => "add_member_load",
             Command::AddNodalLoad { .. } => "add_nodal_load",
+            Command::AddImposedDisplacement { .. } => "add_imposed_displacement",
             Command::CreateLoadCase { .. } => "create_load_case",
             Command::UpdateLoadCase { .. } => "update_load_case",
             Command::SetCombinationSettings { .. } => "set_combination_settings",
@@ -707,11 +729,14 @@ pub const COMMANDS: &[CommandSpec] = &[
             "carga triangular",
             "carga parcial",
             "momento na barra",
+            "temperatura",
+            "variação de temperatura",
             "load",
             "member point load",
             "trapezoidal load",
             "partial load",
             "member moment",
+            "temperature",
         ],
     },
     CommandSpec {
@@ -866,6 +891,19 @@ pub const COMMANDS: &[CommandSpec] = &[
             "nodal load",
             "point load",
             "force",
+        ],
+    },
+    CommandSpec {
+        id: "add_imposed_displacement",
+        title_key: "cmd.add_imposed_displacement",
+        mutating: true,
+        aliases: &[
+            "recalque",
+            "deslocamento imposto",
+            "deslocamento de apoio",
+            "settlement",
+            "support displacement",
+            "imposed displacement",
         ],
     },
     CommandSpec {

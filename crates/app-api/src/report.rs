@@ -914,9 +914,9 @@ pub fn member_load_text(l: &core_bim::MemberLoad, length: Option<f64>, f: &Forma
         Temperature => f.tr(
             "load.text.temperature",
             &[
-                ("dt", &format!("{} K", f.number(l.dt, 1))),
-                ("dty", &format!("{} K", f.number(l.dt_y, 1))),
-                ("dtz", &format!("{} K", f.number(l.dt_z, 1))),
+                ("dt", &f.quantity(Quantity::TemperatureDifference, l.dt)),
+                ("dty", &f.quantity(Quantity::TemperatureDifference, l.dt_y)),
+                ("dtz", &f.quantity(Quantity::TemperatureDifference, l.dt_z)),
             ],
         ),
     };
@@ -944,6 +944,27 @@ fn triple(f: &Formatter, q: Quantity, v: [f64; 3]) -> String {
 
 fn point_text(f: &Formatter, p: &core_bim::Point3) -> String {
     triple(f, Quantity::Length, [p.x, p.y, p.z])
+}
+
+/// Where an imposed displacement acts: "C1 base" when a column or wall stands on its point,
+/// else the point.
+pub fn imposed_target(m: &Model, d: &core_bim::ImposedDisplacement, f: &Formatter) -> String {
+    let tol = core_bim::Tolerance::default();
+    let mut on: Vec<String> = m
+        .elements
+        .values()
+        .filter(|e| e.member_kind().is_some_and(|k| k.is_vertical()))
+        .filter(|e| {
+            e.axis()
+                .is_some_and(|a| a.lower().approx_eq(&d.position, &tol))
+        })
+        .map(|e| e.label())
+        .collect();
+    on.sort();
+    match on.first() {
+        Some(label) => f.tr("load.base", &[("element", label)]),
+        None => format!("({})", point_text(f, &d.position)),
+    }
 }
 
 /// The case, the target (an element's mark or a point) and the words of a load record of any
@@ -981,20 +1002,12 @@ pub fn load_parts(
         ),
         Entity::ImposedDisplacement(d) => (
             d.case.clone(),
-            format!("({})", point_text(f, &d.position)),
+            imposed_target(m, d, f),
             f.tr(
                 "load.text.imposed",
                 &[
                     ("u", &triple(f, Quantity::Deflection, d.translation)),
-                    (
-                        "r",
-                        &format!(
-                            "{}; {}; {} mrad",
-                            f.number(d.rotation[0] * 1e3, 2),
-                            f.number(d.rotation[1] * 1e3, 2),
-                            f.number(d.rotation[2] * 1e3, 2)
-                        ),
-                    ),
+                    ("r", &triple(f, Quantity::Rotation, d.rotation)),
                 ],
             ),
         ),
@@ -1014,7 +1027,11 @@ pub fn load_parts(
                     f.number(l.gamma.unwrap_or(0.0) / 1e3, 2),
                     f.quantity(Quantity::Length, l.z0.unwrap_or(0.0))
                 ),
-                Temperature => format!("{} K, {} K", f.number(l.dt, 1), f.number(l.dt_t, 1)),
+                Temperature => format!(
+                    "{}, {}",
+                    f.quantity(Quantity::TemperatureDifference, l.dt),
+                    f.quantity(Quantity::TemperatureDifference, l.dt_t)
+                ),
             };
             let mut text = format!(
                 "{} {value} · {}",
@@ -1276,6 +1293,40 @@ mod tests {
         // and the whole report carries it
         let html = html_report(s.model(), &[], &f, &trace(&s, "test"));
         assert!(html.contains("Garagens e depósitos"));
+    }
+
+    /// RFC 0008 phase 2: temperature loads and support movements in words, in K and mrad, a
+    /// movement named by the column standing on it.
+    #[test]
+    fn loads_section_lists_temperature_and_support_movements() {
+        let mut s = Session::new("t", "en-US");
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+             "material": "A572-50", "section": {"type": "catalog", "designation": "W200x46.1"},
+             "name": "C1"},
+            {"op": "create_load_case", "id": "T", "nature": "variable", "category": "temperature"},
+            {"op": "create_load_case", "id": "R", "nature": "permanent", "category": "indirect"},
+            {"op": "add_member_load", "element": "C1", "case": "T", "kind": "temperature",
+             "dt": 15, "dt_y": -10},
+            {"op": "add_imposed_displacement", "position": [0, 0, 0], "case": "R",
+             "translation": [0, 0, -0.01], "rotation": [0, 0.0025, 0]},
+            {"op": "add_imposed_displacement", "position": [5, 0, 0], "case": "R",
+             "translation": [0.002, 0, 0]}
+        ]))
+        .unwrap();
+        s.execute(&cmds, &ctx).unwrap();
+        let f = Formatter::new(Locale::EnUs, UnitSystem::SiKn);
+        let h = loads_html(s.model(), &f);
+        for want in [
+            "temperature ΔT 15.0 K, ΔTy -10.0 K, ΔTz 0.0 K",
+            "<td>C1 base</td>",
+            "0.0; 0.0; -10.0 mm",
+            "0.00; 2.50; 0.00 mrad",
+            "(5.000; 0.000; 0.000 m)",
+        ] {
+            assert!(h.contains(want), "{want} missing in {h}");
+        }
     }
 
     /// Other workspaces list the cases and combinations without NBR 8681 categories.

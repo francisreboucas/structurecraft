@@ -350,6 +350,7 @@ pub fn add_slab(
         section: scale(&props.section, width),
         e_modulus: props.e_modulus,
         unit_weight: props.unit_weight,
+        thermal_expansion: props.thermal_expansion,
     };
     let mut k = 0;
     for (j, y) in ys.iter().enumerate() {
@@ -571,6 +572,7 @@ mod tests {
             },
             e_modulus: 30e9,
             unit_weight: 25e3,
+            thermal_expansion: 1e-5,
         };
         let mut am = AnalyticalModel::default();
         add_slab(&mut am, &slab, &props, &Tolerance::default(), &[]).unwrap();
@@ -652,6 +654,7 @@ mod tests {
             ),
             e_modulus: 30e9,
             unit_weight: 25e3,
+            thermal_expansion: 1e-5,
         };
         let mut am = AnalyticalModel::default();
         // a column top inside the slab must become a node

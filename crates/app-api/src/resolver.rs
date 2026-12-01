@@ -47,6 +47,7 @@ impl PropertyResolver for DomainResolver {
                 section: concrete_domain::rect_props(1.0, *thickness),
                 e_modulus: g.ecs(),
                 unit_weight: concrete_domain::UNIT_WEIGHT,
+                thermal_expansion: concrete_domain::THERMAL_EXPANSION,
             });
         }
         let section = e.section().ok_or("element has no section")?;
@@ -60,6 +61,7 @@ impl PropertyResolver for DomainResolver {
                     section: s,
                     e_modulus: g.e,
                     unit_weight: steel_domain::UNIT_WEIGHT,
+                    thermal_expansion: steel_domain::THERMAL_EXPANSION,
                 })
             }
             (MaterialFamily::Steel, SectionRef::Parametric(p)) => {
@@ -70,6 +72,7 @@ impl PropertyResolver for DomainResolver {
                     section: steel_domain::shape::parametric(p),
                     e_modulus: g.e,
                     unit_weight: steel_domain::UNIT_WEIGHT,
+                    thermal_expansion: steel_domain::THERMAL_EXPANSION,
                 })
             }
             (MaterialFamily::Concrete, SectionRef::Rectangular { b, h }) => {
@@ -79,6 +82,7 @@ impl PropertyResolver for DomainResolver {
                     section: concrete_domain::rect_props(*b, *h),
                     e_modulus: g.ecs(),
                     unit_weight: concrete_domain::UNIT_WEIGHT,
+                    thermal_expansion: concrete_domain::THERMAL_EXPANSION,
                 })
             }
             (fam, s) => Err(format!("section {s} not supported for {fam:?}")),

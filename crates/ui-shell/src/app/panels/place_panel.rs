@@ -29,14 +29,18 @@ impl StructureApp {
             (MaterialFamily::Steel, MemberKind::Beam) => "ui.place.steel_beam",
             (MaterialFamily::Steel, MemberKind::Brace) => "ui.place.steel_brace",
             (MaterialFamily::Concrete, MemberKind::Column) => "ui.place.concrete_column",
+            (_, MemberKind::Wall) => "ui.place.concrete_wall",
             (MaterialFamily::Concrete, _) => "ui.place.concrete_beam",
         };
         let icon = match kind {
             MemberKind::Beam => Icon::Beam,
             MemberKind::Column => Icon::Column,
             MemberKind::Brace => Icon::Brace,
+            MemberKind::Wall => Icon::Wall,
         };
         let hint = match (kind, self.view_kind, self.pending.is_some()) {
+            (MemberKind::Wall, _, false) => "ui.place.hint_wall_start",
+            (MemberKind::Wall, _, true) => "ui.place.hint_wall_end",
             (MemberKind::Column, ViewKind::ThreeD, _) => "ui.place.hint_column_3d",
             (_, ViewKind::ThreeD, false) => "ui.place.hint_start_3d",
             (MemberKind::Column, ViewKind::Plan(_), _) => "ui.tool.hint_column",
@@ -181,6 +185,15 @@ impl StructureApp {
                                     pick_profile = Some(st.profile.clone());
                                 }
                             }
+                            MaterialFamily::Concrete if kind == MemberKind::Wall => {
+                                // the thickness; the length comes from the two clicks
+                                ui.add_sized(
+                                    [value_width(ui), crate::theme::space::FIELD],
+                                    egui::DragValue::new(&mut st.b_cm)
+                                        .range(8.0..=100.0)
+                                        .suffix(" cm"),
+                                );
+                            }
                             MaterialFamily::Concrete => {
                                 pair(
                                     ui,
@@ -195,15 +208,17 @@ impl StructureApp {
                         }
                         ui.end_row();
                         // the section to scale, so the choice is visible without opening anything
-                        label(ui, "");
-                        let w = value_width(ui);
-                        crate::app::section_preview::section_sketch(
-                            ui,
-                            &st.section(family),
-                            &f_len,
-                            w,
-                        );
-                        ui.end_row();
+                        if kind != MemberKind::Wall {
+                            label(ui, "");
+                            let w = value_width(ui);
+                            crate::app::section_preview::section_sketch(
+                                ui,
+                                &st.section(family),
+                                &f_len,
+                                w,
+                            );
+                            ui.end_row();
+                        }
                         label(ui, &t("ui.props.material"));
                         let grades: &[&str] = match family {
                             MaterialFamily::Steel => ws.steel_grades,
@@ -224,28 +239,30 @@ impl StructureApp {
                         ui.end_row();
                     },
                 );
-                category(
-                    ui,
-                    "place-position",
-                    &t("ui.place.position"),
-                    true,
-                    false,
-                    |ui| {
-                        label(ui, &t("ui.props.rotation"));
-                        if with_button(ui, "+90°", "+90°", |ui, w| {
-                            ui.add_sized(
-                                [w, crate::theme::space::FIELD],
-                                egui::DragValue::new(&mut st.rotation)
-                                    .range(0.0..=359.9)
-                                    .speed(1.0)
-                                    .suffix("°"),
-                            );
-                        }) {
-                            st.rotation = (st.rotation + 90.0) % 360.0;
-                        }
-                        ui.end_row();
-                    },
-                );
+                if kind != MemberKind::Wall {
+                    category(
+                        ui,
+                        "place-position",
+                        &t("ui.place.position"),
+                        true,
+                        false,
+                        |ui| {
+                            label(ui, &t("ui.props.rotation"));
+                            if with_button(ui, "+90°", "+90°", |ui, w| {
+                                ui.add_sized(
+                                    [w, crate::theme::space::FIELD],
+                                    egui::DragValue::new(&mut st.rotation)
+                                        .range(0.0..=359.9)
+                                        .speed(1.0)
+                                        .suffix("°"),
+                                );
+                            }) {
+                                st.rotation = (st.rotation + 90.0) % 360.0;
+                            }
+                            ui.end_row();
+                        },
+                    );
+                }
 
                 if kind != MemberKind::Brace {
                     category(
@@ -291,7 +308,7 @@ impl StructureApp {
                                     dialog::number(ui, offset, lu, lk, 0.01, value_width(ui));
                                     ui.end_row();
                                 };
-                            if kind == MemberKind::Column {
+                            if kind.is_vertical() {
                                 level_row(
                                     ui,
                                     "place-top",
@@ -319,11 +336,13 @@ impl StructureApp {
                     );
                 }
 
-                category(ui, "place-ends", &t("ui.place.ends"), true, false, |ui| {
-                    label(ui, &t("ui.place.pinned"));
-                    ui.checkbox(&mut st.pinned, t("ui.place.both_ends"));
-                    ui.end_row();
-                });
+                if kind != MemberKind::Wall {
+                    category(ui, "place-ends", &t("ui.place.ends"), true, false, |ui| {
+                        label(ui, &t("ui.place.pinned"));
+                        ui.checkbox(&mut st.pinned, t("ui.place.both_ends"));
+                        ui.end_row();
+                    });
+                }
 
                 ui.add_space(8.0);
                 let w = ui.available_width();

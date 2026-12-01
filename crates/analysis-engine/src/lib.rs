@@ -163,6 +163,42 @@ pub(crate) fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usiz
 /// guardrails, drawn and listed but not part of the frame.
 pub const NON_STRUCTURAL_EXT: &str = "analysis.non_structural";
 
+/// A wall is one bar at its centre line (RFC 0006): a member end that meets the wall's top or
+/// base elsewhere along its length is not connected to it. Warns about each one.
+fn wall_edge_warnings(am: &mut AnalyticalModel, tol: &Tolerance) {
+    let mut warn = vec![];
+    for w in am.bars.iter().filter(|b| b.kind == MemberKind::Wall) {
+        let half = w.props.section.depth / 2.0;
+        let (s, c) = w.rotation.to_radians().sin_cos();
+        let dir = (-s, c);
+        for node in [w.n1, w.n2] {
+            let p = am.nodes[node].position;
+            for b in am.bars.iter().filter(|b| b.element != w.element) {
+                for n in [b.n1, b.n2] {
+                    if n == node {
+                        continue;
+                    }
+                    let q = am.nodes[n].position;
+                    let (dx, dy) = (q.x - p.x, q.y - p.y);
+                    let along = dx * dir.0 + dy * dir.1;
+                    let across = (dx * dir.1 - dy * dir.0).abs();
+                    if (q.z - p.z).abs() <= tol.length
+                        && across <= w.props.section.width / 2.0 + tol.length
+                        && along.abs() <= half + tol.length
+                    {
+                        warn.push(format!(
+                            "{}: meets the wall {} away from its centre line; not connected (the wall is analysed as a column at its centre)",
+                            b.label, w.label
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    warn.dedup();
+    am.warnings.extend(warn);
+}
+
 /// Derives the analytical model: merges coincident end points (within tolerance) into nodes.
 pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -> AnalyticalModel {
     let mut am = AnalyticalModel {
@@ -183,13 +219,13 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
                 continue;
             }
         };
-        let (a, b) = if kind == MemberKind::Column {
+        let (a, b) = if kind.is_vertical() {
             (axis.lower(), axis.upper())
         } else {
             (axis.start, axis.end)
         };
         // keep releases attached to the right physical end when a column is flipped
-        let flipped = kind == MemberKind::Column && axis.start.z > axis.end.z;
+        let flipped = kind.is_vertical() && axis.start.z > axis.end.z;
         let mut releases = e.releases();
         if flipped {
             std::mem::swap(&mut releases.start, &mut releases.end);
@@ -209,6 +245,7 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
             strip: None,
         });
     }
+    wall_edge_warnings(&mut am, tol);
     for e in model
         .elements
         .values()
@@ -237,10 +274,10 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
     let base_z = am
         .bars
         .iter()
-        .filter(|b| b.kind == MemberKind::Column)
+        .filter(|b| b.kind.is_vertical())
         .map(|b| am.nodes[b.n1].position.z)
         .fold(f64::INFINITY, f64::min);
-    for b in am.bars.iter().filter(|b| b.kind == MemberKind::Column) {
+    for b in am.bars.iter().filter(|b| b.kind.is_vertical()) {
         if am.nodes[b.n1].position.z <= base_z + tol.length {
             am.nodes[b.n1].support = true;
             if let Some(e) = model.elements.get(&b.element) {
@@ -524,11 +561,7 @@ impl Solver for SimpleSpanSolver {
                 });
             }
             // Load takedown: columns from top to bottom.
-            let mut cols: Vec<&Bar> = am
-                .bars
-                .iter()
-                .filter(|b| b.kind == MemberKind::Column)
-                .collect();
+            let mut cols: Vec<&Bar> = am.bars.iter().filter(|b| b.kind.is_vertical()).collect();
             cols.sort_by(|a, b| {
                 am.nodes[b.n2]
                     .position

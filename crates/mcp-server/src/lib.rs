@@ -494,7 +494,7 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": empty, "annotations": ro },
         { "name": "list_elements", "title": "List elements",
           "description": "Physical elements with id, mark (name), category, material, section, length and level.",
-          "inputSchema": { "type": "object", "properties": { "category": { "type": "string", "description": "beam | column | brace | slab | footing | plate | connection:<template>" } } },
+          "inputSchema": { "type": "object", "properties": { "category": { "type": "string", "description": "beam | column | brace | wall | slab | footing | strip_footing | pile_cap | pile | plate | connection:<template>" } } },
           "annotations": ro },
         { "name": "list_catalog", "title": "Catalogs",
           "description": "Valid steel profiles, steel grades and concrete classes. Call before proposing members.",
@@ -526,7 +526,7 @@ fn tool_defs(s: &Session) -> Value {
               "only_failing": { "type": "boolean" } } },
           "annotations": ro },
         { "name": "design_reinforcement", "title": "Design reinforcement (proposal)",
-          "description": "Designs the bars of every concrete beam, column, slab and footing with a concrete code: the lightest arrangement that passes the code's own checks. Returns a proposal (dry-run) to commit with commit_proposal, the designed arrangements and anything that could not be made to pass.",
+          "description": "Designs the bars of every concrete beam, column, wall, slab, footing, strip footing and pile cap with a concrete code: the lightest arrangement that passes the code's own checks. Returns a proposal (dry-run) to commit with commit_proposal, the designed arrangements and anything that could not be made to pass.",
           "inputSchema": { "type": "object", "required": ["code"], "properties": {
               "code": { "type": "string", "enum": codes } } } },
         { "name": "material_list", "title": "Material list",

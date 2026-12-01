@@ -29,14 +29,58 @@ pub const NON_STRUCTURAL: &str = analysis_engine::NON_STRUCTURAL_EXT;
 
 // ------------------------------------------------------------------ catalog
 
-/// The groups of the panel, in order.
+/// The top level of the panel: the construction system an item belongs to, or none of them.
+///
+/// Every item lives in one discipline (its groups all belong to it), and the catalog numbers
+/// are reserved by discipline so that new items keep their neighbours' numbers:
+/// steel 1000–1999, concrete 2000–2999, general 3000–3999.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Discipline {
+    /// Details of the steel structure: connections, bases, bracing.
+    Steel,
+    /// Details of the concrete structure (none yet).
+    Concrete,
+    /// What the building needs whatever its structure: envelope, access, finishes.
+    General,
+}
+
+impl Discipline {
+    pub const ALL: [Discipline; 3] = [Discipline::Steel, Discipline::Concrete, Discipline::General];
+    /// i18n key of the title.
+    pub fn label(self) -> &'static str {
+        match self {
+            Discipline::Steel => "comp.disc.steel",
+            Discipline::Concrete => "comp.disc.concrete",
+            Discipline::General => "comp.disc.general",
+        }
+    }
+    /// Its groups, in panel order.
+    pub fn categories(self) -> impl Iterator<Item = Category> {
+        Category::ALL
+            .into_iter()
+            .filter(move |c| c.discipline() == self)
+    }
+    /// The catalog numbers reserved for it.
+    pub fn numbers(self) -> std::ops::RangeInclusive<u32> {
+        match self {
+            Discipline::Steel => 1000..=1999,
+            Discipline::Concrete => 2000..=2999,
+            Discipline::General => 3000..=3999,
+        }
+    }
+}
+
+/// The groups of the panel, in order, each inside one [`Discipline`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
+    // steel
     BeamBeam,
     BeamColumn,
     Bases,
     Bracing,
+    // general
     RoofWalls,
     Access,
 }
@@ -59,6 +103,14 @@ impl Category {
             Category::Bracing => "comp.cat.bracing",
             Category::RoofWalls => "comp.cat.roof_walls",
             Category::Access => "comp.cat.access",
+        }
+    }
+    pub fn discipline(self) -> Discipline {
+        match self {
+            Category::BeamBeam | Category::BeamColumn | Category::Bases | Category::Bracing => {
+                Discipline::Steel
+            }
+            Category::RoofWalls | Category::Access => Discipline::General,
         }
     }
 }
@@ -103,6 +155,10 @@ impl Item {
     /// i18n key of the name; the description is `<key>.desc`.
     pub fn label(&self) -> String {
         format!("comp.item.{}", self.id)
+    }
+    /// The discipline of its groups.
+    pub fn discipline(&self) -> Discipline {
+        self.categories[0].discipline()
     }
 }
 
@@ -294,7 +350,7 @@ pub const ITEMS: &[Item] = &[
     comp(
         "tension_rods",
         1022,
-        &[C::Bracing, C::RoofWalls],
+        &[C::Bracing],
         Pick::TwoColumns,
         &[
             "tirante",
@@ -308,14 +364,14 @@ pub const ITEMS: &[Item] = &[
     conn(
         "rod_end",
         1023,
-        &[C::Bracing, C::RoofWalls],
+        &[C::Bracing],
         "rod_end",
         Pick::BraceEnd,
         &["apoio do tensor", "garfo", "olhal", "clevis", "rod end"],
     ),
     comp(
         "roof_cladding",
-        1030,
+        3001,
         &[C::RoofWalls],
         Pick::Supports,
         &[
@@ -330,7 +386,7 @@ pub const ITEMS: &[Item] = &[
     ),
     comp(
         "wall_cladding",
-        1031,
+        3002,
         &[C::RoofWalls],
         Pick::Supports,
         &[
@@ -345,14 +401,14 @@ pub const ITEMS: &[Item] = &[
     ),
     comp(
         "stair",
-        1040,
+        3010,
         &[C::Access],
         Pick::TwoPoints,
         &["escada", "degrau", "banzo", "stair", "stringer", "tread"],
     ),
     comp(
         "guardrail",
-        1041,
+        3011,
         &[C::Access],
         Pick::TwoPoints,
         &[
@@ -369,9 +425,16 @@ pub fn item(id: &str) -> Option<&'static Item> {
     ITEMS.iter().find(|i| i.id == id)
 }
 
-/// The catalog as JSON (MCP `list_catalog`, `stcad catalog`).
+/// The catalog as JSON (MCP `list_catalog`, `stcad catalog`): every item with its discipline.
 pub fn catalog_json() -> serde_json::Value {
-    serde_json::to_value(ITEMS).unwrap_or_default()
+    ITEMS
+        .iter()
+        .map(|it| {
+            let mut v = serde_json::to_value(it).unwrap_or_default();
+            v["discipline"] = serde_json::to_value(it.discipline()).unwrap_or_default();
+            v
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ sizes
@@ -1222,4 +1285,47 @@ pub fn parts(m: &Model, component: &str) -> Vec<core_bim::Id> {
         })
         .map(|e| e.id)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_item_sits_in_one_discipline_and_its_number_range() {
+        let mut numbers = std::collections::HashSet::new();
+        for it in ITEMS {
+            assert!(!it.categories.is_empty(), "{} has no group", it.id);
+            let d = it.discipline();
+            assert!(
+                it.categories.iter().all(|c| c.discipline() == d),
+                "{} spans disciplines",
+                it.id
+            );
+            assert!(
+                d.numbers().contains(&it.number),
+                "{} is out of range",
+                it.id
+            );
+            assert!(numbers.insert(it.number), "{} reuses its number", it.id);
+        }
+        // every group belongs to exactly one discipline, listed in panel order
+        let listed: Vec<Category> = Discipline::ALL
+            .iter()
+            .flat_map(|d| d.categories())
+            .collect();
+        assert_eq!(listed, Category::ALL);
+    }
+
+    #[test]
+    fn the_json_catalog_names_the_discipline() {
+        let v = catalog_json();
+        let stair = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "stair")
+            .unwrap();
+        assert_eq!(stair["discipline"], "general");
+    }
 }

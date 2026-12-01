@@ -14,9 +14,9 @@ use crate::slab::BarLayer;
 use crate::{aci318, ec2, is456, material};
 
 pub const EXT_KEY: &str = "concrete.footing";
-const CONCRETE_WEIGHT: f64 = 25e3;
+pub(crate) const CONCRETE_WEIGHT: f64 = 25e3;
 
-fn default_cover() -> f64 {
+pub(crate) fn default_cover() -> f64 {
     0.05
 }
 
@@ -60,7 +60,7 @@ pub(crate) fn column_plan(col: &Element, depth: f64, width: f64) -> (f64, f64, f
 }
 
 /// Base forces of a column result: axial (compression +) and the two moments.
-fn base(r: &MemberResult) -> (f64, f64, f64) {
+pub(crate) fn base(r: &MemberResult) -> (f64, f64, f64) {
     match r.stations.first() {
         Some(st) => (st.n, st.mz, st.my),
         None => (r.n, r.m_pos.abs().max(r.m_neg.abs()), r.m_minor),
@@ -260,7 +260,7 @@ pub(crate) fn punching(f: Family, p: &Punch) -> (f64, f64, &'static str, Vec<S>)
 }
 
 /// Moment strength per metre and the minimum steel of each code.
-fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
+pub(crate) fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
     match f {
         Family::Aci318 => aci318::flexure(1.0, d, as_, fck),
         Family::Is456 => is456::flexure(1.0, d, as_, fck),
@@ -304,7 +304,7 @@ fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
     }
 }
 
-fn as_min(f: Family, h: f64, d: f64, fck: f64) -> (f64, &'static str) {
+pub(crate) fn as_min(f: Family, h: f64, d: f64, fck: f64) -> (f64, &'static str) {
     match f {
         Family::Nbr6118 => (0.0015 * h, "ρmin·b·h (Table 17.3)"),
         Family::Aci318 => (0.0018 * h, "0.0018·b·h (13.3.3.3 / 7.6.1.1)"),

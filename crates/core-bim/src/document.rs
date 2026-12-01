@@ -22,7 +22,8 @@ pub const FILE_EXTENSION: &str = "stcad";
 /// 7: member types (`Model::member_types`, `Element::member_type`), which older builds would
 ///    drop.
 /// 8: parametric steel sections (`SectionRef::Parametric`), which older builds cannot read.
-pub const FORMAT_VERSION: u32 = 8;
+/// 9: walls, strip footings, pile caps and piles (RFC 0006), which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 9;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -537,7 +538,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 8,
+  format_version: 9,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -602,7 +603,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 8,", "format_version: 99,");
+            .replace("format_version: 9,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))

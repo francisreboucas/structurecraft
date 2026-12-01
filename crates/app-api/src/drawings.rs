@@ -86,6 +86,26 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                     per + hooks(r.stirrup_diameter),
                 ));
             }
+            if *kind == MemberKind::Wall
+                && let Some(r) = concrete_domain::wall::reinforcement(e)
+            {
+                // b is the thickness, h the length; the same mesh on both faces
+                let c = r.cover;
+                v.push((
+                    "straight".into(),
+                    "vertical".into(),
+                    r.vertical.diameter,
+                    2 * count_at(h - 2.0 * c, r.vertical.spacing),
+                    l - 2.0 * c,
+                ));
+                v.push((
+                    "straight".into(),
+                    "horizontal".into(),
+                    r.horizontal.diameter,
+                    2 * count_at(l - 2.0 * c, r.horizontal.spacing),
+                    h - 2.0 * c,
+                ));
+            }
             if *kind == MemberKind::Column
                 && let Some(c) = concrete_domain::reinforcement::column(e)
             {
@@ -127,12 +147,30 @@ pub fn element_bars(e: &Element) -> Vec<BarMark> {
                 }
             }
         }
-        ElementKind::Footing { b, l, .. } => {
-            if let Some(d) = concrete_domain::footing::design(e) {
-                let cover = d.cover;
-                for (role, layer, along, across) in
-                    [("X", d.bars_x, *b, *l), ("Y", d.bars_y, *l, *b)]
-                {
+        ElementKind::StripFooting { axis, b, .. } => {
+            if let Some(d) = concrete_domain::strip_footing::design(e)
+                && let Some(bl) = d.bars
+            {
+                let n = count_at(axis.length() - 2.0 * d.cover, bl.spacing);
+                v.push((
+                    "straight".into(),
+                    "across".into(),
+                    bl.diameter,
+                    n,
+                    b - 2.0 * d.cover,
+                ));
+            }
+        }
+        ElementKind::Footing { b, l, .. } | ElementKind::PileCap { b, l, .. } => {
+            let layers = match &e.kind {
+                ElementKind::PileCap { .. } => {
+                    let d = concrete_domain::pile_cap::cap_design(e);
+                    Some((d.bars_x, d.bars_y, d.cover))
+                }
+                _ => concrete_domain::footing::design(e).map(|d| (d.bars_x, d.bars_y, d.cover)),
+            };
+            if let Some((bars_x, bars_y, cover)) = layers {
+                for (role, layer, along, across) in [("X", bars_x, *b, *l), ("Y", bars_y, *l, *b)] {
                     if let Some(bl) = layer {
                         let n = count_at(across - 2.0 * cover, bl.spacing);
                         v.push((
@@ -309,7 +347,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 }
                 d.text("TEXT", [ox + b / 2.0, -0.15], th, "A-A", true);
             }
-            if *kind == MemberKind::Column
+            if kind.is_vertical()
                 && let Some(cr) = concrete_domain::reinforcement::column(e)
             {
                 let c = cr.cover;
@@ -372,7 +410,35 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 }
             }
         }
-        ElementKind::Footing { b, l, h, .. } => {
+        ElementKind::StripFooting { axis, b, h } => {
+            let len = axis.length();
+            d.poly("CONCRETE", &[[0.0, 0.0], [len, 0.0], [len, *b], [0.0, *b]]);
+            d.text(
+                "TEXT",
+                [0.0, b + 0.2],
+                0.08,
+                &format!(
+                    "{}  {:.2}x{:.2}x{:.2}  {}",
+                    e.label(),
+                    len,
+                    b,
+                    h,
+                    e.material.grade
+                ),
+                false,
+            );
+            for (i, m) in bars.iter().enumerate() {
+                d.line("REBAR", [len / 2.0, 0.05], [len / 2.0, b - 0.05]);
+                d.text(
+                    "TEXT",
+                    [0.0, -0.12 - 0.08 * i as f64],
+                    th,
+                    &format!("{} ({})", label(m), m.role),
+                    false,
+                );
+            }
+        }
+        ElementKind::Footing { b, l, h, .. } | ElementKind::PileCap { b, l, h, .. } => {
             d.poly("CONCRETE", &[[0.0, 0.0], [*b, 0.0], [*b, *l], [0.0, *l]]);
             d.text(
                 "TEXT",

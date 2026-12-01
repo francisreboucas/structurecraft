@@ -242,6 +242,21 @@ pub trait DesignCode: Send + Sync {
     fn check_footing(&self, _ctx: &CheckContext, _footing: &Element) -> Vec<CheckResult> {
         vec![]
     }
+    /// Checks of a strip footing (`ElementKind::StripFooting`) carrying the walls and columns of
+    /// `on` (their bases on its axis); results belong to the footing. None by default.
+    fn check_strip_footing(&self, _on: &[CheckContext], _footing: &Element) -> Vec<CheckResult> {
+        vec![]
+    }
+    /// Checks of a pile cap (`ElementKind::PileCap`) under the column `ctx.element` and of the
+    /// `piles` under it; each result belongs to the cap or to one pile. None by default.
+    fn check_pile_cap(
+        &self,
+        _ctx: &CheckContext,
+        _cap: &Element,
+        _piles: &[&Element],
+    ) -> Vec<CheckResult> {
+        vec![]
+    }
     /// Punching of `slab` around the column `ctx.element` that supports it without beams;
     /// `above` is the column standing on the slab there, if any. None by default.
     fn check_slab_punching(

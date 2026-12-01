@@ -40,6 +40,15 @@ O painel **Aplicações e componentes** (ao lado de Propriedades) é um catálog
 stcad apply demo.stcad examples/components.json   # contraventamento, tirantes, escada, guarda-corpo, telhas
 ```
 
+A aba **Concreto** lança vigas, pilares e **paredes estruturais** (dois cliques na planta) e cria **sapatas**, **sapatas corridas** e **blocos sobre estacas** sob os pilares ou paredes selecionados. Todos são verificados nas quatro normas de concreto (solo, flexão, cisalhamento, bielas e tirantes, carga nas estacas), entram no quadro de ferros, na lista de materiais e no IFC:
+
+```bash
+stcad apply demo.stcad examples/concrete-foundations.json   # parede sobre sapata corrida, pilares sobre blocos
+stcad wall add demo.stcad --from 0,5 --to 5,5 --base 0 --top 3 --t 0.2 --material C30
+stcad pile-cap add demo.stcad --column P1 --b 1.6 --l 0.6 --h 0.7 --material C30 \
+  --pile -0.5,0 --pile 0.5,0 --diameter 0.4 --length 12 --capacity 600
+```
+
 ### Agente de IA via MCP (Claude Code, por exemplo)
 ```bash
 claude mcp add structurecraft -- stcad mcp /caminho/demo.stcad --mode propose

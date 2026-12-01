@@ -25,6 +25,10 @@ pub enum Icon {
     Beam,
     Column,
     Brace,
+    Wall,
+    Footing,
+    StripFooting,
+    PileCap,
     Load,
     Analyze,
     CheckSteel,
@@ -60,7 +64,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 43] = [
+    pub const ALL: [Icon; 47] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -72,6 +76,10 @@ impl Icon {
         Icon::Beam,
         Icon::Column,
         Icon::Brace,
+        Icon::Wall,
+        Icon::Footing,
+        Icon::StripFooting,
+        Icon::PileCap,
         Icon::Load,
         Icon::Analyze,
         Icon::CheckSteel,
@@ -124,6 +132,10 @@ impl Icon {
             Icon::Beam => svg!("beam"),
             Icon::Column => svg!("column"),
             Icon::Brace => svg!("brace"),
+            Icon::Wall => svg!("wall"),
+            Icon::Footing => svg!("footing"),
+            Icon::StripFooting => svg!("strip-footing"),
+            Icon::PileCap => svg!("pile-cap"),
             Icon::Load => svg!("load"),
             Icon::Analyze => svg!("analyze"),
             Icon::CheckSteel => svg!("check-steel"),

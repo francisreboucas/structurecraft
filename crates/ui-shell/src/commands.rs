@@ -17,6 +17,14 @@ use crate::icons::Icon;
 use crate::viewport::{ColorMode, Diagram, View};
 
 /// Something the user asked for, from any surface (ribbon, palette, shortcut, context menu).
+/// A foundation of the Concrete tab (RFC 0006), made under the selected columns or walls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Foundation {
+    Footing,
+    StripFooting,
+    PileCap,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     New,
@@ -33,6 +41,8 @@ pub enum Action {
     Level,
     /// Place a member of this kind and material (the Steel and Concrete tabs).
     Member(MemberKind, MaterialFamily),
+    /// Show a foundation tool (the Concrete tab); it acts on the selection.
+    Foundation(Foundation),
     Load,
     ShowAnalysis,
     /// Checks tab, filtered by design code (`None`: all codes).
@@ -302,6 +312,22 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         .icon(Icon::Column)
         .keys(&[shift(Key::C)])
         .model("create_member"),
+        cmd(A::Member(MK::Wall, MF::Concrete), "ui.action.concrete_wall")
+            .icon(Icon::Wall)
+            .keys(&[shift(Key::W)])
+            .model("create_wall"),
+        cmd(A::Foundation(Foundation::Footing), "ui.action.footing")
+            .icon(Icon::Footing)
+            .model("create_footing"),
+        cmd(
+            A::Foundation(Foundation::StripFooting),
+            "ui.action.strip_footing",
+        )
+        .icon(Icon::StripFooting)
+        .model("create_strip_footing"),
+        cmd(A::Foundation(Foundation::PileCap), "ui.action.pile_cap")
+            .icon(Icon::PileCap)
+            .model("create_pile_cap"),
         cmd(A::Load, "ui.action.load")
             .icon(Icon::Load)
             .keys(&[key(Key::L)])

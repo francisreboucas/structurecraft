@@ -62,7 +62,7 @@
 - **Physical** (`core-bim::Element`): stable `id: Id(UUID)`, `name` (mark), `level`, `material: MaterialRef{family, grade}`,
   `kind: ElementKind` (Member{Beam|Column|Brace, axis, section} | Slab | Footing | Plate | Connection{template, members, params}),
   `ext: BTreeMap<String, Value>` for namespaced domain data (`concrete.reinforcement`).
-- **Components** (RFC 0005): an assembly (`create_component`: X bracing, tension rods, stair, guardrail, cladding) is a set of ordinary elements tagged with the extension `component.part` (`{id, component, name, spec, loads}`); editing is delete + create under the same name. Secondary members carry `analysis.non_structural` and stay out of the frame. `app_api::components` holds the panel's catalog and the connection presets; `app_api::parts3d` the pieces of every connection in model coordinates.
+- **Components** (RFC 0005): an assembly (`create_component`: X bracing, tension rods, stair, guardrail, cladding) is a set of ordinary elements tagged with the extension `component.part` (`{id, component, name, spec, loads}`); editing is delete + create under the same name. Secondary members carry `analysis.non_structural` and stay out of the frame. `app_api::components` holds the panel's catalog (disciplines — steel, concrete, building extras — then groups, numbers reserved per discipline) and the connection presets; `app_api::parts3d` the pieces of every connection in model coordinates.
 - **Loads**: `LoadCase{id, nature}`, `MemberLoad{element, case, q}`; self-weight added automatically to case `G`.
 - **Analytical** (derived, never edited by hand): `Node`, `Bar{element, n1, n2, props}`; `MemberResult` per combination.
 - **Traceability**: `Transaction{meta: TxMeta, ops}`;
@@ -226,6 +226,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Concrete detailing: bar schedule (marks, lengths, mass) and DXF detail drawings of beams, columns, slabs and footings
 - [x] Steel shop drawings: members with the holes of their connections, connection plates (DXF)
 - [x] Isolated footings: soil bearing (characteristic combinations, effective area), flexure and punching in the four concrete codes; IFC export/import
-- [ ] Finite-element slabs/shells, pile caps and mats, composite structures
+- [x] Concrete walls (equivalent columns), strip footings, pile caps and piles (RFC 0006): checks in the four codes, detailing, IFC
+- [ ] Finite-element slabs/shells (walls with openings, cores), mats, composite structures
 - [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)
 - [x] Collaboration over the journal: `stcad merge` brings in another copy's transactions (by id, idempotent), with conflicts per entity

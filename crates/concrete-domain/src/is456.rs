@@ -162,6 +162,23 @@ impl DesignCode for Is456 {
         crate::slab::punching(crate::footing::Family::Is456, ID, ctx, slab, above)
     }
 
+    fn check_strip_footing(
+        &self,
+        on: &[CheckContext],
+        footing: &core_bim::Element,
+    ) -> Vec<CheckResult> {
+        crate::strip_footing::check(crate::footing::Family::Is456, ID, on, footing)
+    }
+
+    fn check_pile_cap(
+        &self,
+        ctx: &CheckContext,
+        cap: &core_bim::Element,
+        piles: &[&core_bim::Element],
+    ) -> Vec<CheckResult> {
+        crate::pile_cap::check(crate::footing::Family::Is456, ID, ctx, cap, piles)
+    }
+
     fn check_footing(&self, ctx: &CheckContext, footing: &core_bim::Element) -> Vec<CheckResult> {
         crate::footing::check(crate::footing::Family::Is456, ID, ctx, footing)
     }
@@ -370,7 +387,8 @@ impl DesignCode for Is456 {
                     );
                 }
             }
-            Some(MemberKind::Column) => {
+            Some(MemberKind::Column | MemberKind::Wall) => {
+                out.extend(crate::wall::check(crate::footing::Family::Is456, ID, ctx));
                 let ag = b * h;
                 let (asc, dp, provided) =
                     reinforcement::column_steel(ctx.element, 0.008 * ag, 0.05);

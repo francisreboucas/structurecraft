@@ -412,6 +412,8 @@ impl StructureApp {
         {
             if self.pending.is_some() {
                 self.pending = None;
+            } else if self.found_tool.is_some() {
+                self.found_tool = None;
             } else if self.tool != Tool::Select {
                 self.tool = Tool::Select;
             } else {
@@ -544,7 +546,11 @@ impl StructureApp {
             Action::LevelUp => self.step_view(true),
             Action::LevelDown => self.step_view(false),
             Action::Level => self.open_level_form(),
-            Action::Member(kind, family) => self.member_action(kind, family),
+            Action::Member(kind, family) => {
+                self.found_tool = None;
+                self.member_action(kind, family)
+            }
+            Action::Foundation(kind) => self.foundation_action(kind),
             Action::Grids => self.grid_form.open = true,
             Action::ThreeD => self.set_view(ViewKind::ThreeD),
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),

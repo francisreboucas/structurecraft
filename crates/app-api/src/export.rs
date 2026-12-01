@@ -291,7 +291,7 @@ fn member_bar_runs(e: &Element) -> Vec<BarRun> {
                 });
             }
         }
-        MemberKind::Column => {
+        MemberKind::Column | MemberKind::Wall => {
             let Some(c) = concrete_domain::reinforcement::column(e) else {
                 return out;
             };
@@ -526,6 +526,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             MemberKind::Beam => ("IFCBEAM", ".BEAM."),
             MemberKind::Column => ("IFCCOLUMN", ".COLUMN."),
             MemberKind::Brace => ("IFCMEMBER", ".BRACE."),
+            MemberKind::Wall => ("IFCWALL", ".SOLIDWALL."),
         };
         let guid_e = step_str(&ifc_guid(e.id.0));
         let id = st.add(format!(
@@ -632,21 +633,73 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .or_default()
             .extend(parts);
     }
-    // footings: a B × L rectangle extruded upwards by H, top at the column base
+    // footings, strip footings, pile caps and piles: a profile extruded upwards from their
+    // bottom (a pile from its toe to its head)
     for e in model.elements.values() {
-        let core_bim::ElementKind::Footing { position, b, l, h } = &e.kind else {
-            continue;
+        use core_bim::ElementKind as K;
+        // (profile, bottom centre, direction of the profile's X, height, entity, type, label)
+        let (profile, bottom, ref_dir, h, entity, ptype, desc) = match &e.kind {
+            K::Footing { position, b, l, h } | K::PileCap { position, b, l, h } => {
+                let cap = matches!(e.kind, K::PileCap { .. });
+                (
+                    st.add(format!(
+                        "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
+                        step_str(&e.label()),
+                        real(*b),
+                        real(*l)
+                    )),
+                    [position.x, position.y, position.z - h],
+                    None,
+                    *h,
+                    "IFCFOOTING",
+                    if cap { ".PILE_CAP." } else { ".PAD_FOOTING." },
+                    format!("{} {b}x{l}x{h}", if cap { "pile cap" } else { "footing" }),
+                )
+            }
+            K::StripFooting { axis, b, h } => {
+                let (a, c) = (axis.start, axis.end);
+                let len = axis.length();
+                if len < 1e-9 {
+                    continue;
+                }
+                (
+                    st.add(format!(
+                        "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
+                        step_str(&e.label()),
+                        real(len),
+                        real(*b)
+                    )),
+                    [(a.x + c.x) / 2.0, (a.y + c.y) / 2.0, a.z - h],
+                    Some([(c.x - a.x) / len, (c.y - a.y) / len, 0.0]),
+                    *h,
+                    "IFCFOOTING",
+                    ".STRIP_FOOTING.",
+                    format!("strip footing {len:.3}x{b}x{h}"),
+                )
+            }
+            K::Pile {
+                position,
+                diameter,
+                length,
+            } => (
+                st.add(format!(
+                    "IFCCIRCLEPROFILEDEF(.AREA.,{},$,{})",
+                    step_str(&e.label()),
+                    real(diameter / 2.0)
+                )),
+                [position.x, position.y, position.z - length],
+                None,
+                *length,
+                "IFCPILE",
+                ".NOTDEFINED.",
+                format!("pile d{diameter} L{length}"),
+            ),
+            _ => continue,
         };
-        let profile = st.add(format!(
-            "IFCRECTANGLEPROFILEDEF(.AREA.,{},$,{},{})",
-            step_str(&e.label()),
-            real(*b),
-            real(*l)
-        ));
         let solid_pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{origin},$,$)"));
         let solid = st.add(format!(
             "IFCEXTRUDEDAREASOLID(#{profile},#{solid_pos},#{z},{})",
-            real(*h)
+            real(h)
         ));
         let rep = st.add(format!(
             "IFCSHAPEREPRESENTATION(#{body},'Body','SweptSolid',(#{solid}))"
@@ -664,15 +717,23 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .map(|lv| lv.elevation)
             .unwrap_or(0.0);
         let loc = st.point([
-            position.x,
-            position.y,
-            position.z - h - if in_storey { elev } else { 0.0 },
+            bottom[0],
+            bottom[1],
+            bottom[2] - if in_storey { elev } else { 0.0 },
         ]);
-        let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)"));
+        let a3 = match ref_dir {
+            Some(d) => {
+                let rd = st.dir(d);
+                st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},#{z},#{rd})"))
+            }
+            None => st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)")),
+        };
         let placement = st.add(format!("IFCLOCALPLACEMENT(#{storey_plc},#{a3})"));
         let guid_e = step_str(&ifc_guid(e.id.0));
+        // IfcPile has a tenth attribute (ConstructionType, deprecated)
+        let tail = if entity == "IFCPILE" { ",$" } else { "" };
         let id = st.add(format!(
-            "IFCFOOTING({guid_e},$,{},$,$,#{placement},#{shape},{},.PAD_FOOTING.)",
+            "{entity}({guid_e},$,{},$,$,#{placement},#{shape},{},{ptype}{tail})",
             step_str(&e.label()),
             step_str(&e.label())
         ));
@@ -681,7 +742,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .entry((e.material.grade.clone(), "concrete"))
             .or_default()
             .push(id);
-        psets.push((id, e.label(), format!("footing {b}x{l}x{h}"), 0.0));
+        psets.push((id, e.label(), desc, 0.0));
     }
     // slabs: the outline extruded upwards by the thickness from the slab's soffit
     for e in model.elements.values() {
@@ -1261,7 +1322,7 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
                 (a[2] + b[2]) / 2.0,
             ]);
             d.text("TEXT", [mid[0], mid[1] + 0.15], 0.15, &e.label(), true);
-        } else if let (DxfView::Plan(z), MemberKind::Column) = (view, kind) {
+        } else if let (DxfView::Plan(z), MemberKind::Column | MemberKind::Wall) = (view, kind) {
             let (zl, zh) = (a[2].min(b[2]), a[2].max(b[2]));
             if zl < z - tol && zh > z - tol {
                 let c = [a[0], a[1]];

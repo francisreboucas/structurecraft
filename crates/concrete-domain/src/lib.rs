@@ -20,10 +20,13 @@ pub mod footing;
 pub mod is456;
 pub mod material;
 pub mod nbr6118;
+pub mod pile_cap;
 pub mod reinforcement;
 pub mod section;
 pub mod slab;
 pub mod slender;
+pub mod strip_footing;
+pub mod wall;
 
 use core_bim::SectionProperties;
 

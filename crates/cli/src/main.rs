@@ -84,8 +84,9 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Designs the reinforcement of every concrete beam, column, slab and footing with a
-    /// concrete code (lightest bars that pass its checks) and applies it as one transaction.
+    /// Designs the reinforcement of every concrete beam, column, wall, slab, footing, strip footing
+    /// and pile cap with a concrete code (lightest bars that pass its checks) and applies it as one
+    /// transaction.
     Design {
         file: PathBuf,
         #[arg(long)]
@@ -138,6 +139,15 @@ enum Cmd {
     /// Isolated footings under columns.
     #[command(subcommand)]
     Footing(FootingCmd),
+    /// Structural concrete walls, analysed as equivalent columns.
+    #[command(subcommand)]
+    Wall(WallCmd),
+    /// Strip footings under walls and columns.
+    #[command(subcommand)]
+    StripFooting(StripFootingCmd),
+    /// Pile caps with their piles under columns.
+    #[command(subcommand)]
+    PileCap(PileCapCmd),
     /// Concrete slabs analysed by the grillage analogy.
     #[command(subcommand)]
     Slab(SlabCmd),
@@ -270,6 +280,113 @@ enum GridCmd {
     Ls { file: PathBuf },
     /// Deletes a grid line by name ("A", "3").
     Rm { file: PathBuf, grid: String },
+}
+
+/// "x,y" → [x, y].
+fn xy(s: &str) -> Result<[f64; 2], String> {
+    let v: Vec<f64> = s
+        .split(',')
+        .map(|t| {
+            t.trim()
+                .parse::<f64>()
+                .map_err(|_| format!("bad number in '{s}'"))
+        })
+        .collect::<Result<_, _>>()?;
+    match v.as_slice() {
+        [x, y] => Ok([*x, *y]),
+        _ => Err(format!("expected x,y, got '{s}'")),
+    }
+}
+
+#[derive(Subcommand)]
+enum WallCmd {
+    /// Adds a wall along its base line: `--from 0,0 --to 4,0 --base 0 --top 3 --t 0.2` (m).
+    Add {
+        file: PathBuf,
+        #[arg(long, value_parser = xy, allow_hyphen_values = true)]
+        from: [f64; 2],
+        #[arg(long, value_parser = xy, allow_hyphen_values = true)]
+        to: [f64; 2],
+        #[arg(long, allow_hyphen_values = true)]
+        base: f64,
+        #[arg(long, allow_hyphen_values = true)]
+        top: f64,
+        /// Thickness (m).
+        #[arg(long)]
+        t: f64,
+        #[arg(long)]
+        material: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum StripFootingCmd {
+    /// Adds a strip footing: `--from -0.5,0 --to 4.5,0 --z 0 --b 0.8 --h 0.4` (m), `--soil 200`
+    /// (kPa, allowable).
+    Add {
+        file: PathBuf,
+        #[arg(long, value_parser = xy, allow_hyphen_values = true)]
+        from: [f64; 2],
+        #[arg(long, value_parser = xy, allow_hyphen_values = true)]
+        to: [f64; 2],
+        /// Elevation of its top (m).
+        #[arg(long, allow_hyphen_values = true)]
+        z: f64,
+        #[arg(long)]
+        b: f64,
+        #[arg(long)]
+        h: f64,
+        #[arg(long)]
+        material: String,
+        /// Allowable soil pressure (kPa).
+        #[arg(long)]
+        soil: f64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        level: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum PileCapCmd {
+    /// Adds a pile cap under a column with its piles: `--b 1.6 --l 0.6 --h 0.7` (m),
+    /// `--pile -0.5,0 --pile 0.5,0` (centres from the column, m), `--diameter 0.4 --length 12`
+    /// (m), `--capacity 600` (kN, allowable per pile).
+    Add {
+        file: PathBuf,
+        #[arg(long)]
+        column: String,
+        #[arg(long)]
+        b: f64,
+        #[arg(long)]
+        l: f64,
+        #[arg(long)]
+        h: f64,
+        #[arg(long)]
+        material: String,
+        #[arg(long = "pile", value_parser = xy, required = true, allow_hyphen_values = true)]
+        piles: Vec<[f64; 2]>,
+        #[arg(long)]
+        diameter: f64,
+        #[arg(long)]
+        length: f64,
+        /// Allowable service load per pile (kN).
+        #[arg(long)]
+        capacity: f64,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1033,6 +1150,87 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 name: name.clone(),
             };
             run_commands(&mut s, &out, vec![cmd], "create footing", *dry_run)?;
+        }
+        Cmd::Wall(WallCmd::Add {
+            file,
+            from,
+            to,
+            base,
+            top,
+            t,
+            material,
+            name,
+            level,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreateWall {
+                start: *from,
+                end: *to,
+                base: *base,
+                top: *top,
+                thickness: *t,
+                material: material.clone(),
+                name: name.clone(),
+                level: level.clone(),
+            };
+            run_commands(&mut s, &out, vec![cmd], "create wall", *dry_run)?;
+        }
+        Cmd::StripFooting(StripFootingCmd::Add {
+            file,
+            from,
+            to,
+            z,
+            b,
+            h,
+            material,
+            soil,
+            name,
+            level,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreateStripFooting {
+                start: *from,
+                end: *to,
+                z: *z,
+                b: *b,
+                h: *h,
+                material: material.clone(),
+                soil_pressure: soil * 1000.0,
+                name: name.clone(),
+                level: level.clone(),
+            };
+            run_commands(&mut s, &out, vec![cmd], "create strip footing", *dry_run)?;
+        }
+        Cmd::PileCap(PileCapCmd::Add {
+            file,
+            column,
+            b,
+            l,
+            h,
+            material,
+            piles,
+            diameter,
+            length,
+            capacity,
+            name,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let cmd = Command::CreatePileCap {
+                column: column.clone(),
+                b: *b,
+                l: *l,
+                h: *h,
+                material: material.clone(),
+                piles: piles.clone(),
+                pile_diameter: *diameter,
+                pile_length: *length,
+                pile_capacity: capacity * 1000.0,
+                name: name.clone(),
+            };
+            run_commands(&mut s, &out, vec![cmd], "create pile cap", *dry_run)?;
         }
         Cmd::Slab(SlabCmd::Add {
             file,

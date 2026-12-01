@@ -38,9 +38,9 @@ note.exposure_default = Aggressiveness class not given: class II assumed (set "e
 note.no_slenderness = Minimum eccentricity and second-order effects not considered.
 note.no_second_order = Second-order (slenderness) effects not considered.
 note.as_min_assumed = Minimum longitudinal reinforcement (0.4% Ac) assumed.
-note.nbr8681_uncategorized = Load cases without an NBR 8681 category use the simplified factors: γ = 1.4 (1.0 for favourable permanent actions; the type 2 building values in special and exceptional combinations), ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 (wind 0.6 / 0.3 / 0). Set each case's category to use its row of the tables.
-note.nbr8681_psi_not_tabulated = Truncated and construction actions have no row in NBR 8681 Table 6: ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 assumed (set psi0, psi1 and psi2 on the load case).
-note.nbr8681_special_psi0 = Special and construction combinations take ψ0,ef = ψ0 (NBR 8681 5.1.3.2: ψ2 only when the special action is of very short duration).
+note.nbr8681_uncategorized = Load cases without an NBR 8681 category use the simplified factors: γ = 1.4 (1.0 for favourable permanent actions; 1.3 / 1.2 for permanent and 1.2 / 1.0 for variable actions in special and exceptional combinations, as NBR 6118 Table 11.1), ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 (wind 0.6 / 0.3 / 0). Set each case's category to use its row of the tables.
+note.nbr8681_psi_not_tabulated = Truncated and construction actions have no row in NBR 8681 Table 6: ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 assumed (set psi0, psi1 and psi2 on the load case). Water in silos and reservoirs takes the silo_reservoir category (ψ = 1.0, Table 6 note d).
+note.nbr8681_special_psi0 = Special and construction combinations take ψ0,ef = ψ0 (NBR 8681 5.1.3.2); set special_companions to psi2 when the leading action lasts a very short time.
 
 ## Status
 status.pass = OK
@@ -1480,39 +1480,41 @@ ui.load.err.order = b must be greater than a.
 ui.load.err.a_required = Type the position a.
 load_category.none = None (simplified factors)
 load_category.self_weight_steel = Self-weight of steel structures
+load_category.equipment = Equipment
 load_category.self_weight_precast = Self-weight of precast structures
+load_category.self_weight_timber = Self-weight of timber structures
 load_category.self_weight_cast = Self-weight of cast-in-place structures
 load_category.industrialized = Industrialized construction elements
 load_category.industrialized_in_situ = Industrialized elements with in-situ additions
-load_category.general = Construction elements in general and equipment
+load_category.general = Masonry, finishes and screeds
 load_category.indirect = Indirect actions (settlements, shrinkage)
+load_category.prestress = Prestressing
 load_category.residential = Residential building
 load_category.commercial = Offices and shops
-load_category.storage = Garages and storage
+load_category.storage = Garages, storage and roofs
 load_category.temperature = Temperature variations
 load_category.truncated = Truncated actions
+load_category.silo_reservoir = Silos and reservoirs
 load_category.construction = Construction loads
 load_category.footbridge = Footbridges
 load_category.road_bridge = Road bridges
 load_category.rail_bridge = Railway bridges
-load_category.rail_bridge_specialized = Specialized railway bridges
 load_category.crane_runway = Crane runway beams
 load_category.reverses = Reverses the effect of permanent actions (earth or liquid pressure)
 combo.approach = Approach
 combo.approach.separated = Actions considered separately
 combo.approach.grouped = Grouped actions
-combo.structure = Structure type
-combo.structure.large_bridge = Large bridges
-combo.structure.type1 = Type 1 building or bridges in general
-combo.structure.type2 = Type 2 building
 combo.twins = Favourable permanent actions
 combo.twins.auto = Auto: when wind or a reversing action leads
 combo.twins.all = All combinations
 combo.special = Special or construction combinations
-combo.exc_psi2 = Exceptional ψ2
-combo.exc_psi2.table = Table
-combo.exc_psi2.earthquake = Earthquake: ψ2 = 0
-combo.exc_psi2.fire = Fire: 0.7·ψ2
+combo.special_companions = Companions in special combinations
+combo.special_companions.psi0 = ψ0
+combo.special_companions.psi2 = ψ2: the leading action lasts a very short time
+combo.exc_companions = Companions in exceptional combinations
+combo.exc_companions.psi2 = ψ2: explosion, impact (very short duration)
+combo.exc_companions.psi0 = ψ0
+combo.exc_companions.fire = Fire: 0.7·ψ2
 report.loads = Loads and combinations
 report.load_cases = Load cases
 report.nature = Nature

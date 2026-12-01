@@ -22,38 +22,50 @@ impl LoadNature {
     }
 }
 
-/// Row of the ABNT NBR 8681 tables a load case belongs to (RFC 0007). The categories are
+/// Row of the ABNT NBR 8681:2025 tables a load case belongs to (RFC 0007). The categories are
 /// NBR 8681 terms; the other regions' rule sets ignore them.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum LoadCategory {
-    /// Self-weight of steel structures (Table 1).
+    /// Self-weight of steel structures (Table 1, row of steel structures and equipment).
     SelfWeightSteel,
-    /// Self-weight of precast structures (Table 1).
+    /// Equipment (Table 1, row of steel structures and equipment).
+    Equipment,
+    /// Self-weight of precast structures (Table 1, row of precast, timber and industrialized
+    /// elements).
     SelfWeightPrecast,
+    /// Self-weight of timber structures (Table 1, row of precast, timber and industrialized
+    /// elements).
+    SelfWeightTimber,
     /// Self-weight of cast-in-place structures (Table 1).
     SelfWeightCast,
-    /// Industrialized construction elements: precast walls and façades, drywall (Table 1).
+    /// Industrialized construction elements: precast walls and façades, drywall (Table 1, row
+    /// of precast, timber and industrialized elements).
     Industrialized,
     /// Industrialized elements with in-situ additions (Table 1).
     IndustrializedInSitu,
-    /// Masonry and finishes, screeds, equipment (Table 1).
+    /// Masonry, finishes and screeds (Table 1).
     General,
     /// Indirect actions: support settlements, shrinkage (Table 3).
     Indirect,
+    /// Prestressing (Table 3).
+    Prestress,
     /// Residential buildings, restricted access (Table 6).
     Residential,
     /// Offices, shops, public access (Table 6).
     Commercial,
-    /// Libraries, archives, warehouses, workshops, garages (Table 6).
+    /// Libraries, archives, warehouses, workshops, garages, roofs (Table 6).
     Storage,
     /// Temperature variations (Tables 4 and 6).
     Temperature,
     /// Truncated actions, limited by a physical device: water held by an overflow, ponding
     /// held by the parapet scuppers (Table 4).
     Truncated,
+    /// Contents of silos and reservoirs: γ of truncated actions (Table 4), ψ0 = ψ1 = ψ2 = 1.0
+    /// (Table 6, note d).
+    SiloReservoir,
     /// Construction loads.
     Construction,
     /// Moving loads on footbridges (Table 6).
@@ -62,31 +74,32 @@ pub enum LoadCategory {
     RoadBridge,
     /// Moving loads on railway bridges (Table 6).
     RailBridge,
-    /// Moving loads on specialized railway bridges (Table 6).
-    RailBridgeSpecialized,
     /// Crane runway beams (Table 6).
     CraneRunway,
 }
 
 impl LoadCategory {
-    pub const ALL: [LoadCategory; 18] = [
+    pub const ALL: [LoadCategory; 21] = [
         LoadCategory::SelfWeightSteel,
+        LoadCategory::Equipment,
         LoadCategory::SelfWeightPrecast,
+        LoadCategory::SelfWeightTimber,
         LoadCategory::SelfWeightCast,
         LoadCategory::Industrialized,
         LoadCategory::IndustrializedInSitu,
         LoadCategory::General,
         LoadCategory::Indirect,
+        LoadCategory::Prestress,
         LoadCategory::Residential,
         LoadCategory::Commercial,
         LoadCategory::Storage,
         LoadCategory::Temperature,
         LoadCategory::Truncated,
+        LoadCategory::SiloReservoir,
         LoadCategory::Construction,
         LoadCategory::Footbridge,
         LoadCategory::RoadBridge,
         LoadCategory::RailBridge,
-        LoadCategory::RailBridgeSpecialized,
         LoadCategory::CraneRunway,
     ];
 
@@ -94,22 +107,25 @@ impl LoadCategory {
     pub fn id(self) -> &'static str {
         match self {
             LoadCategory::SelfWeightSteel => "self_weight_steel",
+            LoadCategory::Equipment => "equipment",
             LoadCategory::SelfWeightPrecast => "self_weight_precast",
+            LoadCategory::SelfWeightTimber => "self_weight_timber",
             LoadCategory::SelfWeightCast => "self_weight_cast",
             LoadCategory::Industrialized => "industrialized",
             LoadCategory::IndustrializedInSitu => "industrialized_in_situ",
             LoadCategory::General => "general",
             LoadCategory::Indirect => "indirect",
+            LoadCategory::Prestress => "prestress",
             LoadCategory::Residential => "residential",
             LoadCategory::Commercial => "commercial",
             LoadCategory::Storage => "storage",
             LoadCategory::Temperature => "temperature",
             LoadCategory::Truncated => "truncated",
+            LoadCategory::SiloReservoir => "silo_reservoir",
             LoadCategory::Construction => "construction",
             LoadCategory::Footbridge => "footbridge",
             LoadCategory::RoadBridge => "road_bridge",
             LoadCategory::RailBridge => "rail_bridge",
-            LoadCategory::RailBridgeSpecialized => "rail_bridge_specialized",
             LoadCategory::CraneRunway => "crane_runway",
         }
     }
@@ -118,22 +134,25 @@ impl LoadCategory {
     pub fn nature(self) -> LoadNature {
         match self {
             LoadCategory::SelfWeightSteel
+            | LoadCategory::Equipment
             | LoadCategory::SelfWeightPrecast
+            | LoadCategory::SelfWeightTimber
             | LoadCategory::SelfWeightCast
             | LoadCategory::Industrialized
             | LoadCategory::IndustrializedInSitu
             | LoadCategory::General
-            | LoadCategory::Indirect => LoadNature::Permanent,
+            | LoadCategory::Indirect
+            | LoadCategory::Prestress => LoadNature::Permanent,
             LoadCategory::Residential
             | LoadCategory::Commercial
             | LoadCategory::Storage
             | LoadCategory::Temperature
             | LoadCategory::Truncated
+            | LoadCategory::SiloReservoir
             | LoadCategory::Construction
             | LoadCategory::Footbridge
             | LoadCategory::RoadBridge
             | LoadCategory::RailBridge
-            | LoadCategory::RailBridgeSpecialized
             | LoadCategory::CraneRunway => LoadNature::Variable,
         }
     }
@@ -281,25 +300,11 @@ impl LoadCase {
 #[serde(rename_all = "snake_case")]
 pub enum Approach {
     /// Actions considered separately: γ per category (Tables 1 and 4).
+    #[default]
     Separated,
-    /// Grouped actions: one γ per structure type (Tables 2 and 5).
-    #[default]
+    /// Grouped actions: one γ for the permanent actions (Table 2) and one for the variable
+    /// ones (Table 5).
     Grouped,
-}
-
-/// Structure type of the grouped approach of NBR 8681 (Tables 2 and 5).
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum StructureType {
-    /// Large bridges: self-weight above 75 % of all actions.
-    LargeBridge,
-    /// Type 1 buildings (variable loads above 5 kN/m²) and bridges in general.
-    Type1,
-    /// Type 2 buildings (variable loads not above 5 kN/m²).
-    #[default]
-    Type2,
 }
 
 /// When ultimate combinations get a twin with the permanent actions favourable.
@@ -315,34 +320,47 @@ pub enum TwinRule {
     All,
 }
 
-/// ψ2 of the exceptional combinations (NBR 8681 Table 6, notes).
+/// ψ0,ef of the companion variable actions of special combinations (NBR 8681 5.1.3.2).
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum ExceptionalPsi2 {
-    /// The table values.
+pub enum SpecialCompanions {
+    /// ψ0,ef = ψ0.
     #[default]
-    Table,
-    /// Led by an earthquake: ψ2 = 0.
-    Earthquake,
-    /// Led by fire: 0.7·ψ2.
+    Psi0,
+    /// The leading action lasts a very short time: ψ0,ef = ψ2.
+    Psi2,
+}
+
+/// ψ0,ef of the companion variable actions of exceptional combinations (NBR 8681 5.1.3.3).
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExceptionalCompanions {
+    /// The exceptional action lasts a very short time (explosion, impact): ψ0,ef = ψ2.
+    #[default]
+    Psi2,
+    /// ψ0,ef = ψ0.
+    Psi0,
+    /// Led by fire: ψ0,ef = 0.7·ψ2 (Table 6, note).
     Fire,
 }
 
-/// Project settings of the NBR 8681 combinations (RFC 0007). The defaults give the MVP
-/// combinations (grouped actions, type 2 building).
+/// Project settings of the NBR 8681:2025 combinations (RFC 0007). The defaults keep the
+/// combinations of models without categories.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(default)]
 pub struct Nbr8681Settings {
     pub approach: Approach,
-    pub structure: StructureType,
     pub favourable_twins: TwinRule,
     /// Special (ELU-ESP) combinations even without a `construction` case.
     pub special: bool,
-    pub exceptional_psi2: ExceptionalPsi2,
+    pub special_companions: SpecialCompanions,
+    pub exceptional_companions: ExceptionalCompanions,
 }
 
 /// Load combination settings of the project, per rule set (RFC 0007).
@@ -800,7 +818,7 @@ mod tests {
             LoadCategory::SelfWeightCast
         );
         assert!("office".parse::<LoadCategory>().is_err());
-        assert_eq!(LoadCategory::of(LoadNature::Permanent).count(), 7);
+        assert_eq!(LoadCategory::of(LoadNature::Permanent).count(), 10);
         assert_eq!(LoadCategory::of(LoadNature::Variable).count(), 11);
         assert_eq!(LoadCategory::of(LoadNature::Wind).count(), 0);
     }
@@ -853,9 +871,14 @@ mod tests {
         );
         let s: CombinationSettings = serde_json::from_str("{}").unwrap();
         assert_eq!(s, CombinationSettings::default());
-        let s: CombinationSettings =
-            serde_json::from_str(r#"{"nbr8681": {"approach": "separated"}}"#).unwrap();
         assert_eq!(s.nbr8681.approach, Approach::Separated);
-        assert_eq!(s.nbr8681.structure, StructureType::Type2);
+        let s: CombinationSettings =
+            serde_json::from_str(r#"{"nbr8681": {"approach": "grouped"}}"#).unwrap();
+        assert_eq!(s.nbr8681.approach, Approach::Grouped);
+        assert_eq!(s.nbr8681.special_companions, SpecialCompanions::Psi0);
+        assert_eq!(
+            s.nbr8681.exceptional_companions,
+            ExceptionalCompanions::Psi2
+        );
     }
 }

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Column with a fire-led exceptional combination (NBR 8681, actions considered separately)",
-  "source": "Column 3 m, fixed base, no self-weight; every load is a vertical force at the top, so the axial force follows from statics as the sum of the factored loads (the analysis reports N with compression positive). Factors of ABNT NBR 8681 as RFC 0007 section 3 transcribes its tables. Actions considered separately, exceptional ψ2 option fire (Table 6 note: ψ2 multiplied by 0.7). G cast-in-place self-weight 100 kN (Table 1: 1.35 normal, 1.15 exceptional), Q offices 80 kN (Table 4: 1.5 normal, 1.0 exceptional; Table 6 ψ2 = 0.4), A fire 200 kN. ELU1 = 1.35·100 + 1.5·80 = 255 kN; ELU-EXC2 = 1.15·100 + 200 + 1.0·0.7·0.4·80 = 337.4 kN.",
+  "source": "Column 3 m, fixed base, no self-weight; every load is a vertical force at the top, so the axial force follows from statics as the sum of the factored loads (the analysis reports N with compression positive). Factors of ABNT NBR 8681:2025 as RFC 0007 section 3 transcribes its tables. Actions considered separately, exceptional companions led by fire (Table 6 note: ψ0,ef = 0.7·ψ2). G cast-in-place self-weight 100 kN (Table 1: 1.35 normal, 1.15 exceptional), Q offices 80 kN (Table 4: 1.5 normal, 1.0 exceptional; Table 6 ψ2 = 0.4), A fire 200 kN. ELU1 = 1.35·100 + 1.5·80 = 255 kN; ELU-EXC2 = 1.15·100 + 200 + 1.0·0.7·0.4·80 = 337.4 kN.",
   "workspace": "br-abnt",
   "solver": "frame",
   "self_weight": false,
@@ -35,7 +35,7 @@
       "op": "set_combination_settings",
       "nbr8681": {
         "approach": "separated",
-        "exceptional_psi2": "fire"
+        "exceptional_companions": "fire"
       }
     },
     {

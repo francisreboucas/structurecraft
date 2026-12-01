@@ -2479,13 +2479,13 @@ impl Session {
             Entity::CombinationSettings(c) => {
                 let n = &c.nbr8681;
                 format!(
-                    "combination settings (NBR 8681: {}, {}, favourable twins {}, special {}, \
-                     exceptional ψ2 {})",
+                    "combination settings (NBR 8681: {}, favourable twins {}, special {}, \
+                     special companions {}, exceptional companions {})",
                     enum_id(&n.approach),
-                    enum_id(&n.structure),
                     enum_id(&n.favourable_twins),
                     if n.special { "on" } else { "off" },
-                    enum_id(&n.exceptional_psi2)
+                    enum_id(&n.special_companions),
+                    enum_id(&n.exceptional_companions)
                 )
             }
             Entity::MemberLoad(_)
@@ -5507,7 +5507,9 @@ mod tests {
 
     #[test]
     fn combination_settings_change_only_the_given_fields_and_undo() {
-        use core_bim::{Approach, CombinationSettings, ExceptionalPsi2, StructureType, TwinRule};
+        use core_bim::{
+            Approach, CombinationSettings, ExceptionalCompanions, SpecialCompanions, TwinRule,
+        };
         let mut s = Session::new("t", "en-US");
         let h = ExecContext::local_human(Origin::Cli, "settings");
         assert_eq!(
@@ -5520,30 +5522,30 @@ mod tests {
         );
         s.execute(
             &json_cmds(
-                r#"[{"op": "set_combination_settings", "nbr8681": {"approach": "separated", "special": true}}]"#,
+                r#"[{"op": "set_combination_settings", "nbr8681": {"approach": "grouped", "special": true}}]"#,
             ),
             &h,
         )
         .unwrap();
         s.execute(
             &json_cmds(
-                r#"[{"op": "set_combination_settings", "nbr8681": {"structure": "type1", "favourable_twins": "all", "exceptional_psi2": "earthquake"}}]"#,
+                r#"[{"op": "set_combination_settings", "nbr8681": {"special_companions": "psi2", "favourable_twins": "all", "exceptional_companions": "fire"}}]"#,
             ),
             &h,
         )
         .unwrap();
         let n = s.model().combination_settings.nbr8681;
-        assert_eq!(n.approach, Approach::Separated, "kept");
+        assert_eq!(n.approach, Approach::Grouped, "kept");
         assert!(n.special, "kept");
-        assert_eq!(n.structure, StructureType::Type1);
+        assert_eq!(n.special_companions, SpecialCompanions::Psi2);
         assert_eq!(n.favourable_twins, TwinRule::All);
-        assert_eq!(n.exceptional_psi2, ExceptionalPsi2::Earthquake);
+        assert_eq!(n.exceptional_companions, ExceptionalCompanions::Fire);
         assert_eq!(s.summary().combination_settings.nbr8681, n);
         s.undo(&h).unwrap();
         let n = s.model().combination_settings.nbr8681;
         assert_eq!(
-            (n.approach, n.special, n.structure),
-            (Approach::Separated, true, StructureType::Type2)
+            (n.approach, n.special, n.special_companions),
+            (Approach::Grouped, true, SpecialCompanions::Psi0)
         );
         s.undo(&h).unwrap();
         assert_eq!(
@@ -5561,7 +5563,7 @@ mod tests {
         // a misspelt setting is refused rather than ignored
         assert!(
             serde_json::from_str::<Vec<Command>>(
-                r#"[{"op": "set_combination_settings", "nbr8681": {"aproach": "separated"}}]"#
+                r#"[{"op": "set_combination_settings", "nbr8681": {"aproach": "grouped"}}]"#
             )
             .is_err()
         );
@@ -5587,8 +5589,8 @@ mod tests {
                         {"op": "update_load_case", "id": "Q", "category": "storage", "psi0": 0.9,
                          "reverses_permanent": true},
                         {"op": "set_combination_settings", "nbr8681": {"approach": "separated",
-                         "structure": "large_bridge", "favourable_twins": "all", "special": true,
-                         "exceptional_psi2": "fire"}}]"#,
+                         "favourable_twins": "all", "special": true,
+                         "exceptional_companions": "fire"}}]"#,
                 ),
                 &h,
             )
@@ -5610,8 +5612,8 @@ mod tests {
                     "ELU2: 1.10G*+1.35Q*+1.40W1",
                     "ELU3: 1.00G+1.50Q",
                     "ELU4: 1.00G+1.40W1",
-                    "ELU-ESP5: 1.15G+1.30Q+0.72W1",
-                    "ELU-ESP6: 1.15G+1.17Q*+1.20W1",
+                    "ELU-ESP5: 1.10G*+1.30Q+0.72W1",
+                    "ELU-ESP6: 1.10G*+1.17Q*+1.20W1",
                     "ELU-ESP7: 1.00G+1.30Q",
                     "ELU-ESP8: 1.00G+1.20W1",
                 ]

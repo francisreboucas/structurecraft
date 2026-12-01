@@ -655,7 +655,7 @@ mod tests {
         let text = doc.to_ron().unwrap();
         assert!(text.contains("format_version: 11,"));
         assert!(
-            !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0"),
+            !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0:"),
             "uncategorized cases are written as before"
         );
         assert_eq!(Document::from_ron(&text).unwrap().model, doc.model);
@@ -666,8 +666,8 @@ mod tests {
     #[test]
     fn load_case_categories_and_combination_settings_round_trip_and_undo() {
         use crate::{
-            Approach, CombinationSettings, ExceptionalPsi2, LoadCase, LoadCategory, LoadNature,
-            Nbr8681Settings, StructureType, TwinRule,
+            Approach, CombinationSettings, ExceptionalCompanions, LoadCase, LoadCategory,
+            LoadNature, Nbr8681Settings, SpecialCompanions, TwinRule,
         };
         let mut doc = Document::new(Model::new("t", "en-US"));
         let mut q2 = LoadCase::new("Q2", LoadNature::Variable, "storage");
@@ -680,11 +680,11 @@ mod tests {
         q2.reverses_permanent = true;
         let settings = CombinationSettings {
             nbr8681: Nbr8681Settings {
-                approach: Approach::Separated,
-                structure: StructureType::LargeBridge,
+                approach: Approach::Grouped,
                 favourable_twins: TwinRule::All,
                 special: true,
-                exceptional_psi2: ExceptionalPsi2::Fire,
+                special_companions: SpecialCompanions::Psi2,
+                exceptional_companions: ExceptionalCompanions::Fire,
             },
         };
         let m = meta(&doc);
@@ -706,10 +706,10 @@ mod tests {
         for word in [
             "category: Some(storage)",
             "reverses_permanent: true",
-            "approach: separated",
-            "structure: large_bridge",
+            "approach: grouped",
             "favourable_twins: all",
-            "exceptional_psi2: fire",
+            "special_companions: psi2",
+            "exceptional_companions: fire",
         ] {
             assert!(
                 text.contains(word),
@@ -897,11 +897,11 @@ mod tests {
     /// The combination settings a format-10 build writes for a project that never set them.
     const DEFAULT_SETTINGS: &str = "      combination_settings: (
         nbr8681: (
-          approach: grouped,
-          structure: type2,
+          approach: separated,
           favourable_twins: auto,
           special: false,
-          exceptional_psi2: table,
+          special_companions: psi0,
+          exceptional_companions: psi2,
         ),
       ),
 ";
@@ -931,7 +931,7 @@ mod tests {
                 &format!(
                     "{MEMBER_TYPES_END}{}",
                     DEFAULT_SETTINGS
-                        .replace("approach: grouped", "approach: separated")
+                        .replace("approach: separated", "approach: grouped")
                         .replace("special: false", "special: true")
                 ),
             )
@@ -945,7 +945,7 @@ mod tests {
         use crate::{Approach, LoadCategory, LoadDirection, MemberLoadKind};
         let text = format_10();
         assert!(text.contains("category: Some(residential)"), "{text}");
-        assert!(text.contains("approach: separated"), "{text}");
+        assert!(text.contains("approach: grouped"), "{text}");
         let doc = Document::from_ron(&text).unwrap();
         let m = &doc.model;
         assert_eq!(
@@ -954,7 +954,7 @@ mod tests {
         );
         assert_eq!(m.load_cases["Q"].category, Some(LoadCategory::Residential));
         assert_eq!(m.load_cases["Q"].psi2, Some(0.25));
-        assert_eq!(m.combination_settings.nbr8681.approach, Approach::Separated);
+        assert_eq!(m.combination_settings.nbr8681.approach, Approach::Grouped);
         assert!(m.combination_settings.nbr8681.special);
         assert_eq!(m.member_loads.len(), 2);
         assert!(m.imposed_displacements.is_empty() && m.panel_loads.is_empty());

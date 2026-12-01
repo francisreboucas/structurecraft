@@ -190,14 +190,14 @@ if "$STCAD" load case "$cf" G2 --nature permanent --category residential 2>/dev/
   echo "error: a variable category accepted on a permanent case" >&2
   exit 1
 fi
-"$STCAD" combinations "$cf" --approach separated --structure type1 | tee "$OUT/combinations.txt"
-grep -q "approach separated · structure type1" "$OUT/combinations.txt"
+"$STCAD" combinations "$cf" --approach grouped --exceptional-companions fire | tee "$OUT/combinations.txt"
+grep -q "approach grouped · favourable twins auto · special false · special companions psi0 · exceptional companions fire" "$OUT/combinations.txt"
 grep -q "case E1: variable, commercial, reverses permanent" "$OUT/combinations.txt"
-grep -q "ELU1: 1.25G" "$OUT/combinations.txt"
+grep -q "ELU1: 1.35G" "$OUT/combinations.txt"
 "$STCAD" --json combinations "$cf" > "$OUT/combinations.json"
-grep -q '"approach": "separated"' "$OUT/combinations.json"
+grep -q '"approach": "grouped"' "$OUT/combinations.json"
 "$STCAD" --json info "$cf" | grep -q '"category": "self_weight_steel"'
 "$STCAD" undo "$cf"
-"$STCAD" combinations "$cf" | grep -q "approach grouped"
+"$STCAD" combinations "$cf" | grep -q "approach separated"
 
 echo "smoke test passed"

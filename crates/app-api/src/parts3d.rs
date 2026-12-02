@@ -5,12 +5,14 @@
 //! Components panel; IFC export can map them to `IfcPlate` and `IfcMechanicalFastener` later.
 //!
 //! The geometry follows the connection's parameters exactly where they define it (plate
-//! sizes, bolt positions, stiffener sizes) and is schematic elsewhere (bolt heads are square,
-//! a fillet weld is a small bar along its line).
+//! sizes, bolt positions, stiffener sizes), draws bolt heads and nuts as their standard
+//! prescribes (hexagon, heavy hexagon or cylindrical socket head, with nominal sizes) and is
+//! schematic elsewhere (a fillet weld is a small bar along its line).
 
 use core_bim::{Element, ElementKind, Model};
+use steel_domain::catalog::HeadShape;
 use steel_domain::connection::{
-    AnchorShape, ConnectionSpec, ConnectionTemplate as T, MemberEnd, StiffenerLayout,
+    AnchorShape, BoltSpec, ConnectionSpec, ConnectionTemplate as T, MemberEnd, StiffenerLayout,
 };
 
 use crate::components::Sizes;
@@ -26,11 +28,39 @@ pub enum PieceKind {
     Anchor,
 }
 
+/// The solid a piece's box stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// The box itself.
+    Box,
+    /// A cylinder between the centres of the end faces, as wide as the box's narrower side.
+    Round,
+    /// A hexagonal prism between the centres of the end faces, its width across flats the
+    /// box's narrower side, two flats parallel to the first edge of the end face.
+    Hex,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Piece {
     pub kind: PieceKind,
+    pub shape: Shape,
     /// Four corners of one face, then the four of the opposite face in the same order.
     pub corners: [P; 8],
+}
+
+impl Piece {
+    fn with(mut self, shape: Shape) -> Piece {
+        self.shape = shape;
+        self
+    }
+}
+
+/// Bolts and rods are round, the rest boxes.
+fn default_shape(kind: PieceKind) -> Shape {
+    match kind {
+        PieceKind::Bolt | PieceKind::Anchor => Shape::Round,
+        PieceKind::Plate | PieceKind::Weld => Shape::Box,
+    }
 }
 
 fn add(a: P, b: P) -> P {
@@ -91,6 +121,7 @@ impl Frame {
         let (a, b) = (q(-su), q(su));
         Piece {
             kind,
+            shape: default_shape(kind),
             corners: [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]],
         }
     }
@@ -102,6 +133,7 @@ impl Frame {
         let (a, b) = (side(-t / 2.0), side(t / 2.0));
         Piece {
             kind: PieceKind::Plate,
+            shape: Shape::Box,
             corners: [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]],
         }
     }
@@ -195,26 +227,48 @@ pub(crate) fn face_offset(support: Option<&Element>, f: &Frame) -> f64 {
     dot(f.u, sf.h).abs() * z.d / 2.0 + dot(f.u, sf.w).abs() * z.bf / 2.0
 }
 
-/// A bolt through plies from `from` to `to`: shank, head on the `from` side, nut on the other.
-fn bolt(out: &mut Vec<Piece>, f: &Frame, from: P, to: P, d: f64) {
+/// A bolt through plies from `from` to `to`: shank, head on the `from` side and nut on the
+/// other, shaped and sized as its standard prescribes; the shank stands a few threads past the
+/// nut.
+fn bolt(out: &mut Vec<Piece>, f: &Frame, from: P, to: P, spec: &BoltSpec) {
     let dir = sub(to, from);
     let l = dot(dir, dir).sqrt();
     if l < 1e-9 {
         return;
     }
+    let d = spec.diameter;
     let g = f.along(dir, from);
-    let head = 0.65 * d;
-    out.push(g.block(PieceKind::Bolt, (l / 2.0, 0.0, 0.0), (l + 1.2 * d, d, d)));
+    let head = HeadShape::of(&spec.standard);
+    let z = head.sizes(d);
+    let tail = z.nut_height + 0.3 * d;
     out.push(g.block(
         PieceKind::Bolt,
-        (-head / 2.0, 0.0, 0.0),
-        (head, 1.7 * d, 1.7 * d),
+        ((l + tail) / 2.0, 0.0, 0.0),
+        (l + tail, d, d),
     ));
-    out.push(g.block(
+    let head_shape = match head {
+        HeadShape::Socket => Shape::Round,
+        HeadShape::Hex | HeadShape::HeavyHex => Shape::Hex,
+    };
+    out.push(
+        g.block(
+            PieceKind::Bolt,
+            (-z.head_height / 2.0, 0.0, 0.0),
+            (z.head_height, z.head_width, z.head_width),
+        )
+        .with(head_shape),
+    );
+    out.push(nut(&g, l, &z));
+}
+
+/// The hexagonal nut whose bearing face is at `u` along `g`.
+fn nut(g: &Frame, u: f64, z: &steel_domain::catalog::FastenerSizes) -> Piece {
+    g.block(
         PieceKind::Bolt,
-        (l + 0.8 * d / 2.0, 0.0, 0.0),
-        (0.8 * d, 1.7 * d, 1.7 * d),
-    ));
+        (u + z.nut_height / 2.0, 0.0, 0.0),
+        (z.nut_height, z.nut_width, z.nut_width),
+    )
+    .with(Shape::Hex)
 }
 
 /// A fillet weld bead along the segment a→b.
@@ -345,7 +399,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                     f,
                     f.at(u, wc + t / 2.0, y),
                     f.at(u, -s.tw / 2.0, y),
-                    bolts.bolt.diameter,
+                    &bolts.bolt,
                 );
             }
             weld(
@@ -369,7 +423,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                     f,
                     f.at(s0 + t + 0.012, x, y),
                     f.at(s0 - 0.015, x, y),
-                    bolts.bolt.diameter,
+                    &bolts.bolt,
                 );
             }
             let u = s0 + t;
@@ -413,7 +467,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                         f,
                         f.at(s0 + t + 0.01, ws, y),
                         f.at(s0 - 0.012, ws, y),
-                        bolts.bolt.diameter,
+                        &bolts.bolt,
                     );
                 }
             }
@@ -424,7 +478,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                     f,
                     f.at(x0, -(s.tw / 2.0 + t), y),
                     f.at(x0, s.tw / 2.0 + t, y),
-                    bolts.bolt.diameter,
+                    &bolts.bolt,
                 );
             }
         }
@@ -445,7 +499,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                     f,
                     f.at(s0 + t + 0.01, x, y),
                     f.at(s0 - 0.012, x, y),
-                    bolts.bolt.diameter,
+                    &bolts.bolt,
                 );
             }
         }
@@ -476,7 +530,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                     f,
                     f.at(u, -(t / 2.0 + 0.012), x),
                     f.at(u, t / 2.0 + 0.012, x),
-                    bolts.bolt.diameter,
+                    &bolts.bolt,
                 );
             }
             weld(
@@ -512,7 +566,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                 f,
                 f.at(pin, -(t / 2.0 + 0.012), 0.0),
                 f.at(pin, t / 2.0 + 0.012, 0.0),
-                d,
+                &bolts.bolt,
             );
             if *turnbuckle {
                 out.push(f.block(
@@ -542,10 +596,11 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
             // u is up the column; the plate's l runs along h (the depth), b along w
             out.push(f.block(Plate, (-t / 2.0, 0.0, 0.0), (*t, *b, *l)));
             let d = anchors.bolt.diameter;
+            let z = HeadShape::of(&anchors.bolt.standard).sizes(d);
             let emb = embedment.unwrap_or(steel_domain::connection::EMBEDMENT_DIAMETERS * d);
             for (y, x) in grid(anchors.rows, anchors.cols, anchors.pitch, anchors.gauge) {
-                // the rod from above the nut down into the concrete
-                let top = 0.03 + 0.012;
+                // the rod from a few threads above the nut down into the concrete
+                let top = 0.012 + z.nut_height + 0.3 * d + t / 2.0;
                 out.push(f.block(
                     Anchor,
                     ((top - emb) / 2.0 - t / 2.0, x, y),
@@ -553,7 +608,14 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                 ));
                 // plate washer and nut
                 out.push(f.block(Plate, (0.006, x, y), (0.012, 3.5 * d, 3.5 * d)));
-                out.push(f.block(Bolt, (0.012 + 0.4 * d, x, y), (0.8 * d, 1.7 * d, 1.7 * d)));
+                out.push(
+                    f.block(
+                        Bolt,
+                        (0.012 + z.nut_height / 2.0, x, y),
+                        (z.nut_height, z.nut_width, z.nut_width),
+                    )
+                    .with(Shape::Hex),
+                );
                 let foot = -t - emb;
                 // hooks turn away from the column's centre, along h
                 let out_dir = if y >= 0.0 { 1.0 } else { -1.0 };
@@ -575,7 +637,15 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                         ));
                     }
                     AnchorShape::Headed => {
-                        out.push(f.block(Bolt, (foot, x, y), (0.8 * d, 1.8 * d, 1.8 * d)));
+                        // a heavy hex head (or a nut) on the rod's end
+                        out.push(
+                            f.block(
+                                Bolt,
+                                (foot, x, y),
+                                (z.head_height, z.head_width, z.head_width),
+                            )
+                            .with(Shape::Hex),
+                        );
                     }
                     AnchorShape::Straight => {}
                 }
@@ -689,13 +759,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                         let u = side * (first + i + (fb.rows - 1) as f64 * fb.pitch / 2.0);
                         let outer = sg * (s.d / 2.0 + tp);
                         let inner = sg * (s.d / 2.0 - s.tf - if *inner_plates { *tp } else { 0.0 });
-                        bolt(
-                            &mut out,
-                            f,
-                            f.at(u, x, outer),
-                            f.at(u, x, inner),
-                            fb.bolt.diameter,
-                        );
+                        bolt(&mut out, f, f.at(u, x, outer), f.at(u, x, inner), &fb.bolt);
                     }
                 }
             }
@@ -716,7 +780,7 @@ pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
                         f,
                         f.at(u, -(s.tw / 2.0 + twp), y),
                         f.at(u, s.tw / 2.0 + twp, y),
-                        wb.bolt.diameter,
+                        &wb.bolt,
                     );
                 }
             }
@@ -751,6 +815,38 @@ mod tests {
     use super::*;
     use crate::{Command, ExecContext, Session};
     use core_bim::Origin;
+
+    /// A bolt is a round shank with a hexagonal head and nut sized by its standard; a socket
+    /// head cap screw has a round head.
+    #[test]
+    fn bolt_heads_follow_their_standard() {
+        let f = Frame {
+            o: [0.0; 3],
+            u: [1.0, 0.0, 0.0],
+            h: [0.0, 0.0, 1.0],
+            w: [0.0, -1.0, 0.0],
+        };
+        let width = |p: &Piece| {
+            let d = |a: P, b: P| dot(sub(a, b), sub(a, b)).sqrt();
+            d(p.corners[1], p.corners[0]).min(d(p.corners[2], p.corners[1]))
+        };
+        for (standard, head, hw) in [
+            ("ASTM A325", Shape::Hex, 1.5 * 0.02 + 0.003175),
+            ("ISO 4014 8.8", Shape::Hex, 1.5 * 0.02),
+            ("ISO 4762 8.8", Shape::Round, 1.5 * 0.02),
+        ] {
+            let spec = BoltSpec {
+                standard: standard.into(),
+                diameter: 0.02,
+            };
+            let mut out = vec![];
+            bolt(&mut out, &f, [0.0; 3], [0.05, 0.0, 0.0], &spec);
+            let shapes: Vec<Shape> = out.iter().map(|p| p.shape).collect();
+            assert_eq!(shapes, [Shape::Round, head, Shape::Hex], "{standard}");
+            assert!((width(&out[1]) - hw).abs() < 1e-9, "{standard}");
+            assert!((width(&out[0]) - 0.02).abs() < 1e-9);
+        }
+    }
 
     /// Every piece of every connection of the examples lies within a few centimetres of the
     /// members it joins (a wrong frame would throw a bolt or a weld across the model).

@@ -9,7 +9,7 @@ use core_bim::{Element, ElementKind, MaterialFamily, MemberKind, Model};
 use glam::{DVec2, DVec3};
 use solids::{Category, ElementId, ModelGeometry, Solid};
 
-use crate::parts3d::{self, Frame, PieceKind};
+use crate::parts3d::{self, Frame, PieceKind, Shape};
 use crate::section_outline;
 
 /// Colours of the solids (the renderer lights them; views may override them).
@@ -214,7 +214,8 @@ fn hexahedron(c: &[[f64; 3]; 8]) -> Vec<Vec<DVec3>> {
     .collect()
 }
 
-/// The solids of a connection: its pieces grouped by kind, bolts and anchor rods as cylinders.
+/// The solids of a connection: its pieces grouped by kind, each as its shape (boxes, rods and
+/// shanks as cylinders, bolt heads and nuts as hexagonal prisms).
 pub fn connection_solids(model: &Model, e: &Element) -> Vec<Solid> {
     let pieces = parts3d::connection_pieces(model, e);
     let mut by_kind: Vec<(PieceKind, Solid)> = vec![];
@@ -234,16 +235,21 @@ pub fn connection_solids(model: &Model, e: &Element) -> Vec<Solid> {
         };
         let s = &mut by_kind[i].1;
         let c = p.corners;
-        let round = matches!(p.kind, PieceKind::Bolt | PieceKind::Anchor);
-        if round {
-            // a cylinder between the centres of the box's end faces, as wide as its narrower side
+        if p.shape != Shape::Box {
+            // a cylinder or a hexagonal prism between the centres of the box's end faces, as
+            // wide as its narrower side
             let mid = |r: std::ops::Range<usize>| r.map(|k| v3(c[k])).sum::<DVec3>() / 4.0;
             let (a, b) = (mid(0..4), mid(4..8));
             let d = v3(c[1]).distance(v3(c[0])).min(v3(c[2]).distance(v3(c[1])));
             if a.distance(b) > 1e-6 && d > 1e-6 {
-                let before = s.faces.len();
-                s.add_polygons(solids::parts::cylinder(a, b, d / 2.0));
-                s.smooth_curved(before);
+                if p.shape == Shape::Hex {
+                    let flat = v3(c[1]) - v3(c[0]);
+                    s.add_polygons(solids::parts::hex_prism(a, b, d, flat));
+                } else {
+                    let before = s.faces.len();
+                    s.add_polygons(solids::parts::cylinder(a, b, d / 2.0));
+                    s.smooth_curved(before);
+                }
                 continue;
             }
         }

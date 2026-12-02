@@ -41,3 +41,19 @@ fub = 400.0
 anchor = true
 diameters = [16.0, 20.0, 24.0, 30.0, 36.0]
 labels = ["M16", "M20", "M24", "M30", "M36"]
+
+[[bolt]]
+standard = "EN 14399-4 HV 10.9"
+aliases = ["14399"]
+fub = 1000.0
+head = "heavy_hex"
+diameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0, 36.0]
+labels = ["M12", "M16", "M20", "M22", "M24", "M27", "M30", "M36"]
+
+[[bolt]]
+standard = "ISO 4762 8.8"
+aliases = ["4762"]
+fub = 800.0
+head = "socket"
+diameters = [12.0, 16.0, 20.0, 24.0, 30.0]
+labels = ["M12", "M16", "M20", "M24", "M30"]

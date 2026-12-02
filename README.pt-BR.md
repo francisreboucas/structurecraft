@@ -1,6 +1,6 @@
 # StructureCraft
 
-[Read in English](README.md)
+[Read in English](README.md) · Site e documentação: <https://francisreboucas.github.io/structurecraft/pt-BR/>
 
 Modelagem BIM, análise e dimensionamento estrutural **open-source** (aço e concreto) em Rust.
 Aplicativo desktop (`structurecraft`), CLI (`stcad`) e servidor **MCP** para agentes de IA, todos sobre o mesmo núcleo.

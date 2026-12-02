@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StructureCraft — open-source structural BIM in Rust</title>
+  <meta name="description" content="Open-source BIM modeling, structural analysis and design (steel and concrete) in Rust: a desktop app, a CLI and an MCP server for AI agents on the same core.">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="alternate" hreflang="pt-BR" href="pt-BR/">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="./"><img src="assets/icon.png" alt="">StructureCraft</a>
+      <nav>
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#workspaces">Workspaces</a>
+        <a href="docs/en/">Docs</a>
+        <a href="https://github.com/francisreboucas/structurecraft">GitHub</a>
+        <a class="lang" href="pt-BR/" hreflang="pt-BR" lang="pt-BR">PT</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div class="tag">Open source · Rust · GPL-3.0</div>
+        <h1>Structural BIM you can script, check and trust.</h1>
+        <p class="lead">Model, analyse and design steel and concrete structures. A desktop app, the <code>stcad</code> CLI and an MCP server for AI agents, all working on the same core and the same project file.</p>
+        <div class="actions">
+          <a class="btn primary" href="docs/en/getting-started.html">Get started</a>
+          <a class="btn" href="docs/en/">Read the docs</a>
+          <a class="btn" href="https://github.com/francisreboucas/structurecraft">View on GitHub</a>
+        </div>
+        <p class="warn"><strong>Early stage (v0.1).</strong> Design-code checks are subsets with declared assumptions, and some catalogs are still illustrative. <strong>Do not use it for real projects.</strong></p>
+      </div>
+
+      <section id="surfaces">
+        <span class="label">One core, three ways in</span>
+        <h2>Same model, same commands, everywhere</h2>
+        <p class="sub">Every change is a command (JSON) that is planned, validated, previewed and recorded in the project's journal, whoever makes it.</p>
+        <div class="grid">
+          <div class="card">
+            <span class="label">structurecraft</span>
+            <h3>Desktop app</h3>
+            <p>3D viewport, model tree, properties, checks, analysis, issues and history panels, plus a visual catalog of steel details and a Concrete tab for walls and foundations.</p>
+          </div>
+          <div class="card">
+            <span class="label">stcad</span>
+            <h3>Command line</h3>
+            <p>Create, apply, analyse, check, design, export (IFC, DXF), report and merge projects from scripts and CI.</p>
+          </div>
+          <div class="card">
+            <span class="label">stcad mcp</span>
+            <h3>MCP server for agents</h3>
+            <p>An AI agent reads the model, runs analyses and <em>proposes</em> changes. You review each proposal as a ghost preview before it touches the model.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="features">
+        <span class="label">What it does</span>
+        <h2>Features</h2>
+        <p class="sub">Each check cites its code clause, declares its simplifications and is covered by benchmarks with a published source.</p>
+        <div class="grid">
+          <div class="card"><h3>Steel design</h3><p>NBR 8800, AISC 360-22, EN 1993-1-1 and IS 800 checks for members and connections: shear tabs, end plates, base plates, splices, gussets, rod ends.</p></div>
+          <div class="card"><h3>Concrete design</h3><p>NBR 6118, ACI 318-19, EN 1992-1-1 and IS 456: beams, columns, slabs, walls, footings, strip footings and pile caps, with automatic reinforcement and bar schedules.</p></div>
+          <div class="card"><h3>Analysis</h3><p>3D frame solver with releases, elastic supports, temperature and settlements; slabs by the grillage analogy; load combinations generated per region (NBR 8681:2025, ASCE 7, EN 1990).</p></div>
+          <div class="card"><h3>Open exchange</h3><p>IFC4 export and import, DXF plans, elevations, reinforcement details and shop drawings, HTML design reports and bills of materials.</p></div>
+          <div class="card"><h3>Audit journal</h3><p>Every transaction keeps who changed what, and why. Undo, redo, and merge two copies of a project with conflict reporting.</p></div>
+          <div class="card"><h3>Bilingual</h3><p>Interface and reports in English and Brazilian Portuguese, with SI, MKS and US customary units.</p></div>
+        </div>
+      </section>
+
+      <section id="workspaces">
+        <span class="label">Regional workspaces</span>
+        <h2>Engineering is regulated locally</h2>
+        <p class="sub">Each project lives in a workspace that bundles the region's codes, combinations, units, materials, sections and mark conventions. Checks against another region's code are refused instead of silently mixing standards.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Workspace</th><th>Combinations</th><th>Design codes</th><th>Units / catalog</th></tr></thead>
+            <tbody>
+              <tr><td><code>br-abnt</code> Brazil</td><td>NBR 8681</td><td>NBR 8800, NBR 6118</td><td>SI (MKS available), W shapes, marks V/P</td></tr>
+              <tr><td><code>us</code> United States</td><td>ASCE 7 (LRFD)</td><td>AISC 360-22, ACI 318-19</td><td>US customary, W shapes, A992</td></tr>
+              <tr><td><code>eu</code> Europe</td><td>EN 1990 (6.10)</td><td>EN 1993-1-1, EN 1992-1-1</td><td>SI, IPE/HEA, S235–S355, C30/37</td></tr>
+              <tr><td><code>in</code> India</td><td>IS 875 / IS 456</td><td>IS 800:2007, IS 456:2000</td><td>SI, ISMB/W shapes, E250/E350, M20–M40</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="quick-start">
+        <div class="two">
+          <div>
+            <span class="label">Quick start</span>
+            <h2>From clone to checked frame</h2>
+            <p class="sub">Install from source with Cargo (Rust 1.95 or later), create a project, apply the example frame and run the checks.</p>
+            <p><a href="docs/en/getting-started.html">Full guide →</a></p>
+          </div>
+<pre><span class="c"># install</span>
+git clone https://github.com/francisreboucas/structurecraft.git
+cd structurecraft
+cargo install --path crates/cli
+cargo install --path crates/ui-shell
+
+<span class="c"># model, check, review</span>
+stcad new demo --name "Demo"
+stcad apply demo.stcad examples/mixed-frame.json
+stcad check demo.stcad --code nbr8800
+structurecraft demo.stcad</pre>
+        </div>
+      </section>
+
+      <section id="agents">
+        <div class="two">
+          <div>
+            <span class="label">AI agents</span>
+            <h2>Agents propose, you decide</h2>
+            <p class="sub">In <code>propose</code> mode an agent never edits the model directly. Its proposals wait next to the project until you apply them in the app's Proposals tab or from the CLI.</p>
+            <p><a href="docs/en/mcp.html">MCP guide →</a></p>
+          </div>
+<pre>claude mcp add structurecraft -- \
+  stcad mcp demo.stcad --mode propose
+
+stcad proposal list demo.stcad
+stcad proposal apply demo.stcad &lt;token&gt;</pre>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="titleblock">
+        <div><span class="label">Project</span>StructureCraft — free software under <a href="https://github.com/francisreboucas/structurecraft/blob/main/LICENSE">GPL-3.0-or-later</a>, without any warranty.</div>
+        <div><span class="label">Source</span><a href="https://github.com/francisreboucas/structurecraft">GitHub</a> · <a href="docs/en/CONTRIBUTING.html">Contributing</a></div>
+        <div><span class="label">Authors</span>Francis Rebouças · Sergio Santos de Assis</div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

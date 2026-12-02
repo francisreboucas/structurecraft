@@ -13,6 +13,8 @@ use app_api::i18n::{self, Formatter, Locale, UnitSystem};
 use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, report};
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod plugin;
+
 #[derive(Parser)]
 #[command(
     name = "stcad",
@@ -51,11 +53,15 @@ enum Cmd {
     },
     /// Lists the regional workspaces (design codes, combinations, units, catalogs).
     Workspaces,
-    /// Exports IFC4 (physical model) or DXF (a plan or an elevation).
+    /// Exports IFC4 (physical model), DXF (a plan or an elevation) or a plugin's format
+    /// (chosen by the extension, or with --exporter).
     Export {
         file: PathBuf,
-        /// Output file: .ifc or .dxf
+        /// Output file: .ifc, .dxf or an extension a plugin exporter writes
         out: PathBuf,
+        /// A plugin exporter, `<package>:<exporter>` (`stcad plugin list` shows them).
+        #[arg(long)]
+        exporter: Option<String>,
         /// DXF plan of a level (name).
         #[arg(long)]
         plan: Option<String>,
@@ -252,6 +258,9 @@ enum Cmd {
     /// Localization tools.
     #[command(subcommand)]
     I18n(I18nCmd),
+    /// Plugins: packages that add design codes, catalogs, components, generators and exporters.
+    #[command(subcommand)]
+    Plugin(plugin::PluginCmd),
 }
 
 #[derive(Subcommand)]
@@ -936,20 +945,64 @@ fn run_commands(
 }
 
 fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
+    // the plugins hand their catalogs over before anything looks a section up
+    app_api::plugins::registry();
     match &cli.cmd {
+        Cmd::Plugin(plugin::PluginCmd::Run {
+            file,
+            generator,
+            params,
+            select,
+            dry_run,
+        }) => {
+            let cmd = plugin::generate_command(generator, params, select)?;
+            let (mut s, out) = open(cli, file)?;
+            run_commands(
+                &mut s,
+                &out,
+                vec![cmd],
+                &format!("plugin {generator}"),
+                *dry_run,
+            )?;
+        }
+        Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Export {
             file,
             out: dest,
+            exporter,
             plan,
             elevation,
         } => {
-            let (s, _) = open(cli, file)?;
-            let m = s.model();
+            let (mut s, _) = open(cli, file)?;
             let ext = dest
                 .extension()
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
+            // a plugin's exporter: the one named, or the first writing an extension that is not
+            // built in
+            let reg = app_api::plugins::registry();
+            let plugin = match exporter {
+                Some(x) => Some(
+                    x.split_once(':')
+                        .map(|(p, e)| (p.to_string(), e.to_string()))
+                        .ok_or_else(|| {
+                            ApiError::Other(format!("--exporter {x}: write <package>:<exporter>"))
+                        })?,
+                ),
+                None if !matches!(ext.as_str(), "ifc" | "dxf") => reg
+                    .exporter_for(&ext)
+                    .map(|(p, e)| (p.id.clone(), e.id.clone())),
+                None => None,
+            };
+            if let Some((p, e)) = plugin {
+                let bytes = app_api::plugins::requests::export(&mut s, &p, &e, &ext)
+                    .map_err(ApiError::Other)?;
+                std::fs::write(dest, bytes).map_err(|e| ApiError::Other(e.to_string()))?;
+                println!("{}", dest.display());
+                return Ok(ExitCode::SUCCESS);
+            }
+            let m = s.model();
             let text = match ext.as_str() {
                 "ifc" => app_api::export::ifc(m, &format!("stcad {}", env!("CARGO_PKG_VERSION"))),
                 "dxf" => {
@@ -972,8 +1025,15 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     app_api::export::dxf(m, view)
                 }
                 other => {
+                    let mut known = vec![".ifc".to_string(), ".dxf".to_string()];
+                    for (p, e) in reg.exporters() {
+                        for x in &e.extensions {
+                            known.push(format!(".{x} ({}:{})", p.id, e.id));
+                        }
+                    }
                     return Err(ApiError::Other(format!(
-                        "unknown export format '.{other}' (use .ifc or .dxf)"
+                        "unknown export format '.{other}' (formats: {})",
+                        known.join(", ")
                     )));
                 }
             };

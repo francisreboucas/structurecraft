@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use app_api::components::{self, Category, ComponentSpec, Discipline, ITEMS, Item, Pick, Sizes};
+use app_api::components::{self, Category, ComponentSpec, Discipline, Item, Pick, Sizes};
 use app_api::core_bim::{Element, Model};
 use app_api::steel_domain::connection::{ConnectionSpec, MemberEnd};
 use egui::Color32;
@@ -56,6 +56,20 @@ pub(crate) struct ComponentTool {
     pub editing: Option<Editing>,
 }
 
+/// An item's name: its translation, or a plugin item's own text.
+pub(crate) fn item_name(l: Locale, it: &Item) -> String {
+    it.plugin_text(l.tag())
+        .map(|(n, _)| n)
+        .unwrap_or_else(|| tr(l, &it.label()))
+}
+
+/// An item's description: its translation, or a plugin item's own text with its package.
+pub(crate) fn item_desc(l: Locale, it: &Item) -> String {
+    it.plugin_text(l.tag())
+        .map(|(_, d)| d)
+        .unwrap_or_else(|| tr(l, &format!("{}.desc", it.label())))
+}
+
 // ------------------------------------------------------------------ thumbnails
 
 fn cmd(v: serde_json::Value) -> Command {
@@ -79,6 +93,27 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
     let mut s = Session::new("thumb", "en-US");
     let h = app_api::ExecContext::local_human(Origin::Gui, "thumbnail");
     let ws = s.workspace();
+    if let Some(p) = item.plugin.filter(|p| p.generator) {
+        // a generator shows what it makes in an empty model with its defaults
+        let params = p
+            .decl
+            .params
+            .iter()
+            .filter_map(|x| x.default.clone().map(|d| (x.key.clone(), d)))
+            .collect();
+        s.execute(&[p.generate(params, vec![])], &h).ok()?;
+        return Some((s.model().clone(), -50.0, 25.0, false));
+    }
+    if item.plugin.is_some() {
+        // only items placed between two points can be shown without a model to pick from
+        if item.pick != Pick::TwoPoints {
+            return None;
+        }
+        let spec = ComponentSpec::for_item(item.id, &[], &[[0.0; 3], [6.0, 0.0, 0.0]], ws)?;
+        s.execute(&[Command::CreateComponent { spec, name: None }], &h)
+            .ok()?;
+        return Some((s.model().clone(), -62.0, 18.0, false));
+    }
     let (members, view, conn_on): (Vec<Command>, (f64, f64), Vec<&str>) = match item.pick {
         Pick::BeamEnd if item.id == "anchor_plate" => (
             vec![member(
@@ -304,6 +339,7 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
             (-30.0, 22.0),
             vec![],
         ),
+        Pick::Nothing => (vec![], (-45.0, 25.0), vec![]),
         Pick::TwoPoints => (
             vec![member(
                 "beam",
@@ -477,6 +513,10 @@ pub(crate) fn picks(m: &Model, sel: &[Id], item: &Item, tool: Option<&ComponentT
     };
     let at = tool.map_or(MemberEnd::End, |t| t.at);
     match item.pick {
+        Pick::Nothing => Picks {
+            targets: vec![(vec![], None)],
+            missing: None,
+        },
         Pick::Column => {
             let cols = of(MemberKind::Column);
             if cols.is_empty() {
@@ -594,7 +634,7 @@ fn applies(m: &Model, sel: &[Id], item: &Item) -> bool {
     if sel.is_empty() {
         return false;
     }
-    if item.pick == Pick::TwoPoints {
+    if matches!(item.pick, Pick::TwoPoints | Pick::Nothing) {
         return false;
     }
     picks(m, sel, item, None).missing.is_none()
@@ -710,8 +750,8 @@ impl StructureApp {
             if q.is_empty() {
                 return true;
             }
-            let name = tr(l, &it.label()).to_lowercase();
-            let desc = tr(l, &format!("{}.desc", it.label())).to_lowercase();
+            let name = item_name(l, it).to_lowercase();
+            let desc = item_desc(l, it).to_lowercase();
             name.contains(&q)
                 || desc.contains(&q)
                 || it.number.to_string().contains(&q)
@@ -729,8 +769,9 @@ impl StructureApp {
                     let groups: Vec<(Category, Vec<&'static Item>)> = disc
                         .categories()
                         .map(|cat| {
-                            let items = ITEMS
+                            let items = components::items()
                                 .iter()
+                                .copied()
                                 .filter(|i| i.categories.contains(&cat))
                                 .filter(|i| matches(i))
                                 .filter(|i| {
@@ -746,7 +787,7 @@ impl StructureApp {
                         continue;
                     }
                     shown_any = true;
-                    let count = ITEMS
+                    let count = components::items()
                         .iter()
                         .filter(|i| groups.iter().any(|(_, g)| g.iter().any(|x| x.id == i.id)))
                         .count();
@@ -835,7 +876,7 @@ impl StructureApp {
                                             ui.horizontal_top(|ui| {
                                                 ui.spacing_mut().item_spacing.x = gap;
                                                 for it in row {
-                                                    let name = tr(l, &it.label());
+                                                    let name = item_name(l, it);
                                                     let text_h = if self.comps.compact {
                                                         30.0
                                                     } else {
@@ -892,10 +933,7 @@ impl StructureApp {
                                                     let resp = resp.on_hover_ui(|ui| {
                                                         ui.set_max_width(260.0);
                                                         ui.label(RichText::new(&name).strong());
-                                                        ui.label(tr(
-                                                            l,
-                                                            &format!("{}.desc", it.label()),
-                                                        ));
+                                                        ui.label(item_desc(l, it));
                                                     });
                                                     if resp.double_clicked() {
                                                         chosen = Some((it, true));
@@ -1074,6 +1112,12 @@ impl StructureApp {
                     name: Some(name.clone()),
                 });
             }
+            None if item.plugin.is_some_and(|p| p.generator) => {
+                let p = item.plugin.expect("checked");
+                let params = tool.spec["params"].as_object().cloned().unwrap_or_default();
+                let selection = sel.iter().map(|id| id.to_string()).collect();
+                cmds.push(p.generate(params, selection));
+            }
             None => {
                 let p = picks(&m, &sel, item, Some(&tool));
                 if let Some(key) = p.missing {
@@ -1100,7 +1144,12 @@ impl StructureApp {
                     } else {
                         // the picks fill the spec's members or points, the rest is the panel's
                         let mut spec = tool.spec.clone();
+                        if item.plugin.is_some() {
+                            spec["members"] = members.clone().into();
+                            spec["points"] = serde_json::to_value(&tool.points).unwrap_or_default();
+                        }
                         match item.pick {
+                            _ if item.plugin.is_some() => {}
                             Pick::TwoColumns => spec["columns"] = members.clone().into(),
                             Pick::Supports => spec["supports"] = members.clone().into(),
                             Pick::TwoPoints => {
@@ -1117,7 +1166,7 @@ impl StructureApp {
                 }
             }
         }
-        let intent = tr(l, &item.label());
+        let intent = item_name(l, item);
         if self.run(&intent, cmds) {
             let editing = tool.editing.is_some();
             if let Some(t) = self.comp_tool.as_mut() {
@@ -1153,7 +1202,16 @@ impl StructureApp {
                 .unwrap_or("")
                 .to_string();
             let kind = v.get("component").and_then(|n| n.as_str()).unwrap_or("");
+            let plugin_item = (kind == "plugin")
+                .then(|| {
+                    components::plugin_item(
+                        v.pointer("/spec/plugin")?.as_str()?,
+                        v.pointer("/spec/id")?.as_str()?,
+                    )
+                })
+                .flatten();
             let item_id = match kind {
+                "plugin" => plugin_item.map_or("", |i| i.id),
                 "cladding" => {
                     let wall = v
                         .pointer("/spec/panel")
@@ -1179,8 +1237,20 @@ impl StructureApp {
                         (
                             "kind",
                             &components::item(item_id)
-                                .map(|i| tr(l, &i.label()))
-                                .unwrap_or_default(),
+                                .map(|i| item_name(l, i))
+                                .unwrap_or_else(|| {
+                                    // a plugin's component whose plugin is not loaded
+                                    tra(
+                                        l,
+                                        "comp.ui.plugin_missing",
+                                        &[(
+                                            "plugin",
+                                            v.pointer("/spec/plugin")
+                                                .and_then(|p| p.as_str())
+                                                .unwrap_or("?"),
+                                        )],
+                                    )
+                                }),
                         ),
                     ],
                 ),
@@ -1270,7 +1340,7 @@ impl StructureApp {
         let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
             return;
         };
-        let title = tr(l, &item.label());
+        let title = item_name(l, item);
         let subtitle = match &tool.editing {
             Some(Editing::Component(n)) => tra(l, "comp.ui.editing", &[("name", n)]),
             Some(Editing::Connection { id, .. }) => tra(
@@ -1283,13 +1353,7 @@ impl StructureApp {
             ),
             None => format!("{} {}", t("comp.ui.number"), item.number),
         };
-        panel_header(
-            ui,
-            Icon::Connect,
-            &title,
-            &subtitle,
-            &tr(l, &format!("{}.desc", item.label())),
-        );
+        panel_header(ui, Icon::Connect, &title, &subtitle, &item_desc(l, item));
         // the thumbnail, large
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(
@@ -1360,7 +1424,11 @@ impl StructureApp {
                         },
                     );
                 }
-                params_editor(ui, l, ws, item, &mut spec);
+                if item.plugin.is_some() {
+                    plugin_params_editor(ui, l, ws, item, &mut spec);
+                } else {
+                    params_editor(ui, l, ws, item, &mut spec);
+                }
             });
         if let Some(tl) = self.comp_tool.as_mut() {
             tl.spec = spec;
@@ -1546,6 +1614,144 @@ fn params_editor(
     }
 }
 
+/// The parameters a plugin item declares, edited in `spec.params` (lengths in mm).
+fn plugin_params_editor(
+    ui: &mut Ui,
+    l: Locale,
+    ws: &'static app_api::workspace::Workspace,
+    item: &Item,
+    spec: &mut serde_json::Value,
+) {
+    use app_api::plugins::ParamKind;
+    use serde_json::Value as J;
+    let Some(p) = item.plugin else { return };
+    if !spec["params"].is_object() {
+        spec["params"] = J::Object(Default::default());
+    }
+    let params = spec["params"].as_object_mut().expect("an object");
+    let lt = l.tag();
+    category(
+        ui,
+        "comp-plugin-params",
+        &tr(l, "comp.ui.parameters"),
+        true,
+        false,
+        |ui| {
+            for d in &p.decl.params {
+                let v = params
+                    .entry(d.key.clone())
+                    .or_insert_with(|| d.default.clone().unwrap_or(J::Null));
+                label(ui, &d.label(lt));
+                let w = value_width(ui);
+                let h = crate::theme::space::FIELD;
+                let range = d.min.unwrap_or(f64::NEG_INFINITY)..=d.max.unwrap_or(f64::INFINITY);
+                match d.kind {
+                    ParamKind::Length => {
+                        let mut mm = v.as_f64().unwrap_or(0.0) * 1000.0;
+                        let r = (*range.start() * 1000.0)..=(*range.end() * 1000.0);
+                        if ui
+                            .add_sized(
+                                [w, h],
+                                egui::DragValue::new(&mut mm)
+                                    .range(r)
+                                    .speed(5.0)
+                                    .suffix(" mm"),
+                            )
+                            .changed()
+                        {
+                            *v = (mm / 1000.0).into();
+                        }
+                    }
+                    ParamKind::Number => {
+                        let mut x = v.as_f64().unwrap_or(0.0);
+                        if ui
+                            .add_sized([w, h], egui::DragValue::new(&mut x).range(range))
+                            .changed()
+                        {
+                            *v = x.into();
+                        }
+                    }
+                    ParamKind::Integer => {
+                        let mut i = v.as_i64().unwrap_or(0);
+                        let r = (range.start().max(i64::MIN as f64) as i64)
+                            ..=(range.end().min(i64::MAX as f64) as i64);
+                        if ui
+                            .add_sized([w, h], egui::DragValue::new(&mut i).range(r))
+                            .changed()
+                        {
+                            *v = i.into();
+                        }
+                    }
+                    ParamKind::Bool => {
+                        let mut b = v.as_bool().unwrap_or(false);
+                        if ui.checkbox(&mut b, "").changed() {
+                            *v = b.into();
+                        }
+                    }
+                    ParamKind::Choice => {
+                        let mut chosen = v.as_str().unwrap_or_default().to_string();
+                        let name = |c: &str| {
+                            d.choice_labels
+                                .get(c)
+                                .map(|t| t.get(lt).to_string())
+                                .unwrap_or_else(|| c.to_string())
+                        };
+                        egui::ComboBox::from_id_salt(("comp-plugin-choice", &d.key))
+                            .width(w)
+                            .selected_text(name(&chosen))
+                            .show_ui(ui, |ui| {
+                                for c in &d.choices {
+                                    ui.selectable_value(&mut chosen, c.clone(), name(c));
+                                }
+                            });
+                        *v = chosen.into();
+                    }
+                    ParamKind::Material => {
+                        let mut chosen = v.as_str().unwrap_or_default().to_string();
+                        egui::ComboBox::from_id_salt(("comp-plugin-mat", &d.key))
+                            .width(w)
+                            .selected_text(chosen.clone())
+                            .show_ui(ui, |ui| {
+                                for g in ws.steel_grades {
+                                    ui.selectable_value(&mut chosen, g.to_string(), *g);
+                                }
+                            });
+                        *v = chosen.into();
+                    }
+                    ParamKind::Panel => {
+                        let mut chosen = v.as_str().unwrap_or_default().to_string();
+                        egui::ComboBox::from_id_salt(("comp-plugin-panel", &d.key))
+                            .width(w)
+                            .selected_text(chosen.clone())
+                            .show_ui(ui, |ui| {
+                                if let Some(series) = ws.panels() {
+                                    for p in series.panels() {
+                                        ui.selectable_value(
+                                            &mut chosen,
+                                            p.designation.clone(),
+                                            &p.designation,
+                                        );
+                                    }
+                                }
+                            });
+                        *v = chosen.into();
+                    }
+                    ParamKind::Text | ParamKind::Section => {
+                        let mut text = v.as_str().unwrap_or_default().to_string();
+                        if ui
+                            .add_sized([w, h], egui::TextEdit::singleline(&mut text))
+                            .changed()
+                        {
+                            *v = text.into();
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        },
+    );
+}
+
 /// One parameter row.
 fn value_row(
     ui: &mut Ui,
@@ -1707,7 +1913,7 @@ mod tests {
     /// commands' validation and leave something to draw, and connection details have pieces.
     #[test]
     fn every_item_has_a_thumbnail() {
-        for it in ITEMS {
+        for it in components::ITEMS {
             let (m, yaw, pitch, detail) =
                 thumb_model(it).unwrap_or_else(|| panic!("{} builds no model", it.id));
             if it.connection {

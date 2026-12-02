@@ -85,6 +85,14 @@ stcad proposal list demo.stcad
 stcad proposal apply demo.stcad <token>
 ```
 
+## Plugins
+Packages add design codes, catalogs, components, generators and export formats
+([RFC 0009](docs/rfcs/0009-plugins.md)); manage them in File → Plugins or with `stcad plugin`:
+```bash
+stcad plugin install examples/plugins/demo-truss
+stcad plugin run demo.stcad demo-truss:portal --param span=15 --param bays=4
+stcad export demo.stcad members.csv          # a plugin's format, by its extension
+```
 ## Structure
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 

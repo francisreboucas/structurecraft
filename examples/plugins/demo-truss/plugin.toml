@@ -1,0 +1,103 @@
+# Example plugin package (RFC 0009): a component, a generator and an exporter written in
+# Python, with no dependencies beyond the standard library.
+#   stcad plugin install examples/plugins/demo-truss
+#   stcad plugin run project.stcad demo-truss:portal --param span=15 --param bays=4
+#   stcad export project.stcad members.csv
+# The protocol is described in crates/app-api/src/plugins/mod.rs and docs/rfcs/0009-plugins.md.
+format = 2
+id = "demo-truss"
+version = "0.1.0"
+name = { en-US = "Truss and portal demo", pt-BR = "Demonstração de treliças e pórticos" }
+description = { en-US = "A Warren truss between two points and a portal frame building generator: they show the protocol.", pt-BR = "Treliça Warren entre dois pontos e gerador de galpão em pórticos: mostram o protocolo." }
+authors = ["StructureCraft contributors"]
+license = "GPL-3.0-or-later"
+command = ["python", "truss.py"]
+
+[[component]]
+id = "warren"
+pick = "two_points"
+discipline = "steel"
+prefix = "TRW"
+name = { en-US = "Warren truss", pt-BR = "Treliça Warren" }
+description = { en-US = "Chords and alternating diagonals from the first point to the second, the top chord above them.", pt-BR = "Banzos e diagonais alternadas do primeiro ao segundo ponto, com o banzo superior acima." }
+  [[component.param]]
+  key = "depth"
+  type = "length"
+  default = 1.2
+  min = 0.2
+  max = 10.0
+  label = { en-US = "Depth", pt-BR = "Altura" }
+  [[component.param]]
+  key = "panels"
+  type = "integer"
+  default = 6
+  min = 2
+  max = 60
+  label = { en-US = "Panels", pt-BR = "Painéis" }
+  [[component.param]]
+  key = "chord"
+  type = "section"
+  default = "W150x13"
+  label = { en-US = "Chords", pt-BR = "Banzos" }
+  [[component.param]]
+  key = "web"
+  type = "section"
+  default = "W150x13"
+  label = { en-US = "Diagonals", pt-BR = "Diagonais" }
+  [[component.param]]
+  key = "material"
+  type = "material"
+  default = "A572-50"
+  label = { en-US = "Steel", pt-BR = "Aço" }
+
+[[generator]]
+id = "portal"
+name = { en-US = "Portal frame building", pt-BR = "Galpão em pórticos" }
+description = { en-US = "Rigid portal frames along Y, tied at the eaves.", pt-BR = "Pórticos rígidos ao longo de Y, travados no beiral." }
+  [[generator.param]]
+  key = "span"
+  type = "length"
+  default = 12.0
+  min = 2.0
+  label = { en-US = "Span", pt-BR = "Vão" }
+  [[generator.param]]
+  key = "height"
+  type = "length"
+  default = 6.0
+  min = 2.0
+  label = { en-US = "Eaves height", pt-BR = "Altura do beiral" }
+  [[generator.param]]
+  key = "bays"
+  type = "integer"
+  default = 3
+  min = 1
+  max = 50
+  label = { en-US = "Bays", pt-BR = "Vãos" }
+  [[generator.param]]
+  key = "spacing"
+  type = "length"
+  default = 6.0
+  min = 1.0
+  label = { en-US = "Frame spacing", pt-BR = "Espaçamento dos pórticos" }
+  [[generator.param]]
+  key = "column"
+  type = "section"
+  default = "W200x46.1"
+  label = { en-US = "Columns", pt-BR = "Pilares" }
+  [[generator.param]]
+  key = "beam"
+  type = "section"
+  default = "W250x25.3"
+  label = { en-US = "Beams", pt-BR = "Vigas" }
+  [[generator.param]]
+  key = "material"
+  type = "material"
+  default = "A572-50"
+  label = { en-US = "Steel", pt-BR = "Aço" }
+
+[[exporter]]
+id = "csv"
+extensions = ["csv"]
+needs = ["checks"]
+name = { en-US = "Member list (CSV)", pt-BR = "Lista de barras (CSV)" }
+description = { en-US = "Mark, kind, section, material, length and the largest utilization of each member, for a spreadsheet.", pt-BR = "Marca, tipo, perfil, material, comprimento e a maior utilização de cada barra, para planilha." }

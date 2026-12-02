@@ -167,6 +167,42 @@ if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
   grep -q "SB1" "$OUT/plugin.txt"
 fi
 
+# Plugin packages (RFC 0009) in a throwaway home: install, list, switch off, and a package's
+# catalog reaching the section lookups.
+export STCAD_HOME="$OUT/home"
+PKG="$OUT/pkg-shapes"
+mkdir -p "$PKG/catalogs"
+printf 'format = 2\nid = "smoke-shapes"\nversion = "1.0.0"\nname = "Smoke shapes"\ncatalogs = ["catalogs"]\n' > "$PKG/plugin.toml"
+printf 'format = 2\nname = "Smoke"\nsource = "smoke"\nstatus = "illustrative"\n[[shape]]\ndesignation = "SMK100"\nd = 100.0\nbf = 50.0\ntw = 5.0\ntf = 8.0\n' > "$PKG/catalogs/smoke.toml"
+"$STCAD" plugin check "$PKG"
+"$STCAD" plugin install "$PKG"
+"$STCAD" plugin list | grep -q "smoke-shapes.*enabled"
+"$STCAD" catalog | grep -q "SMK100"
+"$STCAD" plugin disable smoke-shapes
+"$STCAD" plugin list | grep -q "smoke-shapes.*disabled"
+if "$STCAD" catalog | grep -q "SMK100"; then echo "a disabled plugin's catalog is loaded" >&2; exit 1; fi
+"$STCAD" plugin remove smoke-shapes
+"$STCAD" plugin list --json | grep -q '"packages": \[\]'
+
+# A plugin's generator and component (Python): one transaction each; the project then opens
+# and analyses without the plugin.
+if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
+  "$STCAD" plugin install "$(cd "$(dirname "$0")/../examples/plugins/demo-truss" && pwd)"
+  "$STCAD" new "$OUT/gen.stcad" --name "Generated"
+  "$STCAD" plugin run "$OUT/gen.stcad" demo-truss:portal --param span=15 --param bays=2
+  "$STCAD" ls "$OUT/gen.stcad" | grep -q "PRT1-B2"
+  # a plugin exporter, chosen by the extension, with the checks it asks for (the portal
+  # alone: the truss added next floats free, so nothing would be checked)
+  "$STCAD" export "$OUT/gen.stcad" "$OUT/members.csv"
+  grep -q "^PRT1-C0A,column,W200x46.1,A572-50,6.000,0\." "$OUT/members.csv"
+  printf '[{"op":"create_component","spec":{"component":"plugin","plugin":"demo-truss","id":"warren","points":[[0,20,6],[15,20,6]],"params":{"panels":4}}}]' > "$OUT/truss.json"
+  "$STCAD" apply "$OUT/gen.stcad" "$OUT/truss.json"
+  "$STCAD" ls "$OUT/gen.stcad" | grep -q "TRW1-D4"
+  "$STCAD" plugin remove demo-truss
+  "$STCAD" analyze "$OUT/gen.stcad" > /dev/null
+fi
+unset STCAD_HOME
+
 # Two people work on copies; merging brings the other's transactions in, once.
 cp "$f" "$OUT/copy.stcad"
 "$STCAD" level add "$OUT/copy.stcad" --name "Roof" --elevation 6

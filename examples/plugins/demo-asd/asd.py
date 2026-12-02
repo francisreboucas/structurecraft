@@ -35,6 +35,11 @@ def fixed(symbol, label, formula, value, factor, unit, decimals):
 
 
 def check_member(req):
+    """The reply to a check_member request: {"checks": [...]}."""
+    return {"checks": checks(req)}
+
+
+def checks(req):
     e, props, results = req["element"], req["props"], req["results"]
     kind = e["kind"]
     if kind.get("category") != "member" or kind.get("kind") != "beam":
@@ -77,7 +82,7 @@ def main():
             if req.get("method") != "check_member":
                 reply = {"error": f"unknown method {req.get('method')}"}
             else:
-                reply = {"checks": check_member(req)}
+                reply = check_member(req)
         except Exception as ex:  # noqa: BLE001 - report every failure to StructureCraft
             reply = {"error": str(ex)}
         sys.stdout.write(json.dumps(reply) + "\n")

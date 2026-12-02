@@ -155,6 +155,38 @@ pub fn frustum(a: DVec3, b: DVec3, ra: f64, rb: f64) -> Vec<Vec<DVec3>> {
     faces
 }
 
+/// The faces of a closed hexagonal prism from `a` to `b` (a bolt head or a nut), `across_flats`
+/// wide, with two flats parallel to `flat` (projected square to the axis).
+pub fn hex_prism(a: DVec3, b: DVec3, across_flats: f64, flat: DVec3) -> Vec<Vec<DVec3>> {
+    let Some(axis) = (b - a).try_normalize() else {
+        return Vec::new();
+    };
+    let u = (flat - axis * flat.dot(axis))
+        .try_normalize()
+        .unwrap_or_else(|| axis.any_orthonormal_vector());
+    let v = axis.cross(u);
+    // corners on the circumscribed circle, at 0°, 60°, … from u: the flats between 60° and
+    // 120° and between 240° and 300° are parallel to u
+    let r = across_flats / 3f64.sqrt();
+    let ring = |c: DVec3| -> Vec<DVec3> {
+        (0..6)
+            .map(|i| {
+                let t = i as f64 * std::f64::consts::FRAC_PI_3;
+                c + (u * t.cos() + v * t.sin()) * r
+            })
+            .collect()
+    };
+    let (bottom, top) = (ring(a), ring(b));
+    let mut faces = Vec::with_capacity(8);
+    faces.push(bottom.iter().rev().copied().collect());
+    faces.push(top.clone());
+    for i in 0..6 {
+        let j = (i + 1) % 6;
+        faces.push(vec![bottom[i], bottom[j], top[j], top[i]]);
+    }
+    faces
+}
+
 /// The faces of a closed cylinder of `radius` from `a` to `b`.
 pub fn cylinder(a: DVec3, b: DVec3, radius: f64) -> Vec<Vec<DVec3>> {
     frustum(a, b, radius, radius)
@@ -164,6 +196,21 @@ pub fn cylinder(a: DVec3, b: DVec3, radius: f64) -> Vec<Vec<DVec3>> {
 mod tests {
     use super::*;
     use crate::{Category, ElementId, Solid};
+
+    #[test]
+    fn a_hex_prism_is_closed_and_outward() {
+        let mut s = Solid::new(
+            ElementId(uuid::Uuid::from_u128(1)),
+            Category::Connection,
+            [0; 3],
+        );
+        let (a, b, sw) = (DVec3::ZERO, DVec3::new(0.0, 0.0, 0.02), 0.03);
+        s.add_polygons(hex_prism(a, b, sw, DVec3::X));
+        assert_eq!(s.faces.len(), 8);
+        // area of a hexagon s wide across flats: (√3 / 2) s²
+        let v = 3f64.sqrt() / 2.0 * sw * sw * 0.02;
+        assert!((s.volume() - v).abs() < 1e-12, "{} vs {v}", s.volume());
+    }
 
     #[test]
     fn a_block_is_closed_and_outward() {

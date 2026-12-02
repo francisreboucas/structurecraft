@@ -1,5 +1,7 @@
 //! The process of a package: started on the first request, kept alive, and killed and started
 //! again after a timeout, a crash or a reply that is not JSON (RFC 0009, protocol version 2).
+//! A package with a `script` is served the same way by the embedded Python interpreter, on a
+//! thread of its own instead of a process.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -40,13 +42,15 @@ enum Running {
         stdin: ChildStdin,
         lines: Receiver<Result<String, String>>,
     },
+    Script(python::Server),
 }
 
 impl Running {
     fn stop(self) {
-        let Running::Process { mut child, .. } = self;
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Running::Process { mut child, .. } = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -55,6 +59,8 @@ pub struct PluginProcess {
     /// Package id, for messages.
     name: String,
     command: Vec<String>,
+    /// A Python file served by the embedded interpreter instead of `command`.
+    script: Option<PathBuf>,
     dir: PathBuf,
     timeout: Duration,
     state: Mutex<Option<Running>>,
@@ -71,6 +77,7 @@ impl PluginProcess {
         PluginProcess {
             name: name.to_string(),
             command,
+            script: None,
             // absolute: the process runs in it and its relative arguments resolve from it
             dir: std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()),
             timeout,
@@ -78,8 +85,13 @@ impl PluginProcess {
         }
     }
 
-    /// The process serving a package in `dir`, if it has a command.
+    /// The process (or interpreter) serving a package in `dir`, if it has a command or a script.
     pub fn of(m: &super::Manifest, dir: &Path) -> Option<Self> {
+        if let Some(s) = &m.script {
+            let mut p = PluginProcess::new(&m.id, vec![], dir);
+            p.script = Some(p.dir.join(s));
+            return Some(p);
+        }
         (!m.command.is_empty()).then(|| PluginProcess::new(&m.id, m.command.clone(), dir))
     }
 
@@ -103,6 +115,17 @@ impl PluginProcess {
     }
 
     fn start(&self) -> Result<Running, String> {
+        if let Some(file) = &self.script {
+            let source = std::fs::read_to_string(file)
+                .map_err(|e| format!("{}: cannot read {}: {e}", self.name, file.display()))?;
+            return python::Server::start(
+                source,
+                file.display().to_string(),
+                vec![self.dir.clone()],
+            )
+            .map(Running::Script)
+            .map_err(|e| format!("{}: {} failed to load:\n{e}", self.name, file.display()));
+        }
         let program = self.resolve(&self.command[0]);
         let args: Vec<PathBuf> = self.command[1..].iter().map(|a| self.resolve(a)).collect();
         let spawn = |program: &Path| {
@@ -178,6 +201,7 @@ impl PluginProcess {
             *guard = Some(self.start().map_err(PluginError::Process)?);
         }
         let text: Result<String, String> = match guard.as_mut().expect("started") {
+            Running::Script(server) => server.request(&line, self.timeout),
             Running::Process { stdin, lines, .. } => {
                 match writeln!(stdin, "{line}").and_then(|_| stdin.flush()) {
                     Err(e) => Err(format!("cannot write to the process: {e}")),

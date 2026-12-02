@@ -218,6 +218,8 @@ pub struct StructureApp {
     plugin_disabled: Option<Vec<String>>,
     /// A plugin was installed, removed or switched: the change applies at the next start.
     plugins_changed: bool,
+    /// The Script panel's editor and last run (RFC 0009).
+    script: panels::ScriptState,
     /// The Type Properties dialog.
     type_form: windows::types::TypeForm,
     /// The open Preferences window.
@@ -408,6 +410,7 @@ impl StructureApp {
             log: Vec::new(),
             backstage: None,
             plugin_disabled: None,
+            script: Default::default(),
             plugins_changed: false,
             prefs: None,
             type_form: Default::default(),

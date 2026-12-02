@@ -203,6 +203,19 @@ if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
 fi
 unset STCAD_HOME
 
+# Python scripts with the embedded interpreter: a dry run changes nothing, a run is one
+# transaction per batch, and an error exits with 1 and its traceback.
+"$STCAD" new "$OUT/script.stcad" --name "Scripted"
+"$STCAD" apply "$OUT/script.stcad" "$(dirname "$0")/../examples/mixed-frame.json" > /dev/null
+"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/add_storey.py" --dry-run -- 3.2 | grep -q "Level 2 at 6.20 m with 4 columns"
+test "$("$STCAD" script eval "$OUT/script.stcad" "len(sc.elements('column'))")" = "4"
+"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/add_storey.py"
+test "$("$STCAD" script eval "$OUT/script.stcad" "len(sc.elements('column'))")" = "8"
+"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/utilization.py" -- 0.5 | grep -q "members checked"
+printf 'import structurecraft as sc\nsc.element("nope")\n' > "$OUT/bad.py"
+if "$STCAD" script run "$OUT/script.stcad" "$OUT/bad.py" 2> "$OUT/bad.txt"; then exit 1; fi
+grep -q "no element matches 'nope'" "$OUT/bad.txt"
+
 # Two people work on copies; merging brings the other's transactions in, once.
 cp "$f" "$OUT/copy.stcad"
 "$STCAD" level add "$OUT/copy.stcad" --name "Roof" --elevation 6

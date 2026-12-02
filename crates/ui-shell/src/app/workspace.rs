@@ -28,6 +28,8 @@ pub enum Panel {
     Proposals,
     /// Applications and components: the visual catalog of connections and assemblies.
     Components,
+    /// Python scripts on the project (RFC 0009).
+    Script,
 }
 
 /// Where a panel lives by default.
@@ -40,7 +42,7 @@ enum Home {
 
 impl Panel {
     /// The panels people can show and hide, in the order of the ribbon and of Ctrl+1…8.
-    pub const TOGGLABLE: [Panel; 9] = [
+    pub const TOGGLABLE: [Panel; 10] = [
         Panel::Navigator,
         Panel::Views,
         Panel::Properties,
@@ -50,6 +52,7 @@ impl Panel {
         Panel::History,
         Panel::Proposals,
         Panel::Components,
+        Panel::Script,
     ];
 
     /// i18n key of the tab title.
@@ -65,6 +68,7 @@ impl Panel {
             Panel::History => "ui.panel.history",
             Panel::Proposals => "ui.panel.proposals",
             Panel::Components => "ui.panel.components",
+            Panel::Script => "ui.panel.script",
         }
     }
 
@@ -80,6 +84,7 @@ impl Panel {
             Panel::History => Icon::History,
             Panel::Proposals => Icon::Agent,
             Panel::Components => Icon::Connect,
+            Panel::Script => Icon::Script,
         }
     }
 
@@ -126,7 +131,7 @@ impl Layout {
                 t.split_below(
                     view,
                     0.72,
-                    vec![P::Checks, P::Analysis, P::Issues, P::History],
+                    vec![P::Checks, P::Analysis, P::Issues, P::History, P::Script],
                 );
             }
             Layout::Analysis => {
@@ -379,6 +384,7 @@ impl TabViewer for Tabs<'_> {
                 Panel::History => app.history_tab(ui),
                 Panel::Proposals => app.proposals_tab(ui),
                 Panel::Components => app.components_panel(ui),
+                Panel::Script => app.script_panel(ui),
             });
     }
 

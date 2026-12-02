@@ -41,6 +41,7 @@ concrete-domain = { path = "crates/concrete-domain" }
 app-api = { path = "crates/app-api" }
 mcp-server = { path = "crates/mcp-server" }
 solids = { path = "crates/solids" }
+python = { path = "crates/python" }
 render3d = { path = "crates/render3d" }
 
 [workspace.lints.rust]

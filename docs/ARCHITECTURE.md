@@ -222,7 +222,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Plugin packages (RFC 0009): `plugin.toml`, plugins folder, codes and catalogs from packages, `stcad plugin`, File → Plugins, MCP `list_plugins`
 - [x] Plugin components and generators (`create_component` with a plugin spec, the `generate` command, `stcad plugin run`, the panel's Plugins groups)
 - [x] Plugin exporters (`stcad export` by extension or `--exporter`, File → Export entries)
-- [ ] Python scripting with an embedded interpreter (RFC 0009, phase 4)
+- [x] Python scripting with an embedded interpreter (crate `python` on RustPython, `app_api::scripting` and the `structurecraft` module, `stcad script`, the Script panel, `script` plugin packages)
 - [x] Long journals in an append-only sidecar (`project.stcad.journal`) with the `.stcad` as snapshot (format 6)
 
 **Phase 3 — Production**

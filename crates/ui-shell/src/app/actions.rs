@@ -552,6 +552,9 @@ impl StructureApp {
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
             nbr8681: self.session.is_some() && self.nbr8681(),
+            detailed: self.session.as_ref().is_none_or(|s| {
+                s.model().detailing.level_of_detail == app_api::core_bim::LevelOfDetail::Detailed
+            }),
             codes: self
                 .session
                 .as_ref()
@@ -748,6 +751,25 @@ impl StructureApp {
             Action::ToggleGrid => self.view.show_grid = !self.view.show_grid,
             Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
             Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
+            Action::ToggleDetail => {
+                use app_api::core_bim::LevelOfDetail;
+                let next = match self
+                    .session
+                    .as_ref()
+                    .map(|s| s.model().detailing.level_of_detail)
+                {
+                    Some(LevelOfDetail::Schematic) => LevelOfDetail::Detailed,
+                    _ => LevelOfDetail::Schematic,
+                };
+                let patch = app_api::DetailingPatch {
+                    level_of_detail: Some(next),
+                    ..Default::default()
+                };
+                self.run(
+                    "level of detail",
+                    vec![app_api::Command::SetDetailingSettings(patch)],
+                );
+            }
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,

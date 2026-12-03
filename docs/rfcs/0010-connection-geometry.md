@@ -1,6 +1,6 @@
 # RFC 0010: Connection geometry: holes, bolt assemblies, welds and copes
 
-- Status: proposed
+- Status: implemented (phases 1–6, 2026-12-03)
 - Date: 2026-12-03
 - Touches: `steel_domain::{connection, connection_checks, catalog}`, the bolt series catalog
   format (`kind = "bolt_series"`, new tables), a new catalog kind `detailing`,
@@ -490,19 +490,80 @@ or extended checks, each behind its own clause reference, as a separate change:
 
 ## 12. Phases
 
-1. **Holes and hole sizes.** `holes::size`, `HoleType`, plates as extrusions with holes,
-   member cuts by CSG with the fallback disc, drawings use the same size. Checks unchanged
-   except that they read the shared function.
-2. **Bolt assemblies.** Size tables in the bolt series (inch and metric), washers, nuts, lock
-   nuts, the length rule, head side, instancing; bill of materials with lengths.
-3. **Bolt system and detailing tables.** Project `detailing` settings (format 12), the
-   `detailing` catalog kind, rows by depth, angle gauges, defaults of the panel's items.
-4. **Welds.** Wedge fillets, sides, all-round and intermittent welds, groove preparations,
-   partial penetration, site welds; weld totals in the bill; weld symbols in drawings.
-5. **Copes and cuts.** Automatic top and bottom copes, flange cuts, weld access holes, skewed
-   end cuts.
-6. **Exports and checks.** IFC fasteners, welds and voids; the checks of §10. NC/DSTV output
-   of plates and members becomes possible and gets its own RFC.
+1. **Holes and hole sizes** (implemented). `steel_domain::holes::{size, HoleType, HoleCode}`,
+   `Workspace::holes`, `BoltGroup::hole`; plates as extrusions with holes
+   (`solids::parts::plate_with_holes`); members drilled straight through the plane faces the
+   bolts cross (`solids::parts::drill`, no boolean), with the BSP CSG on the end stretches
+   only when a hole cannot be drilled so (over a face's edge, a slanted face); drawings and
+   checks use the same size. Differences from the plan above: the table is in code, not yet
+   in a `detailing` catalog file (that comes with phase 3, and with it user overrides); when
+   the CSG gives up the member is drawn uncut, without the dark disc; the layout rule that
+   places bolts and sizes plates (`1.5·(d + 2 mm)` edges, `HOLE_CLEARANCE`) is unchanged until
+   the detailing tables replace it. The checks changed where the old clearance was not the
+   code's: metric bolts under AISC 360 (Table J3.3M), 1" and larger inch bolts, and the
+   M12/M14 and ≥ M27 sizes of EN 1090-2.
+2. **Bolt assemblies** (implemented). `steel_domain::fasteners::{assembly, Assembly,
+   BoltCondition, BoltSide, Washers, Lengths}`; `BoltSpec` gains `condition`, `washers`,
+   `bevelled`, `lock_nut`, `length`, `BoltGroup` gains `head`; bolts are drawn from the plies'
+   faces (the support's flange or web from its section) with washers, nuts and the commercial
+   length; the bill of materials groups bolts by length with nuts and washers; threads excluded
+   change the shear resistance. Differences: the size tables are built into
+   `steel_domain::fasteners` (`[[bolt.size]]` rows in a series file override them, none of the
+   bundled files carries any); `washers` is one word (`"nut"`, `"head"`, `"both"`, `"none"`), not
+   a list; without `lengths` a series takes the commercial lengths of each diameter's system, so
+   one standard sold in both systems gets both; bolts are not instanced by the renderer yet (the
+   4 224-bolt model builds its solids in about 0.55 s without it); the template defaults for the
+   head side are those of today's drawing (the head on the plate side), changed only by `head`.
+3. **Bolt system and detailing tables** (implemented). `core_bim::DetailingSettings` in the
+   model (format 12), `set_detailing_settings`, `stcad detailing`, the model summary;
+   `steel_domain::detailing` with the `detailing` catalog kind (`catalogs/detailing-inch.toml`,
+   `detailing-metric.toml`): sizes per diameter, angle gauges, clearances; rows by depth;
+   `app_api::components::Detailing` gives the panel's defaults; View › Detailed connections
+   switches the level of detail. Differences: the settings have no default hole type (holes
+   stay standard unless a bolt group says otherwise) and the hole table stays in code (not
+   overridable from a file); the rows-by-depth rule takes the root radius as `tf` (the panel's
+   sizes do not carry `r`); the detailed/schematic switch is a project setting, not a
+   per-view one, and schematic keeps the bolts' washers and lengths (it only drops the holes
+   and member cuts); angle gauges are in the table but the clip angle's bolt line still sat at
+   55 % of the leg until phase 5.
+4. **Welds** (implemented). `steel_domain::welds::{Weld, WeldSides, Intermittent, GroovePrep,
+   GrooveShape}`; fillets drawn as wedges (`parts3d::fillets`), groove welds as the filled
+   groove (`parts3d::groove`), site welds in `colors::SITE_WELD`; `bom::WeldLine`; weld symbols
+   in shop drawings (`drawings::weld_symbol`, AWS A2.4 where the hole table is NBR 8800's or
+   AISC's, ISO 2553 where it is EN 1090's); the checks read `Weld::effective_area`.
+   Differences: the prepared parts' ends are not cut to the groove (the weld is drawn over
+   them), there is no `Shape::Wedge` (a wedge is a hexahedron with one corner repeated at each
+   end, which `model_solids` already drops); welds drawn without a template parameter (the
+   column to a base or anchor plate) take a 5 mm (4 mm) throat; all-round welds close the two
+   ends of the welded part, not its whole outline; complete penetration welds are not checked
+   (they are as strong as the part, as before).
+5. **Copes and cuts** (implemented). `steel_domain::cuts::{cope_sizes, access_hole, Copes,
+   CopeSpec, CopeKind}`, the connection's `cope`; `parts3d::{Cut, CutKind}` in the
+   connection's parts, cut out of the member solids by the BSP CSG with the holes
+   (`model_solids::hole_spans`); the member's end at the supporting web when it is coped;
+   cope outlines and sizes on the member's shop drawing; angle gauges from the detailing
+   table. Differences: copes are made only for shear tabs, double angles and end plates into
+   the web of a horizontal I-shaped support (a column's web or a sloping support gets none);
+   the clearances and rounding come from the metric table whatever the bolt system; copes are
+   square-cornered (no radius at the re-entrant corner) and access holes are boxes (no
+   rounded end); the shear tab is not reshaped for a skewed beam (only the beam's end is cut
+   parallel to the support); the coped section is not yet checked (phase 6).
+6. **Exports and checks** (implemented). `export::ifc` writes each connection as an
+   `IfcElementAssembly` of `IfcPlate`s, `IfcMechanicalFastener`s and `IfcFastener`s, and its
+   holes and cuts as `IfcVoidingFeature`s voiding the members; `connection_checks` measures
+   bearing to the hole's edge along a slot (`BoltHoles`, `Family::bearing_in`), applies the
+   hole rules (`check.hole_type`), checks threads excluded (`check.bolt_threads_excluded`)
+   and coped ends (`coped_beam`: `check.cope_flexure`, `check.cope_block_shear`, called by
+   the session with the copes of `parts3d::copes`). Differences: connection plates are
+   exported as faceted boxes without their holes (the holes void only the members); welds
+   are their wedge and groove solids, with no IFC weld symbol; anchor rods are not exported
+   yet; the hole rules and the slot-aware bearing apply to shear tabs, double angles and end
+   plates (the other templates keep the standard hole); the thread check covers the web
+   bolts of shear tabs and double angles (the support's ply of the others is not known to
+   the checks); the coped beam checks follow the AISC Manual (Part 9) in every code, with the
+   moment taken at the support face (`V·c`); the one-sided fillet warning is the note the
+   weld check already carries. NC/DSTV output of plates and members becomes possible and
+   gets its own RFC.
 
 Each phase keeps old files opening with the same check results and adds tests:
 

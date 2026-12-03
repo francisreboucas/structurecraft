@@ -170,6 +170,9 @@ pub struct ModelSummary {
     pub load_case_details: Vec<LoadCase>,
     /// Load combination settings (RFC 0007).
     pub combination_settings: core_bim::CombinationSettings,
+    /// Detailing settings in effect (RFC 0010): the bolt system, default bolt and anchor rod,
+    /// level of detail and detailing table.
+    pub detailing: crate::components::Detailing,
     /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
     /// without an NBR 8681 category combined with the simplified factors).
     pub combination_notes: Vec<&'static str>,
@@ -2198,6 +2201,52 @@ impl Session {
                     }]
                 }
             }
+            Command::SetDetailingSettings(patch) => {
+                if patch.is_empty() {
+                    return Err("nothing to change: give the settings to change, e.g. \
+                         {\"bolt_system\": \"metric\"}"
+                        .into());
+                }
+                let series = crate::workspace::workspace(&m.info.workspace).bolts();
+                for (name, anchor) in [(&patch.bolt, false), (&patch.anchor, true)] {
+                    let Some(Some(name)) = name else { continue };
+                    match series.and_then(|s| s.grade(name)) {
+                        None => {
+                            let known = series
+                                .map(|s| {
+                                    s.grades()
+                                        .iter()
+                                        .filter(|g| g.anchor == anchor)
+                                        .map(|g| g.standard.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                })
+                                .unwrap_or_default();
+                            return Err(format!(
+                                "'{name}' is not in the workspace's bolt series ({known})"
+                            ));
+                        }
+                        Some(g) if g.anchor != anchor => {
+                            return Err(if anchor {
+                                format!("'{name}' is a structural bolt, not an anchor rod")
+                            } else {
+                                format!("'{name}' is an anchor rod, not a structural bolt")
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let before = m.detailing.clone();
+                let after = patch.apply(before.clone());
+                if after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::DetailingSettings(before),
+                        after: Entity::DetailingSettings(after),
+                    }]
+                }
+            }
             Command::SetCombinationSettings { nbr8681 } => {
                 if nbr8681.is_empty() {
                     return Err("nothing to change: give the settings to change, e.g. \
@@ -2570,6 +2619,20 @@ impl Session {
                 } else {
                     format!("load case {} ({})", c.id, extra.join(", "))
                 }
+            }
+            Entity::DetailingSettings(d) => {
+                let mut parts = vec![];
+                if let Some(s) = d.bolt_system {
+                    parts.push(format!("bolt system {}", enum_id(&s)));
+                }
+                if let Some(b) = &d.bolt {
+                    parts.push(format!("bolt {b}"));
+                }
+                if let Some(a) = &d.anchor {
+                    parts.push(format!("anchor {a}"));
+                }
+                parts.push(format!("level of detail {}", enum_id(&d.level_of_detail)));
+                format!("detailing settings ({})", parts.join(", "))
             }
             Entity::CombinationSettings(c) => {
                 let n = &c.nbr8681;
@@ -2996,6 +3059,7 @@ impl Session {
             load_cases: m.load_cases.keys().cloned().collect(),
             load_case_details: m.load_cases.values().cloned().collect(),
             combination_settings: m.combination_settings,
+            detailing: crate::components::Detailing::of_model(m),
             combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
             nodal_loads: m.nodal_loads.len(),
@@ -3239,6 +3303,16 @@ pub(crate) fn element_checks(
                     results: results.for_element(m.id).collect(),
                 };
                 out.extend(code.check_connection(&ctx, e));
+                // a coped beam end, from the geometry the steel codes do not see (RFC 0010 §10)
+                if let Some(family) = steel_domain::connection_checks::Family::of_code(code.id()) {
+                    out.extend(steel_domain::connection_checks::coped_beam(
+                        family,
+                        code.id(),
+                        &ctx,
+                        e,
+                        crate::parts3d::copes(model, e),
+                    ));
+                }
             }
         }
         ElementKind::Footing { position, .. } => {
@@ -4676,12 +4750,17 @@ mod tests {
         };
         let example = include_str!("../../../examples/mixed-frame.json");
         assert!(run(example).is_empty(), "{:?}", run(example));
-        let odd = run(&example.replacen("\"diameter\": 0.020", "\"diameter\": 0.018", 1));
+        // the example's bolts are A325M (metric sizes): 18.5 mm is none of them
+        let odd = run(&example.replacen("\"diameter\": 0.020", "\"diameter\": 0.0185", 1));
         assert_eq!(odd.len(), 1);
         assert_eq!(odd[0].code, "issue.nonstandard_bolt");
-        assert_eq!(odd[0].args["suggested"], "3/4\"");
+        assert_eq!(odd[0].args["suggested"], "M20");
+        // an inch A325 at a metric diameter is not a catalog size either
+        let inch = run(&example.replacen("ASTM A325M", "ASTM A325", 1));
+        assert_eq!(inch.len(), 1);
+        assert_eq!(inch[0].args["suggested"], "3/4\"");
         // a European class is a known bolt, but not one of the Brazilian catalog
-        let foreign = run(&example.replacen("ASTM A325", "ISO 4014 10.9", 1));
+        let foreign = run(&example.replacen("ASTM A325M", "ISO 4014 10.9", 1));
         assert_eq!(foreign.len(), 1);
         assert_eq!(foreign[0].code, "issue.bolt_not_in_catalog");
     }
@@ -5642,6 +5721,111 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// RFC 0010 §1: the detailing settings choose the bolt system and default bolts; they
+    /// are validated against the workspace's bolt series, undone like any change, and a
+    /// `null` returns a field to the workspace's default.
+    #[test]
+    fn detailing_settings_choose_the_default_bolts() {
+        use crate::components::{Detailing, connection_preset, item};
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let ws = s.workspace();
+        let det = Detailing::of_model(s.model());
+        // Brazil: inch bolts, A325 3/4"
+        assert_eq!(det.bolt_system, steel_domain::fasteners::BoltSystem::Inch);
+        let b = det.bolt(ws, false, 0.019);
+        assert_eq!((b.standard.as_str(), b.diameter), ("ASTM A325", 0.01905));
+        assert_eq!(s.summary().detailing.table, Some("inch"));
+        // a shear tab for a W310 by the inch table: 3 rows at 75 mm, 35 mm edges
+        let w310 = crate::components::Sizes {
+            d: 0.310,
+            bf: 0.165,
+            tw: 0.0058,
+            tf: 0.0097,
+        };
+        let tab = connection_preset(ws, &det, item("shear_tab").unwrap(), w310, None);
+        assert_eq!(tab["bolts"]["rows"], 3);
+        assert!((tab["bolts"]["pitch"].as_f64().unwrap() - 0.075).abs() < 1e-9);
+        assert!((tab["plate_height"].as_f64().unwrap() - 0.22).abs() < 1e-9);
+
+        // metric: A325M M20, the metric table
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt_system": "metric"}]"#),
+            &h,
+        )
+        .unwrap();
+        let det = Detailing::of_model(s.model());
+        let b = det.bolt(s.workspace(), false, 0.019);
+        assert_eq!((b.standard.as_str(), b.diameter), ("ASTM A325M", 0.020));
+        assert_eq!(det.table, Some("metric"));
+        // a chosen standard wins, whatever its system
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt": "ISO 4017 8.8"}]"#),
+            &h,
+        )
+        .unwrap();
+        let det = Detailing::of_model(s.model());
+        assert_eq!(
+            det.bolt(s.workspace(), false, 0.019).standard,
+            "ISO 4017 8.8"
+        );
+        // validated against the series
+        for (text, msg) in [
+            (
+                r#"[{"op": "set_detailing_settings", "bolt": "ISO 4014 10.9"}]"#,
+                "not in the workspace's bolt series",
+            ),
+            (
+                r#"[{"op": "set_detailing_settings", "anchor": "ASTM A325"}]"#,
+                "not an anchor rod",
+            ),
+            (r#"[{"op": "set_detailing_settings"}]"#, "nothing to change"),
+        ] {
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{text}: {err}");
+        }
+        // null returns to the workspace's default; undo restores the previous settings
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt": null, "bolt_system": null}]"#),
+            &h,
+        )
+        .unwrap();
+        assert!(s.model().detailing.is_default());
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().detailing.bolt.as_deref(), Some("ISO 4017 8.8"));
+    }
+
+    /// RFC 0010 §8: a schematic view draws plates without holes and members uncut.
+    #[test]
+    fn schematic_level_of_detail_skips_the_holes() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &h).unwrap();
+        let faces = |s: &Session| -> usize {
+            let m = s.model();
+            m.elements
+                .values()
+                .map(|e| {
+                    crate::model_solids::member_solid(m, e).map_or(0, |x| x.faces.len())
+                        + crate::model_solids::connection_solids(m, e)
+                            .iter()
+                            .map(|x| x.faces.len())
+                            .sum::<usize>()
+                })
+                .sum()
+        };
+        let detailed = faces(&s);
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "level_of_detail": "schematic"}]"#),
+            &h,
+        )
+        .unwrap();
+        let schematic = faces(&s);
+        assert!(schematic < detailed, "{schematic} < {detailed}");
     }
 
     #[test]

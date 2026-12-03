@@ -13,11 +13,11 @@
   { "op": "add_member_load", "element": "SB1", "case": "Q", "q": 8000 },
   { "op": "create_connection", "members": ["SB1", "SC2"], "material": "A36", "name": "CN1", "spec": {
       "template": "shear_tab", "at": "end", "plate_thickness": 0.010, "plate_height": 0.23,
-      "bolts": { "bolt": { "standard": "ASTM A325", "diameter": 0.020 }, "rows": 3, "cols": 1, "pitch": 0.07, "gauge": 0.0 },
+      "bolts": { "bolt": { "standard": "ASTM A325M", "diameter": 0.020 }, "rows": 3, "cols": 1, "pitch": 0.07, "gauge": 0.0 },
       "weld": { "type": "fillet", "throat": 0.005, "length": 0.23 } } },
   { "op": "create_connection", "members": ["SB1", "SC1"], "material": "A36", "name": "CN2", "spec": {
       "template": "end_plate", "at": "start", "plate_thickness": 0.010,
-      "bolts": { "bolt": { "standard": "ASTM A325", "diameter": 0.020 }, "rows": 3, "cols": 2, "pitch": 0.07, "gauge": 0.10 },
+      "bolts": { "bolt": { "standard": "ASTM A325M", "diameter": 0.020 }, "rows": 3, "cols": 2, "pitch": 0.07, "gauge": 0.10 },
       "weld": { "type": "fillet", "throat": 0.005, "length": 0.20 } } },
   { "op": "create_connection", "members": ["SC1"], "material": "A36", "name": "BP1", "spec": {
       "template": "base_plate", "plate_thickness": 0.025, "b": 0.35, "l": 0.40, "fc": 25e6,

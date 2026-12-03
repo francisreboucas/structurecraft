@@ -13,6 +13,9 @@ use crate::connection::{
     AnchorShape, BoltGroup, ConnectionSpec, ConnectionTemplate, EMBEDMENT_DIAMETERS, MemberEnd,
     Weld, bolt_fub,
 };
+use crate::cuts::CopeSize;
+use crate::fasteners::BoltCondition;
+use crate::holes::{HoleType, SlotDirection};
 use crate::material;
 use crate::shape::IShape;
 
@@ -41,26 +44,49 @@ impl Family {
         }
     }
 
-    /// Standard hole diameter for a bolt of diameter `d`.
-    fn hole(self, d: f64) -> f64 {
-        d + match self {
-            Family::Nbr8800 => 0.0015,
-            Family::Aisc360 => 0.0016,
-            Family::Ec3 | Family::Is800 => 0.002,
+    /// Whose hole table the code uses (RFC 0010).
+    pub fn hole_code(self) -> crate::holes::HoleCode {
+        use crate::holes::HoleCode;
+        match self {
+            Family::Nbr8800 => HoleCode::Nbr8800,
+            Family::Aisc360 => HoleCode::Aisc360,
+            Family::Ec3 | Family::Is800 => HoleCode::En1090,
         }
     }
 
-    /// Design shear resistance of one bolt, one shear plane through the threads.
-    fn bolt_shear(self, d: f64, fub: f64) -> (f64, &'static str, &'static str) {
+    /// Standard hole diameter for a bolt of diameter `d`.
+    fn hole(self, d: f64) -> f64 {
+        crate::holes::size(self.hole_code(), d, &crate::holes::HoleType::Standard).width
+    }
+
+    /// Design shear resistance of one bolt, one shear plane: through the threads unless the
+    /// bolt's condition is X (threads excluded, RFC 0010 §10).
+    fn bolt_shear(
+        self,
+        b: &crate::connection::BoltSpec,
+        fub: f64,
+    ) -> (f64, &'static str, &'static str) {
+        let d = b.diameter;
         let ab = std::f64::consts::PI * d * d / 4.0;
-        match self {
-            Family::Nbr8800 => (0.4 * ab * fub / 1.35, "6.3.3.2", "0.4·Ab·fub/γa2"),
-            Family::Aisc360 => (
+        let x = b.condition == crate::fasteners::BoltCondition::X;
+        match (self, x) {
+            (Family::Nbr8800, false) => (0.4 * ab * fub / 1.35, "6.3.3.2", "0.4·Ab·fub/γa2"),
+            (Family::Nbr8800, true) => (
+                0.5 * ab * fub / 1.35,
+                "6.3.3.2",
+                "0.5·Ab·fub/γa2 (threads excluded)",
+            ),
+            (Family::Aisc360, false) => (
                 0.75 * 0.45 * fub * ab,
                 "J3.6",
                 "φ·Fnv·Ab, Fnv = 0.450·Fu, φ = 0.75",
             ),
-            Family::Ec3 => {
+            (Family::Aisc360, true) => (
+                0.75 * 0.563 * fub * ab,
+                "J3.6",
+                "φ·Fnv·Ab, Fnv = 0.563·Fu (X), φ = 0.75",
+            ),
+            (Family::Ec3, false) => {
                 let av = if fub >= 1000e6 { 0.5 } else { 0.6 };
                 (
                     av * fub * 0.78 * ab / 1.25,
@@ -68,10 +94,20 @@ impl Family {
                     "αv·fub·As/γM2, As ≈ 0.78·A",
                 )
             }
-            Family::Is800 => (
+            (Family::Ec3, true) => (
+                0.6 * fub * ab / 1.25,
+                "EN 1993-1-8 Table 3.4",
+                "αv·fub·A/γM2, αv = 0.6 (shank in the shear plane)",
+            ),
+            (Family::Is800, false) => (
                 fub / 3f64.sqrt() * 0.78 * ab / 1.25,
                 "10.3.3",
                 "fub/√3·Anb/γmb, Anb ≈ 0.78·Asb",
+            ),
+            (Family::Is800, true) => (
+                fub / 3f64.sqrt() * ab / 1.25,
+                "10.3.3",
+                "fub/√3·Asb/γmb (shank in the shear plane)",
             ),
         }
     }
@@ -124,9 +160,9 @@ impl Family {
         }
     }
 
-    /// Design bearing resistance of one bolt on a ply of thickness `t` and strength `fu`, with
-    /// end distance `e1` and pitch `p1` in the force direction (`None` when not applicable) and
-    /// edge distance `e2` across it (`None`: far from edges).
+    /// Design bearing resistance of one bolt in a standard hole on a ply of thickness `t` and
+    /// strength `fu`, with end distance `e1` and pitch `p1` in the force direction (`None` when
+    /// not applicable) and edge distance `e2` across it (`None`: far from edges).
     #[allow(clippy::too_many_arguments)]
     fn bearing(
         self,
@@ -138,17 +174,52 @@ impl Family {
         p1: Option<f64>,
         e2: Option<f64>,
     ) -> (f64, &'static str, &'static str) {
-        let d0 = self.hole(d);
-        // clear distance of the critical bolt
-        let lc = [e1.map(|e| e - d0 / 2.0), p1.map(|p| p - d0)]
+        self.bearing_in(&BoltHoles::standard(self, d), d, t, fu, fub, e1, p1, e2)
+    }
+
+    /// The bearing resistance of [`Family::bearing`] in holes `h` (RFC 0010 §10): distances
+    /// measured to the hole's edge along the slot, and the codes' reductions for oversized and
+    /// slotted holes.
+    #[allow(clippy::too_many_arguments)]
+    fn bearing_in(
+        self,
+        h: &BoltHoles,
+        d: f64,
+        t: f64,
+        fu: f64,
+        fub: f64,
+        e1: Option<f64>,
+        p1: Option<f64>,
+        e2: Option<f64>,
+    ) -> (f64, &'static str, &'static str) {
+        let d0 = h.d0;
+        // clear distance of the critical bolt, to the hole's edge in the force direction
+        let lc = [e1.map(|e| e - h.along / 2.0), p1.map(|p| p - h.along)]
             .into_iter()
             .flatten()
             .fold(f64::INFINITY, f64::min);
+        // the distances the round-hole formulas take, less the slot's extra length
+        let (e1, p1, e2) = (
+            e1.map(|e| e - (h.along - d0) / 2.0),
+            p1.map(|p| p - (h.along - d0)),
+            e2.map(|e| e - (h.across - d0) / 2.0),
+        );
+        let long_across = h.is_long() && h.across > h.along + 1e-9;
         match self {
+            Family::Nbr8800 if long_across => (
+                (1.0 * lc * t * fu).min(2.0 * d * t * fu) / 1.35,
+                "6.3.3.3",
+                "min(1.0·lf·t·fu; 2.0·db·t·fu)/γa2 (long slot ⊥ force)",
+            ),
             Family::Nbr8800 => (
                 (1.2 * lc * t * fu).min(2.4 * d * t * fu) / 1.35,
                 "6.3.3.3",
                 "min(1.2·lf·t·fu; 2.4·db·t·fu)/γa2",
+            ),
+            Family::Aisc360 if long_across => (
+                0.75 * (1.0 * lc * t * fu).min(2.0 * d * t * fu),
+                "J3.10(c)",
+                "φ·min(1.0·lc·t·Fu; 2.0·d·t·Fu), φ = 0.75 (long slot ⊥ force)",
             ),
             Family::Aisc360 => (
                 0.75 * (1.2 * lc * t * fu).min(2.4 * d * t * fu),
@@ -165,11 +236,15 @@ impl Family {
                 .fold(1.0, f64::min);
                 let ab = ad.min(fub / fu).min(1.0);
                 let k1 = e2.map_or(2.5, |e| (2.8 * e / d0 - 1.7).min(2.5));
-                (
-                    k1 * ab * fu * d * t / 1.25,
-                    "EN 1993-1-8 Table 3.4",
-                    "k1·αb·fu·d·t/γM2",
-                )
+                // EN 1993-1-8 Table 3.4, note 3
+                let (r, f) = if h.kind == HoleType::Oversized {
+                    (0.8, "0.8·k1·αb·fu·d·t/γM2 (oversized)")
+                } else if h.across > h.along + 1e-9 {
+                    (0.6, "0.6·k1·αb·fu·d·t/γM2 (slot ⊥ force)")
+                } else {
+                    (1.0, "k1·αb·fu·d·t/γM2")
+                };
+                (r * k1 * ab * fu * d * t / 1.25, "EN 1993-1-8 Table 3.4", f)
             }
             Family::Is800 => {
                 let kb = [
@@ -180,10 +255,102 @@ impl Family {
                 .flatten()
                 .fold(1.0, f64::min)
                 .min(fub / fu);
-                (2.5 * kb * d * t * fu / 1.25, "10.3.4", "2.5·kb·d·t·fu/γmb")
+                let (r, f) = match h.kind {
+                    HoleType::Standard => (1.0, "2.5·kb·d·t·fu/γmb"),
+                    HoleType::LongSlot { .. } => (0.5, "0.5·2.5·kb·d·t·fu/γmb (long slot)"),
+                    _ => (0.7, "0.7·2.5·kb·d·t·fu/γmb (oversized or short slot)"),
+                };
+                (r * 2.5 * kb * d * t * fu / 1.25, "10.3.4", f)
             }
         }
         .clamp_resistance()
+    }
+
+    /// The holes of bolt group `g` as the checks see them, the force across the member's axis
+    /// (`along_member_is_parallel` when a slot along the member runs with the force, as in an
+    /// end plate, whose bolts run along the member).
+    fn holes(self, g: &BoltGroup, along_member_is_parallel: bool) -> BoltHoles {
+        let kind = g.hole_type();
+        let h = crate::holes::size(self.hole_code(), g.bolt.diameter, &kind);
+        let parallel = match kind {
+            HoleType::ShortSlot { direction } | HoleType::LongSlot { direction } => {
+                (direction == SlotDirection::Along) == along_member_is_parallel
+            }
+            _ => false,
+        };
+        let (along, across) = if parallel {
+            (h.length, h.width)
+        } else {
+            (h.width, h.length)
+        };
+        BoltHoles {
+            d0: h.width,
+            along,
+            across,
+            kind,
+        }
+    }
+
+    /// Design block shear resistance of a plate or web: shear areas `agv`, `anv` and tension
+    /// areas `agt`, `ant`, `ubs` the tension stress factor (1 for one bolt line, 0.5 for more).
+    #[allow(clippy::too_many_arguments)]
+    fn block_shear(
+        self,
+        agv: f64,
+        anv: f64,
+        agt: f64,
+        ant: f64,
+        fy: f64,
+        fu: f64,
+        ubs: f64,
+    ) -> (f64, &'static str, &'static str) {
+        match self {
+            Family::Nbr8800 => (
+                (0.6 * fu * anv + ubs * fu * ant).min(0.6 * fy * agv + ubs * fu * ant) / 1.35,
+                "6.5.6",
+                "min(0.60·fu·Anv + Cts·fu·Ant; 0.60·fy·Agv + Cts·fu·Ant)/γa2",
+            ),
+            Family::Aisc360 => (
+                0.75 * (0.6 * fu * anv + ubs * fu * ant).min(0.6 * fy * agv + ubs * fu * ant),
+                "J4.3",
+                "φ·min(0.6·Fu·Anv + Ubs·Fu·Ant; 0.6·Fy·Agv + Ubs·Fu·Ant), φ = 0.75",
+            ),
+            Family::Ec3 => (
+                ubs * fu * ant / 1.25 + fy * anv / 3f64.sqrt(),
+                "EN 1993-1-8 3.10.2",
+                "Veff = k·fu·Ant/γM2 + fy·Anv/(√3·γM0)",
+            ),
+            Family::Is800 => (
+                (agv * fy / (3f64.sqrt() * 1.10) + 0.9 * ant * fu / 1.25)
+                    .min(0.9 * anv * fu / (3f64.sqrt() * 1.25) + agt * fy / 1.10),
+                "6.4.1",
+                "min(Avg·fy/(√3·γm0) + 0.9·Atn·fu/γm1; 0.9·Avn·fu/(√3·γm1) + Atg·fy/γm0)",
+            ),
+        }
+        .clamp_resistance()
+    }
+
+    /// Design flexural resistance `Mn/γ` (φ·Mn) for a nominal moment `mn`.
+    fn flexure(self, mn: f64) -> (f64, &'static str) {
+        match self {
+            Family::Nbr8800 => (mn / 1.10, "Mn/γa1"),
+            Family::Aisc360 => (0.9 * mn, "φ·Mn, φ = 0.90"),
+            Family::Ec3 => (mn, "Mn/γM1, γM1 = 1.0"),
+            Family::Is800 => (mn / 1.10, "Mn/γm0"),
+        }
+    }
+
+    /// The code of a code id ("nbr8800:2008", "aisc360:2022", "en1993-1-1:2005",
+    /// "is800:2007").
+    pub fn of_code(id: &str) -> Option<Family> {
+        let name = id.split(':').next()?;
+        match name {
+            "nbr8800" => Some(Family::Nbr8800),
+            "aisc360" => Some(Family::Aisc360),
+            n if n.starts_with("en1993") => Some(Family::Ec3),
+            "is800" => Some(Family::Is800),
+            _ => None,
+        }
     }
 
     /// Gross section shear yielding of a plate of area `ag`.
@@ -343,6 +510,324 @@ impl Family {
     }
 }
 
+/// A bolt group's holes as a check sees them (RFC 0010 §10): the round size `d0` and the
+/// hole's size in the force's direction and across it (longer than `d0` along a slot).
+#[derive(Debug, Clone, Copy)]
+struct BoltHoles {
+    d0: f64,
+    along: f64,
+    across: f64,
+    kind: HoleType,
+}
+
+impl BoltHoles {
+    fn standard(family: Family, d: f64) -> BoltHoles {
+        let d0 = family.hole(d);
+        BoltHoles {
+            d0,
+            along: d0,
+            across: d0,
+            kind: HoleType::Standard,
+        }
+    }
+
+    fn is_long(&self) -> bool {
+        matches!(self.kind, HoleType::LongSlot { .. })
+    }
+
+    /// Whether the slot runs with the force.
+    fn parallel(&self) -> bool {
+        self.along > self.across + 1e-9
+    }
+}
+
+/// Oversized holes and slots running with the force call for slip-critical bolts (RFC 0010
+/// §10; NBR 8800 6.3.6 and AISC 360 J3.2: in bearing, slots only across the force). EN 1993
+/// and IS 800 reduce the bearing resistance instead, in [`Family::bearing_in`].
+fn hole_rule(family: Family, h: &BoltHoles, g: &BoltGroup, push: &mut Push) {
+    let cl = match family {
+        Family::Nbr8800 => "6.3.6",
+        Family::Aisc360 => "J3.2",
+        Family::Ec3 | Family::Is800 => return,
+    };
+    let needs = match h.kind {
+        HoleType::Standard => return,
+        HoleType::Oversized => true,
+        _ => h.parallel(),
+    };
+    if !needs {
+        return;
+    }
+    let sc = g.bolt.condition == BoltCondition::Sc;
+    push(
+        "check.hole_type",
+        cl,
+        Quantity::Ratio,
+        if sc { 0.0 } else { 1.0 },
+        if sc { 1.0 } else { 0.0 },
+        &["note.hole_slip_critical"],
+        vec![S::number(
+            "SC",
+            "step.slip_critical",
+            "1 = slip critical",
+            if sc { 1.0 } else { 0.0 },
+            0,
+        )],
+    );
+}
+
+/// Threads excluded from the shear planes (condition X, RFC 0010 §3.2 and §10): the length
+/// of thread inside the grip of plies `grip` thick must stay within the ply under the nut,
+/// `nut_ply` thick, the nearest shear plane being that ply's inner face.
+fn threads_check(family: Family, g: &BoltGroup, grip: f64, nut_ply: f64, push: &mut Push) {
+    if g.bolt.condition != BoltCondition::X {
+        return;
+    }
+    let a = crate::fasteners::assembly(&g.bolt, grip);
+    let under_head = if a.washers.head() {
+        a.size.washer_t
+    } else {
+        0.0
+    };
+    let into = (grip + under_head - (a.length - a.size.thread)).max(0.0);
+    let cl = match family {
+        Family::Nbr8800 => "6.3.3.2",
+        Family::Aisc360 => "J3.6",
+        Family::Ec3 => "EN 1993-1-8 3.6.1",
+        Family::Is800 => "10.3.3",
+    };
+    push(
+        "check.bolt_threads_excluded",
+        cl,
+        Quantity::SectionLength,
+        into,
+        nut_ply,
+        &["note.threads_excluded"],
+        vec![
+            S::q("Σt", "step.grip", "", grip, Quantity::SectionLength),
+            S::q("L", "step.length", "", a.length, Quantity::SectionLength),
+            S::q(
+                "ℓt",
+                "step.thread_in_grip",
+                "Σt + washer − (L − thread)",
+                into,
+                Quantity::SectionLength,
+            ),
+            S::q("tn", "step.nut_ply", "", nut_ply, Quantity::SectionLength),
+        ],
+    );
+}
+
+/// The section left at a coped beam end (RFC 0010 §10): its height `h0` and elastic modulus
+/// to the coped edge; `dct` and `dcb` the top and bottom cope depths.
+fn coped_section(s: &IShape, dct: f64, dcb: f64) -> (f64, f64) {
+    let h0 = s.d - dct - dcb;
+    if dct > 0.0 && dcb > 0.0 {
+        return (h0, s.tw * h0 * h0 / 6.0);
+    }
+    // a tee: the web down from the cut and the remaining flange
+    let hw = (h0 - s.tf).max(0.0);
+    let (af, aw) = (s.bf * s.tf, s.tw * hw);
+    let yb = (af * s.tf / 2.0 + aw * (s.tf + hw / 2.0)) / (af + aw);
+    let i = s.bf * s.tf.powi(3) / 12.0
+        + af * (yb - s.tf / 2.0).powi(2)
+        + s.tw * hw.powi(3) / 12.0
+        + aw * (s.tf + hw / 2.0 - yb).powi(2);
+    (h0, i / (h0 - yb))
+}
+
+/// Checks of a beam end coped to clear its support's flanges (RFC 0010 §10), after the AISC
+/// Steel Construction Manual, Part 9, in every code (none of them has its own): local web
+/// buckling and flexural yielding of the coped section under `V·c`, and block shear of the web
+/// bolted to a shear tab or double angles, on the reduced section. `copes` are the top and
+/// bottom copes the connection makes (from the geometry, `app_api::parts3d::copes`).
+pub fn coped_beam(
+    family: Family,
+    code_id: &str,
+    ctx: &CheckContext,
+    conn: &Element,
+    copes: (Option<CopeSize>, Option<CopeSize>),
+) -> Vec<CheckResult> {
+    let ((Some(_), _) | (_, Some(_))) = copes else {
+        return vec![];
+    };
+    let ElementKind::Connection { params, .. } = &conn.kind else {
+        return vec![];
+    };
+    let Ok(spec) = ConnectionSpec::from_params(params) else {
+        return vec![];
+    };
+    let (Some(s), Some(g), Some(axis)) = (
+        IShape::from(&ctx.props.section),
+        material::grade(&ctx.element.material.grade),
+        ctx.element.axis(),
+    ) else {
+        return vec![];
+    };
+    let end = spec.end(axis.start.z, axis.end.z);
+    let Some(r) = ctx
+        .results
+        .iter()
+        .filter(|r| r.limit_state == LimitState::Uls)
+        .max_by(|a, b| end_forces(a, end).0.total_cmp(&end_forces(b, end).0))
+    else {
+        return vec![];
+    };
+    let v = end_forces(r, end).0;
+    let comb = r.combination.as_str();
+    let mut out = vec![];
+    let mut push = |key: &str,
+                    clause: &str,
+                    q: Quantity,
+                    demand: f64,
+                    cap: f64,
+                    notes: &[&str],
+                    steps: Vec<S>| {
+        out.push(
+            ctx.result(code_id, clause, key, comb, q, demand, cap, notes)
+                .with_steps(steps)
+                .on(conn),
+        );
+    };
+    let dct = copes.0.map_or(0.0, |c| c.depth);
+    let dcb = copes.1.map_or(0.0, |c| c.depth);
+    let c = copes
+        .0
+        .map_or(0.0, |c| c.length)
+        .max(copes.1.map_or(0.0, |c| c.length));
+    let (h0, snet) = coped_section(&s, dct, dcb);
+    if h0 <= 0.0 || snet <= 0.0 {
+        return out;
+    }
+    // a top cope buckles (the compressed edge); a bottom one alone only yields
+    let fd = 3.5 - 7.5 * (dct / s.d);
+    let fcr = if dct > 0.0 {
+        (0.62 * std::f64::consts::PI * g.e * s.tw * s.tw * fd / (c * h0)).min(g.fy)
+    } else {
+        g.fy
+    };
+    let m = v * c;
+    let (mrd, f) = family.flexure(fcr * snet);
+    push(
+        "check.cope_flexure",
+        "AISC Manual Part 9",
+        Quantity::Moment,
+        m,
+        mrd,
+        &["note.cope_reference", "note.cope_lever"],
+        vec![
+            S::q("V", "step.v_sd", "", v, Quantity::Force),
+            S::q(
+                "dc",
+                "step.cope_depth",
+                "",
+                dct.max(dcb),
+                Quantity::SectionLength,
+            ),
+            S::q("c", "step.cope_length", "", c, Quantity::SectionLength),
+            S::q(
+                "h0",
+                "step.height",
+                "d − dct − dcb",
+                h0,
+                Quantity::SectionLength,
+            ),
+            S::fixed("Snet", "step.w_el", "", snet, 1e6, "cm³", 1),
+            S::number("fd", "step.fd", "3.5 − 7.5·dc/d", fd, 2),
+            S::q(
+                "Fcr",
+                "step.fcr",
+                "min(0.62·π·E·tw²·fd/(c·h0); Fy)",
+                fcr,
+                Quantity::Stress,
+            ),
+            S::q("M", "step.md", "V · c", m, Quantity::Moment),
+            S::q("Mrd", "step.mrd", f, mrd, Quantity::Moment),
+        ],
+    );
+    // block shear of the web, the bolts' shear path up to the cope
+    let (bolts, lever) = match &spec.template {
+        ConnectionTemplate::ShearTab { bolts, lever, .. } => {
+            (bolts, lever.unwrap_or(DEFAULT_LEVER))
+        }
+        ConnectionTemplate::ClipAngle {
+            bolts,
+            lever,
+            angle_leg,
+            ..
+        } => (bolts, lever.unwrap_or(0.6 * angle_leg)),
+        _ => return out,
+    };
+    let h = family.holes(bolts, false);
+    let rows = bolts.rows as f64;
+    let span = (rows - 1.0) * bolts.pitch;
+    // from the top (or bottom) bolt to the cut edge, and from the bolt line to the beam's end
+    let dc = if dct > 0.0 { dct } else { dcb };
+    let lev = s.d / 2.0 - dc - span / 2.0;
+    let leh = lever - BEAM_END_CLEARANCE + (bolts.cols.max(1) - 1) as f64 * bolts.gauge;
+    if lev <= 0.0 || leh <= 0.0 {
+        return out;
+    }
+    let cols = bolts.cols.max(1) as f64;
+    let agv = (lev + span) * s.tw;
+    let anv = agv - (rows - 0.5) * h.along * s.tw;
+    let agt = leh * s.tw;
+    let ant = agt - (cols - 0.5) * h.across * s.tw;
+    let ubs = if bolts.cols > 1 { 0.5 } else { 1.0 };
+    let (rn, cl, f) = family.block_shear(agv, anv, agt, ant, g.fy, g.fu, ubs);
+    push(
+        "check.cope_block_shear",
+        cl,
+        Quantity::Force,
+        v,
+        rn,
+        &["note.cope_block_shear"],
+        vec![
+            S::q("V", "step.v_sd", "", v, Quantity::Force),
+            S::q(
+                "Lev",
+                "step.end_distance",
+                "d/2 − dc − (rows − 1)·p/2",
+                lev,
+                Quantity::SectionLength,
+            ),
+            S::q(
+                "Leh",
+                "step.edge_distance",
+                "bolt line → beam end",
+                leh,
+                Quantity::SectionLength,
+            ),
+            S::q(
+                "Agv",
+                "step.area",
+                "(Lev + (rows − 1)·p)·tw",
+                agv,
+                Quantity::Area,
+            ),
+            S::q(
+                "Anv",
+                "step.net_area",
+                "Agv − (rows − 0.5)·d0·tw",
+                anv,
+                Quantity::Area,
+            ),
+            S::q(
+                "Ant",
+                "step.net_area",
+                "(Leh − (cols − 0.5)·d0)·tw",
+                ant,
+                Quantity::Area,
+            ),
+            S::q("Rn", "step.vrd", f, rn, Quantity::Force),
+        ],
+    );
+    out
+}
+
+/// Clearance between a beam's end and the web it frames into (m), as drawn.
+const BEAM_END_CLEARANCE: f64 = 0.012;
+
 trait ClampResistance {
     fn clamp_resistance(self) -> Self;
 }
@@ -467,7 +952,8 @@ pub fn check(
             edge,
         } => {
             let d = bolts.bolt.diameter;
-            let d0 = family.hole(d);
+            let holes = family.holes(bolts, false);
+            let d0 = holes.along;
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
             let e = lever.unwrap_or(DEFAULT_LEVER);
             let nb = bolts.rows * bolts.cols;
@@ -497,7 +983,7 @@ pub fn check(
                     Quantity::Force,
                 ),
             ];
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             let mut st = common.clone();
             st.push(S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force));
             push(
@@ -510,7 +996,8 @@ pub fn check(
                 st,
             );
 
-            let (fbp, cl, f) = family.bearing(d, *t, plate.fu, fub, Some(e1), p1, Some(e2));
+            let (fbp, cl, f) =
+                family.bearing_in(&holes, d, *t, plate.fu, fub, Some(e1), p1, Some(e2));
             let mut st = common.clone();
             st.extend([
                 S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
@@ -541,7 +1028,7 @@ pub fn check(
             );
 
             if let (Some(s), Some(g)) = (&shape, &member_grade) {
-                let (fbw, cl, f) = family.bearing(d, s.tw, g.fu, fub, None, p1, None);
+                let (fbw, cl, f) = family.bearing_in(&holes, d, s.tw, g.fu, fub, None, p1, None);
                 let mut st = common.clone();
                 st.extend([
                     S::q(
@@ -562,7 +1049,16 @@ pub fn check(
                     &["note.web_far_from_edges"],
                     st,
                 );
+                // one shear plane, between the plate and the web; the nut on the web unless
+                // the bolts go in from the web's side
+                let nut_ply = if bolts.head == Some(crate::fasteners::BoltSide::Second) {
+                    *t
+                } else {
+                    s.tw
+                };
+                threads_check(family, bolts, t + s.tw, nut_ply, &mut push);
             }
+            hole_rule(family, &holes, bolts, &mut push);
 
             let ag = hp * t;
             let (vy, cl, f) = family.shear_yield(ag, plate.fy);
@@ -609,10 +1105,13 @@ pub fn check(
             edge,
         } => {
             let d = bolts.bolt.diameter;
-            let d0 = family.hole(d);
+            // the bolts run along the member: a slot along it runs up the plate, with the shear
+            let holes = family.holes(bolts, true);
+            let d0 = holes.d0;
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
             let nb = (bolts.rows * bolts.cols) as f64;
             let e1 = edge.unwrap_or(1.5 * d0);
+            hole_rule(family, &holes, bolts, &mut push);
             let p1 = (bolts.rows > 1).then_some(bolts.pitch);
             let fb = v / nb;
             let hp = (bolts.rows - 1) as f64 * bolts.pitch + 2.0 * e1;
@@ -631,11 +1130,11 @@ pub fn check(
                 S::number("n", "step.bolt_count", "rows × columns", nb, 0),
                 S::q("Fb", "step.bolt_force", "V / n", fb, Quantity::Force),
             ];
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             let mut st = common.clone();
             st.push(S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force));
             push("check.bolt_shear", cl, Quantity::Force, fb, fv, &notes, st);
-            let (fbp, cl, f) = family.bearing(d, *t, plate.fu, fub, Some(e1), p1, None);
+            let (fbp, cl, f) = family.bearing_in(&holes, d, *t, plate.fu, fub, Some(e1), p1, None);
             let mut st = common;
             st.extend([
                 S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
@@ -788,7 +1287,7 @@ pub fn check(
                     ),
                 }
                 if vu > 0.0 {
-                    let (fv_rd, _, _) = family.bolt_shear(d, fub);
+                    let (fv_rd, _, _) = family.bolt_shear(&anchors.bolt, fub);
                     let (k, cl, f) = family.bolt_interaction(vu / na, fv_rd, ft, t_rd);
                     extra.push(
                         ctx.result(
@@ -943,13 +1442,18 @@ pub fn check(
                     &["note.stiffener_share"],
                     steps,
                 );
-                if let Weld::Fillet { throat, length } = st.weld {
-                    // two fillets up the column face; the bottom welds are left as reserve
-                    let aw = 2.0 * throat * length;
+                if let (Weld::Fillet { .. }, Some(aw)) = (&st.weld, st.weld.effective_area()) {
+                    // fillets up the column face; the bottom welds are left as reserve
                     let (fw, cl, f) = family.fillet(aw, stiff.fy, stiff.fu);
                     let mut steps = common;
                     steps.extend([
-                        S::q("Aw", "step.weld_area", "2 · a · L", aw, Quantity::Area),
+                        S::q(
+                            "Aw",
+                            "step.weld_area",
+                            weld_formula(&st.weld),
+                            aw,
+                            Quantity::Area,
+                        ),
                         S::q("Fw,Rd", "step.weld_rd", f, fw, Quantity::Force),
                     ]);
                     push(
@@ -965,7 +1469,7 @@ pub fn check(
             }
             let na = (anchors.rows * anchors.cols) as f64;
             let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
-            let (fv, cl, f) = family.bolt_shear(anchors.bolt.diameter, fub);
+            let (fv, cl, f) = family.bolt_shear(&anchors.bolt, fub);
             push(
                 "check.anchor_shear",
                 cl,
@@ -1080,7 +1584,7 @@ pub fn check(
             let d = anchors.bolt.diameter;
             let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
             let (fv, v_rd, v_cl, v_f) = {
-                let (r, cl, f) = family.bolt_shear(d, fub);
+                let (r, cl, f) = family.bolt_shear(&anchors.bolt, fub);
                 (v / na, r, cl, f)
             };
             push(
@@ -1142,7 +1646,8 @@ pub fn check(
             lever,
         } => {
             let d = bolts.bolt.diameter;
-            let d0 = family.hole(d);
+            let holes = family.holes(bolts, false);
+            let d0 = holes.along;
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
             let e = lever.unwrap_or(0.6 * angle_leg);
             let nb = bolts.rows * bolts.cols;
@@ -1172,7 +1677,7 @@ pub fn check(
                 ),
             ];
             // web bolts: two shear planes, one through each angle
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             let mut st = common.clone();
             st.push(S::q(
                 "Fv,Rd",
@@ -1191,7 +1696,12 @@ pub fn check(
                 st,
             );
             // bearing: both angles together, and the beam web
-            let (fba, cl, f) = family.bearing(d, *t, plate.fu, fub, Some(e1), p1, None);
+            hole_rule(family, &holes, bolts, &mut push);
+            // two shear planes, at the web's faces: the nut on an angle
+            if let Some(s) = &shape {
+                threads_check(family, bolts, 2.0 * t + s.tw, *t, &mut push);
+            }
+            let (fba, cl, f) = family.bearing_in(&holes, d, *t, plate.fu, fub, Some(e1), p1, None);
             let mut st = common.clone();
             st.extend([
                 S::q("t", "step.plate_thickness", "", *t, Quantity::SectionLength),
@@ -1231,7 +1741,7 @@ pub fn check(
             }
             // the outstanding legs: one column of `rows` bolts each, single shear, centred
             let ns = 2 * bolts.rows;
-            let (fv1, cl, f) = family.bolt_shear(d, fub);
+            let (fv1, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             push(
                 "check.support_bolt_shear",
                 cl,
@@ -1311,7 +1821,7 @@ pub fn check(
                 S::number("n", "step.bolt_count", "rows × columns", nb, 0),
                 S::q("Fb", "step.bolt_force", "N / n", fb, Quantity::Force),
             ];
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             let mut st = common.clone();
             st.push(S::q("Fv,Rd", "step.bolt_shear_rd", f, fv, Quantity::Force));
             push("check.bolt_shear", cl, Quantity::Force, fb, fv, &[], st);
@@ -1379,10 +1889,9 @@ pub fn check(
             bolts,
             bearing,
         } => {
-            let d = bolts.bolt.diameter;
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
             let nb = (bolts.rows * bolts.cols) as f64;
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             push(
                 "check.support_bolt_shear",
                 cl,
@@ -1495,7 +2004,7 @@ pub fn check(
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
             let nb = (bolts.rows * bolts.cols) as f64;
             let fb = f_ax / nb;
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&bolts.bolt, fub);
             push(
                 "check.bolt_shear",
                 cl,
@@ -1594,7 +2103,7 @@ fn splice_checks(
         ]
     };
     match template {
-        ConnectionTemplate::WeldedSplice { stagger } => {
+        ConnectionTemplate::WeldedSplice { stagger, .. } => {
             let mut notes = vec!["note.cjp_matching"];
             if stagger.is_some_and(|x| x > 0.0) {
                 notes.push("note.staggered_web");
@@ -1653,7 +2162,7 @@ fn splice_checks(
             let nb = (fbg.rows * fbg.cols) as f64;
             let planes = if *inner_plates { 2.0 } else { 1.0 };
             let fb = ff / nb;
-            let (fv, cl, f) = family.bolt_shear(d, fub);
+            let (fv, cl, f) = family.bolt_shear(&fbg.bolt, fub);
             let mut st = force_steps();
             st.extend([
                 S::number("n", "step.bolt_count", "rows × columns", nb, 0),
@@ -1743,7 +2252,7 @@ fn splice_checks(
                 + 1.5 * d0w
                 + (wbg.cols - 1) as f64 * wbg.gauge / 2.0;
             let fbw = critical_bolt(wbg, v, e);
-            let (fvw, cl, f) = family.bolt_shear(dw, fubw);
+            let (fvw, cl, f) = family.bolt_shear(&wbg.bolt, fubw);
             push(
                 "check.splice_web_bolts",
                 cl,
@@ -1786,28 +2295,55 @@ fn splice_checks(
 
 type Push<'a> = dyn FnMut(&str, &str, Quantity, f64, f64, &[&str], Vec<S>) + 'a;
 
-fn weld_check(family: Family, weld: &Weld, v: f64, plate: &material::SteelGrade, push: &mut Push) {
-    match weld {
-        Weld::Fillet { throat, length } => {
-            // a fillet on each side of the plate
-            let aw = 2.0 * throat * length;
-            let (fw, cl, f) = family.fillet(aw, plate.fy, plate.fu);
-            push(
-                "check.weld",
-                cl,
-                Quantity::Force,
-                v,
-                fw,
-                &["note.weld_two_sides"],
-                vec![
-                    S::q("V", "step.v_sd", "", v, Quantity::Force),
-                    S::q("Aw", "step.weld_area", "2 · a · L", aw, Quantity::Area),
-                    S::q("Fw,Rd", "step.weld_rd", f, fw, Quantity::Force),
-                ],
-            );
+/// The effective weld area as a formula: "2 · a · L", "a · L", "2 · a · Σℓ" (intermittent).
+fn weld_formula(w: &Weld) -> &'static str {
+    let intermittent = matches!(
+        w,
+        Weld::Fillet {
+            intermittent: Some(_),
+            ..
         }
-        Weld::FullPenetration { .. } => {}
+    );
+    match (w.sides().count(), intermittent) {
+        (2, false) => "2 · a · L",
+        (2, true) => "2 · a · Σℓ",
+        (_, false) => "a · L",
+        (_, true) => "a · Σℓ",
     }
+}
+
+/// The shear on the welds of a plate to its support: fillets (on one or both sides, all along
+/// or intermittent) and partial penetration welds by their effective throat (RFC 0010 §10);
+/// complete penetration welds are as strong as the plate.
+fn weld_check(family: Family, weld: &Weld, v: f64, plate: &material::SteelGrade, push: &mut Push) {
+    let Some(aw) = weld.effective_area() else {
+        return;
+    };
+    let (fw, cl, f) = family.fillet(aw, plate.fy, plate.fu);
+    let note = match (weld, weld.sides()) {
+        (Weld::PartialPenetration { .. }, _) => "note.weld_partial_penetration",
+        (_, crate::welds::WeldSides::One) => "note.weld_one_side",
+        _ => "note.weld_two_sides",
+    };
+    push(
+        "check.weld",
+        cl,
+        Quantity::Force,
+        v,
+        fw,
+        &[note],
+        vec![
+            S::q("V", "step.v_sd", "", v, Quantity::Force),
+            S::q(
+                "Aw",
+                "step.weld_area",
+                weld_formula(weld),
+                aw,
+                Quantity::Area,
+            ),
+            S::q("Fw,Rd", "step.weld_rd", f, fw, Quantity::Force),
+        ],
+    );
 }
 
 #[cfg(test)]
@@ -1817,14 +2353,13 @@ mod tests {
 
     fn group(rows: u32, cols: u32) -> BoltGroup {
         BoltGroup {
-            bolt: BoltSpec {
-                standard: "ASTM A325".into(),
-                diameter: 0.020,
-            },
+            bolt: BoltSpec::new("ASTM A325", 0.020),
             rows,
             cols,
             pitch: 0.07,
             gauge: 0.07,
+            hole: None,
+            head: None,
         }
     }
 
@@ -1842,8 +2377,18 @@ mod tests {
     #[test]
     fn aisc_bolt_shear_and_bearing() {
         // A325-N 20 mm: φRn = 0.75·0.45·825·π·20²/4 = 87.5 kN
-        let (fv, _, _) = Family::Aisc360.bolt_shear(0.020, 825e6);
+        let mut b = BoltSpec::new("ASTM A325", 0.020);
+        let (fv, _, _) = Family::Aisc360.bolt_shear(&b, 825e6);
         assert!((fv - 0.75 * 0.45 * 825e6 * std::f64::consts::PI * 0.0004 / 4.0).abs() < 1e-6);
+        // A325-X: Fnv = 0.563·Fu
+        b.condition = crate::fasteners::BoltCondition::X;
+        let (fx, _, _) = Family::Aisc360.bolt_shear(&b, 825e6);
+        assert!((fx / fv - 0.563 / 0.45).abs() < 1e-9);
+        // NBR 8800: 0.5 instead of 0.4 with the threads out of the shear plane
+        let (nx, _, _) = Family::Nbr8800.bolt_shear(&b, 825e6);
+        b.condition = crate::fasteners::BoltCondition::N;
+        let (nn, _, _) = Family::Nbr8800.bolt_shear(&b, 825e6);
+        assert!((nx / nn - 1.25).abs() < 1e-9);
         // bearing far from edges: φ·2.4·d·t·Fu
         let (fb, _, _) = Family::Aisc360.bearing(0.020, 0.010, 400e6, 825e6, None, Some(0.1), None);
         assert!((fb - 0.75 * 2.4 * 0.020 * 0.010 * 400e6).abs() < 1e-6);

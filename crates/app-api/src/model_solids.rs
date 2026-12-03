@@ -7,6 +7,7 @@
 
 use core_bim::{Element, ElementKind, MaterialFamily, MemberKind, Model};
 use glam::{DVec2, DVec3};
+use solids::parts::Drill;
 use solids::{Category, ElementId, ModelGeometry, Solid};
 
 use crate::parts3d::{self, Frame, PieceKind, Shape};
@@ -19,6 +20,8 @@ pub mod colors {
     pub const PLATE: [u8; 3] = [176, 184, 196];
     pub const BOLT: [u8; 3] = [214, 140, 40];
     pub const WELD: [u8; 3] = [150, 70, 50];
+    /// Field welds, darker than the shop welds (RFC 0010 §4.2).
+    pub const SITE_WELD: [u8; 3] = [95, 40, 30];
     pub const ANCHOR: [u8; 3] = [95, 100, 110];
     pub const PANEL: [u8; 3] = [208, 214, 220];
 }
@@ -89,14 +92,23 @@ fn family_color(e: &Element) -> [u8; 3] {
 
 /// Sweeps the section `rings` (outer counter-clockwise, holes clockwise; x across, y up)
 /// along the frame `f` from `u0` to `u1`: the cap triangles, then one side per edge of each
-/// ring, smooth on the arcs of a `curved` section (ConstructCraft's `BeamGeom::add_to`).
-fn sweep(s: &mut Solid, f: &Frame, rings: &[Vec<DVec2>], curved: bool, u0: f64, u1: f64) {
+/// ring, smooth on the arcs of a `curved` section (ConstructCraft's `BeamGeom::add_to`). The
+/// caps at `u0` and `u1` are left out where `caps` says (where the member goes on in another
+/// piece of the same solid).
+fn sweep(
+    s: &mut Solid,
+    f: &Frame,
+    rings: &[Vec<DVec2>],
+    curved: bool,
+    (u0, u1): (f64, f64),
+    caps: (bool, bool),
+) {
     let at = |u: f64, p: DVec2| v3(f.at(u, p.x, p.y));
     let Some((outer, holes)) = rings.split_first() else {
         return;
     };
-    let caps = solids::polygon::triangulate_with_holes(outer, holes);
-    if caps.is_empty() {
+    let tris = solids::polygon::triangulate_with_holes(outer, holes);
+    if tris.is_empty() {
         return;
     }
     // a counter-clockwise ring faces along w × h: +u in a right-handed frame, −u in the
@@ -108,9 +120,14 @@ fn sweep(s: &mut Solid, f: &Frame, rings: &[Vec<DVec2>], curved: bool, u0: f64, 
         }
         q
     };
-    for t in &caps {
-        s.add_polygons([wound(t.iter().rev().map(|p| at(u0, *p)).collect())]);
-        s.add_polygons([wound(t.iter().map(|p| at(u1, *p)).collect())]);
+    let (cap0, cap1) = caps;
+    for t in &tris {
+        if cap0 {
+            s.add_polygons([wound(t.iter().rev().map(|p| at(u0, *p)).collect())]);
+        }
+        if cap1 {
+            s.add_polygons([wound(t.iter().map(|p| at(u1, *p)).collect())]);
+        }
     }
     for ring in rings {
         let smooth = if curved {
@@ -151,8 +168,173 @@ pub fn member_solid(model: &Model, e: &Element) -> Option<Solid> {
         return None;
     }
     let mut s = Solid::new(e.id, category(e), family_color(e));
-    sweep(&mut s, &f, &rings, r.curved, ts, len - te);
+    let (u0, u1) = (ts, len - te);
+    // a schematic view (RFC 0010 §8) leaves the members uncut
+    let spans = if schematic(model) {
+        vec![]
+    } else {
+        hole_spans(model, e, &f, u0, u1)
+    };
+    // copes and other cuts need the boolean; holes alone are drilled
+    let has_cuts = spans.iter().any(|x| !x.3.is_empty());
+    if !spans.is_empty() && !has_cuts {
+        // the holes of its connections drilled straight through the plane faces they cross
+        // (webs and flanges, square to the bolts): quick, and the faces keep their smoothness
+        let mut whole = Solid::new(e.id, category(e), family_color(e));
+        sweep(&mut whole, &f, &rings, r.curved, (u0, u1), (true, true));
+        let polys: Vec<Vec<DVec3>> = whole.faces.iter().map(|q| q.verts.clone()).collect();
+        let drills: Vec<Drill> = spans.iter().flat_map(|x| x.2.iter().copied()).collect();
+        if let Some(drilled) = solids::parts::drill(&polys, &drills) {
+            for (from, poly) in drilled {
+                let before = s.faces.len();
+                s.add_polygons([poly]);
+                // the walls of a hole are curved
+                let smooth = from.is_none_or(|i| whole.faces[i].smooth);
+                for face in s.faces.iter_mut().skip(before) {
+                    face.smooth = smooth;
+                }
+            }
+            return (!s.faces.is_empty()).then_some(s);
+        }
+    }
+    // otherwise the member in pieces along its axis: plain stretches, and stretches with the
+    // holes cut out of them by a boolean; the pieces share no caps, so they read as one body
+    let mut at = u0;
+    for (lo, hi, drills, prisms) in spans {
+        if lo > at + 1e-9 {
+            sweep(&mut s, &f, &rings, r.curved, (at, lo), (at == u0, false));
+        }
+        let caps = (lo == u0, hi == u1);
+        let mut piece = Solid::new(e.id, category(e), family_color(e));
+        sweep(&mut piece, &f, &rings, r.curved, (lo, hi), (true, true));
+        let polys: Vec<Vec<DVec3>> = piece.faces.iter().map(|q| q.verts.clone()).collect();
+        // only the holes that reach this member (those of a connection's other members pass by)
+        let cutters: Vec<Vec<DVec3>> = drills
+            .iter()
+            .map(|d| {
+                let ring =
+                    solids::parts::hole_ring(d.from, d.to - d.from, d.width, d.length, d.slot);
+                solids::parts::prism(&ring, d.to - d.from)
+            })
+            .chain(prisms.iter().map(hexahedron))
+            .filter(|p| solids::csg::bounds_overlap(&polys, p))
+            .flatten()
+            .collect();
+        let cut = if cutters.is_empty() {
+            None
+        } else {
+            solids::csg::subtract(&polys, &cutters)
+        };
+        match cut {
+            Some(cut) => {
+                // the caps between pieces come out of the cut too: leave them out
+                let inner = |q: &Vec<DVec3>, u: f64| {
+                    q.iter()
+                        .all(|p| ((*p - v3(f.o)).dot(v3(f.u)) - u).abs() < 1e-7)
+                };
+                let before = s.faces.len();
+                s.add_polygons(
+                    cut.into_iter()
+                        .filter(|q| !(!caps.0 && inner(q, lo)) && !(!caps.1 && inner(q, hi))),
+                );
+                s.smooth_curved(before);
+            }
+            // nothing to cut, or past the cut's budget: the stretch uncut
+            None => sweep(&mut s, &f, &rings, r.curved, (lo, hi), caps),
+        }
+        at = hi;
+    }
+    if u1 > at + 1e-9 {
+        sweep(&mut s, &f, &rings, r.curved, (at, u1), (at == u0, true));
+    }
     (!s.faces.is_empty()).then_some(s)
+}
+
+/// How far along the member a stretch cut for holes reaches past the holes (m).
+const HOLE_SPAN_MARGIN: f64 = 0.03;
+/// How far a hole's cutter reaches past the bolt's ends: a little before its head, more past
+/// its nut, through the support it bears on (m).
+const HOLE_CUT_BEFORE: f64 = 0.003;
+const HOLE_CUT_AFTER: f64 = 0.02;
+
+/// The stretches of member `e` (frame `f`, drawn from `u0` to `u1` along its axis) that the
+/// bolts of its connections go through or their cuts reach (copes, flange cuts, access holes,
+/// skewed ends), in order, each with its holes and its cutting prisms.
+type Prism = [[f64; 3]; 8];
+type Span = (f64, f64, Vec<Drill>, Vec<Prism>);
+
+fn hole_spans(model: &Model, e: &Element, f: &Frame, u0: f64, u1: f64) -> Vec<Span> {
+    let (o, u) = (v3(f.o), v3(f.u));
+    let mut cuts: Vec<(f64, f64, Option<Drill>, Option<Prism>)> = vec![];
+    for c in model.elements.values() {
+        let ElementKind::Connection { members, .. } = &c.kind else {
+            continue;
+        };
+        let Some(index) = members.iter().position(|m| *m == e.id) else {
+            continue;
+        };
+        let parts = parts3d::connection_parts(model, c);
+        for h in parts.holes {
+            if !h.in_members {
+                continue;
+            }
+            let (a, b) = (v3(h.from), v3(h.to));
+            let Some(axis) = (b - a).try_normalize() else {
+                continue;
+            };
+            let (a, b) = (a - axis * HOLE_CUT_BEFORE, b + axis * HOLE_CUT_AFTER);
+            let reach = h.length / 2.0;
+            let (ua, ub) = ((a - o).dot(u), (b - o).dot(u));
+            let (lo, hi) = (ua.min(ub) - reach, ua.max(ub) + reach);
+            if hi < u0 || lo > u1 {
+                continue;
+            }
+            let drill = Drill {
+                from: a,
+                to: b,
+                width: h.width,
+                length: h.length,
+                slot: v3(h.slot),
+            };
+            cuts.push((lo, hi, Some(drill), None));
+        }
+        for cut in parts.cuts {
+            if cut.member.is_some_and(|m| m != index) {
+                continue;
+            }
+            let along = cut.corners.iter().map(|p| (v3(*p) - o).dot(u));
+            let (lo, hi) = along.fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            if hi < u0 || lo > u1 {
+                continue;
+            }
+            cuts.push((lo, hi, None, Some(cut.corners)));
+        }
+    }
+    cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
+    // stretches around the holes and cuts, merged where they meet
+    let mut spans: Vec<Span> = vec![];
+    for (lo, hi, drill, prism) in cuts {
+        let (lo, hi) = (
+            (lo - HOLE_SPAN_MARGIN).max(u0),
+            (hi + HOLE_SPAN_MARGIN).min(u1),
+        );
+        if hi <= lo {
+            continue;
+        }
+        let last = match spans.last_mut() {
+            Some(last) if lo <= last.1 => {
+                last.1 = last.1.max(hi);
+                last
+            }
+            _ => {
+                spans.push((lo, hi, vec![], vec![]));
+                spans.last_mut().expect("just pushed")
+            }
+        };
+        last.2.extend(drill);
+        last.3.extend(prism);
+    }
+    spans
 }
 
 /// A prism of a plane polygon `outline` (any winding) offset by `thickness` along its normal.
@@ -183,6 +365,15 @@ fn plate_prism(s: &mut Solid, outline: &[DVec3], thickness: f64) {
 
 /// The six faces of a hexahedron given by two quadrilaterals (corners 0–3, then 4–7 in the
 /// same order), wound outward.
+/// The faces of a hexahedron piece, as arrays (for tests of the pieces' volumes).
+#[cfg(test)]
+pub(crate) fn hexahedron_faces(c: &[[f64; 3]; 8]) -> Vec<Vec<[f64; 3]>> {
+    hexahedron(c)
+        .into_iter()
+        .map(|q| q.into_iter().map(|p| p.to_array()).collect())
+        .collect()
+}
+
 fn hexahedron(c: &[[f64; 3]; 8]) -> Vec<Vec<DVec3>> {
     let p: Vec<DVec3> = c.iter().map(|q| v3(*q)).collect();
     let center = p.iter().copied().sum::<DVec3>() / 8.0;
@@ -216,14 +407,23 @@ fn hexahedron(c: &[[f64; 3]; 8]) -> Vec<Vec<DVec3>> {
 
 /// The solids of a connection: its pieces grouped by kind, each as its shape (boxes, rods and
 /// shanks as cylinders, bolt heads and nuts as hexagonal prisms).
+/// Whether the model is drawn schematically (RFC 0010 §8): plates without holes, members uncut.
+fn schematic(model: &Model) -> bool {
+    model.detailing.level_of_detail == core_bim::LevelOfDetail::Schematic
+}
+
 pub fn connection_solids(model: &Model, e: &Element) -> Vec<Solid> {
-    let pieces = parts3d::connection_pieces(model, e);
+    let mut parts = parts3d::connection_parts(model, e);
+    if schematic(model) {
+        parts.holes.clear();
+    }
     let mut by_kind: Vec<(PieceKind, Solid)> = vec![];
-    for p in pieces {
+    for p in parts.pieces {
         let color = match p.kind {
             PieceKind::Plate => colors::PLATE,
             PieceKind::Bolt => colors::BOLT,
             PieceKind::Weld => colors::WELD,
+            PieceKind::SiteWeld => colors::SITE_WELD,
             PieceKind::Anchor => colors::ANCHOR,
         };
         let i = match by_kind.iter().position(|(k, _)| *k == p.kind) {
@@ -253,9 +453,84 @@ pub fn connection_solids(model: &Model, e: &Element) -> Vec<Solid> {
                 continue;
             }
         }
+        if p.kind == PieceKind::Plate {
+            let (outline, along) = plate_of(&c);
+            let rings = holes_through(&parts.holes, &outline, along);
+            if !rings.is_empty() {
+                let before = s.faces.len();
+                s.add_polygons(solids::parts::plate_with_holes(&outline, &rings, along));
+                s.smooth_curved(before);
+                continue;
+            }
+        }
         s.add_polygons(hexahedron(&c));
     }
     by_kind.into_iter().map(|(_, s)| s).collect()
+}
+
+/// A plate piece as one of its faces (its outline) and the vector across its thinnest side
+/// (its thickness), from that face to the opposite one.
+fn plate_of(c: &[[f64; 3]; 8]) -> (Vec<DVec3>, DVec3) {
+    let p: Vec<DVec3> = c.iter().map(|q| v3(*q)).collect();
+    let face = |ix: [usize; 4]| ix.map(|i| p[i]);
+    let centre = |f: &[DVec3; 4]| f.iter().copied().sum::<DVec3>() / 4.0;
+    // the three pairs of opposite faces of the hexahedron
+    let pairs = [
+        ([0, 1, 2, 3], [4, 5, 6, 7]),
+        ([0, 1, 5, 4], [3, 2, 6, 7]),
+        ([0, 4, 7, 3], [1, 5, 6, 2]),
+    ];
+    let mut best: Option<(f64, [DVec3; 4], DVec3)> = None;
+    for (a, b) in pairs {
+        let (fa, fb) = (face(a), face(b));
+        let n = (fa[1] - fa[0]).cross(fa[3] - fa[0]).normalize_or_zero();
+        if n == DVec3::ZERO {
+            continue;
+        }
+        let gap = (centre(&fb) - centre(&fa)).dot(n);
+        if best.is_none_or(|(g, _, _)| gap.abs() < g) {
+            best = Some((gap.abs(), fa, n * gap));
+        }
+    }
+    match best {
+        Some((_, fa, along)) => (fa.to_vec(), along),
+        None => (p[0..4].to_vec(), p[4] - p[0]),
+    }
+}
+
+/// The rings of the holes that cross a plate (outline and thickness `along`): those whose
+/// axis runs through its thickness, square to it within 18°, between their two ends, each
+/// drawn in the outline's plane.
+fn holes_through(holes: &[parts3d::Hole], outline: &[DVec3], along: DVec3) -> Vec<Vec<DVec3>> {
+    let Some(n) = along.try_normalize() else {
+        return vec![];
+    };
+    let o = outline[0];
+    let mid = o + along / 2.0;
+    holes
+        .iter()
+        .filter_map(|h| {
+            let (a, b) = (v3(h.from), v3(h.to));
+            let dir = b - a;
+            let axis = dir.try_normalize()?;
+            if axis.dot(n).abs() < 0.95 {
+                return None;
+            }
+            // where the axis crosses the plate's middle, within the bolt's ends
+            let t = (mid - a).dot(n) / dir.dot(n);
+            if !(-1e-3..=1.0 + 1e-3).contains(&t) {
+                return None;
+            }
+            let at_face = a + dir * ((o - a).dot(n) / dir.dot(n));
+            Some(solids::parts::hole_ring(
+                at_face,
+                axis,
+                h.width,
+                h.length,
+                v3(h.slot),
+            ))
+        })
+        .collect()
 }
 
 /// The solids of one element.
@@ -382,7 +657,15 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         let (ts, te) = parts3d::trims(m, &m.elements[&sb1]);
-        let expect = area * (6.0 - ts - te);
+        // less the holes of the fin plate's bolts through the web (RFC 0010): 16-gons
+        let cn1 = m.resolve("CN1").unwrap();
+        let holes = parts3d::connection_parts(m, &m.elements[&cn1]).holes;
+        assert!(!holes.is_empty());
+        let n = solids::parts::HOLE_SIDES as f64;
+        let hole = |w: f64| n / 2.0 * (w / 2.0).powi(2) * (std::f64::consts::TAU / n).sin();
+        let tw = parts3d::sizes(&m.elements[&sb1]).tw;
+        let holed: f64 = holes.iter().map(|h| hole(h.width) * tw).sum();
+        let expect = area * (6.0 - ts - te) - holed;
         assert!(
             (beam.volume() - expect).abs() / expect < 1e-6,
             "{} vs {expect}",
@@ -398,8 +681,43 @@ mod tests {
                 e.label()
             );
         }
+        // the stretch cut for the holes joins the rest without caps: the only faces square to
+        // the axis are the two ends
+        let f = parts3d::member_frame(
+            &m.elements[&sb1],
+            steel_domain::connection::MemberEnd::Start,
+        )
+        .unwrap();
+        let (o, u) = (v3(f.o), v3(f.u));
+        for face in &beam.faces {
+            if face.normal.dot(u).abs() > 0.999 {
+                let at = (face.verts[0] - o).dot(u);
+                assert!(
+                    (at - ts).abs() < 1e-7 || (at - (6.0 - te)).abs() < 1e-7,
+                    "a cap inside the beam at {at}"
+                );
+            }
+        }
+        // the fin plate is a plate with the same holes
+        let plate = g
+            .solids
+            .iter()
+            .find(|x| x.element == cn1 && x.color == colors::PLATE)
+            .unwrap();
+        let spec =
+            steel_domain::connection::ConnectionSpec::from_params(match &m.elements[&cn1].kind {
+                ElementKind::Connection { params, .. } => params,
+                _ => unreachable!(),
+            })
+            .unwrap();
+        let [t, w, h] = spec.template.plate_size();
+        let expect = t * w * h - holes.iter().map(|x| hole(x.width) * t).sum::<f64>();
+        assert!(
+            (plate.volume() - expect).abs() / expect < 1e-9,
+            "{} vs {expect}",
+            plate.volume()
+        );
         // the fin plate: a plate solid, a bolt solid of cylinders, a weld solid
-        let cn1 = m.resolve("CN1").unwrap();
         let kinds: Vec<[u8; 3]> = g
             .solids
             .iter()
@@ -478,5 +796,187 @@ mod tests {
             DVec2::new(0.0, 1.0),
         ];
         assert!(smooth_sides(&square).iter().all(|s| !*s));
+    }
+}
+
+#[cfg(test)]
+mod cuts {
+    use super::*;
+    use crate::{Command, ExecContext, Session};
+    use core_bim::Origin;
+
+    /// A W310 framing into a W530 girder's web with a shear tab (RFC 0010 §6): `cope` given,
+    /// the beam's solid and its volume.
+    fn beam_into_girder(cope: Option<serde_json::Value>, beam_at: [f64; 2]) -> (Session, f64) {
+        let mut spec = serde_json::json!({
+            "template": "shear_tab", "at": "start", "plate_thickness": 0.010,
+            "plate_height": 0.22,
+            "bolts": {"bolt": {"standard": "ASTM A325", "diameter": 0.01905},
+                      "rows": 3, "cols": 1, "pitch": 0.075, "gauge": 0.0},
+            "weld": {"type": "fillet", "throat": 0.005, "length": 0.22}});
+        if let Some(c) = cope {
+            spec["cope"] = c;
+        }
+        let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "create_level", "name": "L1", "elevation": 3.0},
+            {"op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [8, 0, 3],
+             "material": "A572-50", "section": {"type": "catalog", "designation": "W530x85"},
+             "name": "G1", "level": "L1"},
+            // the tops level: the axes are at the sections' centres
+            {"op": "create_member", "kind": "beam", "start": [beam_at[0], 0, 3.1125],
+             "end": [beam_at[1], 6, 3.1125], "material": "A572-50",
+             "section": {"type": "catalog", "designation": "W310x38.7"},
+             "name": "B1", "level": "L1"},
+            {"op": "create_connection", "members": ["B1", "G1"], "material": "A36",
+             "name": "CN1", "spec": spec},
+        ]))
+        .unwrap();
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let m = s.model();
+        let b1 = m.elements.values().find(|e| e.label() == "B1").unwrap();
+        let v = member_solid(m, b1).map(|x| x.volume()).unwrap_or(0.0);
+        (s, v)
+    }
+
+    /// The beam goes on to the girder's web when it is coped, and loses the cope; without a
+    /// cope it stops at the girder's flange tips, as before.
+    #[test]
+    fn a_beam_into_a_girder_is_coped() {
+        let (s, coped) = beam_into_girder(None, [4.0, 4.0]);
+        let m = s.model();
+        let b1 = m.elements.values().find(|e| e.label() == "B1").unwrap();
+        // the web face (10.3 / 2 mm) plus 12 mm, not the flange tip (83 mm) plus 12 mm
+        let (t0, _) = parts3d::trims(m, b1);
+        assert!((t0 - (0.0103 / 2.0 + 0.012)).abs() < 1e-6, "{t0}");
+        let cn1 = m.elements.values().find(|e| e.label() == "CN1").unwrap();
+        let cuts = parts3d::connection_parts(m, cn1).cuts;
+        assert_eq!(
+            cuts.len(),
+            1,
+            "a top cope only: both tops at the same level"
+        );
+        // 16.5 + 12 + 6 = 34.5 → 35 mm deep; 83 − 5.15 + 12 = 89.85 → 90 mm long
+        let (depth, length) = cuts[0].size;
+        assert!(
+            (depth - 0.035).abs() < 1e-9 && (length - 0.090).abs() < 1e-9,
+            "{depth} {length}"
+        );
+        // its volume: the uncut member minus the cope's corner of flange and web
+        let (_, plain) = beam_into_girder(
+            Some(serde_json::json!({"top": "none", "bottom": "none"})),
+            [4.0, 4.0],
+        );
+        assert!(coped > 0.0 && plain > 0.0);
+        let lost = plain - coped;
+        // the coped beam is longer (from the web, not the flange tips) by 83 − 5.15 mm of
+        // full section, less the cope (flange 165 × 9.7 and web 5.8 × 30.3, ~78 mm long)
+        let area = 4.97e-3;
+        let longer = (0.165 / 2.0 - 0.0103 / 2.0) * area;
+        let reach = 0.090 + 0.0103 / 2.0 - (0.0103 / 2.0 + 0.012);
+        let cope = reach * (0.165 * 0.0097 + 0.0058 * (0.035 - 0.0097));
+        assert!(
+            (lost - (cope - longer)).abs() < 0.03 * cope,
+            "lost {lost}, cope {cope}, longer {longer}"
+        );
+        // and the shop drawing of the beam dimensions it
+        let dxf = crate::drawings::detail_dxf(m, b1).unwrap();
+        assert!(dxf.contains("cope 35x90"), "the cope on the elevation");
+    }
+
+    /// A flange cut leaves the web full depth to the girder's web.
+    #[test]
+    fn flange_cuts_keep_the_web() {
+        let (s, _) = beam_into_girder(Some(serde_json::json!({"kind": "flange_cut"})), [4.0, 4.0]);
+        let m = s.model();
+        let cn1 = m.elements.values().find(|e| e.label() == "CN1").unwrap();
+        let cuts = parts3d::connection_parts(m, cn1).cuts;
+        assert_eq!(cuts.len(), 2);
+        assert!(cuts.iter().all(|c| c.kind == parts3d::CutKind::FlangeCut));
+    }
+
+    /// A beam meeting its support at an angle is cut parallel to the support's face.
+    #[test]
+    fn skewed_beams_get_an_end_cut() {
+        // B1 runs at about 34° off square to the girder
+        let (s, v) = beam_into_girder(
+            Some(serde_json::json!({"top": "none", "bottom": "none"})),
+            [4.0, 8.0],
+        );
+        let m = s.model();
+        let cn1 = m.elements.values().find(|e| e.label() == "CN1").unwrap();
+        let cuts = parts3d::connection_parts(m, cn1).cuts;
+        assert!(cuts.iter().any(|c| c.kind == parts3d::CutKind::EndCut));
+        assert!(v > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    use super::*;
+    use crate::{Command, ExecContext, Session};
+    use core_bim::Origin;
+
+    /// RFC 0010's budget: a frame of 12 × 12 columns with 264 beams, each with an 8-bolt shear
+    /// tab at both ends (4 224 bolts, all drilled through the plates and the beams' webs),
+    /// builds its solids in under a second. Run with `cargo test --release -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_frame_of_shear_tabs_builds_within_budget() {
+        let n = 12;
+        let x = |i: usize| i as f64 * 6.0;
+        let mut cmds =
+            vec![serde_json::json!({"op": "create_level", "name": "L0", "elevation": 0.0})];
+        for i in 0..n {
+            for j in 0..n {
+                cmds.push(serde_json::json!({"op": "create_member", "kind": "column",
+                    "start": [x(i), x(j), 0.0], "end": [x(i), x(j), 3.0], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W250x25.3"},
+                    "name": format!("C{i}_{j}")}));
+            }
+        }
+        let mut beams = 0;
+        for i in 0..n {
+            for j in 0..n {
+                for (a, b) in [(i + 1, j), (i, j + 1)] {
+                    if a >= n || b >= n {
+                        continue;
+                    }
+                    beams += 1;
+                    let name = format!("B{beams}");
+                    cmds.push(serde_json::json!({"op": "create_member", "kind": "beam",
+                        "start": [x(i), x(j), 3.0], "end": [x(a), x(b), 3.0], "material": "A572-50",
+                        "section": {"type": "catalog", "designation": "W410x38.8"}, "name": name}));
+                    for (at, col) in [("start", format!("C{i}_{j}")), ("end", format!("C{a}_{b}"))]
+                    {
+                        cmds.push(serde_json::json!({"op": "create_connection",
+                            "members": [name, col], "material": "A36",
+                            "spec": {"template": "shear_tab", "at": at, "plate_thickness": 0.01,
+                                "plate_height": 0.3, "lever": 0.05,
+                                "bolts": {"bolt": {"standard": "ASTM A325", "diameter": 0.02},
+                                    "rows": 4, "cols": 2, "pitch": 0.07, "gauge": 0.07},
+                                "weld": {"type": "fillet", "throat": 0.005, "length": 0.3}}}));
+                    }
+                }
+            }
+        }
+        let cmds: Vec<Command> = cmds
+            .into_iter()
+            .map(|c| serde_json::from_value(c).unwrap())
+            .collect();
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        for chunk in cmds.chunks(400) {
+            s.execute(chunk, &h).unwrap();
+        }
+        let m = s.model();
+        let t = std::time::Instant::now();
+        let g = build(m);
+        let took = t.elapsed();
+        assert!(!g.solids.is_empty());
+        if !cfg!(debug_assertions) {
+            assert!(took.as_secs_f64() < 1.0, "{beams} beams built in {took:?}");
+        }
     }
 }

@@ -25,8 +25,8 @@ pub mod session;
 pub mod workspace;
 
 pub use command::{
-    COMMANDS, Command, CommandSpec, LoadCaseField, Nbr8681Patch, command_schema, grid_commands,
-    grid_name, parse_spacing,
+    COMMANDS, Command, CommandSpec, DetailingPatch, LoadCaseField, Nbr8681Patch, command_schema,
+    grid_commands, grid_name, parse_spacing,
 };
 pub use error::ApiError;
 pub use session::{

@@ -11,11 +11,16 @@ pub mod aisc360;
 pub mod catalog;
 pub mod connection;
 pub mod connection_checks;
+pub mod cuts;
+pub mod detailing;
 pub mod ec3;
+pub mod fasteners;
+pub mod holes;
 pub mod is800;
 pub mod material;
 pub mod nbr8800;
 pub mod shape;
+pub mod welds;
 
 /// Unit weight of steel (N/m³).
 pub const UNIT_WEIGHT: f64 = 77_000.0;

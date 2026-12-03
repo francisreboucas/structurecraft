@@ -545,10 +545,86 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
     Ok(d.end())
 }
 
-/// Holes the connections at the ends of a steel member punch in it: (distance from the start
-/// along the axis, height from the bottom, diameter) for shear tabs (bolts through the web).
-fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<(f64, f64, f64)> {
+/// A hole as drawn: its centre and its sizes along the drawing's x and y (equal for a round
+/// hole).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DrawnHole {
+    x: f64,
+    y: f64,
+    sx: f64,
+    sy: f64,
+}
+
+impl DrawnHole {
+    /// The hole of a bolt of group `g` at (x, y), sized by `code`'s table (RFC 0010); a slot
+    /// along the member runs along the drawing's x when `along_x`, else along its y.
+    fn of(
+        code: steel_domain::holes::HoleCode,
+        g: &steel_domain::connection::BoltGroup,
+        hole: steel_domain::holes::HoleType,
+        (x, y): (f64, f64),
+        along_x: bool,
+    ) -> DrawnHole {
+        use steel_domain::holes::SlotDirection;
+        let s = steel_domain::holes::size(code, g.bolt.diameter, &hole);
+        let slot_x = match hole.slot() {
+            Some(SlotDirection::Across) => !along_x,
+            _ => along_x,
+        };
+        let (sx, sy) = if slot_x {
+            (s.length, s.width)
+        } else {
+            (s.width, s.length)
+        };
+        DrawnHole { x, y, sx, sy }
+    }
+
+    fn draw(&self, d: &mut Dxf) {
+        if (self.sx - self.sy).abs() < 1e-9 {
+            d.circle("HOLES", [self.x, self.y], self.sx / 2.0);
+            return;
+        }
+        // a slot: two half-circles joined by straight sides
+        let (long_x, r) = (self.sx > self.sy, self.sx.min(self.sy) / 2.0);
+        let half = (self.sx.max(self.sy) - 2.0 * r) / 2.0;
+        let k = 8;
+        let mut pts = vec![];
+        for (c, from) in [
+            (half, -std::f64::consts::FRAC_PI_2),
+            (-half, std::f64::consts::FRAC_PI_2),
+        ] {
+            for i in 0..=k {
+                let t = from + i as f64 * std::f64::consts::PI / k as f64;
+                let (a, b) = (c + r * t.cos(), r * t.sin());
+                pts.push(if long_x {
+                    [self.x + a, self.y + b]
+                } else {
+                    [self.x + b, self.y + a]
+                });
+            }
+        }
+        d.poly("HOLES", &pts);
+    }
+
+    /// "d22" for a round hole, "22x50" for a slot (mm).
+    fn label(&self) -> String {
+        if (self.sx - self.sy).abs() < 1e-9 {
+            format!("d{:.0}", self.sx * 1000.0)
+        } else {
+            format!(
+                "{:.0}x{:.0}",
+                self.sx.min(self.sy) * 1000.0,
+                self.sx.max(self.sy) * 1000.0
+            )
+        }
+    }
+}
+
+/// Holes the connections at the ends of a steel member punch in it, on its elevation (x along
+/// the axis from the start, y up from the bottom), for shear tabs (bolts through the web).
+fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<DrawnHole> {
     use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T, MemberEnd};
+    let code = crate::parts3d::hole_code(model);
     let Some(axis) = e.axis() else { return vec![] };
     let l = axis.length();
     let mut out = vec![];
@@ -569,13 +645,18 @@ fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<(f64, f64, f64)> 
             let end = spec.end(axis.start.z, axis.end.z);
             // the bolt line sits `lever` from the support face, i.e. from the member end
             let x0 = lever.unwrap_or(0.05);
-            let d0 = bolts.bolt.diameter + 0.002;
             for i in 0..bolts.rows {
                 for j in 0..bolts.cols {
                     let y = depth / 2.0 + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
                     let x = x0 + j as f64 * bolts.gauge;
                     let along = if end == MemberEnd::Start { x } else { l - x };
-                    out.push((along, y, d0));
+                    out.push(DrawnHole::of(
+                        code,
+                        bolts,
+                        bolts.hole_type(),
+                        (along, y),
+                        true,
+                    ));
                 }
             }
         }
@@ -645,9 +726,176 @@ fn shop_plain(
 
 /// Shop drawing of a steel member (elevation with holes, section), of a connection's plate or
 /// of a plate element (its outline in its own plane).
+/// The cuts of a member's connections on its elevation (x along the member from its start,
+/// y up from its bottom, clipped to the member): copes, flange cuts and weld access holes,
+/// each with its label ("cope 35x90").
+fn member_cuts(
+    model: &Model,
+    e: &Element,
+    l: f64,
+    depth: f64,
+) -> Vec<(f64, f64, f64, f64, String)> {
+    use crate::parts3d::CutKind;
+    let Some(f) = crate::parts3d::member_frame(e, steel_domain::connection::MemberEnd::Start)
+    else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for c in model.elements.values() {
+        let ElementKind::Connection { members, .. } = &c.kind else {
+            continue;
+        };
+        let Some(index) = members.iter().position(|m| *m == e.id) else {
+            continue;
+        };
+        for cut in crate::parts3d::connection_parts(model, c).cuts {
+            if cut.member.is_some_and(|m| m != index) || cut.kind == CutKind::EndCut {
+                continue;
+            }
+            let rel = |p: [f64; 3]| {
+                let v = [p[0] - f.o[0], p[1] - f.o[1], p[2] - f.o[2]];
+                let dot = |a: [f64; 3]| v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+                (dot(f.u), dot(f.h) + depth / 2.0)
+            };
+            let pts: Vec<(f64, f64)> = cut.corners.iter().map(|p| rel(*p)).collect();
+            let clip = |v: f64, hi: f64| v.clamp(0.0, hi);
+            let x0 = clip(pts.iter().map(|p| p.0).fold(f64::MAX, f64::min), l);
+            let x1 = clip(pts.iter().map(|p| p.0).fold(f64::MIN, f64::max), l);
+            let y0 = clip(pts.iter().map(|p| p.1).fold(f64::MAX, f64::min), depth);
+            let y1 = clip(pts.iter().map(|p| p.1).fold(f64::MIN, f64::max), depth);
+            if x1 - x0 < 1e-6 || y1 - y0 < 1e-6 {
+                continue;
+            }
+            let name = match cut.kind {
+                CutKind::Cope => "cope",
+                CutKind::FlangeCut => "flange cut",
+                CutKind::AccessHole => "weld access hole",
+                CutKind::EndCut => continue,
+            };
+            let text = format!(
+                "{name} {:.0}x{:.0}",
+                cut.size.0 * 1000.0,
+                cut.size.1 * 1000.0
+            );
+            out.push((x0, x1, y0, y1, text));
+        }
+    }
+    out
+}
+
+/// How a region writes weld symbols (RFC 0010 §9): AWS A2.4 (the leg's size, as American
+/// practice and Brazilian steel shops write it) or ISO 2553 (the throat, "a5").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WeldConvention {
+    Aws,
+    Iso,
+}
+
+impl WeldConvention {
+    fn of(model: &Model) -> WeldConvention {
+        match crate::parts3d::hole_code(model) {
+            steel_domain::holes::HoleCode::En1090 => WeldConvention::Iso,
+            _ => WeldConvention::Aws,
+        }
+    }
+}
+
+/// A weld symbol with its arrow touching `at` from above and to the right: the reference
+/// line, the fillet triangle or the groove's sign below it (arrow side) and above it too for
+/// welds on both sides, the size before it (the leg by AWS A2.4, "a" and the throat by ISO
+/// 2553), segment length and pitch after it for intermittent welds, a circle for all-round
+/// welds and a flag for site welds.
+fn weld_symbol(d: &mut Dxf, at: [f64; 2], w: &steel_domain::welds::Weld, conv: WeldConvention) {
+    use steel_domain::welds::{GrooveShape, Weld, WeldSides};
+    let (sz, th) = (0.02, 0.025);
+    let elbow = [at[0] + 0.06, at[1] + 0.06];
+    // arrow
+    d.line("WELDS", at, elbow);
+    d.line("WELDS", at, [at[0] + 0.012, at[1] + 0.004]);
+    d.line("WELDS", at, [at[0] + 0.004, at[1] + 0.012]);
+    // reference line
+    let end = [elbow[0] + 0.2, elbow[1]];
+    d.line("WELDS", elbow, end);
+    let (x0, y) = (elbow[0] + 0.08, elbow[1]);
+    let both = w.sides() == WeldSides::Both;
+    let sides: &[f64] = if both { &[-1.0, 1.0] } else { &[-1.0] };
+    for &sg in sides {
+        match w {
+            Weld::Fillet { .. } => {
+                d.poly("WELDS", &[[x0, y], [x0, y + sg * sz], [x0 + sz, y]]);
+            }
+            Weld::FullPenetration { .. } | Weld::PartialPenetration { .. } => {
+                let shape = match w {
+                    Weld::FullPenetration { prep, .. } => prep.unwrap_or_default().shape,
+                    Weld::PartialPenetration { prep, .. } => prep.shape,
+                    _ => GrooveShape::SingleBevel,
+                };
+                match shape {
+                    // a bevel: the vertical leg and the slanted one
+                    GrooveShape::SingleBevel | GrooveShape::DoubleBevel => {
+                        d.line("WELDS", [x0, y], [x0, y + sg * sz]);
+                        d.line("WELDS", [x0, y], [x0 + sz, y + sg * sz]);
+                    }
+                    GrooveShape::SingleV | GrooveShape::DoubleV => {
+                        d.line("WELDS", [x0, y], [x0 - sz / 2.0, y + sg * sz]);
+                        d.line("WELDS", [x0, y], [x0 + sz / 2.0, y + sg * sz]);
+                    }
+                    GrooveShape::Square => {
+                        d.line("WELDS", [x0 - 0.004, y], [x0 - 0.004, y + sg * sz]);
+                        d.line("WELDS", [x0 + 0.004, y], [x0 + 0.004, y + sg * sz]);
+                    }
+                }
+            }
+        }
+        // the size before the symbol
+        let size = match (w, conv) {
+            (Weld::Fillet { .. }, WeldConvention::Aws) => {
+                w.leg().map(|l| format!("{:.0}", l * 1000.0))
+            }
+            (Weld::Fillet { throat, .. }, WeldConvention::Iso) => {
+                Some(format!("a{:.0}", throat * 1000.0))
+            }
+            (Weld::PartialPenetration { throat, .. }, _) => {
+                Some(format!("({:.0})", throat * 1000.0))
+            }
+            _ => None,
+        };
+        let ty = if sg < 0.0 { y - th - 0.004 } else { y + 0.006 };
+        if let Some(size) = size {
+            d.text("WELDS", [x0 - 0.055, ty], th, &size, false);
+        }
+        if let Weld::Fillet {
+            intermittent: Some(i),
+            ..
+        } = w
+        {
+            d.text(
+                "WELDS",
+                [x0 + sz + 0.01, ty],
+                th,
+                &format!("{:.0}-{:.0}", i.length * 1000.0, i.pitch * 1000.0),
+                false,
+            );
+        }
+    }
+    if matches!(w, Weld::Fillet { around: true, .. }) {
+        d.circle("WELDS", elbow, 0.008);
+    }
+    if w.site() {
+        // the flag: a staff up from the elbow and a pennant
+        let top = [elbow[0], elbow[1] + 0.05];
+        d.line("WELDS", elbow, top);
+        d.poly(
+            "WELDS",
+            &[top, [top[0] + 0.03, top[1] - 0.01], [top[0], top[1] - 0.02]],
+        );
+    }
+}
+
 fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
     use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
-    let mut d = Dxf::begin(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2)]);
+    let mut d = Dxf::begin(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2), ("WELDS", 3)]);
+    let conv = WeldConvention::of(model);
     let th = 0.04;
     match &e.kind {
         ElementKind::Member { axis, section, .. } => {
@@ -666,8 +914,14 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             d.line("STEEL", [0.0, s.tf], [l, s.tf]);
             d.line("STEEL", [0.0, s.d - s.tf], [l, s.d - s.tf]);
             let holes = member_holes(model, e, s.d);
-            for (x, y, dia) in &holes {
-                d.circle("HOLES", [*x, *y], dia / 2.0);
+            for h in &holes {
+                h.draw(&mut d);
+            }
+            // copes, flange cuts and weld access holes, outlined and dimensioned
+            for (x0, x1, y0, y1, text) in member_cuts(model, e, l, s.d) {
+                d.poly("HOLES", &[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+                let ty = if y1 >= s.d - 1e-9 { s.d + 0.02 } else { -0.06 };
+                d.text("TEXT", [x0, ty], th, &text, false);
             }
             d.text(
                 "TEXT",
@@ -688,7 +942,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     "TEXT",
                     [0.0, -0.1],
                     th,
-                    &format!("{} holes d{:.0}", holes.len(), holes[0].2 * 1000.0),
+                    &format!("{} holes {}", holes.len(), holes[0].label()),
                     false,
                 );
             }
@@ -722,7 +976,16 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 .and_then(|m| model.elements.get(m))
                 .map(|m| m.label())
                 .unwrap_or_default();
-            let hole = |d: &mut Dxf, x: f64, y: f64, dia: f64| d.circle("HOLES", [x, y], dia / 2.0);
+            // each hole at its code's size (RFC 0010); `along_x` says whether the member's axis
+            // runs along the drawing's x on this plate (for slots)
+            let code = crate::parts3d::hole_code(model);
+            let hole = |d: &mut Dxf,
+                        g: &steel_domain::connection::BoltGroup,
+                        x: f64,
+                        y: f64,
+                        along_x: bool| {
+                DrawnHole::of(code, g, g.hole_type(), (x, y), along_x).draw(d)
+            };
             let (w, h, t) = match &spec.template {
                 T::ShearTab {
                     plate_thickness,
@@ -730,8 +993,9 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     bolts,
                     lever,
                     edge,
-                    ..
+                    weld,
                 } => {
+                    // the layout's hole (positions and edges), as the plate is sized
                     let d0 = bolts.bolt.diameter + 0.002;
                     let lever = lever.unwrap_or(0.05);
                     let edge = edge.unwrap_or(1.5 * d0);
@@ -740,7 +1004,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         for j in 0..bolts.cols {
                             let y = plate_height / 2.0
                                 + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
-                            hole(&mut d, lever + j as f64 * bolts.gauge, y, d0);
+                            hole(&mut d, bolts, lever + j as f64 * bolts.gauge, y, true);
                         }
                     }
                     d.text(
@@ -750,14 +1014,16 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         "weld to the support along this edge",
                         false,
                     );
+                    weld_symbol(&mut d, [0.0, plate_height * 0.75], weld, conv);
                     (w, *plate_height, *plate_thickness)
                 }
                 T::EndPlate {
                     plate_thickness,
                     bolts,
                     edge,
-                    ..
+                    weld,
                 } => {
+                    // the layout's hole (edges), as the plate is sized
                     let d0 = bolts.bolt.diameter + 0.002;
                     let e1 = edge.unwrap_or(1.5 * d0);
                     let w = (bolts.cols - 1) as f64 * bolts.gauge + 2.0 * e1;
@@ -766,12 +1032,15 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         for j in 0..bolts.cols {
                             hole(
                                 &mut d,
+                                bolts,
                                 e1 + j as f64 * bolts.gauge,
                                 e1 + i as f64 * bolts.pitch,
-                                d0,
+                                false,
                             );
                         }
                     }
+                    // the beam welded to the plate in its middle
+                    weld_symbol(&mut d, [w / 2.0, h / 2.0], weld, conv);
                     (w, h, *plate_thickness)
                 }
                 T::BasePlate {
@@ -779,17 +1048,31 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     b,
                     l,
                     anchors,
+                    stiffeners,
                     ..
                 } => {
-                    let d0 = anchors.bolt.diameter + 0.006; // oversized holes for anchor rods
+                    let kind = crate::parts3d::anchor_hole(anchors);
                     for i in 0..anchors.rows {
                         for j in 0..anchors.cols {
                             let x = b / 2.0
                                 + (j as f64 - (anchors.cols - 1) as f64 / 2.0) * anchors.gauge;
                             let y = l / 2.0
                                 + (i as f64 - (anchors.rows - 1) as f64 / 2.0) * anchors.pitch;
-                            hole(&mut d, x, y, d0);
+                            DrawnHole::of(code, anchors, kind, (x, y), false).draw(&mut d);
                         }
+                    }
+                    // the column welded all round (5 mm throat), and the stiffeners' welds
+                    let around = steel_domain::welds::Weld::Fillet {
+                        throat: 0.005,
+                        length: *b,
+                        sides: None,
+                        around: true,
+                        intermittent: None,
+                        site: false,
+                    };
+                    weld_symbol(&mut d, [b / 2.0, l / 2.0], &around, conv);
+                    if let Some(st) = stiffeners {
+                        weld_symbol(&mut d, [b / 2.0, l * 0.9], &st.weld, conv);
                     }
                     (*b, *l, *plate_thickness)
                 }
@@ -837,22 +1120,21 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     bolts,
                     ..
                 } => {
-                    let d0 = bolts.bolt.diameter + 0.002;
                     let w = 2.0 * angle_leg - angle_thickness;
                     let clip = matches!(spec.template, T::ClipAngle { .. });
                     for i in 0..bolts.rows {
                         if clip {
                             let y = angle_length / 2.0
                                 + (i as f64 - (bolts.rows - 1) as f64 / 2.0) * bolts.pitch;
-                            hole(&mut d, angle_leg * 0.6, y, d0);
-                            hole(&mut d, w - angle_leg * 0.5, y, d0);
+                            hole(&mut d, bolts, angle_leg * 0.6, y, true);
+                            hole(&mut d, bolts, w - angle_leg * 0.5, y, false);
                         } else {
                             // the vertical leg: columns across the seat, rows down the leg
                             let x = w - angle_leg * 0.5 - i as f64 * bolts.pitch;
                             for j in 0..bolts.cols {
                                 let y = angle_length / 2.0
                                     + (j as f64 - (bolts.cols - 1) as f64 / 2.0) * bolts.gauge;
-                                hole(&mut d, x, y, d0);
+                                hole(&mut d, bolts, x, y, true);
                             }
                         }
                     }
@@ -875,6 +1157,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     b,
                     l,
                     bolts,
+                    weld,
                     ..
                 } => {
                     // bolts along the brace, from the free end of the plate
@@ -884,7 +1167,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                             let x =
                                 b / 2.0 + (j as f64 - (bolts.cols - 1) as f64 / 2.0) * bolts.gauge;
                             let y = l - 1.5 * d0 - i as f64 * bolts.pitch;
-                            hole(&mut d, x, y, d0);
+                            hole(&mut d, bolts, x, y, false);
                         }
                     }
                     d.text(
@@ -894,6 +1177,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         "weld to the joint along this edge",
                         false,
                     );
+                    weld_symbol(&mut d, [b * 0.25, 0.0], weld, conv);
                     (*b, *l, *plate_thickness)
                 }
                 T::RodEnd {
@@ -901,10 +1185,11 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     b,
                     l,
                     bolts,
+                    weld,
                     ..
                 } => {
-                    let d0 = bolts.bolt.diameter + 0.002;
-                    hole(&mut d, b / 2.0, l / 2.0, d0);
+                    hole(&mut d, bolts, b / 2.0, l / 2.0, false);
+                    weld_symbol(&mut d, [b * 0.25, 0.0], weld, conv);
                     (*b, *l, *plate_thickness)
                 }
                 // the outer flange plate, with the bolts of both sides of the joint
@@ -926,7 +1211,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                             for j in 0..g.cols {
                                 let x = w / 2.0 + (j as f64 - (g.cols - 1) as f64 / 2.0) * g.gauge;
                                 let y = mid + side * (first + i as f64 * g.pitch);
-                                hole(&mut d, x, y, d0);
+                                hole(&mut d, g, x, y, false);
                             }
                         }
                     }
@@ -1180,6 +1465,57 @@ mod tests {
         );
     }
 
+    /// A slot is drawn along the member's axis on the plate (x or y as the plate is drawn), or
+    /// across it, and labelled width × length.
+    #[test]
+    fn slots_follow_the_member_on_the_drawing() {
+        use steel_domain::connection::{BoltGroup, BoltSpec};
+        use steel_domain::holes::{HoleCode, HoleType, SlotDirection};
+        let g = BoltGroup {
+            bolt: BoltSpec::new("ASTM A325", 0.02),
+            rows: 1,
+            cols: 1,
+            pitch: 0.0,
+            gauge: 0.0,
+            hole: None,
+            head: None,
+        };
+        let slot = |direction| HoleType::LongSlot { direction };
+        let h = DrawnHole::of(
+            HoleCode::Nbr8800,
+            &g,
+            slot(SlotDirection::Along),
+            (0.0, 0.0),
+            true,
+        );
+        assert!((h.sx - 0.05).abs() < 1e-12 && (h.sy - 0.0215).abs() < 1e-12);
+        assert_eq!(h.label(), "22x50");
+        let h = DrawnHole::of(
+            HoleCode::Nbr8800,
+            &g,
+            slot(SlotDirection::Along),
+            (0.0, 0.0),
+            false,
+        );
+        assert!((h.sy - 0.05).abs() < 1e-12);
+        let h = DrawnHole::of(
+            HoleCode::Nbr8800,
+            &g,
+            slot(SlotDirection::Across),
+            (0.0, 0.0),
+            true,
+        );
+        assert!((h.sy - 0.05).abs() < 1e-12);
+        let round = DrawnHole::of(HoleCode::Nbr8800, &g, HoleType::Standard, (0.0, 0.0), true);
+        assert_eq!(round.label(), "d22");
+        // the slot's outline: two half-circles of 8 sides and two straight sides, no circle
+        let mut d = Dxf::begin(&[("HOLES", 1)]);
+        h.draw(&mut d);
+        let text = d.end();
+        assert!(!text.contains("CIRCLE"));
+        assert_eq!(text.lines().filter(|l| l.trim() == "LINE").count(), 18);
+    }
+
     /// Shop drawings of the example frame's steel beam (holes from its shear tab) and plates.
     #[test]
     fn steel_shop_drawings() {
@@ -1193,7 +1529,26 @@ mod tests {
         // CN1 is a 3-bolt shear tab at SB1's end: three holes 50 mm from that end
         let holes = member_holes(m, sb1, 0.257);
         assert_eq!(holes.len(), 3);
-        assert!(holes.iter().all(|h| (h.0 - (6.0 - 0.05)).abs() < 1e-9));
+        assert!(holes.iter().all(|h| (h.x - (6.0 - 0.05)).abs() < 1e-9));
+        // at the code's size: the example is Brazilian, NBR 8800's d + 1.5 mm
+        let cn1 = m.elements.values().find(|e| e.label() == "CN1").unwrap();
+        let d = match &cn1.kind {
+            ElementKind::Connection { params, .. } => {
+                steel_domain::connection::ConnectionSpec::from_params(params)
+                    .unwrap()
+                    .template
+                    .bolts()
+                    .unwrap()
+                    .bolt
+                    .diameter
+            }
+            _ => unreachable!(),
+        };
+        assert!(
+            holes
+                .iter()
+                .all(|h| (h.sx - (d + 0.0015)).abs() < 1e-9 && h.sx == h.sy)
+        );
         for name in ["SB1", "SC1", "CN1", "CN2", "BP1"] {
             let e = m.elements.values().find(|e| e.label() == name).unwrap();
             let dxf = detail_dxf(m, e).unwrap();
@@ -1202,5 +1557,14 @@ mod tests {
                 "{name}"
             );
         }
+        // RFC 0010 §9: the shear tab's weld symbol, by AWS A2.4 in Brazil (the leg, 7 mm for
+        // a 5 mm throat), and the base plate's all-round weld
+        let cn1 = detail_dxf(m, cn1).unwrap();
+        assert!(cn1.contains("WELDS"));
+        let texts: Vec<&str> = cn1.lines().map(str::trim).collect();
+        assert!(texts.contains(&"7"), "the leg as the size");
+        let bp1 = m.elements.values().find(|e| e.label() == "BP1").unwrap();
+        let bp1 = detail_dxf(m, bp1).unwrap();
+        assert!(bp1.contains("CIRCLE") && bp1.contains("WELDS"));
     }
 }

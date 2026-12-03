@@ -171,6 +171,24 @@ enum Cmd {
         #[arg(long)]
         exceptional_companions: Option<String>,
     },
+    /// Detailing settings (RFC 0010): shows the bolt system, the default bolt and anchor rod,
+    /// the level of detail and the detailing table in effect; the options change them first
+    /// ("default" returns one to the workspace's).
+    Detailing {
+        file: PathBuf,
+        /// inch | metric | default.
+        #[arg(long)]
+        bolt_system: Option<String>,
+        /// Default structural bolt standard ("ASTM A325") | default.
+        #[arg(long)]
+        bolt: Option<String>,
+        /// Default anchor rod standard ("F1554 Gr36") | default.
+        #[arg(long)]
+        anchor: Option<String>,
+        /// schematic | detailed.
+        #[arg(long)]
+        level_of_detail: Option<String>,
+    },
     /// Isolated footings under columns.
     #[command(subcommand)]
     Footing(FootingCmd),
@@ -2096,6 +2114,73 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (mut s, out) = open(cli, file)?;
             run_commands(&mut s, &out, vec![cmd], &intent, false)?;
         }
+        Cmd::Detailing {
+            file,
+            bolt_system,
+            bolt,
+            anchor,
+            level_of_detail,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let nullable = |v: &Option<String>| -> Option<Option<String>> {
+                v.as_deref().map(|v| {
+                    (!v.trim().eq_ignore_ascii_case("default")).then(|| v.trim().to_string())
+                })
+            };
+            let system = match nullable(bolt_system) {
+                None => None,
+                Some(None) => Some(None),
+                Some(Some(v)) => Some(parse_setting("bolt-system", &Some(v))?),
+            };
+            let patch = app_api::DetailingPatch {
+                bolt_system: system,
+                bolt: nullable(bolt),
+                anchor: nullable(anchor),
+                level_of_detail: parse_setting("level-of-detail", level_of_detail)?,
+            };
+            let change = if patch.is_empty() {
+                None
+            } else {
+                let ctx = ExecContext::local_human(Origin::Cli, "set detailing settings");
+                Some(s.execute(&[Command::SetDetailingSettings(patch)], &ctx)?)
+            };
+            let det = app_api::components::Detailing::of_model(s.model());
+            let ws = s.workspace();
+            let bolt = det.bolt(ws, false, 0.019);
+            let anchor = det.bolt(ws, true, 0.019);
+            let value = serde_json::json!({
+                "change": change,
+                "settings": s.model().detailing,
+                "detailing": det,
+                "default_bolt": bolt,
+                "default_anchor": anchor,
+            });
+            out.print(&value, || {
+                let mut t = String::new();
+                if let Some(r) = &change {
+                    t += &format!("rev {} · {}\n{}\n", r.revision, r.author, r.diff.join("\n"));
+                }
+                let id = |v: serde_json::Value| v.as_str().unwrap_or_default().to_string();
+                t += &format!(
+                    "bolt system {} · bolt {} · anchor rod {} · level of detail {} · table {}\n",
+                    id(serde_json::json!(det.bolt_system)),
+                    bolt.standard,
+                    anchor.standard,
+                    id(serde_json::json!(det.level_of_detail)),
+                    det.table.unwrap_or("—"),
+                );
+                if let Some(table) = det.rows {
+                    t += "  d       pitch  edge  gauge  plate  clip angle\n";
+                    for z in table.sizes() {
+                        t += &format!(
+                            "  {:<7} {:<6} {:<5} {:<6} {:<6} L{}×{}\n",
+                            z.d, z.pitch, z.edge, z.gauge, z.plate, z.angle_leg, z.angle_t
+                        );
+                    }
+                }
+                t
+            });
+        }
         Cmd::Combinations {
             file,
             approach,
@@ -2406,6 +2491,12 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 CatalogKind::PanelSeries => {
                     format!("panel series '{}', {} panels", c.id, c.panels.len())
                 }
+                CatalogKind::Detailing => format!(
+                    "detailing table '{}', {} bolt sizes, {} angle gauges",
+                    c.id,
+                    c.detail_sizes.len(),
+                    c.angles.len()
+                ),
             };
             println!(
                 "{}: ok, format {}, {what}, status {} ({})",

@@ -9,6 +9,7 @@
 //! - **Small, stable core**; domain-specific data (reinforcement, connection parameters)
 //!   lives in `Element::ext` under namespaced keys, typed by the domain crates.
 
+pub mod detailing;
 pub mod document;
 pub mod element;
 pub mod error;
@@ -18,6 +19,7 @@ pub mod parametric;
 pub mod section;
 pub mod tx;
 
+pub use detailing::{BoltSystem, DetailingSettings, LevelOfDetail};
 pub use document::{
     Document, FILE_EXTENSION, FORMAT_VERSION, MAX_FILE_BYTES, MergeConflict, MergeReport,
 };

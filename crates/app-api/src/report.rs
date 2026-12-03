@@ -295,16 +295,46 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
     }
     if !m.bolts.is_empty() {
         h += &format!(
-            "<h3>{}</h3><table><tr><th>{}</th><th>ϕ (mm)</th><th>n</th></tr>",
+            "<h3>{}</h3><table><tr><th>{}</th><th>ϕ</th><th>L</th><th>n</th><th>{}</th><th>{}</th></tr>",
             t("bom.bolts"),
-            t("bom.standard")
+            t("bom.standard"),
+            t("bom.nuts"),
+            t("bom.washers")
         );
         for l in &m.bolts {
+            let grade = steel_domain::catalog::bolt_grade(&l.standard);
+            let d = grade
+                .map(|g| g.label(l.diameter))
+                .unwrap_or_else(|| format!("{:.0} mm", l.diameter * 1000.0));
+            let len = l
+                .length
+                .map(|x| steel_domain::fasteners::length_label(l.diameter, x))
+                .unwrap_or_else(|| "—".into());
             h += &format!(
-                "<tr><td>{}</td><td>{:.0}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 esc(&l.standard),
-                l.diameter * 1000.0,
-                l.count
+                esc(&d),
+                esc(&len),
+                l.count,
+                l.nuts,
+                l.washers + l.bevelled_washers
+            );
+        }
+        h += "</table>";
+    }
+    if !m.welds.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th></th><th>mm</th><th></th><th>m</th><th>kg</th></tr>",
+            t("bom.welds")
+        );
+        for l in &m.welds {
+            h += &format!(
+                "<tr><td>{}</td><td>{:.0}</td><td>{}</td><td>{:.2}</td><td>{:.1}</td></tr>",
+                esc(&t(&format!("bom.weld_{}", l.kind))),
+                l.size * 1000.0,
+                esc(&t(if l.site { "bom.site" } else { "bom.shop" })),
+                l.length,
+                l.mass
             );
         }
         h += "</table>";

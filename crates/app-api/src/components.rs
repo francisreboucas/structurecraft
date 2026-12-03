@@ -18,6 +18,8 @@ use core_bim::{
 };
 use serde::{Deserialize, Serialize};
 use steel_domain::connection::{BoltSpec, MemberEnd};
+use steel_domain::detailing::DetailingTable;
+use steel_domain::fasteners::BoltSystem;
 
 use crate::Command;
 use crate::workspace::Workspace;
@@ -659,27 +661,82 @@ pub fn plate_at_least(ws: &Workspace, t: f64) -> f64 {
     ws.plates().and_then(|s| s.at_least(t)).unwrap_or(t)
 }
 
-/// A bolt (or anchor rod) of the workspace's catalog close to `d` (m).
+/// A bolt (or anchor rod) of the workspace's catalog close to `d` (m), of the workspace's
+/// default bolt system.
 pub fn default_bolt(ws: &Workspace, anchor: bool, d: f64) -> BoltSpec {
-    let grade = ws.bolts().and_then(|s| {
-        if anchor {
-            s.anchors().next()
-        } else {
-            // the high-strength bolt: A325, 8.8
-            s.bolts()
-                .find(|g| g.fub >= 800.0)
-                .or_else(|| s.bolts().next())
+    Detailing::of(ws, &core_bim::DetailingSettings::default()).bolt(ws, anchor, d)
+}
+
+/// The detailing a project works with (RFC 0010 §1, §5): its settings over the workspace's
+/// defaults, and the detailing table of its bolt system.
+#[derive(Debug, Clone, Serialize)]
+pub struct Detailing {
+    pub bolt_system: BoltSystem,
+    /// The default bolt and anchor rod standards, when the project sets them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bolt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    pub level_of_detail: core_bim::LevelOfDetail,
+    /// Id of the detailing table in use ("inch", "metric").
+    pub table: Option<&'static str>,
+    #[serde(skip)]
+    pub rows: Option<DetailingTable>,
+}
+
+impl Detailing {
+    pub fn of(ws: &Workspace, s: &core_bim::DetailingSettings) -> Detailing {
+        let bolt_system = match s.bolt_system {
+            Some(core_bim::BoltSystem::Inch) => BoltSystem::Inch,
+            Some(core_bim::BoltSystem::Metric) => BoltSystem::Metric,
+            None => ws.bolt_system,
+        };
+        let rows = steel_domain::detailing::table(bolt_system);
+        Detailing {
+            bolt_system,
+            bolt: s.bolt.clone(),
+            anchor: s.anchor.clone(),
+            level_of_detail: s.level_of_detail,
+            table: rows.map(|t| t.id()),
+            rows,
         }
-    });
-    match grade {
-        Some(g) => BoltSpec {
-            standard: g.standard.clone(),
-            diameter: g.nearest(d).unwrap_or(d),
-        },
-        None => BoltSpec {
-            standard: if anchor { "F1554 Gr36" } else { "ASTM A325" }.into(),
-            diameter: d,
-        },
+    }
+
+    /// The detailing of a model.
+    pub fn of_model(m: &core_bim::Model) -> Detailing {
+        Detailing::of(crate::workspace::workspace(&m.info.workspace), &m.detailing)
+    }
+
+    /// The default bolt (or anchor rod) close to `d` (m): the project's standard when it sets
+    /// one, else the series' first high-strength bolt (first anchor rod) of the bolt system.
+    pub fn bolt(&self, ws: &Workspace, anchor: bool, d: f64) -> BoltSpec {
+        let chosen = if anchor { &self.anchor } else { &self.bolt };
+        let grade = ws.bolts().and_then(|s| {
+            if let Some(g) = chosen.as_deref().and_then(|c| s.grade(c)) {
+                return Some(g);
+            }
+            let of_system = |g: &&steel_domain::catalog::BoltGrade| g.system() == self.bolt_system;
+            if anchor {
+                s.anchors().find(of_system).or_else(|| s.anchors().next())
+            } else {
+                // the high-strength bolt: A325, 8.8
+                s.bolts()
+                    .filter(of_system)
+                    .find(|g| g.fub >= 800.0)
+                    .or_else(|| s.bolts().find(of_system))
+                    .or_else(|| s.bolts().find(|g| g.fub >= 800.0))
+                    .or_else(|| s.bolts().next())
+            }
+        });
+        match grade {
+            Some(g) => BoltSpec::new(g.standard.clone(), g.nearest(d).unwrap_or(d)),
+            None => BoltSpec::new(
+                chosen
+                    .clone()
+                    .unwrap_or_else(|| if anchor { "F1554 Gr36" } else { "ASTM A325" }.into()),
+                d,
+            ),
+        }
     }
 }
 
@@ -730,32 +787,51 @@ fn group(bolt: &BoltSpec, rows: u32, cols: u32, pitch: f64, gauge: f64) -> serde
 /// thicknesses of the series. Every value can be edited afterwards.
 pub fn connection_preset(
     ws: &Workspace,
+    det: &Detailing,
     item: &Item,
     s: Sizes,
     at: Option<MemberEnd>,
 ) -> serde_json::Value {
-    let bolt = default_bolt(ws, false, if s.d > 0.35 { 0.022 } else { 0.019 });
+    let bolt = det.bolt(ws, false, if s.d > 0.35 { 0.022 } else { 0.019 });
+    let default_bolt = |_: &Workspace, anchor: bool, d: f64| det.bolt(ws, anchor, d);
     let d0 = bolt.diameter + 0.002;
-    let pitch = round_up(3.0 * bolt.diameter, 0.005).max(0.06);
-    let edge = round_up(1.5 * d0, 0.005);
-    // bolt rows that fit in the web's flat part
+    // the detailing table's pitch and edge for the bolt (RFC 0010 §5.1), else 3·d and 1.5·d0
+    let row = det.rows.and_then(|t| t.size(bolt.diameter));
+    let mm = |v: f64| v * 1e-3;
+    let pitch = row
+        .map(|r| mm(r.pitch))
+        .unwrap_or_else(|| round_up(3.0 * bolt.diameter, 0.005).max(0.06));
+    let edge = row
+        .map(|r| mm(r.edge))
+        .unwrap_or_else(|| round_up(1.5 * d0, 0.005));
     let flat = (s.d - 2.0 * s.tf - 0.04).max(0.08);
-    let rows = (((flat * 0.85 - 2.0 * edge) / pitch).floor() as u32 + 1).clamp(2, 8);
+    // bolt rows that fill the clear web (§5.2; the root radius taken as tf)
+    let rows = match det.rows {
+        Some(t) => t.rows(s.d, s.tf, s.tf, bolt.diameter).clamp(2, 10),
+        None => (((flat * 0.85 - 2.0 * edge) / pitch).floor() as u32 + 1).clamp(2, 8),
+    };
     let height = round_up((rows - 1) as f64 * pitch + 2.0 * edge, 0.01);
+    let plate = row.map(|r| mm(r.plate)).unwrap_or(0.008);
+    let end_gauge = row
+        .map(|r| mm(r.gauge))
+        .unwrap_or_else(|| round_up(s.bf * 0.6, 0.01).max(0.08));
+    let (clip_leg, clip_t) = row
+        .map(|r| (mm(r.angle_leg), mm(r.angle_t)))
+        .unwrap_or((if s.d > 0.35 { 0.1016 } else { 0.0762 }, 0.0063));
     let t = |v: f64| plate_at_least(ws, v);
     let weld =
         |length: f64| serde_json::json!({"type": "fillet", "throat": 0.005, "length": length});
     let mut v = match item.id {
         "shear_tab" => serde_json::json!({"template": "shear_tab",
-            "plate_thickness": t(s.tw.max(0.008)), "plate_height": height,
+            "plate_thickness": t(s.tw.max(plate)), "plate_height": height,
             "bolts": group(&bolt, rows, 1, pitch, 0.0), "weld": weld(height)}),
         "end_plate" => serde_json::json!({"template": "end_plate",
-            "plate_thickness": t(0.0125),
-            "bolts": group(&bolt, rows, 2, pitch, round_up(s.bf * 0.6, 0.01).max(0.08)),
+            "plate_thickness": t(plate.max(0.0125)),
+            "bolts": group(&bolt, rows, 2, pitch, end_gauge.min((s.bf - 2.0 * edge).max(0.08))),
             "weld": weld(height)}),
         "clip_angle" => serde_json::json!({"template": "clip_angle",
-            "angle_leg": if s.d > 0.35 { 0.1016 } else { 0.0762 },
-            "angle_thickness": t(0.0063), "angle_length": height,
+            "angle_leg": clip_leg,
+            "angle_thickness": t(clip_t), "angle_length": height,
             "bolts": group(&bolt, rows, 1, pitch, 0.0)}),
         "seat_angle" => serde_json::json!({"template": "seat_angle",
             "angle_leg": 0.1016, "angle_thickness": t(0.0125),
@@ -1229,7 +1305,13 @@ pub fn expand(
                         (MemberEnd::Start, &ends[from].0),
                         (MemberEnd::End, &ends[to].0),
                     ] {
-                        let mut s = connection_preset(ws, it, Sizes::default(), Some(at));
+                        let mut s = connection_preset(
+                            ws,
+                            &Detailing::of(ws, &m.detailing),
+                            it,
+                            Sizes::default(),
+                            Some(at),
+                        );
                         if rods {
                             // a turnbuckle on each rod, drawn at its lower end
                             s["turnbuckle"] = (matches!(

@@ -718,4 +718,123 @@ mod tests {
             assert!((steps.last().unwrap().value - v_rd).abs() < 1e-6);
         }
     }
+
+    /// A shear tab on `beam` with the given bolts (RFC 0010 §10 tests).
+    fn shear_tab(beam: &Element, bolts: serde_json::Value) -> Element {
+        let params = serde_json::from_value(serde_json::json!({
+            "template": "shear_tab", "at": "start", "plate_thickness": 0.0095,
+            "plate_height": 0.2, "bolts": bolts,
+            "weld": {"type": "fillet", "throat": 0.005, "length": 0.2}}))
+        .unwrap();
+        Element {
+            member_type: None,
+            id: Id::new(),
+            name: Some("CN1".into()),
+            level: None,
+            material: MaterialRef {
+                family: MaterialFamily::Steel,
+                grade: "A36".into(),
+            },
+            kind: ElementKind::Connection {
+                template: "shear_tab".into(),
+                members: vec![beam.id],
+                params,
+            },
+            ext: Default::default(),
+        }
+    }
+
+    /// RFC 0010 §10: slots running with the force need slip-critical bolts; threads excluded
+    /// must end in the ply under the nut; a coped end is checked for buckling, flexure and
+    /// block shear on what the cope leaves.
+    #[test]
+    fn connection_checks_of_holes_threads_and_copes() {
+        let e = beam();
+        let props = MemberProperties {
+            section: crate::catalog::lookup("W250x25.3").unwrap(),
+            e_modulus: material::E_STEEL,
+            unit_weight: crate::UNIT_WEIGHT,
+            thermal_expansion: crate::THERMAL_EXPANSION,
+        };
+        let r = MemberResult {
+            element: e.id,
+            combination: "ELU1".into(),
+            limit_state: LimitState::Uls,
+            n: 0.0,
+            v_max: 60_000.0,
+            m_max: 0.0,
+            deflection: 0.0,
+            length: 6.0,
+            m_pos: 0.0,
+            m_neg: 0.0,
+            m_minor: 0.0,
+            v_minor: 0.0,
+            stations: vec![],
+            strip: None,
+        };
+        let ctx = CheckContext {
+            element: &e,
+            props: &props,
+            results: vec![&r],
+        };
+        let bolts = |condition: &str, hole: serde_json::Value| {
+            serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.01905,
+                "condition": condition}, "rows": 2, "cols": 1, "pitch": 0.075, "gauge": 0.0,
+                "hole": hole})
+        };
+        let find = |out: &[CheckResult], k: &str| out.iter().find(|c| c.check == k).cloned();
+        // a long slot up the plate (with the shear) in bearing fails; slip critical passes
+        let slot = serde_json::json!({"type": "long_slot", "direction": "across"});
+        let out = Nbr8800.check_connection(&ctx, &shear_tab(&e, bolts("N", slot.clone())));
+        assert!(find(&out, "check.hole_type").unwrap().utilization > 1.0);
+        let out = Nbr8800.check_connection(&ctx, &shear_tab(&e, bolts("SC", slot)));
+        assert!(find(&out, "check.hole_type").unwrap().utilization < 1.0);
+        // a short slot along the beam (across the force) is fine in bearing, but bears less
+        // than a standard hole when it is long
+        let std_out =
+            Nbr8800.check_connection(&ctx, &shear_tab(&e, bolts("N", serde_json::Value::Null)));
+        assert!(find(&std_out, "check.hole_type").is_none());
+        let long = serde_json::json!({"type": "long_slot", "direction": "along"});
+        let out = Nbr8800.check_connection(&ctx, &shear_tab(&e, bolts("N", long)));
+        assert!(find(&out, "check.hole_type").is_none());
+        let (a, b) = (
+            find(&std_out, "check.bolt_bearing_plate").unwrap().capacity,
+            find(&out, "check.bolt_bearing_plate").unwrap().capacity,
+        );
+        assert!(b < a, "{b} < {a}");
+        // threads excluded: checked only for condition X
+        assert!(find(&std_out, "check.bolt_threads_excluded").is_none());
+        let x = Nbr8800.check_connection(&ctx, &shear_tab(&e, bolts("X", serde_json::Value::Null)));
+        let t = find(&x, "check.bolt_threads_excluded").unwrap();
+        assert!(t.capacity > 0.0 && t.demand >= 0.0);
+        // a 35 × 90 mm top cope
+        let cope = crate::cuts::CopeSize {
+            depth: 0.035,
+            length: 0.09,
+        };
+        let conn = shear_tab(&e, bolts("N", serde_json::Value::Null));
+        let out = crate::connection_checks::coped_beam(
+            crate::connection_checks::Family::Nbr8800,
+            ID,
+            &ctx,
+            &conn,
+            (Some(cope), None),
+        );
+        let fl = find(&out, "check.cope_flexure").unwrap();
+        assert!((fl.demand - 60_000.0 * 0.09).abs() < 1e-6);
+        let s = IShape::from(&props.section).unwrap();
+        assert!(fl.capacity > 0.0 && fl.capacity < s.wx * 345e6 / 1.10);
+        let bs = find(&out, "check.cope_block_shear").unwrap();
+        assert!(bs.capacity > 0.0 && (bs.demand - 60_000.0).abs() < 1e-6);
+        assert!(
+            crate::connection_checks::coped_beam(
+                crate::connection_checks::Family::Nbr8800,
+                ID,
+                &ctx,
+                &conn,
+                (None, None)
+            )
+            .is_empty()
+        );
+    }
 }

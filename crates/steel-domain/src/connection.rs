@@ -7,12 +7,43 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BoltSpec {
     /// "ASTM A325", "ISO 4014 8.8"
     pub standard: String,
     /// Nominal diameter (m).
     pub diameter: f64,
+    /// Thread condition: threads included (N) or excluded (X) from the shear planes, or slip
+    /// critical (SC) (RFC 0010 §3.1).
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub condition: crate::fasteners::BoltCondition,
+    /// Washers, when not the assembly's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub washers: Option<crate::fasteners::Washers>,
+    /// Bevelled washers (sloped flanges).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevelled: Option<crate::fasteners::Washers>,
+    /// A second (lock) nut.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub lock_nut: bool,
+    /// Length under the head (m) when the user fixes it; from the grip otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+impl BoltSpec {
+    /// A bolt of `standard` and diameter `d` (m) with the assembly's defaults.
+    pub fn new(standard: impl Into<String>, d: f64) -> BoltSpec {
+        BoltSpec {
+            standard: standard.into(),
+            diameter: d,
+            ..BoltSpec::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,14 +55,23 @@ pub struct BoltGroup {
     pub pitch: f64,
     /// Horizontal gauge (m).
     pub gauge: f64,
+    /// The holes the bolts go through (RFC 0010); standard holes when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hole: Option<crate::holes::HoleType>,
+    /// Which ply the bolts are inserted from (the head's side); the template's default when
+    /// omitted (RFC 0010 §3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<crate::fasteners::BoltSide>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Weld {
-    Fillet { throat: f64, length: f64 },
-    FullPenetration { length: f64 },
+impl BoltGroup {
+    /// The kind of hole of the group.
+    pub fn hole_type(&self) -> crate::holes::HoleType {
+        self.hole.unwrap_or_default()
+    }
 }
+
+pub use crate::welds::Weld;
 
 /// How the anchor rods of a base plate hold in the concrete.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +279,15 @@ pub enum ConnectionTemplate {
     WeldedSplice {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stagger: Option<f64>,
+        /// Groove preparation of the flanges (single bevel 45° when omitted) and of the web
+        /// (double bevel when omitted) (RFC 0010 §4).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flange_prep: Option<crate::welds::GroovePrep>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        web_prep: Option<crate::welds::GroovePrep>,
+        /// Welded on site (a field splice).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        site: bool,
     },
 }
 
@@ -257,6 +306,9 @@ pub enum MemberEnd {
 pub struct ConnectionSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<MemberEnd>,
+    /// Copes of a beam framing into a beam's web (RFC 0010 §6); computed when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cope: Option<crate::cuts::Copes>,
     #[serde(flatten)]
     pub template: ConnectionTemplate,
 }
@@ -307,10 +359,7 @@ impl ConnectionSpec {
                 .map(|_| ())
                 .ok_or_else(|| format!("unknown bolt standard '{}'", g.bolt.standard))
         };
-        let weld_ok = |w: &Weld| match w {
-            Weld::Fillet { throat, length } => pos(*throat) && pos(*length),
-            Weld::FullPenetration { length } => pos(*length),
-        };
+        let weld_ok = |w: &Weld| w.is_valid();
         let opt = |v: Option<f64>| v.is_none_or(pos);
         match &self.template {
             ConnectionTemplate::ShearTab {
@@ -471,7 +520,7 @@ impl ConnectionSpec {
                     return Err("the bolts do not fit in the splice plates".into());
                 }
             }
-            ConnectionTemplate::WeldedSplice { stagger } => {
+            ConnectionTemplate::WeldedSplice { stagger, .. } => {
                 if stagger.is_some_and(|s| !s.is_finite() || s < 0.0) {
                     return Err("the stagger of a welded splice is ≥ 0 (m)".into());
                 }
@@ -807,19 +856,15 @@ mod tests {
             plate_thickness: 0.008,
             plate_height: 0.2,
             bolts: BoltGroup {
-                bolt: BoltSpec {
-                    standard: "ASTM A325".into(),
-                    diameter: 0.016,
-                },
+                bolt: BoltSpec::new("ASTM A325", 0.016),
                 rows: 3,
                 cols: 1,
                 pitch: 0.07,
                 gauge: 0.0,
+                hole: None,
+                head: None,
             },
-            weld: Weld::Fillet {
-                throat: 0.005,
-                length: 0.2,
-            },
+            weld: Weld::fillet(0.005, 0.2),
             lever: None,
             edge: None,
         };
@@ -828,6 +873,7 @@ mod tests {
         assert_eq!(ConnectionTemplate::from_params(&p).unwrap(), c);
         let spec = ConnectionSpec {
             at: Some(MemberEnd::Start),
+            cope: None,
             template: c,
         };
         let (_, p) = spec.to_params();

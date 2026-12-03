@@ -156,6 +156,414 @@ fn guid() -> String {
     step_str(&ifc_guid(uuid::Uuid::new_v4()))
 }
 
+/// What the connections' export needs from the rest of the file.
+struct ConnectionCtx<'a> {
+    body: usize,
+    storeys: &'a BTreeMap<Option<core_bim::Id>, (usize, usize)>,
+    first_storey: (usize, usize),
+    levels: &'a [&'a core_bim::Level],
+    member_ids: &'a BTreeMap<uuid::Uuid, usize>,
+}
+
+/// A unit vector square to `a`.
+fn square_to(a: V3) -> V3 {
+    unit(cross(
+        a,
+        if a[2].abs() < 0.9 {
+            [0.0, 0.0, 1.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        },
+    ))
+}
+
+/// A faceted solid of hexahedra (four corners of one face, then the opposite four in the same
+/// order), each a closed shell; corners repeated at a wedge's ends are dropped from its faces.
+fn hexahedra_brep(st: &mut Step, solids: &[[V3; 8]], dz: f64) -> Vec<usize> {
+    const FACES: [[usize; 4]; 6] = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ];
+    let mut out = vec![];
+    for c in solids {
+        let mut faces = vec![];
+        for f in FACES {
+            let mut loop_pts: Vec<V3> = vec![];
+            for i in f {
+                let p = c[i];
+                let same = |q: &V3| len(sub(*q, p)) < 1e-9;
+                if !loop_pts.last().is_some_and(same) {
+                    loop_pts.push(p);
+                }
+            }
+            while loop_pts.len() > 1 && len(sub(loop_pts[0], *loop_pts.last().unwrap())) < 1e-9 {
+                loop_pts.pop();
+            }
+            if loop_pts.len() < 3 {
+                continue;
+            }
+            let ids: Vec<String> = loop_pts
+                .iter()
+                .map(|p| format!("#{}", st.point([p[0], p[1], p[2] - dz])))
+                .collect();
+            let lp = st.add(format!("IFCPOLYLOOP(({}))", ids.join(",")));
+            let fb = st.add(format!("IFCFACEOUTERBOUND(#{lp},.T.)"));
+            faces.push(format!("#{}", st.add(format!("IFCFACE((#{fb}))"))));
+        }
+        if faces.len() < 4 {
+            continue;
+        }
+        let shell = st.add(format!("IFCCLOSEDSHELL(({}))", faces.join(",")));
+        out.push(st.add(format!("IFCFACETEDBREP(#{shell})")));
+    }
+    out
+}
+
+/// A property set of already formatted values (`IFCLABEL('x')`) on `id`.
+fn property_set(st: &mut Step, id: usize, name: &str, props: &[(&str, String)]) {
+    let list: Vec<String> = props
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "#{}",
+                st.add(format!("IFCPROPERTYSINGLEVALUE('{k}',$,{v},$)"))
+            )
+        })
+        .collect();
+    let ps = st.add(format!(
+        "IFCPROPERTYSET({},$,{},$,({}))",
+        guid(),
+        step_str(name),
+        list.join(",")
+    ));
+    st.add(format!(
+        "IFCRELDEFINESBYPROPERTIES({},$,$,$,(#{id}),#{ps})",
+        guid()
+    ));
+}
+
+/// Whether the segment a→b passes through member `m`'s section box.
+fn crosses_member(m: &Element, a: V3, b: V3) -> bool {
+    let Some(f) = crate::parts3d::member_frame(m, steel_domain::connection::MemberEnd::Start)
+    else {
+        return false;
+    };
+    let Some(axis) = m.axis() else {
+        return false;
+    };
+    let l = len(sub(p3(&axis.end), p3(&axis.start)));
+    let z = crate::parts3d::sizes(m);
+    let (hd, hw) = (z.d / 2.0 + 1e-4, z.bf / 2.0 + 1e-4);
+    let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    (0..=10).any(|i| {
+        let t = i as f64 / 10.0;
+        let p = [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ];
+        let v = sub(p, f.o);
+        let u = dot(v, f.u);
+        (-1e-4..=l + 1e-4).contains(&u) && dot(v, f.h).abs() <= hd && dot(v, f.w).abs() <= hw
+    })
+}
+
+/// The connections (RFC 0010 §9): each an `IfcElementAssembly` of its plates (`IfcPlate`),
+/// bolts (`IfcMechanicalFastener`, BOLT, with diameter, length, nuts and washers) and welds
+/// (`IfcFastener`, WELD, with type, size, length and shop or site); the holes and cuts it
+/// makes in the members as `IfcVoidingFeature`s voiding them (HOLE, a SLOT user type, CUTOUT
+/// for copes, flange cuts and access holes, MITER for skewed ends).
+fn connections_ifc(
+    st: &mut Step,
+    model: &Model,
+    cx: &ConnectionCtx,
+    contained: &mut BTreeMap<usize, Vec<usize>>,
+    by_material: &mut BTreeMap<(String, &'static str), Vec<usize>>,
+) {
+    use crate::parts3d::{CutKind, PieceKind};
+    let body = cx.body;
+    for c in model.elements.values() {
+        let core_bim::ElementKind::Connection { members, .. } = &c.kind else {
+            continue;
+        };
+        let parts = crate::parts3d::connection_parts(model, c);
+        if parts.pieces.is_empty() {
+            continue;
+        }
+        let level = members
+            .first()
+            .and_then(|m| model.elements.get(m))
+            .and_then(|m| m.level);
+        let in_storey = level.is_some() && cx.storeys.contains_key(&level);
+        let (storey, storey_plc) = if in_storey {
+            cx.storeys[&level]
+        } else {
+            cx.first_storey
+        };
+        let elev = if in_storey {
+            cx.levels
+                .iter()
+                .find(|lv| Some(lv.id) == level)
+                .map(|lv| lv.elevation)
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let place = |st: &mut Step, p: V3, ax: V3, rd: V3| -> usize {
+            let loc = st.point([p[0], p[1], p[2] - elev]);
+            let a = st.dir(ax);
+            let r = st.dir(rd);
+            let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},#{a},#{r})"));
+            st.add(format!("IFCLOCALPLACEMENT(#{storey_plc},#{a3})"))
+        };
+        let shape_of = |st: &mut Step, kind: &str, items: &[usize]| -> usize {
+            let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();
+            let rep = st.add(format!(
+                "IFCSHAPEREPRESENTATION(#{body},'Body','{kind}',({}))",
+                list.join(",")
+            ));
+            st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
+        };
+        let mark = c.label();
+        let mut parts_ids = vec![];
+        // plates, each piece one plate
+        let mut plates = vec![];
+        for (i, piece) in parts.pieces.iter().enumerate() {
+            if piece.kind != PieceKind::Plate {
+                continue;
+            }
+            let breps = hexahedra_brep(st, &[piece.corners], elev);
+            if breps.is_empty() {
+                continue;
+            }
+            let shape = shape_of(st, "Brep", &breps);
+            let plc = place(st, [0.0, 0.0, elev], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            let id = st.add(format!(
+                "IFCPLATE({},$,{},$,'connection plate',#{plc},#{shape},{},.USERDEFINED.)",
+                guid(),
+                step_str(&format!("{mark}/{}", i + 1)),
+                step_str(&mark)
+            ));
+            plates.push(id);
+        }
+        by_material
+            .entry((c.material.grade.clone(), "steel"))
+            .or_default()
+            .extend(plates.iter().copied());
+        parts_ids.extend(plates);
+        // bolts: the shank and the head, from the plies' face on the head's side
+        for b in &parts.bolts {
+            let a = &b.assembly;
+            let z = a.size;
+            let wh = if a.washers.head() { z.washer_t } else { 0.0 };
+            let start = [
+                b.at[0] - b.axis[0] * wh,
+                b.at[1] - b.axis[1] * wh,
+                b.at[2] - b.axis[2] * wh,
+            ];
+            let plc = place(st, start, b.axis, square_to(b.axis));
+            let o = st.point([0.0; 3]);
+            let zd = st.dir([0.0, 0.0, 1.0]);
+            let shank_prof = st.add(format!(
+                "IFCCIRCLEPROFILEDEF(.AREA.,$,$,{})",
+                real(b.spec.diameter / 2.0)
+            ));
+            let pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{o},$,$)"));
+            let shank = st.add(format!(
+                "IFCEXTRUDEDAREASOLID(#{shank_prof},#{pos},#{zd},{})",
+                real(a.length)
+            ));
+            let head_prof = st.add(format!(
+                "IFCCIRCLEPROFILEDEF(.AREA.,$,$,{})",
+                real(z.head_width / 2.0)
+            ));
+            let ho = st.point([0.0, 0.0, -z.head_height]);
+            let hpos = st.add(format!("IFCAXIS2PLACEMENT3D(#{ho},$,$)"));
+            let head = st.add(format!(
+                "IFCEXTRUDEDAREASOLID(#{head_prof},#{hpos},#{zd},{})",
+                real(z.head_height)
+            ));
+            let shape = shape_of(st, "SweptSolid", &[shank, head]);
+            let name = format!(
+                "{} {}",
+                b.spec.standard,
+                steel_domain::fasteners::length_label(b.spec.diameter, a.length)
+            );
+            let id = st.add(format!(
+                "IFCMECHANICALFASTENER({},$,{},$,{},#{plc},#{shape},{},{},{},.BOLT.)",
+                guid(),
+                step_str(&name),
+                step_str(&b.spec.standard),
+                step_str(&mark),
+                real(b.spec.diameter),
+                real(a.length)
+            ));
+            let washers = a.washers.head() as u32 + a.washers.nut() as u32;
+            property_set(
+                st,
+                id,
+                "Pset_MechanicalFastenerBolt",
+                &[
+                    (
+                        "ThreadDiameter",
+                        format!("IFCPOSITIVELENGTHMEASURE({})", real(b.spec.diameter)),
+                    ),
+                    ("NutsCount", format!("IFCCOUNTMEASURE({})", a.nuts)),
+                    ("WashersCount", format!("IFCCOUNTMEASURE({washers})")),
+                ],
+            );
+            parts_ids.push(id);
+        }
+        // welds, drawn by their pieces
+        for w in &parts.welds {
+            let solids: Vec<[V3; 8]> = parts.pieces[w.pieces.0..w.pieces.1]
+                .iter()
+                .map(|p| p.corners)
+                .collect();
+            let breps = hexahedra_brep(st, &solids, elev);
+            let shape = if breps.is_empty() {
+                "$".to_string()
+            } else {
+                format!("#{}", shape_of(st, "Brep", &breps))
+            };
+            let plc = place(st, [0.0, 0.0, elev], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            let kind = if w.groove { "groove" } else { "fillet" };
+            let id = st.add(format!(
+                "IFCFASTENER({},$,{},$,{},#{plc},{shape},{},.WELD.)",
+                guid(),
+                step_str(&format!("{kind} {:.0} mm", w.size * 1000.0)),
+                step_str(kind),
+                step_str(&mark)
+            ));
+            property_set(
+                st,
+                id,
+                "StructureCraft_Weld",
+                &[
+                    ("Type", format!("IFCLABEL({})", step_str(kind))),
+                    (
+                        "Size",
+                        format!("IFCPOSITIVELENGTHMEASURE({})", real(w.size)),
+                    ),
+                    (
+                        "Length",
+                        format!("IFCPOSITIVELENGTHMEASURE({})", real(w.length)),
+                    ),
+                    (
+                        "Site",
+                        format!("IFCBOOLEAN({})", if w.site { ".T." } else { ".F." }),
+                    ),
+                ],
+            );
+            parts_ids.push(id);
+        }
+        // the assembly
+        let plc = place(st, [0.0, 0.0, elev], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let asm = st.add(format!(
+            "IFCELEMENTASSEMBLY({},$,{},$,'connection',#{plc},$,{},.NOTDEFINED.,.USERDEFINED.)",
+            step_str(&ifc_guid(c.id.0)),
+            step_str(&mark),
+            step_str(&mark)
+        ));
+        contained.entry(storey).or_default().push(asm);
+        if !parts_ids.is_empty() {
+            let list: Vec<String> = parts_ids.iter().map(|i| format!("#{i}")).collect();
+            st.add(format!(
+                "IFCRELAGGREGATES({},$,$,$,#{asm},({}))",
+                guid(),
+                list.join(",")
+            ));
+        }
+        // the holes and cuts in the members
+        let joined: Vec<(usize, &Element, usize)> = members
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| model.elements.get(m).map(|m| (i, m)))
+            .filter_map(|(i, m)| cx.member_ids.get(&m.id.0).map(|id| (i, m, *id)))
+            .collect();
+        let void =
+            |st: &mut Step, host: usize, kind: &str, user: &str, plc: usize, shape: usize| {
+                let f = st.add(format!(
+                    "IFCVOIDINGFEATURE({},$,{},$,{},#{plc},#{shape},$,{kind})",
+                    guid(),
+                    step_str(user),
+                    if kind == ".USERDEFINED." {
+                        step_str(user)
+                    } else {
+                        "$".to_string()
+                    }
+                ));
+                st.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{host},#{f})", guid()));
+            };
+        for h in parts.holes.iter().filter(|h| h.in_members) {
+            let (a, b) = (h.from, h.to);
+            let depth = len(sub(b, a));
+            if depth < 1e-9 {
+                continue;
+            }
+            let axis = unit(sub(b, a));
+            let slot = h.length > h.width + 1e-9;
+            for (_, m, host) in &joined {
+                if !crosses_member(m, a, b) {
+                    continue;
+                }
+                let rd = if slot { h.slot } else { square_to(axis) };
+                let plc = place(st, a, axis, rd);
+                let prof = if slot {
+                    st.add(format!(
+                        "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,{},{},{})",
+                        real(h.length),
+                        real(h.width),
+                        real(h.width / 2.0 - 1e-6)
+                    ))
+                } else {
+                    st.add(format!(
+                        "IFCCIRCLEPROFILEDEF(.AREA.,$,$,{})",
+                        real(h.width / 2.0)
+                    ))
+                };
+                let o = st.point([0.0; 3]);
+                let zd = st.dir([0.0, 0.0, 1.0]);
+                let pos = st.add(format!("IFCAXIS2PLACEMENT3D(#{o},$,$)"));
+                let solid = st.add(format!(
+                    "IFCEXTRUDEDAREASOLID(#{prof},#{pos},#{zd},{})",
+                    real(depth)
+                ));
+                let shape = shape_of(st, "SweptSolid", &[solid]);
+                if slot {
+                    void(st, *host, ".USERDEFINED.", "SLOT", plc, shape);
+                } else {
+                    void(st, *host, ".HOLE.", "hole", plc, shape);
+                }
+            }
+        }
+        for cut in &parts.cuts {
+            let (kind, name) = match cut.kind {
+                CutKind::Cope => (".CUTOUT.", "cope"),
+                CutKind::FlangeCut => (".CUTOUT.", "flange cut"),
+                CutKind::AccessHole => (".CUTOUT.", "weld access hole"),
+                CutKind::EndCut => (".MITER.", "end cut"),
+            };
+            for (i, _, host) in &joined {
+                if cut.member.is_some_and(|m| m != *i) {
+                    continue;
+                }
+                let breps = hexahedra_brep(st, &[cut.corners], elev);
+                if breps.is_empty() {
+                    continue;
+                }
+                let shape = shape_of(st, "Brep", &breps);
+                let plc = place(st, [0.0, 0.0, elev], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+                void(st, *host, kind, name, plc, shape);
+            }
+        }
+    }
+}
+
 /// The centreline of a bar as an `IfcIndexedPolyCurve`: its points and its segments, each a
 /// line (two 1-based point indices) or an arc (start, a point on it, end).
 struct Centreline {
@@ -409,6 +817,8 @@ pub fn ifc(model: &Model, generator: &str) -> String {
     let mut by_material: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
     let mut psets = vec![];
     let mut hosts: Vec<(usize, usize, &Element)> = vec![];
+    // each member's IFC entity, for the holes and cuts that void it
+    let mut member_ids: BTreeMap<uuid::Uuid, usize> = BTreeMap::new();
     for e in model.elements.values() {
         let (Some(axis), Some(kind)) = (e.axis(), e.member_kind()) else {
             continue;
@@ -556,6 +966,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
         if e.material.family == MaterialFamily::Concrete {
             hosts.push((id, placement, e));
         }
+        member_ids.insert(e.id.0, id);
         psets.push((id, e.label(), section, e.rotation()));
     }
     // reinforcement of concrete members: one IfcReinforcingBar per bar, placed in its host and
@@ -896,6 +1307,19 @@ pub fn ifc(model: &Model, generator: &str) -> String {
             .push(id);
         psets.push((id, e.label(), name, 0.0));
     }
+    connections_ifc(
+        &mut st,
+        model,
+        &ConnectionCtx {
+            body,
+            storeys: &storeys,
+            first_storey,
+            levels: &levels,
+            member_ids: &member_ids,
+        },
+        &mut contained,
+        &mut by_material,
+    );
     for (storey, items) in &contained {
         let list: Vec<String> = items.iter().map(|i| format!("#{i}")).collect();
         st.add(format!(
@@ -1398,6 +1822,43 @@ mod tests {
                 assert!(n >= 1 && n <= defined, "#{n} undefined");
             }
         }
+    }
+
+    /// RFC 0010 §9: each connection is an assembly of its plates, one IfcMechanicalFastener
+    /// per bolt and one IfcFastener per weld line, and voids the members with its holes.
+    #[test]
+    fn ifc_connections_have_fasteners_welds_and_voids() {
+        let m = model();
+        let (mut conns, mut bolts, mut welds, mut member_holes) = (0, 0, 0, 0);
+        for c in m.elements.values() {
+            if let core_bim::ElementKind::Connection { .. } = c.kind {
+                let p = crate::parts3d::connection_parts(&m, c);
+                if p.pieces.is_empty() {
+                    continue;
+                }
+                conns += 1;
+                bolts += p.bolts.len();
+                welds += p.welds.len();
+                member_holes += p.holes.iter().filter(|h| h.in_members).count();
+            }
+        }
+        assert!(
+            conns > 0 && bolts > 0 && welds > 0,
+            "{conns} {bolts} {welds}"
+        );
+        let text = ifc(&m, "test");
+        assert_eq!(text.matches("=IFCELEMENTASSEMBLY(").count(), conns);
+        assert_eq!(text.matches("=IFCMECHANICALFASTENER(").count(), bolts);
+        assert_eq!(text.matches("=IFCFASTENER(").count(), welds);
+        assert!(text.contains(".BOLT.)") && text.contains(".WELD.)"));
+        assert!(text.contains("'Pset_MechanicalFastenerBolt'"));
+        // every bolt hole in a member voids at least that member
+        let voids = text.matches("=IFCVOIDINGFEATURE(").count();
+        assert!(
+            voids >= member_holes && member_holes > 0,
+            "{voids} {member_holes}"
+        );
+        assert_eq!(voids, text.matches("=IFCRELVOIDSELEMENT(").count());
     }
 
     /// The slab floor's beams and columns carry bars: the IFC has one IfcReinforcingBar per bar

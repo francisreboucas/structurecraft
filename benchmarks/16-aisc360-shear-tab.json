@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "AISC 360-22 shear tab: 3 A325 M20, 10 mm A36 plate, 5 mm fillets",
-  "source": "ANSI/AISC 360-22 J3.6 (Fnv = 0.450·Fu), J3.10 (1.2·lc·t·Fu ≤ 2.4·d·t·Fu), J4.2 (shear yielding φ = 1.00, rupture φ = 0.75), J2.4 (FEXX = 482 MPa); closed-form references",
+  "source": "ANSI/AISC 360-22 J3.6 (Fnv = 0.450·Fu), J3.10 (1.2·lc·t·Fu ≤ 2.4·d·t·Fu), J4.2 (shear yielding φ = 1.00, rupture φ = 0.75), J2.4 (FEXX = 482 MPa), standard hole 22 mm for M20 (Table J3.3M); closed-form references",
   "workspace": "us",
   "solver": "frame",
   "self_weight": false,
@@ -142,7 +142,7 @@
       "check": "check.bolt_bearing_plate",
       "code": "aisc360",
       "field": "capacity",
-      "value": 123120.0,
+      "value": 122400.0,
       "tol": 1e-06
     },
     {
@@ -158,7 +158,7 @@
       "check": "check.plate_shear_rupture",
       "code": "aisc360",
       "field": "capacity",
-      "value": 297360.0,
+      "value": 295200.0,
       "tol": 1e-06
     },
     {

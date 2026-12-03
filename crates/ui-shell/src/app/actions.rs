@@ -519,7 +519,7 @@ impl StructureApp {
     }
 
     pub(crate) fn ribbon(&mut self, ui: &mut Ui) {
-        let logo = self.logo_texture(ui.ctx()).id();
+        let logo = self.logo_small(ui.ctx(), 20.0).id();
         let (proposals, issues) = self
             .session
             .as_ref()

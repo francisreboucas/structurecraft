@@ -202,6 +202,8 @@ struct Palette {
 
 pub struct StructureApp {
     logo: Option<egui::TextureHandle>,
+    /// The logo reduced for the title bar, and the pixel size it was made for.
+    logo_small: Option<(u32, egui::TextureHandle)>,
     session: Option<Session>,
     locale: Locale,
     units: UnitSystem,
@@ -390,6 +392,7 @@ impl StructureApp {
             .collect::<Vec<_>>();
         let mut app = Self {
             logo: None,
+            logo_small: None,
             session: None,
             locale,
             units,

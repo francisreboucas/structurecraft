@@ -369,7 +369,6 @@ impl StructureApp {
         let subtitle = tr(l, &format!("ui.nature.{}", before.nature.id()));
         let spec = Spec {
             id: "case-dialog",
-            icon: Icon::Load,
             title: &title,
             subtitle: &subtitle,
             width: 480.0,
@@ -419,7 +418,6 @@ impl StructureApp {
         let subtitle = t("ui.combo.subtitle");
         let spec = Spec {
             id: "combo-dialog",
-            icon: Icon::Settings,
             title: &title,
             subtitle: &subtitle,
             width: 520.0,

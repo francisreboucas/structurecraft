@@ -722,6 +722,7 @@ impl StructureApp {
             Action::Language(l) => self.locale = l,
             Action::Units(u) => self.units = u,
             Action::Help => self.help_open = true,
+            Action::About => self.about_open = true,
             Action::Solver(k) => {
                 if let Some(s) = self.session.as_mut() {
                     s.set_solver(k);

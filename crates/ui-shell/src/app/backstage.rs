@@ -98,7 +98,8 @@ impl StructureApp {
         }
     }
 
-    /// The back arrow, the project commands, the Recent and Export pages, preferences and help.
+    /// The back arrow, the project commands, the Recent and Export pages, preferences, help and
+    /// About.
     fn backstage_side(&self, ui: &mut Ui, page: Page) -> Option<Do> {
         let l = self.locale;
         let c = self.cmd_context();
@@ -178,7 +179,15 @@ impl StructureApp {
         ui.add_space(8.0);
         ui.separator();
         ui.add_space(8.0);
-        commands(ui, &[Action::Preferences, Action::Help, Action::Quit]);
+        commands(
+            ui,
+            &[
+                Action::Preferences,
+                Action::Help,
+                Action::About,
+                Action::Quit,
+            ],
+        );
         todo
     }
 

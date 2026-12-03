@@ -1594,3 +1594,16 @@ ui.imposed.rotation = Rotation
 ui.imposed.rotation_hint = Global axes, right-hand rule. Free degrees of freedom of the base ignore it.
 ui.imposed.submit = Apply displacement
 ui.intent.imposed = Support displacement ({ $case })
+
+## About window
+ui.cmd.about = About StructureCraft
+ui.about.authors = Authors
+ui.about.version = Version
+ui.about.license = License
+ui.about.repo = Repository
+ui.about.credits = Credits
+ui.about.built_with = Built with Rust, egui and wgpu.
+ui.about.font_credit = Interface font: IBM Plex Sans (SIL Open Font License 1.1).
+ui.about.early = Early stage: the code checks are still partial. Do not use for real design work.
+ui.about.copy = Copy version info
+ui.about.copied = Copied

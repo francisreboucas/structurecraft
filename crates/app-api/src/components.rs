@@ -76,8 +76,8 @@ impl Discipline {
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     // steel
-    BeamBeam,
-    BeamColumn,
+    Splices,
+    Connections,
     Bases,
     Bracing,
     // general
@@ -87,8 +87,8 @@ pub enum Category {
 
 impl Category {
     pub const ALL: [Category; 6] = [
-        Category::BeamBeam,
-        Category::BeamColumn,
+        Category::Splices,
+        Category::Connections,
         Category::Bases,
         Category::Bracing,
         Category::RoofWalls,
@@ -97,8 +97,8 @@ impl Category {
     /// i18n key of the group title.
     pub fn label(self) -> &'static str {
         match self {
-            Category::BeamBeam => "comp.cat.beam_beam",
-            Category::BeamColumn => "comp.cat.beam_column",
+            Category::Splices => "comp.cat.splices",
+            Category::Connections => "comp.cat.connections",
             Category::Bases => "comp.cat.bases",
             Category::Bracing => "comp.cat.bracing",
             Category::RoofWalls => "comp.cat.roof_walls",
@@ -107,10 +107,32 @@ impl Category {
     }
     pub fn discipline(self) -> Discipline {
         match self {
-            Category::BeamBeam | Category::BeamColumn | Category::Bases | Category::Bracing => {
+            Category::Splices | Category::Connections | Category::Bases | Category::Bracing => {
                 Discipline::Steel
             }
             Category::RoofWalls | Category::Access => Discipline::General,
+        }
+    }
+}
+
+/// The joint a connection makes: which members meet there. A property of the item, not a
+/// group of the panel: a shear tab is the same detail whether it frames a beam into a girder
+/// or into a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Joint {
+    /// A beam framing into another beam (a secondary beam into a girder).
+    BeamBeam,
+    /// A beam framing into a column.
+    BeamColumn,
+}
+
+impl Joint {
+    /// i18n key of the name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Joint::BeamBeam => "comp.joint.beam_beam",
+            Joint::BeamColumn => "comp.joint.beam_column",
         }
     }
 }
@@ -143,6 +165,8 @@ pub struct Item {
     /// Number shown beside the name, as catalogs of detailing tools do.
     pub number: u32,
     pub categories: &'static [Category],
+    /// The joints a connection can make (none for splices, bases and components).
+    pub joints: &'static [Joint],
     /// The connection template ("clip_angle") or the component ("stair") it creates.
     pub creates: &'static str,
     pub connection: bool,
@@ -160,9 +184,15 @@ impl Item {
     pub fn discipline(&self) -> Discipline {
         self.categories[0].discipline()
     }
+    /// The same item, making these joints.
+    const fn at(mut self, joints: &'static [Joint]) -> Self {
+        self.joints = joints;
+        self
+    }
 }
 
 use Category as C;
+use Joint as J;
 
 const fn conn(
     id: &'static str,
@@ -176,6 +206,7 @@ const fn conn(
         id,
         number,
         categories,
+        joints: &[],
         creates,
         connection: true,
         pick,
@@ -194,6 +225,7 @@ const fn comp(
         id,
         number,
         categories,
+        joints: &[],
         creates: id,
         connection: false,
         pick,
@@ -206,7 +238,7 @@ pub const ITEMS: &[Item] = &[
     conn(
         "bolted_splice",
         1001,
-        &[C::BeamBeam],
+        &[C::Splices],
         "bolted_splice",
         Pick::TwoBeams,
         &["emenda", "tala", "splice", "parafusada", "bolted"],
@@ -214,7 +246,7 @@ pub const ITEMS: &[Item] = &[
     conn(
         "welded_splice",
         1002,
-        &[C::BeamBeam],
+        &[C::Splices],
         "welded_splice",
         Pick::TwoBeams,
         &["emenda", "solda", "penetração", "splice", "welded", "cjp"],
@@ -222,7 +254,7 @@ pub const ITEMS: &[Item] = &[
     conn(
         "shear_tab",
         1003,
-        &[C::BeamBeam, C::BeamColumn],
+        &[C::Connections],
         "shear_tab",
         Pick::BeamEnd,
         &[
@@ -232,11 +264,12 @@ pub const ITEMS: &[Item] = &[
             "shear tab",
             "flexível",
         ],
-    ),
+    )
+    .at(&[J::BeamBeam, J::BeamColumn]),
     conn(
         "clip_angle",
         1004,
-        &[C::BeamBeam, C::BeamColumn],
+        &[C::Connections],
         "clip_angle",
         Pick::BeamEnd,
         &[
@@ -246,11 +279,12 @@ pub const ITEMS: &[Item] = &[
             "web angle",
             "double angle",
         ],
-    ),
+    )
+    .at(&[J::BeamBeam, J::BeamColumn]),
     conn(
         "end_plate",
         1005,
-        &[C::BeamColumn],
+        &[C::Connections],
         "end_plate",
         Pick::BeamEnd,
         &[
@@ -259,15 +293,17 @@ pub const ITEMS: &[Item] = &[
             "end plate",
             "header plate",
         ],
-    ),
+    )
+    .at(&[J::BeamColumn]),
     conn(
         "seat_angle",
         1006,
-        &[C::BeamColumn],
+        &[C::Connections],
         "seat_angle",
         Pick::BeamEnd,
         &["apoio", "consolo", "cantoneira de apoio", "seat", "seated"],
-    ),
+    )
+    .at(&[J::BeamColumn]),
     conn(
         "base_plate",
         1010,
@@ -1310,6 +1346,22 @@ mod tests {
             .flat_map(|d| d.categories())
             .collect();
         assert_eq!(listed, Category::ALL);
+    }
+
+    /// Beam to beam and beam to column are kinds of connection, said of the item, not groups.
+    #[test]
+    fn only_connections_say_which_members_they_join() {
+        for it in ITEMS {
+            if !it.joints.is_empty() {
+                assert!(it.connection, "{} is not a connection", it.id);
+                assert_eq!(it.categories, &[Category::Connections], "{}", it.id);
+            }
+            if it.categories.contains(&Category::Connections) {
+                assert!(!it.joints.is_empty(), "{} joins nothing", it.id);
+            }
+        }
+        let tab = item("shear_tab").unwrap();
+        assert_eq!(tab.joints, &[Joint::BeamBeam, Joint::BeamColumn]);
     }
 
     #[test]

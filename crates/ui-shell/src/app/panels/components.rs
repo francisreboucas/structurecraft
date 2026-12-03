@@ -716,6 +716,10 @@ impl StructureApp {
                 || desc.contains(&q)
                 || it.number.to_string().contains(&q)
                 || it.aliases.iter().any(|a| a.contains(&q))
+                || it
+                    .joints
+                    .iter()
+                    .any(|j| tr(l, j.label()).to_lowercase().contains(&q))
         };
         let active = self.comp_tool.as_ref().map(|c| c.item.id);
         let mut chosen: Option<(&'static Item, bool)> = None;
@@ -896,6 +900,23 @@ impl StructureApp {
                                                             l,
                                                             &format!("{}.desc", it.label()),
                                                         ));
+                                                        if !it.joints.is_empty() {
+                                                            let joints = it
+                                                                .joints
+                                                                .iter()
+                                                                .map(|j| tr(l, j.label()))
+                                                                .collect::<Vec<_>>()
+                                                                .join(", ");
+                                                            ui.label(
+                                                                RichText::new(tra(
+                                                                    l,
+                                                                    "comp.ui.joints",
+                                                                    &[("joints", &joints)],
+                                                                ))
+                                                                .small()
+                                                                .color(tok.text_weak),
+                                                            );
+                                                        }
                                                     });
                                                     if resp.double_clicked() {
                                                         chosen = Some((it, true));

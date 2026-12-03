@@ -23,12 +23,13 @@ The panel has two levels: the **discipline**, then its **groups**.
 
 | Discipline | Groups | Numbers |
 |---|---|---|
-| Steel structure | beam to beam, beam to column, bases and anchorage, bracing | 1000–1999 |
+| Steel structure | splices, connections, bases and anchorage, bracing | 1000–1999 |
 | Concrete structure | (none yet) | 2000–2999 |
 | Building extras | roof and walls (cladding), stairs and guardrails | 3000–3999 |
 
-A group belongs to one discipline and an item to one discipline (it may sit in several of its
-groups, like a shear tab under beam to beam and beam to column). Building extras are what a
+A group belongs to one discipline and an item to one discipline. Which members a connection
+joins (beam to beam, beam to column) is a property of the item (`joints`, shown on its card and
+searchable), not a group: a shear tab is one detail wherever it frames. Building extras are what a
 building needs whatever its structure: they are not part of the frame being designed, and
 new ones that belong to no construction system (finishes, equipment supports) go there.
 The numbers are reserved by discipline so that adding an item never renumbers its neighbours.

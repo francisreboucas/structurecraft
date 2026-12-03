@@ -45,14 +45,14 @@ jobs:
       - run: cargo test --workspace --locked
 
   msrv:
-    name: Minimum Rust version (1.95)
+    name: Minimum Rust version (1.96)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      # keep in sync with `rust-version` in Cargo.toml (eframe/egui 0.36 need 1.95)
+      # keep in sync with `rust-version` in Cargo.toml (RustPython's parser 0.16.5 needs 1.96, eframe/egui 0.36 need 1.95)
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
         with:
-          toolchain: "1.95"
+          toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --workspace --all-targets --locked
 

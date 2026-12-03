@@ -1,0 +1,19 @@
+# Example plugin package (RFC 0009): an external design code. The protocol is described in
+# crates/app-api/src/plugins/mod.rs.
+#   stcad plugin install examples/plugins/demo-asd
+#   stcad check project.stcad --code demo-asd
+# or, without installing it: STCAD_PLUGINS=examples/plugins/demo-asd stcad check …
+format = 2
+id = "demo-asd"
+version = "0.1.0"
+name = { en-US = "Allowable stress demo", pt-BR = "Demonstração de tensões admissíveis" }
+description = { en-US = "A simplified allowable stress check of steel beams: it shows the protocol, it is not a design code.", pt-BR = "Verificação simplificada de vigas de aço por tensões admissíveis: mostra o protocolo, não é uma norma." }
+authors = ["StructureCraft contributors"]
+license = "GPL-3.0-or-later"
+command = ["python", "asd.py"]
+
+[[code]]
+id = "demo-asd:2024"
+aliases = ["demo-asd"]
+family = "steel"
+workspaces = ["*"]

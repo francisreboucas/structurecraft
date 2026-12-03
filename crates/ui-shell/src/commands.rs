@@ -56,6 +56,7 @@ pub enum Action {
     ShowChecks(Option<&'static str>),
     ShowIssues,
     ShowHistory,
+    ShowScript,
     ShowProposals,
     ConnectAgent,
     View(View),
@@ -503,6 +504,7 @@ fn toggle_label(p: Panel) -> &'static str {
         Panel::History => "ui.cmd.panel.history",
         Panel::Proposals => "ui.cmd.panel.proposals",
         Panel::Components => "ui.cmd.panel.components",
+        Panel::Script => "ui.cmd.panel.script",
         Panel::Viewport => "ui.panel.viewport",
     }
 }

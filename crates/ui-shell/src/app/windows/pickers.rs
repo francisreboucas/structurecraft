@@ -91,11 +91,15 @@ enum Origin {
     Manufacturer,
     Illustrative,
     User,
+    /// A table of a plugin package (RFC 0009).
+    Plugin,
 }
 
 impl Origin {
     fn of(c: &catalog::CatalogFile) -> Self {
-        if c.user {
+        if c.plugin.is_some() {
+            Origin::Plugin
+        } else if c.user {
             Origin::User
         } else if c.status == "official" {
             Origin::Manufacturer
@@ -108,13 +112,14 @@ impl Origin {
             Origin::Manufacturer => "ui.pick.origin_manufacturer",
             Origin::Illustrative => "ui.pick.origin_illustrative",
             Origin::User => "ui.pick.origin_user",
+            Origin::Plugin => "ui.pick.origin_plugin",
         }
     }
     fn color(self, t: &crate::theme::Tokens) -> egui::Color32 {
         match self {
             Origin::Manufacturer => t.ok,
             Origin::Illustrative => t.warn,
-            Origin::User => t.accent,
+            Origin::User | Origin::Plugin => t.accent,
         }
     }
 }

@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.96"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/francisreboucas/structurecraft"
 authors = ["Francis Rebouças <francisreboucas@gmail.com>"]
@@ -41,6 +41,7 @@ concrete-domain = { path = "crates/concrete-domain" }
 app-api = { path = "crates/app-api" }
 mcp-server = { path = "crates/mcp-server" }
 solids = { path = "crates/solids" }
+python = { path = "crates/python" }
 render3d = { path = "crates/render3d" }
 
 [workspace.lints.rust]

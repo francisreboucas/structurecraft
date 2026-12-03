@@ -83,16 +83,23 @@ pub enum Category {
     // general
     RoofWalls,
     Access,
+    // the items of plugin packages (RFC 0009), last in their discipline
+    SteelPlugins,
+    ConcretePlugins,
+    GeneralPlugins,
 }
 
 impl Category {
-    pub const ALL: [Category; 6] = [
+    pub const ALL: [Category; 9] = [
         Category::Splices,
         Category::Connections,
         Category::Bases,
         Category::Bracing,
+        Category::SteelPlugins,
+        Category::ConcretePlugins,
         Category::RoofWalls,
         Category::Access,
+        Category::GeneralPlugins,
     ];
     /// i18n key of the group title.
     pub fn label(self) -> &'static str {
@@ -103,6 +110,9 @@ impl Category {
             Category::Bracing => "comp.cat.bracing",
             Category::RoofWalls => "comp.cat.roof_walls",
             Category::Access => "comp.cat.access",
+            Category::SteelPlugins | Category::ConcretePlugins | Category::GeneralPlugins => {
+                "comp.cat.plugins"
+            }
         }
     }
     pub fn discipline(self) -> Discipline {
@@ -110,7 +120,11 @@ impl Category {
             Category::Splices | Category::Connections | Category::Bases | Category::Bracing => {
                 Discipline::Steel
             }
-            Category::RoofWalls | Category::Access => Discipline::General,
+            Category::RoofWalls | Category::Access | Category::GeneralPlugins => {
+                Discipline::General
+            }
+            Category::SteelPlugins => Discipline::Steel,
+            Category::ConcretePlugins => Discipline::Concrete,
         }
     }
 }
@@ -155,6 +169,51 @@ pub enum Pick {
     TwoPoints,
     /// Two or more parallel members (cladding over purlins or girts).
     Supports,
+    /// Nothing: the parameters say where it goes (plugin components).
+    Nothing,
+}
+
+impl Pick {
+    /// The pick a plugin manifest names (`two_points`, `none`…).
+    pub fn from_manifest(s: &str) -> Pick {
+        match s {
+            "beam_end" => Pick::BeamEnd,
+            "two_beams" => Pick::TwoBeams,
+            "brace_end" => Pick::BraceEnd,
+            "column" => Pick::Column,
+            "two_columns" => Pick::TwoColumns,
+            "two_points" => Pick::TwoPoints,
+            "supports" => Pick::Supports,
+            _ => Pick::Nothing,
+        }
+    }
+}
+
+/// What a plugin item carries beyond an [`Item`]: its package, names and parameters.
+#[derive(Debug, Clone)]
+pub struct PluginItem {
+    pub package: String,
+    pub package_name: crate::plugins::LocalText,
+    /// The component; for a generator, its name, description and parameters (pick `none`).
+    pub decl: crate::plugins::manifest::ComponentDecl,
+    /// A generator (`generate` command) rather than a component.
+    pub generator: bool,
+}
+
+impl PluginItem {
+    /// The command an Apply runs for a generator item, with the selection.
+    pub fn generate(
+        &self,
+        params: serde_json::Map<String, serde_json::Value>,
+        selection: Vec<String>,
+    ) -> Command {
+        Command::Generate {
+            plugin: self.package.clone(),
+            generator: self.decl.id.clone(),
+            params,
+            selection,
+        }
+    }
 }
 
 /// One entry of the panel.
@@ -173,12 +232,33 @@ pub struct Item {
     pub pick: Pick,
     /// Search words beyond the name (regional jargon, both languages).
     pub aliases: &'static [&'static str],
+    /// The component of a plugin package (RFC 0009); built-in items have none.
+    #[serde(skip)]
+    pub plugin: Option<&'static PluginItem>,
 }
 
 impl Item {
-    /// i18n key of the name; the description is `<key>.desc`.
+    /// i18n key of the name; the description is `<key>.desc`. Plugin items have their own
+    /// texts: [`Item::plugin_text`].
     pub fn label(&self) -> String {
         format!("comp.item.{}", self.id)
+    }
+
+    /// A plugin item's name and description in `locale`.
+    pub fn plugin_text(&self, locale: &str) -> Option<(String, String)> {
+        let p = self.plugin?;
+        let desc = p
+            .decl
+            .description
+            .as_ref()
+            .map(|d| d.get(locale).to_string())
+            .unwrap_or_default();
+        Some((
+            p.decl.name.get(locale).to_string(),
+            format!("{desc}\n({})", p.package_name.get(locale))
+                .trim()
+                .to_string(),
+        ))
     }
     /// The discipline of its groups.
     pub fn discipline(&self) -> Discipline {
@@ -211,6 +291,7 @@ const fn conn(
         connection: true,
         pick,
         aliases,
+        plugin: None,
     }
 }
 
@@ -230,6 +311,7 @@ const fn comp(
         connection: false,
         pick,
         aliases,
+        plugin: None,
     }
 }
 
@@ -457,17 +539,110 @@ pub const ITEMS: &[Item] = &[
     ),
 ];
 
+/// Every item: the built-in ones, then the components of the active plugin packages (numbered
+/// from 9000 in load order; ids `plugin:<package>:<component>`).
+pub fn items() -> &'static [&'static Item] {
+    static ALL: std::sync::OnceLock<Vec<&'static Item>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut out: Vec<&'static Item> = ITEMS.iter().collect();
+        let mut number = 9000;
+        for p in crate::plugins::registry().active() {
+            let Some(m) = &p.manifest else { continue };
+            for c in &m.components {
+                let plugin: &'static PluginItem = Box::leak(Box::new(PluginItem {
+                    package: m.id.clone(),
+                    package_name: m.name.clone(),
+                    decl: c.clone(),
+                    generator: false,
+                }));
+                let category: &'static [Category] = match c.discipline.as_str() {
+                    "steel" => &[Category::SteelPlugins],
+                    "concrete" => &[Category::ConcretePlugins],
+                    _ => &[Category::GeneralPlugins],
+                };
+                let id: &'static str =
+                    Box::leak(format!("plugin:{}:{}", m.id, c.id).into_boxed_str());
+                out.push(Box::leak(Box::new(Item {
+                    id,
+                    number,
+                    categories: category,
+                    creates: "plugin",
+                    connection: false,
+                    pick: Pick::from_manifest(&c.pick),
+                    aliases: &[],
+                    joints: &[],
+                    plugin: Some(plugin),
+                })));
+                number += 1;
+            }
+            // generators sit beside the components, in the general discipline
+            for g in &m.generators {
+                let plugin: &'static PluginItem = Box::leak(Box::new(PluginItem {
+                    package: m.id.clone(),
+                    package_name: m.name.clone(),
+                    decl: crate::plugins::manifest::ComponentDecl {
+                        id: g.id.clone(),
+                        pick: "none".into(),
+                        discipline: "general".into(),
+                        prefix: String::new(),
+                        name: g.name.clone(),
+                        description: g.description.clone(),
+                        params: g.params.clone(),
+                    },
+                    generator: true,
+                }));
+                let id: &'static str =
+                    Box::leak(format!("generator:{}:{}", m.id, g.id).into_boxed_str());
+                out.push(Box::leak(Box::new(Item {
+                    id,
+                    number,
+                    categories: &[Category::GeneralPlugins],
+                    creates: "generate",
+                    connection: false,
+                    pick: Pick::Nothing,
+                    aliases: &[],
+                    joints: &[],
+                    plugin: Some(plugin),
+                })));
+                number += 1;
+            }
+        }
+        out
+    })
+}
+
 pub fn item(id: &str) -> Option<&'static Item> {
-    ITEMS.iter().find(|i| i.id == id)
+    items().iter().copied().find(|i| i.id == id)
+}
+
+/// The item of a plugin component.
+pub fn plugin_item(package: &str, component: &str) -> Option<&'static Item> {
+    item(&format!("plugin:{package}:{component}"))
 }
 
 /// The catalog as JSON (MCP `list_catalog`, `stcad catalog`): every item with its discipline.
 pub fn catalog_json() -> serde_json::Value {
-    ITEMS
+    items()
         .iter()
         .map(|it| {
             let mut v = serde_json::to_value(it).unwrap_or_default();
             v["discipline"] = serde_json::to_value(it.discipline()).unwrap_or_default();
+            if let Some((name, description)) = it.plugin_text("en-US") {
+                let p = it.plugin.expect("a plugin item");
+                v["name"] = name.into();
+                v["description"] = description.into();
+                v["plugin"] = p.package.clone().into();
+                v["params"] = serde_json::to_value(&p.decl.params).unwrap_or_default();
+                v["spec"] = if p.generator {
+                    serde_json::json!({"op": "generate", "plugin": p.package,
+                        "generator": p.decl.id, "params": {}})
+                } else {
+                    serde_json::json!({
+                        "component": "plugin", "plugin": p.package, "id": p.decl.id,
+                        "members": [], "points": [], "params": {},
+                    })
+                };
+            }
             v
         })
         .collect()
@@ -731,6 +906,20 @@ pub enum ComponentSpec {
         #[serde(default)]
         material: Option<String>,
     },
+    /// A component of a plugin package (RFC 0009), built by its process from the picks and
+    /// the parameters its manifest declares (defaults fill the missing ones).
+    Plugin {
+        /// The package id.
+        plugin: String,
+        /// The component id in the package.
+        id: String,
+        #[serde(default)]
+        members: Vec<String>,
+        #[serde(default)]
+        points: Vec<[f64; 3]>,
+        #[serde(default)]
+        params: serde_json::Map<String, serde_json::Value>,
+    },
     /// Cladding panels (roof or wall) over two or more parallel supports (purlins, girts,
     /// beams): one panel field spanning from the first to the last support, sitting on them,
     /// and the panel's weight as a G load on each support by its tributary width. `panel` is a
@@ -752,18 +941,28 @@ impl ComponentSpec {
             ComponentSpec::Stair { .. } => "stair",
             ComponentSpec::Guardrail { .. } => "guardrail",
             ComponentSpec::Cladding { .. } => "cladding",
+            ComponentSpec::Plugin { .. } => "plugin",
         }
     }
 
     /// The mark prefix of a component of this kind.
-    pub fn prefix(&self) -> &'static str {
+    pub fn prefix(&self) -> String {
+        if let ComponentSpec::Plugin { plugin, id, .. } = self {
+            return crate::plugins::registry()
+                .active_package(plugin)
+                .and_then(|(_, m)| m.component(id))
+                .map(crate::plugins::Manifest::prefix_of)
+                .unwrap_or_else(|| "PG".into());
+        }
         match self {
             ComponentSpec::XBracing { .. } => "CV",
             ComponentSpec::TensionRods { .. } => "TR",
             ComponentSpec::Stair { .. } => "ESC",
             ComponentSpec::Guardrail { .. } => "GC",
             ComponentSpec::Cladding { .. } => "PN",
+            ComponentSpec::Plugin { .. } => unreachable!("handled above"),
         }
+        .to_string()
     }
 
     /// A component of the panel's item: its spec with the picks filled in and the rest left to
@@ -774,6 +973,20 @@ impl ComponentSpec {
         points: &[[f64; 3]],
         ws: &Workspace,
     ) -> Option<Self> {
+        if let Some(p) = self::item(item).and_then(|i| i.plugin) {
+            return Some(ComponentSpec::Plugin {
+                plugin: p.package.clone(),
+                id: p.decl.id.clone(),
+                members: members.to_vec(),
+                points: points.to_vec(),
+                params: p
+                    .decl
+                    .params
+                    .iter()
+                    .filter_map(|x| x.default.clone().map(|d| (x.key.clone(), d)))
+                    .collect(),
+            });
+        }
         let two = |v: &[String]| (v.len() >= 2).then(|| [v[0].clone(), v[1].clone()]);
         let pts = (points.len() >= 2).then(|| (points[0], points[1]));
         Some(match item {
@@ -929,6 +1142,18 @@ pub fn expand(
     spec: &ComponentSpec,
     name: &str,
 ) -> Result<Expansion, String> {
+    if let ComponentSpec::Plugin {
+        plugin,
+        id,
+        members,
+        points,
+        params,
+    } = spec
+    {
+        return crate::plugins::requests::expand_component(
+            m, ws, plugin, id, members, points, params, name,
+        );
+    }
     let el = |r: &str| -> Result<&core_bim::Element, String> {
         let id = m.resolve(r).map_err(|e| e.to_string())?;
         Ok(&m.elements[&id])
@@ -1277,6 +1502,7 @@ pub fn expand(
                 }
             }
         }
+        ComponentSpec::Plugin { .. } => unreachable!("expanded by its plugin above"),
     }
     Ok(Expansion {
         commands: cmds,

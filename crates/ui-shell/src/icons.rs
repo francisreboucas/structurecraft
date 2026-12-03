@@ -69,10 +69,12 @@ pub enum Icon {
     Theme,
     Close,
     Quit,
+    /// Python scripts.
+    Script,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 55] = [
+    pub const ALL: [Icon; 56] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -128,6 +130,7 @@ impl Icon {
         Icon::Theme,
         Icon::Close,
         Icon::Quit,
+        Icon::Script,
     ];
 
     fn source(self) -> &'static str {
@@ -192,6 +195,7 @@ impl Icon {
             Icon::Theme => svg!("theme"),
             Icon::Close => svg!("close"),
             Icon::Quit => svg!("quit"),
+            Icon::Script => svg!("script"),
         }
     }
 }

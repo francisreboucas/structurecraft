@@ -1461,4 +1461,18 @@ fn collaborate_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
+    group(ui, &t("ui.ribbon.group.automation"), None, |ui| {
+        fire(
+            big(
+                ui,
+                Icon::Script,
+                None,
+                &t("ui.rb.script"),
+                s,
+                st.open_panels.contains(&Panel::Script),
+            ),
+            Action::ShowScript,
+            out,
+        );
+    });
 }

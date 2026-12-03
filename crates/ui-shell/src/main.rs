@@ -9,6 +9,8 @@ use ui_shell::app::{Args, StructureApp};
 
 fn main() -> eframe::Result<()> {
     let args = Args::parse(std::env::args().skip(1));
+    // the plugins hand their catalogs over before anything looks a section up
+    app_api::plugins::registry();
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([900.0, 600.0])

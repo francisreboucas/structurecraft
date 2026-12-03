@@ -5,6 +5,8 @@
 //! need the same thing, it belongs here. This guarantees feature parity
 //! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
+pub mod bar_checks;
+pub mod bars;
 pub mod bench;
 pub mod bom;
 pub mod command;
@@ -19,14 +21,15 @@ pub mod parts3d;
 pub mod plugins;
 pub mod report;
 pub mod resolver;
+pub mod schedule;
 pub mod scripting;
 pub mod section_outline;
 pub mod session;
 pub mod workspace;
 
 pub use command::{
-    COMMANDS, Command, CommandSpec, LoadCaseField, Nbr8681Patch, command_schema, grid_commands,
-    grid_name, parse_spacing,
+    COMMANDS, Command, CommandSpec, DetailingPatch, LoadCaseField, Nbr8681Patch, command_schema,
+    grid_commands, grid_name, parse_spacing,
 };
 pub use error::ApiError;
 pub use session::{

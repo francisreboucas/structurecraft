@@ -269,6 +269,8 @@ pub struct ViewOptions {
     pub show_loads: bool,
     pub show_labels: bool,
     pub show_grid: bool,
+    /// Draw the bars of concrete elements, the concrete see-through (RFC 0011 §8).
+    pub show_rebar: bool,
 }
 
 impl Default for ViewOptions {
@@ -279,6 +281,7 @@ impl Default for ViewOptions {
             show_loads: true,
             show_labels: true,
             show_grid: true,
+            show_rebar: false,
         }
     }
 }

@@ -983,6 +983,7 @@ dependencies = [
  "i18n",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

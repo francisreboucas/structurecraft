@@ -42,9 +42,27 @@ const EPS_CU: f64 = 0.0035;
 /// Resisting moment of a rectangular section (width `b`, depth `h` in the bending plane)
 /// with symmetric bars `as_face` at `d'` from each face, under the design axial force `nd`
 /// (compression positive). Rectangular stress block (0.85·fcd over 0.8·x), εcu = 3.5 ‰,
-/// elastic-perfectly plastic steel. `None` when `nd` exceeds the section's crushing load.
-pub fn m_rd(b: f64, h: f64, as_face: f64, d_prime: f64, fcd: f64, nd: f64) -> Option<f64> {
-    section::m_resist(b, h, as_face, d_prime, stress_block(fcd), rebar_steel(), nd)
+/// elastic-perfectly plastic steel of design strength `fyd`. `None` when `nd` exceeds the
+/// section's crushing load.
+#[allow(clippy::too_many_arguments)]
+pub fn m_rd(
+    b: f64,
+    h: f64,
+    as_face: f64,
+    d_prime: f64,
+    fcd: f64,
+    fyd: f64,
+    nd: f64,
+) -> Option<f64> {
+    section::m_resist(
+        b,
+        h,
+        as_face,
+        d_prime,
+        stress_block(fcd),
+        rebar_steel(fyd),
+        nd,
+    )
 }
 
 fn stress_block(fcd: f64) -> section::Block {
@@ -55,11 +73,8 @@ fn stress_block(fcd: f64) -> section::Block {
     }
 }
 
-fn rebar_steel() -> section::Steel {
-    section::Steel {
-        fy: material::fyd(),
-        es: ES,
-    }
+fn rebar_steel(fyd: f64) -> section::Steel {
+    section::Steel { fy: fyd, es: ES }
 }
 
 /// Design moment of one axis of a braced column with the local second-order effects of the
@@ -175,8 +190,9 @@ fn oblique_bending(ctx: &CheckContext, b: f64, h: f64, fcd: f64) -> Option<Check
                 nu,
                 "y",
             );
-            let rx = m_rd(b, h, as_face, d_prime, fcd, nd);
-            let ry = m_rd(h, b, as_face, d_prime, fcd, nd);
+            let fyd = material::fyd_of(ctx.element);
+            let rx = m_rd(b, h, as_face, d_prime, fcd, fyd, nd);
+            let ry = m_rd(h, b, as_face, d_prime, fcd, fyd, nd);
             let ratio = match (&sx, &sy, rx, ry) {
                 (Some(x), Some(y), Some(cx), Some(cy)) if cx > 0.0 && cy > 0.0 => {
                     x.0 / cx + y.0 / cy
@@ -402,14 +418,15 @@ impl DesignCode for Nbr6118 {
             let Some(c) = material::grade(&ctx.element.material.grade) else {
                 return vec![];
             };
-            let (fcd, fyd) = (c.fcd(), material::fyd());
+            let fcd = c.fcd();
             return slab::check(
                 ctx,
                 &slab::Rules {
                     code: ID,
                     flexure_clause: "17.2.2 / 19.3.3.2",
                     as_min: &|h, _| (0.67 * 0.0015 * h, "0.67·ρmin·b·h (19.3.3.2, ρmin = 0.15 %)"),
-                    strength: &|d, as_| {
+                    strength: &|d, as_, fyk| {
+                        let fyd = fyk / material::GAMMA_S;
                         let x = as_ * fyd / (0.68 * fcd);
                         let m = as_ * fyd * (d - 0.4 * x);
                         let used = if x / d <= 0.45 { m } else { 0.0 };
@@ -434,6 +451,7 @@ impl DesignCode for Nbr6118 {
                             ],
                         )
                     },
+                    fyk: material::fyk_or(ctx.element, material::FYK),
                     deflection_ratio: 250.0,
                     deflection_clause: "13.3, Table 13.3 (L/250)",
                 },
@@ -442,6 +460,8 @@ impl DesignCode for Nbr6118 {
         let Some(c) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };
+        // the element's bars (RFC 0011): CA-50 unless its reinforcement names a grade
+        let fyd = material::fyd_of(ctx.element);
         let Some(SectionRef::Rectangular { b, h }) = ctx.element.section().cloned() else {
             return vec![];
         };
@@ -513,7 +533,7 @@ impl DesignCode for Nbr6118 {
                         && let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d)
                     {
                         let z = d - 0.4 * x;
-                        let as_calc = md / (material::fyd() * z);
+                        let as_calc = md / (fyd * z);
                         let as_min = 0.0015 * b * h;
                         let as_req = as_calc.max(as_min);
                         let mut steps = base.clone();
@@ -536,8 +556,8 @@ impl DesignCode for Nbr6118 {
                             S::q(
                                 "fyd",
                                 "step.fyd",
-                                "fyk / γs (CA-50, γs = 1.15)",
-                                material::fyd(),
+                                "fyk / γs (γs = 1.15)",
+                                fyd,
                                 Quantity::Stress,
                             ),
                             S::q(
@@ -616,7 +636,7 @@ impl DesignCode for Nbr6118 {
                     let d = d_top.unwrap_or(d);
                     if let Some(x) = neutral_axis(md, b, d, fcd).filter(|x| *x <= 0.45 * d) {
                         let z = d - 0.4 * x;
-                        let as_calc = md / (material::fyd() * z);
+                        let as_calc = md / (fyd * z);
                         let as_min = 0.0015 * b * h;
                         let as_req = as_calc.max(as_min);
                         let mut steps = vec![
@@ -653,8 +673,8 @@ impl DesignCode for Nbr6118 {
                             S::q(
                                 "fyd",
                                 "step.fyd",
-                                "fyk / γs (CA-50, γs = 1.15)",
-                                material::fyd(),
+                                "fyk / γs (γs = 1.15)",
+                                fyd,
                                 Quantity::Stress,
                             ),
                             S::q(
@@ -797,12 +817,13 @@ impl DesignCode for Nbr6118 {
                     );
                     // Stirrups, Model I (17.4.2.2): VRd3 = Vc + Vsw, with Vc = Vc0 in bending
                     // (no axial force), the minimum ratio (17.4.1.1.1) and the maximum spacing
-                    // (18.3.3.2). Vertical two-leg stirrups, CA-50 (fywk = fyk).
+                    // (18.3.3.2). Vertical two-leg stirrups of the element's stirrup grade.
                     let fctm = 0.3 * c.fck_mpa().powf(2.0 / 3.0) * 1e6;
                     let fctd = 0.7 * fctm / material::GAMMA_C;
                     let vc0 = 0.6 * fctd * b * d;
-                    let fywd = material::fyd().min(435e6);
-                    let rho_min = 0.2 * fctm / material::FYK;
+                    let fywk = material::fywk_or(ctx.element, material::FYK);
+                    let fywd = (fywk / material::GAMMA_S).min(435e6);
+                    let rho_min = 0.2 * fctm / fywk;
                     let asw_s_min = rho_min * b;
                     let asw_s_calc = (r.v_max - vc0).max(0.0) / (0.9 * d * fywd);
                     let asw_s_req = asw_s_calc.max(asw_s_min);
@@ -1090,7 +1111,7 @@ impl DesignCode for Nbr6118 {
                     ctx,
                     ID,
                     "17.3.5.3.1",
-                    (0.15 * n_max / material::fyd()).max(0.004 * b * h),
+                    (0.15 * n_max / fyd).max(0.004 * b * h),
                     "max(0.15·Nd/fyd; 0.004·Ac)",
                 ));
                 if let Some(c) = oblique_bending(ctx, b, h, fcd) {
@@ -1100,7 +1121,7 @@ impl DesignCode for Nbr6118 {
                     let ac = b * h;
                     let (as_min, _, provided) =
                         reinforcement::column_steel(ctx.element, 0.004 * ac, COLUMN_D_PRIME);
-                    let fsd = material::fyd().min(420e6);
+                    let fsd = fyd.min(420e6);
                     let n_rd = 0.85 * fcd * ac + as_min * fsd;
                     out.push(
                         ctx.result(
@@ -1176,16 +1197,16 @@ mod tests {
         let (b, h, d) = (0.20, 0.40, 0.04);
         let fcd = 30e6 / 1.4;
         let as_face = 0.004 * b * h / 2.0;
-        let m0 = m_rd(b, h, as_face, d, fcd, 0.0).unwrap();
+        let m0 = m_rd(b, h, as_face, d, fcd, material::fyd(), 0.0).unwrap();
         // bounded by the steel couple plus a small concrete contribution
         let steel = as_face * material::fyd() * (h - 2.0 * d);
         assert!(m0 > 0.9 * steel && m0 < 1.3 * steel, "{m0} vs {steel}");
         // moderate compression increases the moment (below the balance point)
-        let m1 = m_rd(b, h, as_face, d, fcd, 300e3).unwrap();
+        let m1 = m_rd(b, h, as_face, d, fcd, material::fyd(), 300e3).unwrap();
         assert!(m1 > m0, "{m1} <= {m0}");
         // beyond the crushing load there is no capacity
         let n_max = 0.85 * fcd * b * h + 2.0 * as_face * 420e6;
-        assert!(m_rd(b, h, as_face, d, fcd, n_max * 1.01).is_none());
+        assert!(m_rd(b, h, as_face, d, fcd, material::fyd(), n_max * 1.01).is_none());
     }
 
     /// Approximate curvature by hand: 25×25 C30, Nd = 800 kN, le = 3 m, no first-order moment.

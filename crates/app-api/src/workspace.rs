@@ -12,6 +12,8 @@ use core_bim::{Combination, CombinationSettings, LoadCase};
 use design_codes::{combinations, nbr8681};
 use i18n::UnitSystem;
 use serde::Serialize;
+use steel_domain::fasteners::BoltSystem;
+use steel_domain::holes::HoleCode;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Workspace {
@@ -45,6 +47,12 @@ pub struct Workspace {
     pub plate_series: &'static str,
     /// Id of the series of bolts and anchor rods (`catalogs/bolts-*.toml`).
     pub bolt_series: &'static str,
+    /// Whose table gives the bolt holes (RFC 0010).
+    pub holes: HoleCode,
+    /// The bolt system new connections default to (RFC 0010 §1): inch in Brazil (civil
+    /// construction) and the United States, metric in Europe and India. A project can change
+    /// it (`set_detailing_settings`).
+    pub bolt_system: BoltSystem,
     /// Id of the panel series (cladding) of the region.
     pub panel_series: &'static str,
     /// Reinforcing steel the region's concrete code assumes (the bars' grade in exports).
@@ -89,6 +97,8 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["V", "P", "CV"],
         plate_series: "br",
         bolt_series: "br",
+        bolt_system: BoltSystem::Inch,
+        holes: HoleCode::Nbr8800,
         panel_series: "br",
         rebar_grade: "CA-50",
     },
@@ -109,6 +119,8 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "us",
         bolt_series: "us",
+        bolt_system: BoltSystem::Inch,
+        holes: HoleCode::Aisc360,
         panel_series: "intl",
         rebar_grade: "Grade 60",
     },
@@ -131,6 +143,8 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "eu",
         bolt_series: "eu",
+        bolt_system: BoltSystem::Metric,
+        holes: HoleCode::En1090,
         panel_series: "intl",
         rebar_grade: "B500",
     },
@@ -151,6 +165,8 @@ pub const WORKSPACES: &[Workspace] = &[
         marks: ["B", "C", "BR"],
         plate_series: "in",
         bolt_series: "in",
+        bolt_system: BoltSystem::Metric,
+        holes: HoleCode::En1090,
         panel_series: "intl",
         rebar_grade: "Fe 500",
     },

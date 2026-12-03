@@ -299,6 +299,13 @@ pub enum Command {
         #[serde(default)]
         nbr8681: Nbr8681Patch,
     },
+    /// Changes the project's detailing settings (RFC 0010 §1): the bolt system new
+    /// connections default to (`inch` or `metric`), the default bolt and anchor rod standards
+    /// (from the workspace's bolt series), and the level of detail of the 3D view
+    /// (`schematic` or `detailed`). Fields left out keep their value; `null` returns a field
+    /// to the workspace's default, e.g. `{"op": "set_detailing_settings", "bolt_system":
+    /// "metric", "bolt": "ASTM A325M"}`. Existing connections keep their bolts.
+    SetDetailingSettings(DetailingPatch),
     /// Deletes a load of any family — member, nodal, imposed displacement or panel — by its id
     /// (UUID or a prefix of at least 4 characters; `stcad load ls` and MCP `list_loads` list
     /// them).
@@ -554,6 +561,7 @@ impl Command {
             Command::CreateLoadCase { .. } => "create_load_case",
             Command::UpdateLoadCase { .. } => "update_load_case",
             Command::SetCombinationSettings { .. } => "set_combination_settings",
+            Command::SetDetailingSettings(_) => "set_detailing_settings",
             Command::DeleteLoad { .. } => "delete_load",
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
@@ -645,6 +653,103 @@ impl std::str::FromStr for LoadCaseField {
                     Self::ALL.map(LoadCaseField::id).join(", ")
                 )
             })
+    }
+}
+
+/// The detailing settings that `set_detailing_settings` changes: a field left out keeps its
+/// value, a `null` returns it to the workspace's default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DetailingPatch {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "nullable"
+    )]
+    pub bolt_system: Option<Option<core_bim::BoltSystem>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "nullable"
+    )]
+    pub bolt: Option<Option<String>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "nullable"
+    )]
+    pub anchor: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level_of_detail: Option<core_bim::LevelOfDetail>,
+    /// Concrete detailing (RFC 0011): the keys given replace those of the model, a `null`
+    /// returns one to its default. Keys: `stock_length` (m), `aggregate` (m), `lap_stagger`
+    /// (`all`, `half`, `third`, `quarter`), `column_splice` (`lap_above_floor`, `continuous`,
+    /// `coupler`), `stirrup_hooks` (`135`, `90`), `marks` (`per_project`, `per_element`),
+    /// `slab_top_bars` (`{"rule": "span_fraction", "fraction": 0.25}`, `{"rule":
+    /// "envelope"}` or `{"rule": "fixed", "length": 1.5}`), `mesh_for_slabs` (bool).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concrete: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// A field given as `null` is `Some(None)`; a field left out stays `None`.
+fn nullable<'de, T, D>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+impl DetailingPatch {
+    pub fn is_empty(&self) -> bool {
+        *self == DetailingPatch::default()
+    }
+
+    /// The concrete settings after the patch, checked.
+    pub fn concrete(
+        &self,
+        current: &core_bim::ConcreteDetailing,
+    ) -> Result<core_bim::ConcreteDetailing, String> {
+        let Some(patch) = &self.concrete else {
+            return Ok(current.clone());
+        };
+        let serde_json::Value::Object(mut obj) =
+            serde_json::to_value(current).map_err(|e| e.to_string())?
+        else {
+            return Err("concrete settings are not an object".into());
+        };
+        for (k, v) in patch {
+            if v.is_null() {
+                obj.remove(k);
+            } else {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        let out: core_bim::ConcreteDetailing =
+            serde_json::from_value(obj.into()).map_err(|e| format!("concrete settings: {e}"))?;
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// `s` with the given fields changed (a concrete patch that does not check is left out:
+    /// [`Self::concrete`] reports it).
+    pub fn apply(&self, mut s: core_bim::DetailingSettings) -> core_bim::DetailingSettings {
+        if let Ok(c) = self.concrete(&s.concrete) {
+            s.concrete = c;
+        }
+        if let Some(v) = self.bolt_system {
+            s.bolt_system = v;
+        }
+        if let Some(v) = &self.bolt {
+            s.bolt = v.clone();
+        }
+        if let Some(v) = &self.anchor {
+            s.anchor = v.clone();
+        }
+        if let Some(v) = self.level_of_detail {
+            s.level_of_detail = v;
+        }
+        s
     }
 }
 
@@ -1012,6 +1117,23 @@ pub const COMMANDS: &[CommandSpec] = &[
             "load category",
             "partial factor",
             "combination factor",
+        ],
+    },
+    CommandSpec {
+        id: "set_detailing_settings",
+        title_key: "cmd.set_detailing_settings",
+        mutating: true,
+        aliases: &[
+            "detalhamento",
+            "sistema de parafusos",
+            "parafusos em polegadas",
+            "parafusos métricos",
+            "nível de detalhe",
+            "detailing",
+            "bolt system",
+            "inch bolts",
+            "metric bolts",
+            "level of detail",
         ],
     },
     CommandSpec {

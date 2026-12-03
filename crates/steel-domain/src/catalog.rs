@@ -29,6 +29,12 @@ pub enum CatalogKind {
     BoltSeries,
     /// Cladding panels: sandwich panels and profiled sheets for roofs and walls.
     PanelSeries,
+    /// Detailing defaults of a bolt system (RFC 0010 §5): pitch, edge, gauges, clearances.
+    Detailing,
+    /// Reinforcing steel and welded mesh (RFC 0011): read by `concrete_domain::rebar`, passed
+    /// over here.
+    RebarSeries,
+    MeshSeries,
 }
 
 /// A catalog file.
@@ -87,6 +93,15 @@ pub struct CatalogFile {
     /// Panel series: the cladding panels sold in the region.
     #[serde(default, rename = "panel")]
     pub panels: Vec<Panel>,
+    /// Detailing table: the defaults per bolt diameter.
+    #[serde(default, rename = "size", skip_serializing_if = "Vec::is_empty")]
+    pub detail_sizes: Vec<crate::detailing::DetailSize>,
+    /// Detailing table: angle gauges.
+    #[serde(default, rename = "angle", skip_serializing_if = "Vec::is_empty")]
+    pub angles: Vec<crate::detailing::AngleGauge>,
+    /// Detailing table: clearances and placement rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<crate::detailing::DetailRules>,
     /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
     #[serde(skip)]
     pub user: bool,
@@ -118,6 +133,19 @@ pub struct BoltGrade {
     /// The head its standard prescribes (hexagon when the file does not say).
     #[serde(default)]
     pub head: HeadShape,
+    /// Inch or metric (RFC 0010); from the diameters when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<crate::fasteners::BoltSystem>,
+    /// The washers it is bought with; one under the nut for heavy hex bolts when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub washers: Option<crate::fasteners::Washers>,
+    /// Commercial lengths (mm); by the system when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lengths: Option<crate::fasteners::Lengths>,
+    /// Head, nut, washer and thread sizes per diameter (`[[bolt.size]]`, mm); the built-in
+    /// tables of [`crate::fasteners`] when omitted.
+    #[serde(default, rename = "size", skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<crate::fasteners::SizeRow>,
 }
 
 /// The head of a bolt, as its standard prescribes. The nut is always hexagonal: a heavy hex nut
@@ -563,6 +591,8 @@ const BUILT_IN: &[&str] = &[
     include_str!("../../../catalogs/bolts-in.toml"),
     include_str!("../../../catalogs/panels-br.toml"),
     include_str!("../../../catalogs/panels-intl.toml"),
+    include_str!("../../../catalogs/detailing-inch.toml"),
+    include_str!("../../../catalogs/detailing-metric.toml"),
 ];
 
 /// Parses a catalog file, checking every value and resolving every row.
@@ -685,6 +715,8 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
                 return Err(format!("{}: panel designations must be unique", c.id));
             }
         }
+        CatalogKind::Detailing => crate::detailing::validate(&c)?,
+        CatalogKind::RebarSeries | CatalogKind::MeshSeries => {}
         CatalogKind::BoltSeries => {
             if c.format < 2 || c.id.is_empty() || c.bolts.is_empty() {
                 return Err("a bolt series needs format 2, an id and bolts".into());
@@ -791,6 +823,11 @@ fn find(designation: &str) -> Option<(&'static CatalogFile, &'static Shape)> {
 
 pub fn lookup(designation: &str) -> Option<SectionProperties> {
     find(designation).map(|(_, s)| s.properties())
+}
+
+/// The root radius of a rolled shape (m), when its table gives one.
+pub fn root_radius(designation: &str) -> Option<f64> {
+    find(designation).and_then(|(_, s)| s.r).map(|r| r * 1e-3)
 }
 
 /// Source and status of the table a shape comes from.
@@ -1068,6 +1105,7 @@ mod tests {
                     || !c.thicknesses.is_empty()
                     || !c.bolts.is_empty()
                     || !c.panels.is_empty()
+                    || !c.detail_sizes.is_empty()
             );
             assert!(c.status == "illustrative" || c.status == "official");
         }
@@ -1223,7 +1261,11 @@ tf = 8.28
         }
         let br = super::bolt_series("br").unwrap();
         let a325 = br.grade("astm  a325").unwrap();
-        assert!(a325.contains(0.020) && a325.contains(0.01905));
+        // inch sizes as A325, metric sizes as A325M (RFC 0010 §1)
+        assert!(a325.contains(0.01905) && !a325.contains(0.020));
+        let a325m = br.grade("ASTM A325M").unwrap();
+        assert!(a325m.contains(0.020));
+        assert_eq!(a325m.label(0.020), "M20");
         assert_eq!(a325.label(0.01905), "3/4\"");
         assert_eq!(a325.label(0.018), "Ø18 mm");
         let us = super::bolt_series("us")

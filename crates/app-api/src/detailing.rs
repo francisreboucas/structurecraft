@@ -48,15 +48,124 @@ fn meshes(smallest: f64) -> Vec<BarLayer> {
     let mut mesh: Vec<BarLayer> = MESH_BARS
         .iter()
         .filter(|d| **d >= smallest - 1e-9)
-        .flat_map(|d| {
-            MESH_SPACINGS.iter().map(move |s| BarLayer {
-                diameter: *d,
-                spacing: *s,
-            })
-        })
+        .flat_map(|d| MESH_SPACINGS.iter().map(move |s| BarLayer::bars(*d, *s)))
         .collect();
     mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
     mesh
+}
+
+/// The welded mesh series a slab is designed with (RFC 0011 §7): the series of the mesh it
+/// already has, else the series of the workspace's region when the project's `mesh_for_slabs`
+/// is on; none for loose bars.
+fn mesh_series_for(
+    model: &core_bim::Model,
+    e: &Element,
+) -> Option<&'static concrete_domain::mesh::MeshSeries> {
+    if let Some(m) = concrete_domain::slab::get(e).and_then(|r| r.bottom_x.mesh) {
+        return Some(m.series());
+    }
+    if !model.detailing.concrete.mesh_for_slabs() {
+        return None;
+    }
+    let ws = crate::workspace::workspace(&model.info.workspace);
+    let region = concrete_domain::rebar::series()
+        .iter()
+        .rev()
+        .find(|s| s.grade(ws.rebar_grade).is_some())
+        .map(|s| s.region.as_str())?;
+    concrete_domain::mesh::series_of_region(region)
+}
+
+/// A slab's lightest meshes of `series` that pass its checks: one at the bottom, and one at the
+/// top where the slab needs it.
+fn slab_mesh(
+    out: &mut Detailing,
+    e: &Element,
+    series: &'static concrete_domain::mesh::MeshSeries,
+    cover: f64,
+    check: &dyn Fn(&Element) -> Vec<CheckResult>,
+) {
+    let key = concrete_domain::slab::EXT_KEY;
+    let mut cands: Vec<BarLayer> = series
+        .meshes
+        .iter()
+        .map(|m| BarLayer::of_mesh(concrete_domain::slab::MeshName::in_series(series, m)))
+        .collect();
+    cands.sort_by(|a, b| {
+        let mass = |l: &BarLayer| l.mesh.map_or(0.0, |m| m.mesh().mass_per_m2());
+        mass(a).total_cmp(&mass(b))
+    });
+    let Some(big) = cands.last().copied() else {
+        return;
+    };
+    let mut r = SlabReinforcement {
+        bottom_x: big,
+        bottom_y: big,
+        top_x: Some(big),
+        top_y: Some(big),
+        cover,
+        grade: kept(e, key, "grade"),
+        top_bars: e
+            .ext
+            .get(key)
+            .and_then(|v| v.get("top_bars"))
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
+    };
+    let try_r =
+        |r: &SlabReinforcement| check(&with_ext(e, key, serde_json::to_value(r).expect("json")));
+    let (b, ok1) = first_passing(&cands, |l| {
+        try_r(&SlabReinforcement {
+            bottom_x: *l,
+            bottom_y: *l,
+            ..r.clone()
+        })
+    });
+    r.bottom_x = b;
+    r.bottom_y = b;
+    let tops: Vec<Option<BarLayer>> = std::iter::once(None)
+        .chain(cands.iter().copied().map(Some))
+        .collect();
+    let (t, ok2) = first_passing(&tops, |l| {
+        try_r(&SlabReinforcement {
+            top_x: *l,
+            top_y: *l,
+            ..r.clone()
+        })
+    });
+    r.top_x = t;
+    r.top_y = t;
+    let name = |l: Option<BarLayer>| l.and_then(|l| l.mesh).map_or("—", |m| m.name());
+    let line = format!(
+        "{}: bottom mesh {}, top mesh {}",
+        e.label(),
+        name(Some(b)),
+        name(t)
+    );
+    let whole = passes(&check(&with_ext(
+        e,
+        key,
+        serde_json::to_value(&r).expect("json"),
+    )));
+    if ok1 && ok2 && whole {
+        out.designed.push(line);
+    } else {
+        out.unresolved.push(line);
+    }
+    out.commands.push(Command::SetExtension {
+        element: e.id.to_string(),
+        key: key.into(),
+        value: serde_json::to_value(&r).expect("json"),
+    });
+}
+
+/// A grade the element's reinforcement already names (`field` of extension `key`), kept when
+/// its bars are designed again (RFC 0011).
+fn kept(e: &Element, key: &str, field: &str) -> Option<String> {
+    e.ext
+        .get(key)
+        .and_then(|v| v.get(field))
+        .and_then(|g| g.as_str())
+        .map(str::to_string)
 }
 
 fn with_ext(e: &Element, key: &str, value: serde_json::Value) -> Element {
@@ -83,13 +192,30 @@ fn first_passing<T: Clone>(cands: &[T], checks_at: impl Fn(&T) -> Vec<CheckResul
     let lo = checks_at(&cands[0]);
     let n = cands.len();
     let differs = |a: f64, b: f64| (a - b).abs() > 1e-9 * a.abs().max(b.abs()).max(1.0);
+    // results matched by check and case: some appear for some candidates only (an
+    // anchorage that does not fit)
+    let key = |r: &CheckResult| (r.check.clone(), r.combination.clone());
+    let lo: std::collections::BTreeMap<(String, String), (f64, f64)> = lo
+        .iter()
+        .map(|r| (key(r), (r.demand, r.capacity)))
+        .collect();
     let mut relevant: std::collections::BTreeSet<String> = Default::default();
     for k in [n / 4, n / 2, 3 * n / 4, n - 1] {
-        for (a, b) in lo.iter().zip(&checks_at(&cands[k])) {
-            if a.check == b.check
-                && (differs(a.capacity, b.capacity) || differs(a.demand, b.demand))
+        let other = checks_at(&cands[k]);
+        for b in &other {
+            match lo.get(&key(b)) {
+                Some((d, c)) if !differs(*c, b.capacity) && !differs(*d, b.demand) => {}
+                _ => {
+                    relevant.insert(b.check.clone());
+                }
+            }
+        }
+        for (check, case) in lo.keys() {
+            if !other
+                .iter()
+                .any(|b| b.check == *check && b.combination == *case)
             {
-                relevant.insert(a.check.clone());
+                relevant.insert(check.clone());
             }
         }
     }
@@ -139,10 +265,21 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                 let cover = concrete_domain::reinforcement::get(e).map_or(0.03, |r| r.cover);
                 // bar sets that fit the width with the code's usual clear spacing
                 let mut sets: Vec<BarSet> = vec![];
+                let code_bars = concrete_domain::bending::code_of(code.id());
                 for d in BARS {
+                    // the code's clear spacing (RFC 0011 §10), else max(20 mm; ϕ)
+                    let smin = code_bars.map_or(d.max(0.02), |c| {
+                        crate::bar_checks::min_clear(
+                            c,
+                            d,
+                            model.detailing.concrete.aggregate(),
+                            false,
+                        )
+                        .0
+                    });
                     for n in 2..=8u32 {
                         let clear = (b - 2.0 * (cover + 0.008) - n as f64 * d) / (n as f64 - 1.0);
-                        if clear >= d.max(0.02) {
+                        if clear >= smin {
                             sets.push(BarSet {
                                 count: n,
                                 diameter: d,
@@ -167,6 +304,8 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                     stirrup_diameter: 0.010,
                     stirrup_spacing: 0.10,
                     cover,
+                    grade: kept(e, key, "grade"),
+                    stirrup_grade: kept(e, key, "stirrup_grade"),
                 };
                 let try_r = |r: &BeamReinforcement| {
                     check(&with_ext(
@@ -236,17 +375,31 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                 let cover = old.as_ref().map_or(0.03, |c| c.cover);
                 let through = old.as_ref().is_none_or(|c| c.ties_through_joint);
                 let face = b.max(*h);
+                let code_bars = concrete_domain::bending::code_of(code.id());
                 let mut cands: Vec<ColumnReinforcement> = vec![];
                 for d in BARS.iter().copied().filter(|d| *d >= 0.0125) {
+                    // the code's smallest tie and clear spacing (RFC 0011 §10)
+                    let (tmin, smin) = code_bars.map_or((d / 4.0, d.max(0.02)), |c| {
+                        (
+                            crate::bar_checks::min_tie(c, d).0,
+                            crate::bar_checks::min_clear(
+                                c,
+                                d,
+                                model.detailing.concrete.aggregate(),
+                                true,
+                            )
+                            .0,
+                        )
+                    });
+                    let tie = STIRRUPS
+                        .iter()
+                        .copied()
+                        .find(|t| *t >= tmin - 1e-9)
+                        .unwrap_or(0.0125);
                     for n in [4u32, 6, 8, 10, 12] {
                         let per_face = (n / 2) as f64;
-                        let tie = STIRRUPS
-                            .iter()
-                            .copied()
-                            .find(|t| *t >= d / 4.0)
-                            .unwrap_or(0.010);
                         let clear = (face - 2.0 * (cover + tie) - per_face * d) / (per_face - 1.0);
-                        if clear >= d.max(0.02) {
+                        if clear >= smin {
                             cands.push(ColumnReinforcement {
                                 bars: BarSet {
                                     count: n,
@@ -256,6 +409,8 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                                 tie_spacing: (12.0 * d).min(b.min(*h)).min(0.20),
                                 cover,
                                 ties_through_joint: through,
+                                grade: kept(e, key, "grade"),
+                                tie_grade: kept(e, key, "tie_grade"),
                             });
                         }
                     }
@@ -292,14 +447,13 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
             (ElementKind::Slab { .. }, _) => {
                 let key = concrete_domain::slab::EXT_KEY;
                 let cover = concrete_domain::slab::get(e).map_or(0.025, |r| r.cover);
+                if let Some(series) = mesh_series_for(model, e) {
+                    slab_mesh(&mut out, e, series, cover, &check);
+                    continue;
+                }
                 let mut mesh: Vec<BarLayer> = MESH_BARS
                     .iter()
-                    .flat_map(|d| {
-                        MESH_SPACINGS.iter().map(move |s| BarLayer {
-                            diameter: *d,
-                            spacing: *s,
-                        })
-                    })
+                    .flat_map(|d| MESH_SPACINGS.iter().map(move |s| BarLayer::bars(*d, *s)))
                     .collect();
                 mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
                 let big = *mesh.last().expect("mesh");
@@ -309,6 +463,12 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                     top_x: Some(big),
                     top_y: Some(big),
                     cover,
+                    grade: kept(e, key, "grade"),
+                    top_bars: e
+                        .ext
+                        .get(key)
+                        .and_then(|v| v.get("top_bars"))
+                        .and_then(|v| serde_json::from_value(v.clone()).ok()),
                 };
                 let try_r = |r: &SlabReinforcement| {
                     check(&with_ext(e, key, serde_json::to_value(r).expect("json")))
@@ -383,6 +543,7 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                             vertical: *v,
                             horizontal: *h,
                             cover,
+                            grade: kept(e, key, "grade"),
                         })
                         .expect("json"),
                     ))
@@ -394,6 +555,7 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                     vertical: v,
                     horizontal: h,
                     cover,
+                    grade: kept(e, key, "grade"),
                 };
                 let line = format!(
                     "{}: vertical ϕ{} @ {:.0}, horizontal ϕ{} @ {:.0} (each face)",
@@ -511,12 +673,7 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                 let mut mesh: Vec<BarLayer> = MESH_BARS
                     .iter()
                     .filter(|d| **d >= 0.010)
-                    .flat_map(|d| {
-                        MESH_SPACINGS.iter().map(move |s| BarLayer {
-                            diameter: *d,
-                            spacing: *s,
-                        })
-                    })
+                    .flat_map(|d| MESH_SPACINGS.iter().map(move |s| BarLayer::bars(*d, *s)))
                     .collect();
                 mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
                 let big = mesh.last().copied();
@@ -619,5 +776,67 @@ mod tests {
             rb.stirrup_spacing,
             0.6 * d_eff
         );
+    }
+
+    /// RFC 0011 §7: with `mesh_for_slabs` the slabs are designed with the lightest meshes of
+    /// the region's series that pass, checked with the mesh's area and its CA-60 wires; the IFC
+    /// has one IfcReinforcingMesh per sheet.
+    #[test]
+    fn designs_slabs_with_welded_mesh() {
+        let mut s = Session::new("t", "en-US");
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        cmds.retain(|c| !matches!(c, Command::SetExtension { key, .. } if key == "concrete.slab_reinforcement"));
+        cmds.extend(
+            serde_json::from_value::<Vec<Command>>(serde_json::json!([
+                {"op": "set_detailing_settings", "concrete": {"mesh_for_slabs": true}}
+            ]))
+            .unwrap(),
+        );
+        let ctx = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &ctx).unwrap();
+        let d = design(&mut s, "nbr6118").unwrap();
+        // the slabs; the example's footings are too shallow for the starter bars of its
+        // columns' bars in compression (RFC 0011 §10), which their bars cannot fix
+        assert!(
+            d.unresolved.iter().all(|l| !l.contains("mesh")),
+            "{:?}",
+            d.unresolved
+        );
+        assert!(
+            d.designed.iter().any(|l| l.contains("bottom mesh Q")),
+            "{:?}",
+            d.designed
+        );
+        s.execute(&d.commands, &ctx).unwrap();
+        let checks = s.check("nbr6118").unwrap();
+        let slab: Vec<_> = checks
+            .iter()
+            .filter(|c| c.check.starts_with("check.slab_bottom"))
+            .collect();
+        assert!(!slab.is_empty());
+        for c in &slab {
+            assert!(
+                c.utilization <= 1.0,
+                "{} {}",
+                c.element_label,
+                c.utilization
+            );
+            assert!(
+                c.notes.iter().any(|n| n == "note.welded_mesh"),
+                "{:?}",
+                c.notes
+            );
+        }
+        let m = s.model();
+        let sheets: usize = m
+            .elements
+            .values()
+            .map(|e| crate::bars::element_bars(m, e).sheets.len())
+            .sum();
+        assert!(sheets > 0);
+        let ifc = crate::export::ifc(m, "t");
+        assert_eq!(ifc.matches("=IFCREINFORCINGMESH(").count(), sheets);
+        assert!(ifc.contains("IFCMATERIAL('CA-60',$,'steel')"));
     }
 }

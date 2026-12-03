@@ -76,6 +76,8 @@ pub struct State<'a> {
     pub selection: usize,
     /// The project combines its loads by NBR 8681 (combination settings available).
     pub nbr8681: bool,
+    /// Connections are drawn in detail (holes, washers, cuts), not schematically.
+    pub detailed: bool,
     /// Design codes of the project's workspace ("nbr8800:2008").
     pub codes: Vec<&'static str>,
     pub solver: app_api::SolverKind,
@@ -1206,6 +1208,13 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     s,
                     st.view.show_labels,
                     Action::ToggleLabels,
+                ),
+                (t("ui.view.detailed"), s, st.detailed, Action::ToggleDetail),
+                (
+                    t("ui.view.rebar"),
+                    s,
+                    st.view.show_rebar,
+                    Action::ToggleRebar,
                 ),
             ],
             out,

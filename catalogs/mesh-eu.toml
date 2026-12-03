@@ -1,0 +1,81 @@
+# Welded mesh, Europe (BS 4483 designations, B500A wire): A square, B structural, C long.
+# Wire diameters and spacings in mm; sheets of 2.4 m by 4.8 m.
+format = 2
+kind = "mesh_series"
+id = "bs4483"
+name = "Welded fabric (BS 4483)"
+region = "eu"
+source = "designations, wires and pitches of BS 4483:2005 Table 1; transcribed for illustration"
+status = "illustrative"
+grade = "B500A"
+sheet = { length = 4.8, width = 2.4 }
+
+[[mesh]]
+name = "A142"
+long = { diameter = 6, spacing = 200 }
+cross = { diameter = 6, spacing = 200 }
+
+[[mesh]]
+name = "A193"
+long = { diameter = 7, spacing = 200 }
+cross = { diameter = 7, spacing = 200 }
+
+[[mesh]]
+name = "A252"
+long = { diameter = 8, spacing = 200 }
+cross = { diameter = 8, spacing = 200 }
+
+[[mesh]]
+name = "A393"
+long = { diameter = 10, spacing = 200 }
+cross = { diameter = 10, spacing = 200 }
+
+[[mesh]]
+name = "B283"
+long = { diameter = 6, spacing = 100 }
+cross = { diameter = 7, spacing = 200 }
+
+[[mesh]]
+name = "B385"
+long = { diameter = 7, spacing = 100 }
+cross = { diameter = 7, spacing = 200 }
+
+[[mesh]]
+name = "B503"
+long = { diameter = 8, spacing = 100 }
+cross = { diameter = 8, spacing = 200 }
+
+[[mesh]]
+name = "B785"
+long = { diameter = 10, spacing = 100 }
+cross = { diameter = 8, spacing = 200 }
+
+[[mesh]]
+name = "B1131"
+long = { diameter = 12, spacing = 100 }
+cross = { diameter = 8, spacing = 200 }
+
+[[mesh]]
+name = "C283"
+long = { diameter = 6, spacing = 100 }
+cross = { diameter = 6, spacing = 400 }
+
+[[mesh]]
+name = "C385"
+long = { diameter = 7, spacing = 100 }
+cross = { diameter = 6, spacing = 400 }
+
+[[mesh]]
+name = "C503"
+long = { diameter = 8, spacing = 100 }
+cross = { diameter = 6, spacing = 400 }
+
+[[mesh]]
+name = "C636"
+long = { diameter = 9, spacing = 100 }
+cross = { diameter = 6, spacing = 400 }
+
+[[mesh]]
+name = "C785"
+long = { diameter = 10, spacing = 100 }
+cross = { diameter = 6, spacing = 400 }

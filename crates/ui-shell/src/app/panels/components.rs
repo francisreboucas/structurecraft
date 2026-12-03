@@ -363,7 +363,13 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
             Pick::TwoBeams => Some(MemberEnd::End),
             _ => Some(MemberEnd::Start),
         };
-        let spec = components::connection_preset(ws, item, app_api::parts3d::sizes(e), at);
+        let spec = components::connection_preset(
+            ws,
+            &components::Detailing::of(ws, &m.detailing),
+            item,
+            app_api::parts3d::sizes(e),
+            at,
+        );
         cmd(
             serde_json::json!({"op": "create_connection", "members": refs, "material": "A36",
             "spec": spec}),
@@ -1046,7 +1052,13 @@ impl StructureApp {
                 .and_then(|id| m.elements.get(&id))
                 .map(app_api::parts3d::sizes)
                 .unwrap_or_default();
-            components::connection_preset(ws, item, sizes, None)
+            components::connection_preset(
+                ws,
+                &components::Detailing::of(ws, &m.detailing),
+                item,
+                sizes,
+                None,
+            )
         } else {
             // a component's spec is built from its picks at Apply; keep its free parameters
             let members: Vec<String> = p.targets.first().map(|t| t.0.clone()).unwrap_or_default();
@@ -1576,7 +1588,13 @@ fn params_editor(
                 if ui.checkbox(&mut on, "").changed() {
                     if on {
                         let it = components::item("base_plate_stiffened").expect("item");
-                        let s = components::connection_preset(ws, it, Sizes::default(), None);
+                        let s = components::connection_preset(
+                            ws,
+                            &components::Detailing::of(ws, &Default::default()),
+                            it,
+                            Sizes::default(),
+                            None,
+                        );
                         if let Some(v) = s.get("stiffeners") {
                             obj.insert("stiffeners".into(), v.clone());
                         }

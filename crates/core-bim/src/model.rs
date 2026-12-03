@@ -66,6 +66,10 @@ pub struct Model {
     /// Load combination settings (RFC 0007). Older files have the defaults.
     #[serde(default)]
     pub combination_settings: CombinationSettings,
+    /// Detailing settings (RFC 0010). Older files have none (the workspace's defaults), and
+    /// models that do not set them are written as before.
+    #[serde(default, skip_serializing_if = "crate::DetailingSettings::is_default")]
+    pub detailing: crate::DetailingSettings,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -118,6 +122,8 @@ pub enum Entity {
     PanelLoad(PanelLoad),
     /// The project's load combination settings (a singleton: only updated).
     CombinationSettings(CombinationSettings),
+    /// The project's detailing settings (a singleton: only updated).
+    DetailingSettings(crate::DetailingSettings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -133,6 +139,7 @@ pub enum EntityKey {
     ImposedDisplacement(Id),
     PanelLoad(Id),
     CombinationSettings,
+    DetailingSettings,
 }
 
 impl fmt::Display for EntityKey {
@@ -150,6 +157,7 @@ impl fmt::Display for EntityKey {
             }
             EntityKey::PanelLoad(id) => write!(f, "panel_load:{}", id.short()),
             EntityKey::CombinationSettings => write!(f, "combination_settings"),
+            EntityKey::DetailingSettings => write!(f, "detailing_settings"),
         }
     }
 }
@@ -167,6 +175,7 @@ impl Entity {
             Entity::ImposedDisplacement(d) => EntityKey::ImposedDisplacement(d.id),
             Entity::PanelLoad(l) => EntityKey::PanelLoad(l.id),
             Entity::CombinationSettings(_) => EntityKey::CombinationSettings,
+            Entity::DetailingSettings(_) => EntityKey::DetailingSettings,
         }
     }
 }
@@ -264,6 +273,7 @@ impl Model {
             imposed_displacements: BTreeMap::new(),
             panel_loads: BTreeMap::new(),
             combination_settings: CombinationSettings::default(),
+            detailing: crate::DetailingSettings::default(),
         }
     }
 
@@ -285,6 +295,7 @@ impl Model {
             EntityKey::CombinationSettings => {
                 Some(Entity::CombinationSettings(self.combination_settings))
             }
+            EntityKey::DetailingSettings => Some(Entity::DetailingSettings(self.detailing.clone())),
         }
     }
 
@@ -318,6 +329,7 @@ impl Model {
                 self.panel_loads.insert(l.id, l);
             }
             Entity::CombinationSettings(c) => self.combination_settings = c,
+            Entity::DetailingSettings(d) => self.detailing = d,
         }
     }
 
@@ -353,6 +365,9 @@ impl Model {
             // a singleton: deleting it restores the defaults
             EntityKey::CombinationSettings => {
                 self.combination_settings = CombinationSettings::default();
+            }
+            EntityKey::DetailingSettings => {
+                self.detailing = crate::DetailingSettings::default();
             }
         }
     }

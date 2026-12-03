@@ -157,15 +157,17 @@ impl StructureApp {
             }
         });
         ui.menu_button(tr(l, "ui.menu.show"), |ui| {
-            let (g, lo, la) = (
+            let (g, lo, la, re) = (
                 self.view.show_grid,
                 self.view.show_loads,
                 self.view.show_labels,
+                self.view.show_rebar,
             );
             for (on, a) in [
                 (g, Action::ToggleGrid),
                 (lo, Action::ToggleLoads),
                 (la, Action::ToggleLabels),
+                (re, Action::ToggleRebar),
             ] {
                 let title = commands::get(&a).map(|s| s.title(l)).unwrap_or_default();
                 let mut v = on;

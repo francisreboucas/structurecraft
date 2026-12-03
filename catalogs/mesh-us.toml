@@ -1,0 +1,47 @@
+# Welded wire reinforcement, United States (ASTM A1064, plain W wires), by WRI style:
+# spacing x spacing - wire x wire (W = area in hundredths of in²). Diameters and spacings in
+# mm; sheets of 8 ft by 20 ft.
+format = 2
+kind = "mesh_series"
+id = "a1064"
+name = "Welded wire reinforcement (ASTM A1064)"
+region = "us"
+source = "common WRI styles; wire diameters from the W numbers; transcribed for illustration"
+status = "illustrative"
+grade = "A1064"
+sheet = { length = 6.096, width = 2.438 }
+
+[[mesh]]
+name = "6x6-W1.4xW1.4"
+long = { diameter = 3.4, spacing = 152.4 }
+cross = { diameter = 3.4, spacing = 152.4 }
+
+[[mesh]]
+name = "6x6-W2.1xW2.1"
+long = { diameter = 4.1, spacing = 152.4 }
+cross = { diameter = 4.1, spacing = 152.4 }
+
+[[mesh]]
+name = "6x6-W2.9xW2.9"
+long = { diameter = 4.9, spacing = 152.4 }
+cross = { diameter = 4.9, spacing = 152.4 }
+
+[[mesh]]
+name = "6x6-W4.0xW4.0"
+long = { diameter = 5.7, spacing = 152.4 }
+cross = { diameter = 5.7, spacing = 152.4 }
+
+[[mesh]]
+name = "4x4-W2.9xW2.9"
+long = { diameter = 4.9, spacing = 101.6 }
+cross = { diameter = 4.9, spacing = 101.6 }
+
+[[mesh]]
+name = "4x4-W4.0xW4.0"
+long = { diameter = 5.7, spacing = 101.6 }
+cross = { diameter = 5.7, spacing = 101.6 }
+
+[[mesh]]
+name = "12x12-W8.0xW8.0"
+long = { diameter = 8.1, spacing = 304.8 }
+cross = { diameter = 8.1, spacing = 304.8 }

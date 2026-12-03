@@ -35,6 +35,9 @@ pub struct FootingDesign {
     /// footing's area (RFC 0004).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subgrade_modulus: Option<f64>,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
 }
 
 pub fn design(e: &Element) -> Option<FootingDesign> {
@@ -259,13 +262,25 @@ pub(crate) fn punching(f: Family, p: &Punch) -> (f64, f64, &'static str, Vec<S>)
     }
 }
 
-/// Moment strength per metre and the minimum steel of each code.
-pub(crate) fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
+/// The bars' characteristic strength of an element under a code: its named grade (RFC 0011),
+/// else the code's default bar.
+pub(crate) fn fyk_of(f: Family, e: &Element) -> f64 {
+    let default = match f {
+        Family::Nbr6118 => material::FYK,
+        Family::Aci318 => aci318::FY,
+        Family::Ec2 => ec2::FYK,
+        Family::Is456 => is456::FY,
+    };
+    material::fyk_or(e, default)
+}
+
+/// Moment strength per metre and the minimum steel of each code, for bars of strength `fyk`.
+pub(crate) fn strength(f: Family, d: f64, as_: f64, fck: f64, fyk: f64) -> (f64, Vec<S>) {
     match f {
-        Family::Aci318 => aci318::flexure(1.0, d, as_, fck),
-        Family::Is456 => is456::flexure(1.0, d, as_, fck),
+        Family::Aci318 => aci318::flexure(1.0, d, as_, fck, fyk),
+        Family::Is456 => is456::flexure(1.0, d, as_, fck, fyk),
         Family::Ec2 => {
-            let (m, xd, mut st) = ec2::bending(1.0, d, as_, fck);
+            let (m, xd, mut st) = ec2::bending(1.0, d, as_, fck, fyk / 1.15);
             let used = if xd <= 0.45 { m } else { 0.0 };
             st.push(S::q(
                 "MRd",
@@ -277,7 +292,7 @@ pub(crate) fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
             (used, st)
         }
         Family::Nbr6118 => {
-            let (fcd, fyd) = (fck / material::GAMMA_C, material::fyd());
+            let (fcd, fyd) = (fck / material::GAMMA_C, fyk / material::GAMMA_S);
             let x = as_ * fyd / (0.68 * fcd);
             let m = as_ * fyd * (d - 0.4 * x);
             let used = if x / d <= 0.45 { m } else { 0.0 };
@@ -304,14 +319,14 @@ pub(crate) fn strength(f: Family, d: f64, as_: f64, fck: f64) -> (f64, Vec<S>) {
     }
 }
 
-pub(crate) fn as_min(f: Family, h: f64, d: f64, fck: f64) -> (f64, &'static str) {
+pub(crate) fn as_min(f: Family, h: f64, d: f64, fck: f64, fyk: f64) -> (f64, &'static str) {
     match f {
         Family::Nbr6118 => (0.0015 * h, "ρmin·b·h (Table 17.3)"),
         Family::Aci318 => (0.0018 * h, "0.0018·b·h (13.3.3.3 / 7.6.1.1)"),
         Family::Ec2 => {
             let fctm = 0.30 * (fck / 1e6).powf(2.0 / 3.0) * 1e6;
             (
-                (0.26 * fctm / ec2::FYK).max(0.0013) * d,
+                (0.26 * fctm / fyk).max(0.0013) * d,
                 "max(0.26·fctm/fyk; 0.0013)·b·d",
             )
         }
@@ -469,14 +484,15 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
     ] {
         let a = ((along - col) / 2.0).max(0.0);
         let m = q * a * a / 2.0;
-        let (amin, fmin) = as_min(f, h, d, fck);
+        let fyk = fyk_of(f, footing);
+        let (amin, fmin) = as_min(f, h, d, fck, fyk);
         let (as_, notes): (f64, Vec<&str>) = match layer {
             Some(l) if l.area() < amin => (l.area(), vec!["note.below_minimum_steel"]),
             Some(l) => (l.area(), vec![]),
             None => (amin, vec!["note.slab_as_min_assumed"]),
         };
         rho.push(as_ / d);
-        let (m_rd, rec) = strength(f, d, as_, fck);
+        let (m_rd, rec) = strength(f, d, as_, fck, fyk);
         let mut steps = vec![
             S::q("qu", "step.pressure", "Nu/(B′·L′)", q, Quantity::Stress),
             S::q(

@@ -114,6 +114,7 @@ impl StructureApp {
                 color: self.view.color,
                 utilization: &self.utilization,
                 errors: &self.errors,
+                rebar: self.view.show_rebar,
             },
             pixels_per_point: ui.ctx().pixels_per_point(),
         };

@@ -170,6 +170,9 @@ pub struct ModelSummary {
     pub load_case_details: Vec<LoadCase>,
     /// Load combination settings (RFC 0007).
     pub combination_settings: core_bim::CombinationSettings,
+    /// Detailing settings in effect (RFC 0010): the bolt system, default bolt and anchor rod,
+    /// level of detail and detailing table.
+    pub detailing: crate::components::Detailing,
     /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
     /// without an NBR 8681 category combined with the simplified factors).
     pub combination_notes: Vec<&'static str>,
@@ -190,6 +193,15 @@ pub struct ModelSummary {
     /// the solver (fixed, or pinned with the pinned-bases solver).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub base_supports: BTreeMap<String, String>,
+    /// Reinforcement by grade and diameter (RFC 0011 §11): "CA-50 ϕ12.5" → kg, bars at their
+    /// cut lengths; welded mesh by name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub steel_by_diameter: BTreeMap<String, f64>,
+    /// Anchorages and laps the bars cannot make as the concrete code asks (with the forces of
+    /// the analysis when it is up to date): "B1 bottom start: anchorage 0.30 m needed, 0.22 m
+    /// available (18.3.2.4.1)".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reinforcement_issues: Vec<String>,
 }
 
 pub struct Session {
@@ -2198,6 +2210,53 @@ impl Session {
                     }]
                 }
             }
+            Command::SetDetailingSettings(patch) => {
+                if patch.is_empty() {
+                    return Err("nothing to change: give the settings to change, e.g. \
+                         {\"bolt_system\": \"metric\"}"
+                        .into());
+                }
+                let series = crate::workspace::workspace(&m.info.workspace).bolts();
+                for (name, anchor) in [(&patch.bolt, false), (&patch.anchor, true)] {
+                    let Some(Some(name)) = name else { continue };
+                    match series.and_then(|s| s.grade(name)) {
+                        None => {
+                            let known = series
+                                .map(|s| {
+                                    s.grades()
+                                        .iter()
+                                        .filter(|g| g.anchor == anchor)
+                                        .map(|g| g.standard.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                })
+                                .unwrap_or_default();
+                            return Err(format!(
+                                "'{name}' is not in the workspace's bolt series ({known})"
+                            ));
+                        }
+                        Some(g) if g.anchor != anchor => {
+                            return Err(if anchor {
+                                format!("'{name}' is a structural bolt, not an anchor rod")
+                            } else {
+                                format!("'{name}' is an anchor rod, not a structural bolt")
+                            });
+                        }
+                        Some(_) => {}
+                    }
+                }
+                let before = m.detailing.clone();
+                patch.concrete(&before.concrete)?;
+                let after = patch.apply(before.clone());
+                if after == before {
+                    vec![]
+                } else {
+                    vec![Op::Update {
+                        before: Entity::DetailingSettings(before),
+                        after: Entity::DetailingSettings(after),
+                    }]
+                }
+            }
             Command::SetCombinationSettings { nbr8681 } => {
                 if nbr8681.is_empty() {
                     return Err("nothing to change: give the settings to change, e.g. \
@@ -2305,6 +2364,46 @@ impl Session {
                     return Err(
                         "extension keys must be namespaced, e.g. 'concrete.reinforcement'".into(),
                     );
+                }
+                // the bar grades a concrete design names must be in a rebar series (RFC 0011 §1)
+                if key.starts_with("concrete.")
+                    && let Some(o) = value.as_object()
+                {
+                    for field in ["grade", "stirrup_grade", "tie_grade"] {
+                        let Some(v) = o.get(field).filter(|v| !v.is_null()) else {
+                            continue;
+                        };
+                        let name = v.as_str().unwrap_or_default();
+                        if concrete_domain::rebar::grade(name).is_none() {
+                            return Err(format!(
+                                "{key}.{field}: '{name}' is not a bar grade of the rebar series ({})",
+                                concrete_domain::rebar::grade_names().join(", ")
+                            ));
+                        }
+                    }
+                }
+                // welded mesh (RFC 0011 §7): slab and wall layers only, one mesh per face
+                if key == concrete_domain::slab::EXT_KEY {
+                    let r: concrete_domain::slab::SlabReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}"))?;
+                    concrete_domain::slab::mesh_pairs(&[
+                        ("bottom", Some(r.bottom_x), Some(r.bottom_y)),
+                        ("top", r.top_x, r.top_y),
+                    ])
+                    .map_err(|e| format!("{key}: {e}"))?;
+                } else if key == concrete_domain::wall::EXT_KEY {
+                    let r: concrete_domain::wall::WallReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}"))?;
+                    concrete_domain::slab::mesh_pairs(&[(
+                        "wall's",
+                        Some(r.vertical),
+                        Some(r.horizontal),
+                    )])
+                    .map_err(|e| format!("{key}: {e}"))?;
+                } else if key.starts_with("concrete.") && value.to_string().contains("\"mesh\"") {
+                    return Err(format!(
+                        "{key}: welded mesh is for slab and wall reinforcement layers"
+                    ));
                 }
                 if key == concrete_domain::reinforcement::EXT_KEY
                     && serde_json::from_value::<concrete_domain::reinforcement::BeamReinforcement>(
@@ -2570,6 +2669,20 @@ impl Session {
                 } else {
                     format!("load case {} ({})", c.id, extra.join(", "))
                 }
+            }
+            Entity::DetailingSettings(d) => {
+                let mut parts = vec![];
+                if let Some(s) = d.bolt_system {
+                    parts.push(format!("bolt system {}", enum_id(&s)));
+                }
+                if let Some(b) = &d.bolt {
+                    parts.push(format!("bolt {b}"));
+                }
+                if let Some(a) = &d.anchor {
+                    parts.push(format!("anchor {a}"));
+                }
+                parts.push(format!("level of detail {}", enum_id(&d.level_of_detail)));
+                format!("detailing settings ({})", parts.join(", "))
             }
             Entity::CombinationSettings(c) => {
                 let n = &c.nbr8681;
@@ -2964,6 +3077,57 @@ impl Session {
             .collect()
     }
 
+    fn steel_by_diameter(&self) -> BTreeMap<String, f64> {
+        let m = &self.doc.model;
+        let mut out = BTreeMap::new();
+        for r in crate::schedule::bending_schedule(m, false) {
+            *out.entry(format!("{} ϕ{}", r.grade, r.diameter * 1e3))
+                .or_insert(0.0) += r.mass;
+        }
+        for l in crate::bom::material_list(m).meshes {
+            *out.entry(format!("{} {}", l.grade, l.mesh)).or_insert(0.0) += l.mass;
+        }
+        for v in out.values_mut() {
+            *v = (*v * 10.0).round() / 10.0;
+        }
+        out
+    }
+
+    fn reinforcement_issues(&self) -> Vec<String> {
+        let m = &self.doc.model;
+        let Some(code) = self
+            .active_codes()
+            .into_iter()
+            .find(|c| concrete_domain::bending::code_of(c).is_some())
+        else {
+            return vec![];
+        };
+        let results = self
+            .analysis
+            .as_ref()
+            .filter(|a| a.model_revision == m.revision);
+        m.elements
+            .values()
+            .filter(|e| e.material.family == core_bim::MaterialFamily::Concrete)
+            .flat_map(|e| crate::bar_checks::checks(m, code, e, results))
+            .filter(|c| {
+                matches!(c.check.as_str(), "check.anchorage" | "check.lap_diameter")
+                    && c.status == design_codes::CheckStatus::Fail
+            })
+            .map(|c| {
+                let what = if c.check == "check.anchorage" {
+                    "anchorage"
+                } else {
+                    "lap of a bar thicker than allowed"
+                };
+                format!(
+                    "{} {}: {what} {:.3} m needed, {:.3} m available ({})",
+                    c.element_label, c.combination, c.demand, c.capacity, c.clause
+                )
+            })
+            .collect()
+    }
+
     pub fn summary(&self) -> ModelSummary {
         let m = &self.doc.model;
         let mut element_counts = BTreeMap::new();
@@ -2996,6 +3160,7 @@ impl Session {
             load_cases: m.load_cases.keys().cloned().collect(),
             load_case_details: m.load_cases.values().cloned().collect(),
             combination_settings: m.combination_settings,
+            detailing: crate::components::Detailing::of_model(m),
             combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
             nodal_loads: m.nodal_loads.len(),
@@ -3021,6 +3186,8 @@ impl Session {
                 .analysis
                 .as_ref()
                 .is_some_and(|a| a.model_revision == m.revision),
+            steel_by_diameter: self.steel_by_diameter(),
+            reinforcement_issues: self.reinforcement_issues(),
             base_supports: m
                 .elements
                 .values()
@@ -3239,6 +3406,16 @@ pub(crate) fn element_checks(
                     results: results.for_element(m.id).collect(),
                 };
                 out.extend(code.check_connection(&ctx, e));
+                // a coped beam end, from the geometry the steel codes do not see (RFC 0010 §10)
+                if let Some(family) = steel_domain::connection_checks::Family::of_code(code.id()) {
+                    out.extend(steel_domain::connection_checks::coped_beam(
+                        family,
+                        code.id(),
+                        &ctx,
+                        e,
+                        crate::parts3d::copes(model, e),
+                    ));
+                }
             }
         }
         ElementKind::Footing { position, .. } => {
@@ -3340,6 +3517,15 @@ pub(crate) fn element_checks(
             };
             out.extend(code.check_slab_punching(&ctx, e, above_ctx.as_ref()));
         }
+    }
+    // the bars as placed (RFC 0011 §10)
+    if e.material.family == core_bim::MaterialFamily::Concrete {
+        out.extend(crate::bar_checks::checks(
+            model,
+            code.id(),
+            e,
+            Some(results),
+        ));
     }
     out
 }
@@ -4676,12 +4862,17 @@ mod tests {
         };
         let example = include_str!("../../../examples/mixed-frame.json");
         assert!(run(example).is_empty(), "{:?}", run(example));
-        let odd = run(&example.replacen("\"diameter\": 0.020", "\"diameter\": 0.018", 1));
+        // the example's bolts are A325M (metric sizes): 18.5 mm is none of them
+        let odd = run(&example.replacen("\"diameter\": 0.020", "\"diameter\": 0.0185", 1));
         assert_eq!(odd.len(), 1);
         assert_eq!(odd[0].code, "issue.nonstandard_bolt");
-        assert_eq!(odd[0].args["suggested"], "3/4\"");
+        assert_eq!(odd[0].args["suggested"], "M20");
+        // an inch A325 at a metric diameter is not a catalog size either
+        let inch = run(&example.replacen("ASTM A325M", "ASTM A325", 1));
+        assert_eq!(inch.len(), 1);
+        assert_eq!(inch[0].args["suggested"], "3/4\"");
         // a European class is a known bolt, but not one of the Brazilian catalog
-        let foreign = run(&example.replacen("ASTM A325", "ISO 4014 10.9", 1));
+        let foreign = run(&example.replacen("ASTM A325M", "ISO 4014 10.9", 1));
         assert_eq!(foreign.len(), 1);
         assert_eq!(foreign[0].code, "issue.bolt_not_in_catalog");
     }
@@ -5642,6 +5833,206 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// RFC 0010 §1: the detailing settings choose the bolt system and default bolts; they
+    /// are validated against the workspace's bolt series, undone like any change, and a
+    /// `null` returns a field to the workspace's default.
+    #[test]
+    fn detailing_settings_choose_the_default_bolts() {
+        use crate::components::{Detailing, connection_preset, item};
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let ws = s.workspace();
+        let det = Detailing::of_model(s.model());
+        // Brazil: inch bolts, A325 3/4"
+        assert_eq!(det.bolt_system, steel_domain::fasteners::BoltSystem::Inch);
+        let b = det.bolt(ws, false, 0.019);
+        assert_eq!((b.standard.as_str(), b.diameter), ("ASTM A325", 0.01905));
+        assert_eq!(s.summary().detailing.table, Some("inch"));
+        // a shear tab for a W310 by the inch table: 3 rows at 75 mm, 35 mm edges
+        let w310 = crate::components::Sizes {
+            d: 0.310,
+            bf: 0.165,
+            tw: 0.0058,
+            tf: 0.0097,
+        };
+        let tab = connection_preset(ws, &det, item("shear_tab").unwrap(), w310, None);
+        assert_eq!(tab["bolts"]["rows"], 3);
+        assert!((tab["bolts"]["pitch"].as_f64().unwrap() - 0.075).abs() < 1e-9);
+        assert!((tab["plate_height"].as_f64().unwrap() - 0.22).abs() < 1e-9);
+
+        // metric: A325M M20, the metric table
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt_system": "metric"}]"#),
+            &h,
+        )
+        .unwrap();
+        let det = Detailing::of_model(s.model());
+        let b = det.bolt(s.workspace(), false, 0.019);
+        assert_eq!((b.standard.as_str(), b.diameter), ("ASTM A325M", 0.020));
+        assert_eq!(det.table, Some("metric"));
+        // a chosen standard wins, whatever its system
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt": "ISO 4017 8.8"}]"#),
+            &h,
+        )
+        .unwrap();
+        let det = Detailing::of_model(s.model());
+        assert_eq!(
+            det.bolt(s.workspace(), false, 0.019).standard,
+            "ISO 4017 8.8"
+        );
+        // validated against the series
+        for (text, msg) in [
+            (
+                r#"[{"op": "set_detailing_settings", "bolt": "ISO 4014 10.9"}]"#,
+                "not in the workspace's bolt series",
+            ),
+            (
+                r#"[{"op": "set_detailing_settings", "anchor": "ASTM A325"}]"#,
+                "not an anchor rod",
+            ),
+            (r#"[{"op": "set_detailing_settings"}]"#, "nothing to change"),
+        ] {
+            let err = s.execute(&json_cmds(text), &h).unwrap_err().to_string();
+            assert!(err.contains(msg), "{text}: {err}");
+        }
+        // null returns to the workspace's default; undo restores the previous settings
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "bolt": null, "bolt_system": null}]"#),
+            &h,
+        )
+        .unwrap();
+        assert!(s.model().detailing.is_default());
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().detailing.bolt.as_deref(), Some("ISO 4017 8.8"));
+    }
+
+    /// RFC 0011 §1: an element's bar grade sets the steel of its checks; unknown grades are
+    /// refused; the concrete detailing settings merge, return to defaults with null, and are
+    /// saved.
+    #[test]
+    fn rebar_grades_and_concrete_detailing_settings() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "create_level", "name": "L0", "elevation": 0.0},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
+                 "name": "P1", "level": "L0"}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let set = |s: &mut Session, grade: &str| {
+            s.execute(
+                &json_cmds(&format!(
+                    r#"[{{"op": "set_extension", "element": "P1",
+                      "key": "concrete.column_reinforcement",
+                      "value": {{"bars": {{"count": 4, "diameter": 0.016}}, "tie_diameter": 0.005,
+                                 "tie_spacing": 0.15, "cover": 0.03, "grade": "{grade}"}}}}]"#
+                )),
+                &h,
+            )
+        };
+        let p1 = |s: &Session| {
+            s.model()
+                .elements
+                .values()
+                .find(|e| e.name.as_deref() == Some("P1"))
+                .unwrap()
+                .clone()
+        };
+        // no grade: CA-50
+        assert!((concrete_domain::material::fyd_of(&p1(&s)) - 500e6 / 1.15).abs() < 1.0);
+        set(&mut s, "ca 60").unwrap();
+        assert!((concrete_domain::material::fyd_of(&p1(&s)) - 600e6 / 1.15).abs() < 1.0);
+        assert_eq!(
+            concrete_domain::material::grade_name(&p1(&s), "CA-50"),
+            "CA-60"
+        );
+        let e = set(&mut s, "CA-25").unwrap_err().to_string();
+        assert!(e.contains("not a bar grade"), "{e}");
+
+        // settings: keys merge, null returns one to its default, bad values are refused
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_detailing_settings", "concrete": {"marks": "per_element",
+                     "slab_top_bars": {"rule": "fixed", "length": 1.5}}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_detailing_settings", "concrete": {"lap_stagger": "all",
+                     "marks": null}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let c = s.model().detailing.concrete.clone();
+        assert_eq!(c.marks(), core_bim::Marks::PerProject);
+        assert_eq!(c.lap_stagger(), core_bim::LapStagger::All);
+        assert_eq!(
+            c.slab_top_bars(),
+            core_bim::TopBarRule::Fixed { length: 1.5 }
+        );
+        for bad in [
+            r#"{"aggregate": -1}"#,
+            r#"{"marks": "per_floor"}"#,
+            r#"{"slab_top_bars": {"rule": "span_fraction", "fraction": 0.9}}"#,
+            r#"{"lap": "all"}"#,
+        ] {
+            let text = format!(r#"[{{"op": "set_detailing_settings", "concrete": {bad}}}]"#);
+            assert!(s.execute(&json_cmds(&text), &h).is_err(), "{bad}");
+        }
+        assert_eq!(s.model().detailing.concrete, c);
+
+        // saved and read back
+        let dir = std::env::temp_dir().join(format!("stcad-rebar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = s.save_as(&dir.join("m.stcad"), true).unwrap();
+        let back = Session::open(&path).unwrap();
+        assert_eq!(back.model().detailing.concrete, c);
+        assert_eq!(
+            concrete_domain::material::grade_name(&p1(&back), "CA-50"),
+            "CA-60"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// RFC 0010 §8: a schematic view draws plates without holes and members uncut.
+    #[test]
+    fn schematic_level_of_detail_skips_the_holes() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &h).unwrap();
+        let faces = |s: &Session| -> usize {
+            let m = s.model();
+            m.elements
+                .values()
+                .map(|e| {
+                    crate::model_solids::member_solid(m, e).map_or(0, |x| x.faces.len())
+                        + crate::model_solids::connection_solids(m, e)
+                            .iter()
+                            .map(|x| x.faces.len())
+                            .sum::<usize>()
+                })
+                .sum()
+        };
+        let detailed = faces(&s);
+        s.execute(
+            &json_cmds(r#"[{"op": "set_detailing_settings", "level_of_detail": "schematic"}]"#),
+            &h,
+        )
+        .unwrap();
+        let schematic = faces(&s);
+        assert!(schematic < detailed, "{schematic} < {detailed}");
     }
 
     #[test]

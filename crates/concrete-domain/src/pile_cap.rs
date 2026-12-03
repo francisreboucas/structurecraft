@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::footing::{CONCRETE_WEIGHT, Family, base, column_plan, default_cover};
 use crate::slab::BarLayer;
 use crate::strip_footing::service_state;
-use crate::{aci318, ec2, is456, material};
+use crate::{ec2, material};
 
 pub const CAP_EXT: &str = "concrete.pile_cap";
 pub const PILE_EXT: &str = "concrete.pile";
@@ -35,6 +35,9 @@ pub struct PileCapDesign {
     pub bars_y: Option<BarLayer>,
     #[serde(default = "default_cover")]
     pub cover: f64,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
 }
 
 /// Pile design data.
@@ -109,13 +112,14 @@ fn pile_strength(f: Family, a: f64, fck: f64) -> (f64, &'static str, &'static st
     }
 }
 
-/// Design yield strength of the ties.
-fn tie_fy(f: Family) -> (f64, &'static str) {
+/// Design yield strength of the ties: the cap's named grade (RFC 0011), else the code's bar.
+fn tie_fy(f: Family, cap: &Element) -> (f64, &'static str) {
+    let fyk = crate::footing::fyk_of(f, cap);
     match f {
-        Family::Nbr6118 => (material::fyd(), "fyk/γs"),
-        Family::Aci318 => (0.75 * aci318::FY, "φ·fy (φ = 0.75)"),
-        Family::Ec2 => (ec2::FYD, "fyk/γs"),
-        Family::Is456 => (0.87 * is456::FY, "0.87·fy"),
+        Family::Nbr6118 => (fyk / material::GAMMA_S, "fyk/γs"),
+        Family::Aci318 => (0.75 * fyk, "φ·fy (φ = 0.75)"),
+        Family::Ec2 => (fyk / material::GAMMA_S, "fyk/γs"),
+        Family::Is456 => (0.87 * fyk, "0.87·fy"),
     }
 }
 
@@ -415,7 +419,7 @@ pub fn check(
         );
     }
     // ties: the horizontal pull of the struts on one side of each centre line
-    let (fyd, fy_formula) = tie_fy(f);
+    let (fyd, fy_formula) = tie_fy(f, cap);
     for (key, layer, width, pick) in [
         ("check.tie_x", des.bars_x, l, 0usize),
         ("check.tie_y", des.bars_y, b, 1usize),

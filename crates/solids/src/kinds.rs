@@ -17,6 +17,8 @@ pub enum Category {
     Plate,
     Connection,
     Panel,
+    /// Reinforcing bars of a concrete element (RFC 0011 §8).
+    Rebar,
     Other,
 }
 

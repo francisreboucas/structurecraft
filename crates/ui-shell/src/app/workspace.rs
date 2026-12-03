@@ -249,27 +249,20 @@ impl StructureApp {
                 remember_home(&mut self.panel_homes, &dock, p);
             }
         }
-        let mut style = egui_dock::Style::from_egui(ui.style());
-        let t = crate::theme::of(ui);
-        style.tab_bar.height = crate::theme::space::FIELD + 2.0;
-        style.tab_bar.bg_fill = t.bg_app;
-        style.tab_bar.hline_color = t.border;
-        style.main_surface_border_stroke = egui::Stroke::NONE;
-        style.separator.width = 3.0;
-        style.separator.color_idle = t.bg_app;
-        style.separator.color_hovered = t.accent;
-        style.separator.color_dragged = t.accent;
-        style.overlay.selection_color = t.accent.gamma_multiply(0.4);
-        style.tab.tab_body.inner_margin = egui::Margin::same(0);
-        style.tab.tab_body.stroke = egui::Stroke::new(1.0, t.border);
-        style.tab.hline_below_active_tab_name = true;
+        let style = crate::theme::dock_style(ui.style());
         DockArea::new(&mut dock)
             .id(egui::Id::new("workspace"))
             .style(style)
             .show_leaf_close_all_buttons(false)
             .show_leaf_collapse_buttons(false)
             .tab_context_menus(true)
-            .show_inside(ui, &mut Tabs { app: self });
+            .show_inside(
+                ui,
+                &mut Tabs {
+                    dark: ui.visuals().dark_mode,
+                    app: self,
+                },
+            );
         self.dock = Some(dock);
         self.apply_panel_ops();
     }
@@ -326,6 +319,8 @@ fn show(dock: &mut DockState<Panel>, homes: &HashMap<Panel, Vec<Panel>>, p: Pane
 }
 
 struct Tabs<'a> {
+    /// The theme the panels are drawn in.
+    dark: bool,
     app: &'a mut StructureApp,
 }
 
@@ -360,6 +355,28 @@ impl TabViewer for Tabs<'_> {
                     .map(|n| format!("{base} · {}", tra(l, "ui.tree.axis", &[("name", &n)])))
                     .unwrap_or(base),
             },
+            // the navigator names the project beside its title, muted
+            Panel::Navigator => {
+                let name = s.map(|s| s.model().info.name.clone()).unwrap_or_default();
+                if name.is_empty() {
+                    base
+                } else {
+                    let tk = crate::theme::for_dark(self.dark);
+                    let mut job = egui::text::LayoutJob::default();
+                    let font = egui::FontId::proportional(crate::theme::text::BODY);
+                    job.append(
+                        &base,
+                        0.0,
+                        egui::TextFormat::simple(font.clone(), egui::Color32::PLACEHOLDER),
+                    );
+                    job.append(
+                        &name,
+                        8.0,
+                        egui::TextFormat::simple(egui::FontId::proportional(12.0), tk.text_faint),
+                    );
+                    return egui::WidgetText::from(job);
+                }
+            }
             _ => base,
         };
         egui::WidgetText::from(text)

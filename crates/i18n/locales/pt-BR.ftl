@@ -1632,3 +1632,16 @@ ui.imposed.rotation = Rotação
 ui.imposed.rotation_hint = Eixos globais, regra da mão direita. Graus de liberdade livres da base o ignoram.
 ui.imposed.submit = Aplicar deslocamento
 ui.intent.imposed = Deslocamento de apoio ({ $case })
+
+## About window
+ui.cmd.about = Sobre o StructureCraft
+ui.about.authors = Autores
+ui.about.version = Versão
+ui.about.license = Licença
+ui.about.repo = Repositório
+ui.about.credits = Créditos
+ui.about.built_with = Feito com Rust, egui e wgpu.
+ui.about.font_credit = Fonte da interface: IBM Plex Sans (SIL Open Font License 1.1).
+ui.about.early = Estágio inicial: as verificações de norma ainda são parciais. Não use em projeto real.
+ui.about.copy = Copiar informações da versão
+ui.about.copied = Copiado

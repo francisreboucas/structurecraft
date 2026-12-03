@@ -56,12 +56,6 @@ impl StructureApp {
             MemberKind::Brace => "ui.kind.brace",
             MemberKind::Wall => "ui.kind.wall",
         };
-        let icon = match ty.kind {
-            MemberKind::Beam => Icon::Beam,
-            MemberKind::Column => Icon::Column,
-            MemberKind::Brace => Icon::Brace,
-            MemberKind::Wall => Icon::Wall,
-        };
         let mut siblings: Vec<(Id, String)> = m
             .member_types
             .values()
@@ -89,7 +83,6 @@ impl StructureApp {
         let subtitle = format!("{} · {}", tr(l, kind_key), ty.name);
         let spec = Spec {
             id: "type-dialog",
-            icon,
             title: &title,
             subtitle: &subtitle,
             width: 580.0,

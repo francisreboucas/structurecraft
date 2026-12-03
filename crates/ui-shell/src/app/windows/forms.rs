@@ -61,7 +61,6 @@ impl StructureApp {
         let subtitle = format!("{} {} · {target}", t("ui.form.case"), self.load_form.case);
         let spec = Spec {
             id: "load-dialog",
-            icon: Icon::Load,
             title: &title,
             subtitle: &subtitle,
             width: 520.0,
@@ -79,7 +78,6 @@ impl StructureApp {
             let tk = crate::theme::of(ui);
             let inline_error = |ui: &mut Ui, e: &str| {
                 ui.horizontal(|ui| {
-                    ui.add_space(dialog::LABEL_W + 8.0);
                     ui.label(RichText::new(e).small().color(tk.error));
                 });
             };
@@ -562,7 +560,6 @@ impl StructureApp {
         let subtitle = format!("{} {} · {target}", t("ui.form.case"), self.panel_form.case);
         let spec = Spec {
             id: "panel-load-dialog",
-            icon: Icon::Load,
             title: &title,
             subtitle: &subtitle,
             width: 520.0,
@@ -592,7 +589,6 @@ impl StructureApp {
             let tk = crate::theme::of(ui);
             let inline_error = |ui: &mut Ui, e: &str| {
                 ui.horizontal(|ui| {
-                    ui.add_space(dialog::LABEL_W + 8.0);
                     ui.label(RichText::new(e).small().color(tk.error));
                 });
             };
@@ -909,7 +905,6 @@ impl StructureApp {
         let subtitle = format!("{} {} · {target}", t("ui.form.case"), f.case);
         let spec = Spec {
             id: "imposed-dialog",
-            icon: Icon::Load,
             title: &title,
             subtitle: &subtitle,
             width: 520.0,
@@ -969,7 +964,6 @@ impl StructureApp {
             );
             if off_base {
                 ui.horizontal(|ui| {
-                    ui.add_space(dialog::LABEL_W + 8.0);
                     ui.label(
                         RichText::new(t("ui.imposed.off_base"))
                             .small()
@@ -1064,7 +1058,6 @@ impl StructureApp {
         let subtitle = t("ui.new.subtitle");
         let spec = Spec {
             id: "new-dialog",
-            icon: Icon::New,
             title: &title,
             subtitle: &subtitle,
             width: 560.0,
@@ -1212,7 +1205,6 @@ impl StructureApp {
         let subtitle = t("ui.grid.subtitle");
         let spec = Spec {
             id: "grid-dialog",
-            icon: Icon::Axes,
             title: &title,
             subtitle: &subtitle,
             width: 560.0,
@@ -1241,22 +1233,22 @@ impl StructureApp {
                 dialog::field(ui, &t(key), hint.as_deref(), |ui| {
                     let mut edit = egui::TextEdit::singleline(text)
                         .hint_text("0 3*6 4.5")
-                        .font(egui::TextStyle::Monospace);
+                        .font(egui::TextStyle::Monospace)
+                        .margin(egui::Margin::symmetric(8, 6))
+                        .desired_width(f32::INFINITY);
                     if p.is_err() {
                         edit = edit.background_color(tk.error.gamma_multiply(0.15));
                     }
-                    ui.add_sized([300.0, 24.0], edit);
+                    ui.add(edit);
                 });
                 if let Err(e) = &p {
                     ui.horizontal(|ui| {
-                        ui.add_space(dialog::LABEL_W + 8.0);
                         ui.label(RichText::new(e).small().color(tk.error));
                     });
                 }
                 parsed.push(p);
             }
             ui.horizontal(|ui| {
-                ui.add_space(dialog::LABEL_W + 8.0);
                 ui.label(RichText::new(t("ui.grid.help")).small().color(tk.text_weak));
             });
             // live preview of the new grid lines, to scale

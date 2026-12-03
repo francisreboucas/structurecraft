@@ -319,6 +319,8 @@ pub struct StructureApp {
     errors: BTreeSet<Id>,
     checks_filter: Option<&'static str>,
     help_open: bool,
+    /// The About window is open.
+    about_open: bool,
     connect_open: bool,
     /// A grip being dragged in the 3D view.
     grip3d: Option<viewport::GripDrag>,
@@ -482,6 +484,7 @@ impl StructureApp {
             errors: BTreeSet::new(),
             checks_filter: None,
             help_open: false,
+            about_open: false,
             connect_open: false,
             mcp_host: None,
             grip3d: None,

@@ -67,6 +67,8 @@ pub enum Action {
     Units(UnitSystem),
     Theme(ThemePreference),
     Help,
+    /// Open the About window (version, authors, license).
+    About,
     SelectSimilar,
     SelectSameKind,
     ClearSelection,
@@ -439,6 +441,10 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Help, "ui.cmd.help")
             .icon(Icon::Help)
             .keys(&[key(Key::F1), ctrl(Key::Slash)])
+            .always()
+            .global(),
+        cmd(A::About, "ui.cmd.about")
+            .icon(Icon::Info)
             .always()
             .global(),
     ]

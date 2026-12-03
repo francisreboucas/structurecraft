@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::dialog::{self, Choice, Footer, Spec};
 
+mod about;
 pub(crate) mod cases;
 mod forms;
 mod levels;
@@ -20,6 +21,7 @@ impl StructureApp {
         self.report_window(ctx);
         self.grid_window(ctx);
         self.help_window(ctx);
+        self.about_window(ctx);
         self.preferences_window(ctx);
         self.type_window(ctx);
         self.profile_picker_window(ctx);
@@ -40,6 +42,7 @@ impl StructureApp {
             || self.new_form.open
             || self.grid_form.open
             || self.help_open
+            || self.about_open
             || self.connect_open
             || self.report_check.is_some()
             || self.prefs.is_some()
@@ -56,7 +59,6 @@ impl StructureApp {
         let subtitle = format!("StructureCraft {}", env!("CARGO_PKG_VERSION"));
         let spec = Spec {
             id: "help-dialog",
-            icon: Icon::Help,
             title: &title,
             subtitle: &subtitle,
             width: 600.0,
@@ -138,7 +140,6 @@ impl StructureApp {
         let subtitle = t("ui.connect.subtitle");
         let spec = Spec {
             id: "connect-dialog",
-            icon: Icon::Connect,
             title: &title,
             subtitle: &subtitle,
             width: 600.0,
@@ -376,7 +377,6 @@ impl StructureApp {
         );
         let spec = Spec {
             id: "check-report",
-            icon: Icon::Report,
             title: &title,
             subtitle: &subtitle,
             width: 680.0,

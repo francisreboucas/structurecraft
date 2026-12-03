@@ -61,6 +61,8 @@ pub struct State<'a> {
     pub collapsed: bool,
     /// The File page (backstage) is open over the window.
     pub backstage: bool,
+    /// The Home screen is shown: only the title row is drawn (Home has its own commands).
+    pub home: bool,
     /// Panels currently open (their check rows show checked).
     pub open_panels: Vec<Panel>,
     pub has_session: bool,
@@ -613,6 +615,12 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let mut out = None;
+
+    // ---- on Home, the title row alone: logo · title · window buttons
+    if st.home {
+        crate::title_bar::row(ui, l, st.logo, st.title, |_| {});
+        return out;
+    }
 
     // ---- title row: icon · quick access toolbar · title (centered) · window buttons
     crate::title_bar::row(ui, l, st.logo, st.title, |ui| {

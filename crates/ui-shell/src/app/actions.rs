@@ -538,6 +538,7 @@ impl StructureApp {
             quick_access: &self.quick_access,
             collapsed: self.ribbon_collapsed,
             backstage: self.backstage.is_some(),
+            home: (self.session.is_none() || self.home.open) && self.backstage.is_none(),
             open_panels: Panel::TOGGLABLE
                 .into_iter()
                 .filter(|p| self.panel_open(*p))

@@ -231,9 +231,14 @@ impl StructureApp {
                     }
                     let head = state.show_header(ui, |ui| {
                         let r = ui.add(
-                            egui::Label::new(RichText::new(title).strong())
-                                .sense(egui::Sense::click()),
+                            egui::Label::new(
+                                RichText::new(title)
+                                    .family(crate::theme::semibold())
+                                    .color(t.text),
+                            )
+                            .sense(egui::Sense::click()),
                         );
+                        count_badge(ui, items.len());
                         if !detail.is_empty() {
                             ui.label(RichText::new(detail).small().color(t.text_weak));
                         }
@@ -244,12 +249,12 @@ impl StructureApp {
                             {
                                 toggle_hidden.push((ids.clone(), !all_hidden));
                             }
-                            count_badge(ui, items.len());
                         });
                         r
                     });
                     let (_, header, _) = head.body(|ui| {
-                        for e in items {
+                        let n_items = items.len();
+                        for (i, e) in items.iter().enumerate() {
                             let hidden = self.hidden.contains(&e.id);
                             let selected = self.multi.contains(&e.id);
                             let (rect, r) = ui.allocate_exact_size(
@@ -261,12 +266,24 @@ impl StructureApp {
                             }
                             let p = ui.painter();
                             if selected {
-                                p.rect_filled(rect, 3.0, ui.visuals().selection.bg_fill);
+                                p.rect_filled(rect, 3.0, t.accent_soft);
                             } else if r.hovered() {
-                                p.rect_filled(rect, 3.0, t.bg_faint);
+                                p.rect_filled(rect, 3.0, t.hover);
                             }
-                            let ink = if hidden { t.text_weak } else { t.text };
+                            let ink = if hidden {
+                                t.text_faint
+                            } else if selected {
+                                t.accent_text
+                            } else {
+                                t.text
+                            };
                             let cy = rect.center().y;
+                            // tree guide: a line down from the group, a tick to each item
+                            let gx = rect.left() - 9.0;
+                            let guide = egui::Stroke::new(1.0, t.border_strong);
+                            let bottom = if i + 1 == n_items { cy } else { rect.bottom() };
+                            p.vline(gx, rect.top()..=bottom, guide);
+                            p.hline(gx..=rect.left() - 2.0, cy, guide);
                             let dot = match status_of(&e.id) {
                                 0 => t.error,
                                 1 => t.warn,
@@ -570,7 +587,7 @@ fn kind_icon(e: &app_api::core_bim::Element) -> Icon {
 /// The number of elements of a group, muted, at the right of its header.
 fn count_badge(ui: &mut Ui, n: usize) {
     let t = crate::theme::of(ui);
-    ui.label(RichText::new(n.to_string()).small().color(t.text_weak));
+    ui.label(RichText::new(n.to_string()).small().color(t.text_faint));
 }
 
 /// A clickable visibility eye (open: shown, struck through: hidden).

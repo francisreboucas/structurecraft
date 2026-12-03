@@ -53,7 +53,11 @@ pub(super) fn category(
     let band = ui.painter().add(egui::Shape::Noop);
     let (toggle, header, _) = state
         .show_header(ui, |ui| {
-            ui.label(RichText::new(title).strong().color(t.text));
+            ui.label(
+                RichText::new(title)
+                    .family(crate::theme::semibold())
+                    .color(t.text),
+            );
             ui.allocate_space(egui::vec2(ui.available_width(), 0.0));
         })
         .body(|ui| {
@@ -206,8 +210,17 @@ pub(super) fn number(ui: &mut Ui, d: egui::DragValue<'_>) -> egui::Response {
 /// The header of a side panel: kind icon, title and a muted subtitle (`tip` on hover).
 pub(super) fn panel_header(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, tip: &str) {
     let t = crate::theme::of(ui);
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(egui::vec2(28.0, 34.0), egui::Sense::hover());
+        // the kind's icon on a bordered tile, as ConstructCraft's properties
+        let (r, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+        ui.painter().rect(
+            r,
+            6.0,
+            t.bg_input,
+            egui::Stroke::new(1.0, t.border),
+            egui::StrokeKind::Inside,
+        );
         let tones = icons::Tones::of(ui.visuals(), true, false);
         icons::paint(
             ui.painter(),
@@ -217,11 +230,21 @@ pub(super) fn panel_header(ui: &mut Ui, icon: Icon, title: &str, subtitle: &str,
             tones,
             None,
         );
+        ui.add_space(2.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(RichText::new(title).heading().strong()).truncate());
+            ui.add_space(3.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(title)
+                        .family(crate::theme::semibold())
+                        .size(14.0)
+                        .color(t.text),
+                )
+                .truncate(),
+            );
             let r = ui.add(
-                egui::Label::new(RichText::new(subtitle).small().color(t.text_weak)).truncate(),
+                egui::Label::new(RichText::new(subtitle).size(12.0).color(t.text_faint)).truncate(),
             );
             if !tip.is_empty() {
                 r.on_hover_text(tip);
@@ -273,13 +296,14 @@ fn kind_of(e: &app_api::core_bim::Element) -> (&'static str, Icon) {
 impl StructureApp {
     /// Fixed header: kind icon, title, subtitle, then the field search box.
     fn props_header(&mut self, ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, tip: &str) {
-        panel_header(ui, icon, title, subtitle, tip);
         ui.add(
             egui::TextEdit::singleline(&mut self.props_filter)
                 .hint_text(tr(self.locale, "ui.props.filter"))
+                .margin(egui::Margin::symmetric(8, 5))
                 .desired_width(f32::INFINITY),
         );
-        ui.add_space(6.0);
+        ui.add_space(8.0);
+        panel_header(ui, icon, title, subtitle, tip);
     }
 
     /// Properties of several selected elements: what they share, ‹varies› where they differ,

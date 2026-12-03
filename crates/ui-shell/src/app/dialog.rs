@@ -1,26 +1,34 @@
-//! Dialog design system: every dialog has the same anatomy, so people learn it once.
+//! Dialog design system: every dialog has the same anatomy, so people learn it once. It follows
+//! ConstructCraft's dialogs, so the two apps feel like one family.
 //!
 //! ```text
 //! ┌──────────────────────────────────────────────┐
-//! │ [icon]  Title                             ×  │  header: what this is, in one line
-//! │         one-line subtitle                    │
+//! │ Title   subtitle                          ×  │  header: the title in semibold, what it
+//! ├──────────────────────────────────────────────┤  belongs to muted beside it
+//! │ SECTION                                      │  body: sections of fields, each field's
+//! │ Label                                        │  name above it, the input as wide as the
+//! │ [ field                              ] unit  │  form and what it is for under it
+//! │ hint under the field                         │
 //! ├──────────────────────────────────────────────┤
-//! │ SECTION                                      │  body: sections of label · field rows,
-//! │ Label        [ field              ] unit     │  labels in a fixed column, hints under
-//! │              hint under the field            │  the field they explain
-//! ├──────────────────────────────────────────────┤
-//! │ note or the reason it cannot run   [Cancel] [Primary] │  footer: primary on the right,
-//! └──────────────────────────────────────────────┘  disabled with its reason when invalid
+//! │ note or the reason it cannot run  [OK] [Cancel] │  footer: the main action first and
+//! └──────────────────────────────────────────────┘  Cancel last, on the right
 //! ```
 //!
-//! Enter runs the primary action when it is ready; Esc cancels. Short tasks that block the
+//! Enter runs the primary action when it is ready; Esc and × cancel. Short tasks that block the
 //! model (new project, new level, grid lines) are modal over a dimmed backdrop; placement tools
 //! (members, loads) are non-modal so the model stays usable while they are open.
 
 use super::*;
+use crate::theme::semibold;
 
-/// Width of the label column of a form row.
+/// Width of the label column of a two-column grid inside a dialog (shortcuts, read-only facts).
 pub(crate) const LABEL_W: f32 = 124.0;
+/// Side padding of the header, the body and the footer.
+const PAD: i8 = 24;
+/// Corner radius of a dialog.
+const RADIUS: u8 = 10;
+/// Minimum size of a footer button.
+const BUTTON: egui::Vec2 = egui::vec2(88.0, 30.0);
 
 /// What the user did with a dialog this frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,11 +55,27 @@ pub(crate) struct Footer {
 /// The fixed part of a dialog.
 pub(crate) struct Spec<'a> {
     pub id: &'a str,
-    pub icon: Icon,
     pub title: &'a str,
+    /// What the dialog belongs to or does, muted beside the title (empty: none).
     pub subtitle: &'a str,
+    /// Width of the dialog.
     pub width: f32,
     pub modal: bool,
+}
+
+/// The frame of a dialog: the form's white ground, a soft shadow.
+pub(crate) fn frame(ctx: &egui::Context) -> egui::Frame {
+    let t = crate::theme::of_ctx(ctx);
+    egui::Frame::new()
+        .fill(t.bg_input)
+        .stroke(egui::Stroke::new(1.0, t.border))
+        .corner_radius(RADIUS)
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 28,
+            spread: 0,
+            color: crate::theme::overlay::SHADOW,
+        })
 }
 
 /// Draws a dialog; `body` fills the content and returns the footer it needs.
@@ -60,17 +84,6 @@ pub(crate) fn show(
     spec: &Spec,
     body: impl FnOnce(&mut Ui) -> Footer,
 ) -> Choice {
-    let t = crate::theme::of_ctx(ctx);
-    let frame = egui::Frame::new()
-        .fill(t.bg_panel)
-        .stroke(egui::Stroke::new(1.0, t.border))
-        .corner_radius(10)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 28,
-            spread: 0,
-            color: crate::theme::overlay::SHADOW,
-        });
     // A single-line field gives up the focus in the frame Enter is pressed in, so the focus is
     // read before the body: an Enter that confirms a field must not also press the primary.
     let focus_before = ctx.memory(|m| m.focused().is_some());
@@ -84,13 +97,18 @@ pub(crate) fn show(
     let content = |ui: &mut Ui| {
         ui.set_width(content_w);
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-        if header(ui, spec, content_w) {
+        if header(ui, spec) {
             choice = Choice::Cancel;
         }
         let shown = egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(18, 14))
+            .inner_margin(egui::Margin {
+                left: PAD,
+                right: PAD,
+                top: 16,
+                bottom: 20,
+            })
             .show(ui, |ui| {
-                ui.set_width(spec.width - 36.0);
+                ui.set_width(spec.width - 2.0 * PAD as f32);
                 body(ui)
             });
         let measured = shown.response.rect.width();
@@ -108,12 +126,9 @@ pub(crate) fn show(
     };
     let top = if spec.modal {
         let r = egui::Modal::new(egui::Id::new(spec.id))
-            .frame(frame)
+            .frame(frame(ctx))
             .backdrop_color(crate::theme::overlay::BACKDROP)
             .show(ctx, content);
-        if r.backdrop_response.clicked() && choice == Choice::Stay {
-            choice = Choice::Cancel;
-        }
         r.is_top_modal
     } else {
         egui::Window::new(spec.title)
@@ -121,7 +136,7 @@ pub(crate) fn show(
             .title_bar(false)
             .resizable(false)
             .collapsible(false)
-            .frame(frame)
+            .frame(frame(ctx))
             .default_pos(ctx.content_rect().left_top() + egui::vec2(320.0, 190.0))
             .show(ctx, content);
         // a modal dialog over it takes the keyboard
@@ -146,66 +161,51 @@ pub(crate) fn show(
     choice
 }
 
-/// Icon tile, title and subtitle, close button. Returns true when × was clicked.
-fn header(ui: &mut Ui, spec: &Spec, width: f32) -> bool {
+/// Title, muted subtitle, close button, and a line under them. Returns true when × was clicked.
+fn header(ui: &mut Ui, spec: &Spec) -> bool {
     let t = crate::theme::of(ui);
     let mut close = false;
-    egui::Frame::new()
+    let shown = egui::Frame::new()
         .inner_margin(egui::Margin {
-            left: 18,
-            right: 12,
-            top: 14,
+            left: PAD,
+            right: 14,
+            top: 16,
             bottom: 12,
         })
         .show(ui, |ui| {
-            ui.set_width(width - 30.0);
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (tile, _) =
-                    ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(tile, 8.0, t.accent.gamma_multiply(0.16));
-                let tones = icons::Tones::of(ui.visuals(), true, true);
-                icons::paint(
-                    ui.painter(),
-                    tile.center(),
-                    spec.icon,
-                    icons::IconSize::Medium,
-                    tones,
-                    None,
-                );
-                ui.add_space(4.0);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.label(
-                        RichText::new(spec.title)
-                            .size(crate::theme::text::HEADING + 1.0)
-                            .strong()
-                            .color(t.text),
-                    );
-                    ui.label(RichText::new(spec.subtitle).color(t.text_weak));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let title = RichText::new(spec.title)
+                    .family(semibold())
+                    .size(crate::theme::text::HEADING)
+                    .color(t.text);
+                ui.add(egui::Label::new(title).selectable(false));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if close_button(ui).clicked() {
                         close = true;
+                    }
+                    if !spec.subtitle.is_empty() {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            let sub = RichText::new(spec.subtitle).size(12.5).color(t.text_weak);
+                            ui.add(egui::Label::new(sub).selectable(false).truncate());
+                        });
                     }
                 });
             });
         });
-    let r = ui.min_rect();
-    ui.painter().hline(
-        r.x_range(),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, t.border),
-    );
+    let r = shown.response.rect;
+    ui.painter()
+        .hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, t.border));
     close
 }
 
 /// The × in a dialog header.
-fn close_button(ui: &mut Ui) -> egui::Response {
+pub(crate) fn close_button(ui: &mut Ui) -> egui::Response {
     let t = crate::theme::of(ui);
     let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
     if r.hovered() {
-        ui.painter().rect_filled(rect, 6.0, t.bg_faint);
+        ui.painter()
+            .rect_filled(rect, crate::theme::space::RADIUS as f32, t.hover);
     }
     let c = rect.center();
     let s = egui::Stroke::new(1.4, if r.hovered() { t.text } else { t.text_weak });
@@ -218,38 +218,47 @@ fn close_button(ui: &mut Ui) -> egui::Response {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Footer strip: note or reason on the left, secondary and primary buttons on the right.
+/// Footer strip: note or reason on the left; the primary then the secondary button on the right.
 fn footer_bar(ui: &mut Ui, width: f32, f: &Footer) -> Option<Choice> {
     let t = crate::theme::of(ui);
     let mut choice = None;
-    let r = ui.min_rect();
-    ui.painter().hline(
-        r.x_range(),
-        ui.cursor().top(),
-        egui::Stroke::new(1.0, t.border),
-    );
-    egui::Frame::new()
+    let shown = egui::Frame::new()
         .fill(t.bg_faint)
         .corner_radius(egui::CornerRadius {
             nw: 0,
             ne: 0,
-            sw: 10,
-            se: 10,
+            sw: RADIUS,
+            se: RADIUS,
         })
-        .inner_margin(egui::Margin::symmetric(18, 12))
+        .inner_margin(egui::Margin::symmetric(PAD, 14))
         .show(ui, |ui| {
-            ui.set_width(width - 36.0);
+            ui.set_width(width - 2.0 * PAD as f32);
             ui.horizontal(|ui| {
-                let left_w = width - 36.0 - 230.0;
+                ui.spacing_mut().item_spacing.x = 8.0;
+                // the buttons take what their labels need; the note wraps in the rest, with a
+                // gap before the buttons so it never runs under them
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let pad = 2.0 * ui.spacing().button_padding.x;
+                let button_w = |label: &str| {
+                    let w = ui
+                        .painter()
+                        .layout_no_wrap(label.to_string(), font.clone(), t.text)
+                        .size()
+                        .x;
+                    (w + pad).max(BUTTON.x)
+                };
+                let buttons =
+                    button_w(&f.primary) + f.cancel.as_deref().map_or(0.0, |c| button_w(c) + 8.0);
+                let left_w = (width - 2.0 * PAD as f32 - buttons - 16.0).max(80.0);
                 let text = match &f.ready {
                     Err(why) => Some(RichText::new(why).color(t.warn)),
                     Ok(()) => f
                         .note
                         .as_ref()
-                        .map(|n| RichText::new(n).small().color(t.text_weak)),
+                        .map(|n| RichText::new(n).size(12.0).color(t.text_weak)),
                 };
                 ui.allocate_ui_with_layout(
-                    egui::vec2(left_w, 32.0),
+                    egui::vec2(left_w, BUTTON.y),
                     egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
                     |ui| {
                         if let Some(text) = text {
@@ -258,22 +267,24 @@ fn footer_bar(ui: &mut Ui, width: f32, f: &Footer) -> Option<Choice> {
                     },
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // right to left: Cancel is the last button, the main action before it
+                    if let Some(c) = &f.cancel
+                        && secondary_button(ui, c).clicked()
+                    {
+                        choice = Some(Choice::Cancel);
+                    }
                     if primary_button_ex(ui, &f.primary, f.ready.is_ok(), f.danger)
                         .on_disabled_hover_text(f.ready.clone().err().unwrap_or_default())
                         .clicked()
                     {
                         choice = Some(Choice::Primary);
                     }
-                    if let Some(c) = &f.cancel
-                        && ui
-                            .add(egui::Button::new(c).min_size(egui::vec2(84.0, 30.0)))
-                            .clicked()
-                    {
-                        choice = Some(Choice::Cancel);
-                    }
                 });
             });
         });
+    let r = shown.response.rect;
+    ui.painter()
+        .hline(r.x_range(), r.top(), egui::Stroke::new(1.0, t.border));
     choice
 }
 
@@ -290,30 +301,49 @@ pub(crate) fn primary_button_ex(
     danger: bool,
 ) -> egui::Response {
     let t = crate::theme::of(ui);
-    let text = RichText::new(label).strong().color(egui::Color32::WHITE);
+    let text = RichText::new(label).color(egui::Color32::WHITE);
     let b = egui::Button::new(text)
         .fill(if danger { t.error } else { t.accent })
         .stroke(egui::Stroke::NONE)
-        .min_size(egui::vec2(112.0, 30.0));
+        .min_size(BUTTON);
     ui.add_enabled(enabled, b)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A section title inside a dialog body.
+/// A plain footer button (Cancel, auxiliary actions): the field ground with a firm border.
+pub(crate) fn secondary_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let t = crate::theme::of(ui);
+    let fill = if ui.visuals().dark_mode {
+        t.bg_faint
+    } else {
+        t.bg_input
+    };
+    ui.add(
+        egui::Button::new(label)
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, t.border_strong))
+            .min_size(BUTTON),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A group heading inside a dialog body: small muted capitals with room above.
 pub(crate) fn section(ui: &mut Ui, title: &str) {
     let t = crate::theme::of(ui);
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new(title.to_uppercase())
-            .size(crate::theme::text::SMALL)
-            .strong()
-            .color(t.text_weak),
+    ui.add_space(12.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(title.to_uppercase())
+                .family(semibold())
+                .size(11.0)
+                .color(t.text_faint),
+        )
+        .selectable(false),
     );
     ui.add_space(2.0);
 }
 
-/// A form row: the label in a fixed column, the field beside it, an optional hint under the
-/// field (aligned with it).
+/// A form field: its name above, the input (with its unit) under it, what it is for under that.
 pub(crate) fn field<R>(
     ui: &mut Ui,
     label: &str,
@@ -321,25 +351,26 @@ pub(crate) fn field<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let t = crate::theme::of(ui);
+    let name = RichText::new(label)
+        .family(semibold())
+        .size(12.5)
+        .color(t.text);
+    ui.add(egui::Label::new(name).selectable(false));
+    ui.add_space(-2.0);
     let r = ui
         .horizontal(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(LABEL_W, crate::theme::space::FIELD),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_min_width(LABEL_W);
-                    ui.label(RichText::new(label).color(t.text_weak));
-                },
-            );
+            crate::theme::framed(ui);
+            // inputs as tall as ConstructCraft's, a text field as wide as the form
+            ui.spacing_mut().interact_size.y = crate::theme::space::FIELD;
+            ui.spacing_mut().text_edit_width = ui.available_width();
             add(ui)
         })
         .inner;
-    if let Some(h) = hint {
-        ui.horizontal(|ui| {
-            ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
-            ui.add(egui::Label::new(RichText::new(h).small().color(t.text_weak)).wrap());
-        });
+    if let Some(h) = hint.filter(|h| !h.is_empty()) {
+        ui.add_space(-2.0);
+        ui.add(egui::Label::new(RichText::new(h).size(11.5).color(t.text_weak)).wrap());
     }
+    ui.add_space(6.0);
     r
 }
 

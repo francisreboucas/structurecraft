@@ -50,6 +50,7 @@ pub enum Icon {
     Language,
     Units,
     Help,
+    Info,
     Example,
     DiagramMoment,
     DiagramShear,
@@ -64,7 +65,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 47] = [
+    pub const ALL: [Icon; 48] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -101,6 +102,7 @@ impl Icon {
         Icon::Language,
         Icon::Units,
         Icon::Help,
+        Icon::Info,
         Icon::Example,
         Icon::DiagramMoment,
         Icon::DiagramShear,
@@ -157,6 +159,7 @@ impl Icon {
             Icon::Language => svg!("language"),
             Icon::Units => svg!("units"),
             Icon::Help => svg!("help"),
+            Icon::Info => svg!("info"),
             Icon::Example => svg!("example"),
             Icon::DiagramMoment => svg!("diagram-moment"),
             Icon::DiagramShear => svg!("diagram-shear"),

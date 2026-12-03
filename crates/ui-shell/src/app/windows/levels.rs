@@ -47,7 +47,6 @@ impl StructureApp {
         let subtitle = t("ui.levels.subtitle");
         let spec = Spec {
             id: "levels-dialog",
-            icon: Icon::Level,
             title: &title,
             subtitle: &subtitle,
             width: 820.0,
@@ -238,7 +237,6 @@ impl StructureApp {
         let title = t("ui.levels.delete_title");
         let spec = Spec {
             id: "delete-level",
-            icon: Icon::Delete,
             title: &title,
             subtitle: &name,
             width: 400.0,

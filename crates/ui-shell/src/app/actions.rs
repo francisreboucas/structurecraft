@@ -200,10 +200,15 @@ impl StructureApp {
             // the system dialog already confirmed the overwrite
             let _ = std::fs::remove_file(&p);
         }
-        match Session::create_in(&p, name, self.locale.tag(), &self.new_workspace) {
+        let created = match self.new_form.template.take() {
+            Some(t) => Session::create_from_template(&p, name, self.locale.tag(), &t),
+            None => Session::create_in(&p, name, self.locale.tag(), &self.new_workspace),
+        };
+        match created {
             Ok(s) => {
                 self.set_session(s);
                 self.remember(&p);
+                self.home.prefs.steps.project = true;
                 self.info(tra(
                     self.locale,
                     "ui.status.created",
@@ -243,20 +248,16 @@ impl StructureApp {
         }
     }
 
-    pub(crate) fn action_example(&mut self) {
-        let cmds: Vec<Command> = match serde_json::from_str(EXAMPLE) {
-            Ok(c) => c,
-            Err(e) => return self.error(e.to_string()),
-        };
-        let name = tr(self.locale, "ui.example.name");
-        self.set_session(Session::new_in(
-            &name,
-            self.locale.tag(),
-            &self.new_workspace,
-        ));
-        let intent = tr(self.locale, "ui.example.intent");
-        self.run(&intent, cmds);
-        self.info(tr(self.locale, "ui.status.example"));
+    /// Opens example `i` as an unsaved project to explore.
+    pub(crate) fn action_example(&mut self, i: usize) {
+        match home::example_session(i, &self.new_workspace, self.locale) {
+            Some(s) => {
+                self.set_session(s);
+                self.home.prefs.steps.example = true;
+                self.info(tr(self.locale, "ui.status.example"));
+            }
+            None => self.error(tr(self.locale, "ui.home.example_failed")),
+        }
     }
 
     pub(crate) fn action_undo(&mut self) {
@@ -473,6 +474,8 @@ impl StructureApp {
             || self.prefs.is_some()
             || self.type_form.ty.is_some()
             || self.backstage.is_some()
+            // Home over a project: letters go to its search, Esc back to the project
+            || self.home.open
             || self.new_form.open
             || self.level_form.open
             || self.grid_form.open;
@@ -586,21 +589,45 @@ impl StructureApp {
         };
         if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
             let ctx = ui.ctx().clone();
+            // a command from the ribbon works on the project: leave Home for it, except the
+            // commands about the app itself
+            if !matches!(
+                action,
+                Action::Home
+                    | Action::New
+                    | Action::Open
+                    | Action::FileMenu
+                    | Action::Preferences
+                    | Action::Help
+                    | Action::About
+                    | Action::Language(_)
+                    | Action::Theme(_)
+                    | Action::Units(_)
+            ) {
+                self.home.open = false;
+            }
             self.dispatch(&ctx, action);
         }
     }
 
     pub(crate) fn dispatch(&mut self, ctx: &egui::Context, action: Action) {
         match action {
+            Action::Home => self.toggle_home(),
             Action::New => {
+                self.new_form.template = None;
                 self.new_form.open = true;
                 self.new_form.focus = true;
             }
             Action::Open => self.action_open(),
             Action::OpenRecent(p) => self.open_path(&p),
-            Action::Example => self.action_example(),
+            Action::Example => self.action_example(0),
             Action::SaveAs => self.action_save_as(),
-            Action::Close => self.session = None,
+            Action::Close => {
+                self.home_snapshot();
+                self.session = None;
+                self.home.open = false;
+                self.home.stale();
+            }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::Undo => self.action_undo(),
             Action::Redo => self.action_redo(),

@@ -5,8 +5,21 @@ structurecraft demo.stcad
 ```
 
 The app opens a project in a 3D viewport with the model tree, the properties panel and panels for
-checks, analysis, issues and history. For new projects, the welcome screen asks which
+checks, analysis, issues and history. For new projects, the new-project dialog asks which
 [regional workspace](workspaces.md) to use.
+
+## Home
+
+Without a project open, the app shows **Home** (also over a project: File › Home or Ctrl+Shift+H;
+Esc goes back). The **Start** row creates a blank project, starts one from an **office template**
+(every `.stcad` in the folder set in Preferences › Files: the new project takes its region, member
+types, load cases and combinations, not its geometry; `stcad new --template` does the same) or opens
+one of the bundled **examples** as an unsaved project. The **recent projects** show a thumbnail,
+the region and units, whether the checks pass (with the worst ratio) or how many elements fail,
+pending agent proposals, and *changed outside the app* when the CLI or an agent wrote the file
+since it was last open. Pin a project to keep it on top; type to search; arrows and Enter open;
+Delete removes it from the list (not from disk); a missing file offers Locate…. Preferences › Files
+can reopen the last project at start-up instead.
 
 ## Applications and components
 

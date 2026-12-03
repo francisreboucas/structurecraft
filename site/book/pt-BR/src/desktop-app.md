@@ -5,8 +5,21 @@ structurecraft --lang pt-BR demo.stcad
 ```
 
 O aplicativo abre o projeto num viewport 3D com a árvore do modelo, o painel de propriedades e
-painéis de verificações, análise, problemas e histórico. Para projetos novos, a tela de boas-vindas
+painéis de verificações, análise, problemas e histórico. Para projetos novos, o diálogo de novo projeto
 pergunta qual [workspace regional](workspaces.md) usar.
+
+## Início
+
+Sem projeto aberto, o aplicativo mostra a tela **Início** (também por cima de um projeto: Arquivo ›
+Início ou Ctrl+Shift+H; Esc volta). A linha **Começar** cria um projeto em branco, parte de um
+**modelo do escritório** (cada `.stcad` da pasta definida em Preferências › Arquivos: o projeto novo
+herda a região, os tipos de barra, os casos de carga e as combinações, sem a geometria;
+`stcad new --template` faz o mesmo) ou abre um dos **exemplos** como projeto não salvo. Os **projetos
+recentes** mostram uma miniatura, a região e as unidades, se as verificações passam (com a maior taxa)
+ou quantos elementos reprovam, as propostas do agente pendentes e *alterado fora do app* quando a CLI
+ou um agente gravou o arquivo depois da última abertura. Fixe um projeto para mantê-lo no topo;
+digite para buscar; setas e Enter abrem; Delete tira da lista (não apaga o arquivo); um arquivo
+ausente oferece Localizar…. Em Preferências › Arquivos dá para reabrir o último projeto ao iniciar.
 
 ## Aplicações e componentes
 

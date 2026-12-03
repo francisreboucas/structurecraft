@@ -65,6 +65,7 @@ struct Snapshot {
     new_workspace: String,
     quick_access: Vec<&'static str>,
     recent: Vec<PathBuf>,
+    home: super::home::HomePrefs,
 }
 
 /// State of the open Preferences window.
@@ -91,6 +92,7 @@ impl StructureApp {
             new_workspace: self.new_workspace.clone(),
             quick_access: self.quick_access.clone(),
             recent: self.recent.clone(),
+            home: self.home.prefs.clone(),
         };
         self.prefs = Some(PrefsDialog {
             section,
@@ -108,6 +110,7 @@ impl StructureApp {
         self.new_workspace = s.new_workspace;
         self.quick_access = s.quick_access;
         self.recent = s.recent;
+        self.home.prefs = s.home;
     }
 
     /// Restore defaults of one page (the language and the recent files are left as they are).
@@ -124,7 +127,11 @@ impl StructureApp {
                 self.quick_access.clear();
                 self.request_panel(PanelOp::Layout(Layout::Modeling));
             }
-            Section::Files | Section::Shortcuts => {}
+            Section::Files => {
+                self.home.prefs.reopen_last = false;
+                self.home.prefs.templates_dir = None;
+            }
+            Section::Shortcuts => {}
         }
     }
 
@@ -388,6 +395,38 @@ impl StructureApp {
                     .clicked()
                 {
                     self.recent.clear();
+                }
+            },
+        );
+        settings::switch_setting(
+            ui,
+            &t("ui.pref.reopen_last"),
+            Some(&t("ui.pref.reopen_last_hint")),
+            &mut self.home.prefs.reopen_last,
+        );
+        settings::group(ui, &t("ui.pref.templates"));
+        let folder = self.home.prefs.templates_dir.clone();
+        settings::setting(
+            ui,
+            &folder
+                .as_ref()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| t("ui.pref.templates_none")),
+            Some(&t("ui.pref.templates_hint")),
+            |ui| {
+                if ui
+                    .add_enabled(
+                        folder.is_some(),
+                        egui::Button::new(t("ui.pref.templates_clear")),
+                    )
+                    .clicked()
+                {
+                    self.home.prefs.templates_dir = None;
+                }
+                if ui.button(t("ui.pref.templates_pick")).clicked()
+                    && let Some(d) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.home.prefs.templates_dir = Some(d);
                 }
             },
         );

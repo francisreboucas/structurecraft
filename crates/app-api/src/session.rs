@@ -296,6 +296,26 @@ fn proposals_path(p: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// How many agent proposals wait for review in a project, read from its sidecar alone (for
+/// lists of projects that are not open). Zero when there is none or it cannot be read.
+pub fn pending_proposal_count(project: &Path) -> usize {
+    std::fs::read_to_string(proposals_path(project))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&t).ok())
+        .map_or(0, |m| m.len())
+}
+
+/// A new model named `name` with the settings of `template` and none of its geometry (see
+/// [`Session::create_from_template`]).
+pub fn template_settings(template: &Model, name: &str, locale: &str) -> Model {
+    let mut m = Model::new(name, locale);
+    m.info.workspace = template.info.workspace.clone();
+    m.member_types = template.member_types.clone();
+    m.load_cases = template.load_cases.clone();
+    m.combination_settings = template.combination_settings;
+    m
+}
+
 /// New project path: if it has no extension, `.stcad` is appended.
 pub fn project_path(p: &Path) -> PathBuf {
     if p.extension().is_none() {
@@ -404,6 +424,31 @@ impl Session {
             )));
         }
         let mut s = Self::new_in(name, locale, workspace);
+        s.path = Some(path.to_path_buf());
+        s.save()?;
+        Ok(s)
+    }
+
+    /// Creates a project file from an office template: another project whose settings the new
+    /// one starts with, after ETABS's "use settings from an existing model". It takes the
+    /// template's workspace, member types (materials and sections), load cases and combination
+    /// settings, and leaves out everything placed in space: levels, grids, elements and the loads
+    /// on them. The new project's journal starts empty, as any new project's does.
+    pub fn create_from_template(
+        path: &Path,
+        name: &str,
+        locale: &str,
+        template: &Path,
+    ) -> Result<Self, ApiError> {
+        let path = &project_path(path);
+        if path.exists() {
+            return Err(ApiError::Other(format!(
+                "{} already exists",
+                path.display()
+            )));
+        }
+        let t = Document::load(template)?.model;
+        let mut s = Self::from_document(Document::new(template_settings(&t, name, locale)));
         s.path = Some(path.to_path_buf());
         s.save()?;
         Ok(s)
@@ -3633,6 +3678,50 @@ mod tests {
             rotation: 0.0,
             releases: None,
         }
+    }
+
+    #[test]
+    fn a_template_brings_settings_but_no_geometry() {
+        let mut t = storeys().model().clone();
+        t.info.workspace = "us".into();
+        t.load_cases.insert(
+            "W".into(),
+            core_bim::LoadCase::new("W", core_bim::LoadNature::Variable, "Wind"),
+        );
+        assert!(!t.levels.is_empty() && !t.elements.is_empty());
+        let m = template_settings(&t, "New", "pt-BR");
+        assert_eq!(
+            (m.info.name.as_str(), m.info.locale.as_str()),
+            ("New", "pt-BR")
+        );
+        assert_eq!(m.info.workspace, "us");
+        assert_eq!(m.load_cases, t.load_cases);
+        assert_eq!(m.member_types, t.member_types);
+        assert_eq!(m.combination_settings, t.combination_settings);
+        assert!(m.levels.is_empty() && m.elements.is_empty() && m.grids.is_empty());
+        assert!(m.member_loads.is_empty() && m.nodal_loads.is_empty());
+        assert_eq!(m.revision, 0);
+    }
+
+    #[test]
+    fn a_project_starts_from_a_template_file_and_proposals_are_counted() {
+        let dir = std::env::temp_dir().join(format!("stcad-template-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let tpl = dir.join("office.stcad");
+        let mut s = storeys();
+        s.save_as(&tpl, false).unwrap();
+        assert_eq!(pending_proposal_count(&tpl), 0);
+        s.preview(&[beam_cmd("B9")], &agent()).unwrap();
+        assert_eq!(pending_proposal_count(&tpl), 1);
+
+        let p = Session::create_from_template(&dir.join("job"), "Job", "en-US", &tpl).unwrap();
+        assert_eq!(p.path(), Some(dir.join("job.stcad").as_path()));
+        assert!(p.model().elements.is_empty());
+        assert_eq!(p.model().member_types, s.model().member_types);
+        let again = Session::create_from_template(&dir.join("job"), "Job", "en-US", &tpl);
+        assert!(again.is_err(), "an existing file is not overwritten");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Two levels (0 and 3 m), a third at 6 m, a column 0→3, a beam at 3 and a column 3→6.

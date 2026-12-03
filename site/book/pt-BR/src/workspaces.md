@@ -3,7 +3,7 @@
 Engenharia estrutural é regulada localmente, então todo projeto vive num **workspace** que reúne as
 normas de dimensionamento, as combinações de cargas, as unidades, os materiais, o catálogo de perfis
 e as convenções de marcação da região. O arquivo do projeto guarda o workspace e o aplicativo o
-carrega ao abrir o arquivo; a tela de boas-vindas pergunta qual usar nos projetos novos.
+carrega ao abrir o arquivo; o diálogo de novo projeto pergunta qual usar (ou um modelo do escritório o traz).
 
 | Workspace | Combinações | Normas de dimensionamento | Unidades / catálogo |
 |---|---|---|---|

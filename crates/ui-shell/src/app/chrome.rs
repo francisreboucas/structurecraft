@@ -15,63 +15,6 @@ impl StructureApp {
             .clone()
     }
 
-    pub(crate) fn welcome(&mut self, ui: &mut Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.12);
-            let logo = self.logo_texture(ui.ctx());
-            ui.add(egui::Image::new(&logo).fit_to_exact_size(egui::vec2(128.0, 128.0)));
-            ui.heading(RichText::new("StructureCraft").size(34.0).strong());
-            ui.label(tr(self.locale, "ui.welcome.tagline"));
-            // The start page only starts things: the region belongs to the project, so it is
-            // chosen in the new-project dialog (its default lives in the preferences).
-            ui.add_space(24.0);
-            let big = |ui: &mut Ui, s: String| {
-                ui.add_sized(
-                    [260.0, 34.0],
-                    egui::Button::new(RichText::new(s).size(16.0)),
-                )
-                .clicked()
-            };
-            if big(ui, tr(self.locale, "ui.action.new")) {
-                self.new_form.open = true;
-                self.new_form.focus = true;
-            }
-            if big(ui, tr(self.locale, "ui.action.open")) {
-                self.action_open();
-            }
-            if big(ui, tr(self.locale, "ui.action.example")) {
-                self.action_example();
-            }
-            if !self.recent.is_empty() {
-                ui.add_space(20.0);
-                ui.label(RichText::new(tr(self.locale, "ui.menu.recent")).strong());
-                ui.add_space(4.0);
-                for p in self.recent.clone() {
-                    // the file name is the link; its folder sits under it in the weak colour
-                    let name = p
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| p.display().to_string());
-                    let dir = p
-                        .parent()
-                        .map(|d| d.display().to_string())
-                        .unwrap_or_default();
-                    if ui
-                        .link(RichText::new(&name).strong())
-                        .on_hover_text(p.display().to_string())
-                        .clicked()
-                    {
-                        self.open_path(&p);
-                    }
-                    ui.weak(RichText::new(&dir).small());
-                    ui.add_space(4.0);
-                }
-            }
-            ui.add_space(16.0);
-            ui.weak(tr(self.locale, "ui.welcome.drop"));
-        });
-    }
-
     /// Status bar, in fixed zones: the last message (click for the log) · the active tool and
     /// its next step · the pointer coordinates — and on the right, clickable chips: revision,
     /// proposals, checks, hidden elements, units and the workspace.

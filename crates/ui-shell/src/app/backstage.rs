@@ -133,7 +133,7 @@ impl StructureApp {
         };
         commands(
             ui,
-            &[Action::New, Action::Open, Action::Example, Action::SaveAs],
+            &[Action::Home, Action::New, Action::Open, Action::SaveAs],
         );
         if side_row(
             ui,
@@ -206,7 +206,8 @@ impl StructureApp {
             .show(ui, |ui| {
                 ui.set_max_width(640.0);
                 for path in &self.recent {
-                    let exists = path.exists();
+                    // from the Home probe, off the UI thread (unknown counts as present)
+                    let exists = !self.home.missing(path);
                     let name = path
                         .file_stem()
                         .map(|s| s.to_string_lossy().into_owned())

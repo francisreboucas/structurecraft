@@ -29,6 +29,7 @@ mod actions;
 mod backstage;
 mod chrome;
 mod dialog;
+mod home;
 mod menus;
 mod panels;
 mod placing;
@@ -40,7 +41,6 @@ pub mod workspace;
 
 pub use workspace::{Layout, Panel, PanelOp};
 
-const EXAMPLE: &str = include_str!("../../../../examples/mixed-frame.json");
 /// Application icon (window, taskbar and welcome screen). The Windows executable embeds
 /// `assets/icon/icon.ico` through `build.rs`.
 pub const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon/icon.png");
@@ -49,7 +49,7 @@ pub const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon/icon.png");
 pub fn app_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(ICON_PNG).unwrap_or_default()
 }
-const RECENT_MAX: usize = 8;
+const RECENT_MAX: usize = 12;
 
 // ------------------------------------------------------------------ state
 
@@ -187,6 +187,8 @@ struct NewProjectForm {
     /// Put the keyboard in the name field on the next frame.
     focus: bool,
     name: String,
+    /// Office template whose settings the new project takes (its region with them).
+    template: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -280,6 +282,8 @@ pub struct StructureApp {
     ghost_model: Option<(String, u64, Model)>,
     last_refresh: Instant,
     recent: Vec<PathBuf>,
+    /// The Home screen: its settings, probes of the recent projects and thumbnails.
+    home: home::HomeState,
     tree_filter: String,
     rename_buf: (Option<Id>, String),
     section_buf: (Option<Id>, f64, f64),
@@ -449,6 +453,7 @@ impl StructureApp {
             ghost_model: None,
             last_refresh: Instant::now(),
             recent,
+            home: home::HomeState::load(get(home::STORAGE_KEY)),
             tree_filter: String::new(),
             rename_buf: (None, String::new()),
             section_buf: (None, 0.0, 0.0),
@@ -482,6 +487,11 @@ impl StructureApp {
         };
         if let Some(f) = args.file {
             app.open_path(&f);
+        } else if app.home.prefs.reopen_last
+            && let Some(last) = app.recent.first().cloned()
+            && last.exists()
+        {
+            app.open_path(&last);
         }
         if get(workspace::STORAGE_KEY).is_some() && get(COMPONENTS_SEEN_KEY).is_none() {
             app.panel_ops.push(PanelOp::Show(Panel::Components));
@@ -576,7 +586,13 @@ impl StructureApp {
         };
         self.recent.retain(|r| r != &p);
         self.recent.insert(0, p);
-        self.recent.truncate(RECENT_MAX);
+        // the oldest unpinned projects leave first; pinned ones stay
+        while self.recent.len() > RECENT_MAX {
+            match self.recent.iter().rposition(|r| !self.home.is_pinned(r)) {
+                Some(i) => self.recent.remove(i),
+                None => break,
+            };
+        }
     }
 
     /// Workspace of the open project, or the one chosen for new projects.
@@ -588,6 +604,10 @@ impl StructureApp {
     }
 
     fn set_session(&mut self, s: Session) {
+        // the project being left keeps its thumbnail for Home
+        self.home_snapshot();
+        self.home.open = false;
+        self.home.stale();
         // load the project's workspace: units and the catalogs offered when placing members
         let ws = s.workspace();
         if app_api::workspace::find(&s.model().info.workspace).is_none() {
@@ -644,6 +664,7 @@ impl StructureApp {
             .filter_map(|i| i.entity)
             .collect();
         self.checks_rev = Some(rev);
+        self.home_summary();
     }
 
     /// Model with the previewed proposal applied (cached by token + revision).
@@ -889,6 +910,11 @@ impl eframe::App for StructureApp {
             "recent",
             serde_json::to_string(&self.recent).unwrap_or_default(),
         );
+        storage.set_string(home::STORAGE_KEY, self.home.to_json());
+    }
+
+    fn on_exit(&mut self) {
+        self.home_snapshot();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -929,14 +955,18 @@ impl eframe::App for StructureApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::of(ui).bg_app))
             .show(ui, |ui| {
-                if self.session.is_none() {
-                    egui::Frame::new()
-                        .fill(ui.visuals().panel_fill)
-                        .show(ui, |ui| self.welcome(ui));
+                if self.session.is_none() || self.home.open {
+                    self.home(ui);
                 } else {
                     self.workspace(ui);
                 }
             });
+        if self.backstage.is_some() {
+            self.home_probe(&ctx);
+        }
+        if self.report_check.is_some() {
+            self.home.prefs.steps.report = true;
+        }
         self.backstage(&ctx, tabs_bottom);
         self.windows(&ctx);
         crate::title_bar::resize_edges(&ctx);
@@ -970,7 +1000,7 @@ mod tests {
     #[test]
     fn marks_skip_used_names() {
         let mut s = Session::new("t", "en-US");
-        let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
+        let cmds: Vec<Command> = serde_json::from_str(home::EXAMPLES[0].2[0]).unwrap();
         s.execute(&cmds, &ExecContext::local_human(Origin::Gui, "ex"))
             .unwrap();
         let marks = ["B", "C", "BR"];
@@ -990,6 +1020,8 @@ mod tests {
         include_str!("../view3d.rs"),
         include_str!("actions.rs"),
         include_str!("chrome.rs"),
+        include_str!("home/mod.rs"),
+        include_str!("home/store.rs"),
         include_str!("panels/mod.rs"),
         include_str!("panels/properties.rs"),
         include_str!("panels/results.rs"),
@@ -1040,7 +1072,7 @@ mod tests {
 
     #[test]
     fn example_builds_and_every_ui_key_is_translated() {
-        let cmds: Vec<Command> = serde_json::from_str(EXAMPLE).unwrap();
+        let cmds: Vec<Command> = serde_json::from_str(home::EXAMPLES[0].2[0]).unwrap();
         assert!(!cmds.is_empty());
         let src = UI_SOURCES.concat();
         for key in src.split('"').filter(|s| {

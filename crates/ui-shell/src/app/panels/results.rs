@@ -410,6 +410,7 @@ impl StructureApp {
                 match s.commit_proposal(&t, &ctx) {
                     Ok(out) => {
                         self.ghost = None;
+                        self.home.prefs.steps.proposal = true;
                         self.info(tra(
                             self.locale,
                             "ui.status.applied",
@@ -425,6 +426,7 @@ impl StructureApp {
                 };
                 match s.reject_proposal(&t) {
                     Ok(()) => {
+                        self.home.prefs.steps.proposal = true;
                         if self.ghost.as_deref() == Some(t.as_str()) {
                             self.ghost = None;
                         }

@@ -27,6 +27,8 @@ pub enum Foundation {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// Show the Home screen over the open project, or go back to the project.
+    Home,
     New,
     Open,
     OpenRecent(PathBuf),
@@ -252,6 +254,10 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     use MemberKind as MK;
     [
         // project
+        cmd(A::Home, "ui.action.home")
+            .icon(Icon::Home)
+            .keys(&[ctrl_shift(Key::H)])
+            .global(),
         cmd(A::New, "ui.action.new")
             .icon(Icon::New)
             .keys(&[ctrl(Key::N)])

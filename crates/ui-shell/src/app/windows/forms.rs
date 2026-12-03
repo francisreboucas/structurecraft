@@ -1087,8 +1087,41 @@ impl StructureApp {
                 }
                 f.focus = false;
             }
-            dialog::section(ui, &t("ui.new.region"));
             let tk = crate::theme::of(ui);
+            // an office template brings the region with its other settings
+            if let Some(tpl) = f.template.clone() {
+                dialog::section(ui, &t("ui.new.template"));
+                let name = tpl
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ui.label(RichText::new(name).strong().color(tk.text))
+                    .on_hover_text(tpl.display().to_string());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(t("ui.new.template_hint"))
+                            .small()
+                            .color(tk.text_weak),
+                    )
+                    .wrap(),
+                );
+                if ui.link(t("ui.new.template_drop")).clicked() {
+                    f.template = None;
+                }
+                ui.add_space(8.0);
+                return Footer {
+                    primary: t("ui.new.submit"),
+                    ready: if f.name.trim().is_empty() {
+                        Err(t("ui.form.err.name_empty"))
+                    } else {
+                        Ok(())
+                    },
+                    note: None,
+                    cancel: Some(t("ui.cancel")),
+                    danger: false,
+                };
+            }
+            dialog::section(ui, &t("ui.new.region"));
             let gap = 10.0;
             let margin = 10.0;
             // two equal columns spanning the dialog body
@@ -1178,7 +1211,10 @@ impl StructureApp {
             choice
         };
         match choice {
-            Choice::Cancel => self.new_form.open = false,
+            Choice::Cancel => {
+                self.new_form.open = false;
+                self.new_form.template = None;
+            }
             Choice::Primary => {
                 self.new_form.open = false;
                 let name = self.new_form.name.trim().to_string();

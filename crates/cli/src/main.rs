@@ -46,8 +46,12 @@ enum Cmd {
         #[arg(long, default_value = "en-US")]
         locale: String,
         /// Regional workspace: br-abnt, us, eu, in (see `stcad workspaces`).
-        #[arg(long, default_value = "br-abnt")]
+        #[arg(long, default_value = "br-abnt", conflicts_with = "template")]
         workspace: String,
+        /// Office template: start from this project's settings (workspace, member types, load
+        /// cases, combinations) without its geometry.
+        #[arg(long)]
+        template: Option<PathBuf>,
     },
     /// Lists the regional workspaces (design codes, combinations, units, catalogs).
     Workspaces,
@@ -1051,8 +1055,12 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             name,
             locale,
             workspace,
+            template,
         } => {
-            let s = Session::create_in(file, name, locale, workspace)?;
+            let s = match template {
+                Some(t) => Session::create_from_template(file, name, locale, t)?,
+                None => Session::create_in(file, name, locale, workspace)?,
+            };
             let path = s
                 .path()
                 .map(|p| p.display().to_string())

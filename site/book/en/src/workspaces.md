@@ -3,7 +3,7 @@
 Structural engineering is regulated locally, so every project lives in a **workspace** that
 bundles the region's design codes, load combinations, units, materials, section catalog and
 mark conventions. The project file stores it and the app loads it when the file opens; the
-welcome screen asks which one to use for new projects.
+new-project dialog asks which one to use (or an office template brings it).
 
 | Workspace | Combinations | Design codes | Units / catalog |
 |---|---|---|---|

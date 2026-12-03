@@ -825,7 +825,7 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         )];
         if st.nbr8681 {
             entries.push((
-                Icon::Settings,
+                Icon::Combinations,
                 t("ui.rb.combination_settings"),
                 s,
                 false,
@@ -1225,7 +1225,7 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
     });
     group(ui, &t("ui.ribbon.group.window"), None, |ui| {
-        let panels = big_ex(ui, Icon::Settings, None, &t("ui.rb.panels"), s, false, true);
+        let panels = big_ex(ui, Icon::Panels, None, &t("ui.rb.panels"), s, false, true);
         egui::Popup::menu(&panels).show(|ui| {
             ui.set_min_width(260.0);
             for p in Panel::TOGGLABLE {
@@ -1339,7 +1339,7 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         fire(
             big(
                 ui,
-                Icon::Settings,
+                Icon::Properties,
                 None,
                 &t("ui.rb.properties"),
                 true,

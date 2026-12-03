@@ -544,7 +544,7 @@ impl StructureApp {
             .unwrap_or_else(|| tr(l, "ui.status.unsaved"));
         self.props_header(
             ui,
-            Icon::Settings,
+            Icon::Properties,
             &sum.name,
             &format!("{} · rev {}", file, sum.revision),
             &path,

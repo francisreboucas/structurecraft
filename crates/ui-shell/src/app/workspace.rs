@@ -73,7 +73,7 @@ impl Panel {
             Panel::Viewport => Icon::ViewIso,
             Panel::Navigator => Icon::Level,
             Panel::Views => Icon::PlanView,
-            Panel::Properties => Icon::Settings,
+            Panel::Properties => Icon::Properties,
             Panel::Checks => Icon::Utilization,
             Panel::Analysis => Icon::Analyze,
             Panel::Issues => Icon::Validate,

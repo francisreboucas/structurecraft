@@ -275,8 +275,8 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::SaveAs)
             .keys(&[ctrl_shift(Key::S)])
             .global(),
-        cmd(A::Close, "ui.action.close"),
-        cmd(A::Quit, "ui.action.quit").always(),
+        cmd(A::Close, "ui.action.close").icon(Icon::Close),
+        cmd(A::Quit, "ui.action.quit").icon(Icon::Quit).always(),
         cmd(A::ExportReport, "ui.cmd.export_report").icon(Icon::Report),
         cmd(A::ExportIfc, "ui.action.export_ifc").icon(Icon::Export),
         cmd(A::ExportDxf, "ui.action.export_dxf").icon(Icon::Export),
@@ -349,7 +349,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Load)
             .model("add_imposed_displacement"),
         cmd(A::CombinationSettings, "ui.action.combination_settings")
-            .icon(Icon::Settings)
+            .icon(Icon::Combinations)
             .model("set_combination_settings"),
         // selection
         cmd(A::SelectSimilar, "ui.cmd.select_similar")
@@ -409,13 +409,13 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
         // preferences
         cmd(A::Theme(ThemePreference::Dark), "ui.cmd.theme_dark")
-            .icon(Icon::Settings)
+            .icon(Icon::Theme)
             .always(),
         cmd(A::Theme(ThemePreference::Light), "ui.cmd.theme_light")
-            .icon(Icon::Settings)
+            .icon(Icon::Theme)
             .always(),
         cmd(A::Theme(ThemePreference::System), "ui.cmd.theme_system")
-            .icon(Icon::Settings)
+            .icon(Icon::Theme)
             .always(),
         cmd(A::Language(Locale::PtBr), "ui.cmd.lang_pt")
             .icon(Icon::Language)
@@ -483,11 +483,11 @@ fn panel_commands() -> Vec<B> {
                 .global()
         })
         .collect();
-    v.push(cmd(Action::Layout(Layout::Modeling), "ui.layout.reset").icon(Icon::Settings));
+    v.push(cmd(Action::Layout(Layout::Modeling), "ui.layout.reset").icon(Icon::Panels));
     v.extend(
         [Layout::Analysis, Layout::Review]
             .into_iter()
-            .map(|l| cmd(Action::Layout(l), l.label()).icon(Icon::Settings)),
+            .map(|l| cmd(Action::Layout(l), l.label()).icon(Icon::Panels)),
     );
     v
 }

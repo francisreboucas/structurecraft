@@ -63,10 +63,16 @@ pub enum Icon {
     Report,
     Export,
     Home,
+    Combinations,
+    Panels,
+    Properties,
+    Theme,
+    Close,
+    Quit,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 49] = [
+    pub const ALL: [Icon; 55] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -116,6 +122,12 @@ impl Icon {
         Icon::Report,
         Icon::Export,
         Icon::Home,
+        Icon::Combinations,
+        Icon::Panels,
+        Icon::Properties,
+        Icon::Theme,
+        Icon::Close,
+        Icon::Quit,
     ];
 
     fn source(self) -> &'static str {
@@ -174,6 +186,12 @@ impl Icon {
             Icon::Report => svg!("report"),
             Icon::Export => svg!("export"),
             Icon::Home => svg!("home"),
+            Icon::Combinations => svg!("combinations"),
+            Icon::Panels => svg!("panels"),
+            Icon::Properties => svg!("properties"),
+            Icon::Theme => svg!("theme"),
+            Icon::Close => svg!("close"),
+            Icon::Quit => svg!("quit"),
         }
     }
 }
@@ -231,9 +249,11 @@ impl Tones {
                     tint: faint.gamma_multiply(0.35),
                 }
             }
+            // selected items sit on a soft accent tint in both themes: the ink takes the
+            // accent text color, as the label beside it does, so it reads on light and dark
             (true, true) => Tones {
-                ink: Color32::WHITE,
-                tint: accent.gamma_multiply(0.9),
+                ink: visuals.selection.stroke.color,
+                tint: visuals.selection.stroke.color.gamma_multiply(0.3),
             },
             (true, false) => Tones {
                 ink: visuals.strong_text_color(),

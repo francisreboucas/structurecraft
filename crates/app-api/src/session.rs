@@ -270,21 +270,38 @@ pub fn footing_column<'a>(
     })
 }
 
-/// Built-in codes plus the plugins of `STCAD_PLUGINS`, with the workspaces each plugin serves.
+/// The design codes built into StructureCraft.
+fn builtin_codes() -> Vec<Box<dyn DesignCode>> {
+    vec![
+        Box::new(steel_domain::nbr8800::Nbr8800),
+        Box::new(concrete_domain::nbr6118::Nbr6118),
+        Box::new(steel_domain::aisc360::Aisc360),
+        Box::new(steel_domain::ec3::Ec3),
+        Box::new(concrete_domain::aci318::Aci318),
+        Box::new(concrete_domain::ec2::Ec2),
+        Box::new(steel_domain::is800::Is800),
+        Box::new(concrete_domain::is456::Is456),
+    ]
+}
+
+/// Ids and aliases of the built-in codes, which plugin codes may not reuse.
+pub(crate) fn builtin_code_ids() -> Vec<(&'static str, &'static [&'static str])> {
+    builtin_codes()
+        .iter()
+        .map(|c| (c.id(), c.aliases()))
+        .collect()
+}
+
+/// Built-in codes plus the plugins' (RFC 0009), with the workspaces each plugin code serves.
 fn default_codes() -> (CodeRegistry, Vec<(&'static str, Vec<String>)>) {
     let mut r = CodeRegistry::default();
-    r.register(Box::new(steel_domain::nbr8800::Nbr8800));
-    r.register(Box::new(concrete_domain::nbr6118::Nbr6118));
-    r.register(Box::new(steel_domain::aisc360::Aisc360));
-    r.register(Box::new(steel_domain::ec3::Ec3));
-    r.register(Box::new(concrete_domain::aci318::Aci318));
-    r.register(Box::new(concrete_domain::ec2::Ec2));
-    r.register(Box::new(steel_domain::is800::Is800));
-    r.register(Box::new(concrete_domain::is456::Is456));
+    for c in builtin_codes() {
+        r.register(c);
+    }
     let mut plugin_ws = vec![];
-    for p in crate::plugins::load() {
+    for p in crate::plugins::registry().codes() {
         plugin_ws.push((p.id(), p.workspaces.clone()));
-        r.register(Box::new(p));
+        r.register(Box::new(crate::plugins::SharedCode(p.clone())));
     }
     (r, plugin_ws)
 }
@@ -379,6 +396,12 @@ impl Session {
         }
         let text = std::fs::read_to_string(pp).map_err(core_bim::BimError::from)?;
         Ok(serde_json::from_str(&text).map_err(core_bim::BimError::from)?)
+    }
+
+    /// Keeps working in memory: changes are no longer saved to the project's file (dry runs).
+    pub fn detach(&mut self) {
+        self.path = None;
+        self.disk_mtime = None;
     }
 
     /// Creates a new file (fails if it exists).
@@ -1670,6 +1693,33 @@ impl Session {
                         value: true.into(),
                     };
                     run(&c, &mut scratch, &mut ops)?;
+                }
+                ops
+            }
+            Command::Generate {
+                plugin,
+                generator,
+                params,
+                selection,
+            } => {
+                let ws = crate::workspace::workspace(&m.info.workspace);
+                let cmds = crate::plugins::requests::generate(
+                    m, ws, plugin, generator, params, selection,
+                )?;
+                let mut scratch = m.clone();
+                let mut ops = Vec::new();
+                for (i, c) in cmds.iter().enumerate() {
+                    let o = Self::plan_one(&scratch, &c.normalized()).map_err(|e| {
+                        format!(
+                            "{plugin}:{generator}: command {} ({}): {e}",
+                            i + 1,
+                            c.op_name()
+                        )
+                    })?;
+                    for op in &o {
+                        scratch.apply_op(op).map_err(|e| e.to_string())?;
+                    }
+                    ops.extend(o);
                 }
                 ops
             }

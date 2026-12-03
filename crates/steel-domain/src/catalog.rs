@@ -11,6 +11,7 @@
 //! commercial plate thicknesses of a region instead of shapes, and one with
 //! `kind = "bolt_series"` its bolts and anchor rods: standard, fub and commercial diameters.
 
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use core_bim::{Fabrication, SectionProperties, ShapeClass};
@@ -89,6 +90,9 @@ pub struct CatalogFile {
     /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
     #[serde(skip)]
     pub user: bool,
+    /// Name of the plugin package it comes from (RFC 0009).
+    #[serde(skip)]
+    pub plugin: Option<String>,
 }
 
 /// A bolt or anchor rod of a bolt series: its standard (or property class), strength and
@@ -705,10 +709,33 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
     Ok(c)
 }
 
-/// Every loaded catalog: the built-in ones, then those in `STCAD_CATALOGS` (a later shape with
-/// the same designation, or a later series with the same id, replaces an earlier one).
+static ALL: OnceLock<Vec<CatalogFile>> = OnceLock::new();
+static PLUGIN_FILES: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
+
+/// Hands over the catalog files of the plugin packages (RFC 0009), each with its package's
+/// name, to be loaded after the user's. It must come before the first lookup: it returns false
+/// (and the files are ignored) when the catalogs are already loaded or were handed over before.
+pub fn set_plugin_catalogs(files: Vec<(String, PathBuf)>) -> bool {
+    ALL.get().is_none() && PLUGIN_FILES.set(files).is_ok()
+}
+
+fn read_file(f: &Path) -> Option<CatalogFile> {
+    match std::fs::read_to_string(f)
+        .map_err(|e| e.to_string())
+        .and_then(|t| parse(&t))
+    {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("catalog {}: {e}", f.display());
+            None
+        }
+    }
+}
+
+/// Every loaded catalog: the built-in ones, then those in `STCAD_CATALOGS`, then the plugins'
+/// (a later shape with the same designation, or a later series with the same id, replaces an
+/// earlier one).
 pub fn catalogs() -> &'static [CatalogFile] {
-    static ALL: OnceLock<Vec<CatalogFile>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut out: Vec<CatalogFile> = BUILT_IN
             .iter()
@@ -723,16 +750,16 @@ pub fn catalogs() -> &'static [CatalogFile] {
                 .into_iter()
                 .filter(|p| p.extension().is_some_and(|x| x == "toml"))
             {
-                match std::fs::read_to_string(&f)
-                    .map_err(|e| e.to_string())
-                    .and_then(|t| parse(&t))
-                {
-                    Ok(mut c) => {
-                        c.user = true;
-                        out.push(c)
-                    }
-                    Err(e) => eprintln!("catalog {}: {e}", f.display()),
+                if let Some(mut c) = read_file(&f) {
+                    c.user = true;
+                    out.push(c)
                 }
+            }
+        }
+        for (plugin, f) in PLUGIN_FILES.get().into_iter().flatten() {
+            if let Some(mut c) = read_file(f) {
+                c.plugin = Some(plugin.clone());
+                out.push(c)
             }
         }
         out

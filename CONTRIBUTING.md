@@ -30,7 +30,7 @@ the `.stcad` format (`FORMAT_VERSION` in `crates/core-bim/src/document.rs`) and 
 ## Before opening a PR
 Add a line to `CHANGELOG.md` under *Unreleased* for user-visible changes.
 CI (GitHub Actions) runs the same checks on Linux, Windows and macOS, a build with the minimum
-Rust version (1.95), the translation check and `scripts/smoke.sh` (the CLI end to end on the
+Rust version (1.96), the translation check and `scripts/smoke.sh` (the CLI end to end on the
 example in every workspace); run the script locally with `bash scripts/smoke.sh target/debug/stcad target/smoke`.
 
 ```bash

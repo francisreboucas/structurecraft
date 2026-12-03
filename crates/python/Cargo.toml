@@ -1,0 +1,23 @@
+[package]
+name = "python"
+description = "An embedded Python interpreter (RustPython) that runs scripts with a host answering their calls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+rustpython = { version = "0.6.0", default-features = false, features = ["stdlib", "freeze-stdlib", "host_env"] }
+rustpython-vm = { version = "0.6.0", default-features = false, features = ["compiler"] }
+# RustPython 0.6 builds only with its parser at 0.16.5: later 0.16 releases change its API
+# (RFC 0009). Not used directly; the `=` requirements pin them.
+rustpython-ruff_python_ast = "=0.16.5"
+rustpython-ruff_python_parser = "=0.16.5"
+rustpython-ruff_python_trivia = "=0.16.5"
+rustpython-ruff_source_file = "=0.16.5"
+rustpython-ruff_text_size = "=0.16.5"
+
+[lints]
+workspace = true

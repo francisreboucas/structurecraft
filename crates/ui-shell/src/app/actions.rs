@@ -638,6 +638,7 @@ impl StructureApp {
             }
             Action::ShowIssues => self.request_panel(PanelOp::Show(Panel::Issues)),
             Action::ShowHistory => self.request_panel(PanelOp::Show(Panel::History)),
+            Action::ShowScript => self.request_panel(PanelOp::Show(Panel::Script)),
             Action::ShowProposals => self.request_panel(PanelOp::Show(Panel::Proposals)),
             Action::Hide => {
                 self.hidden.extend(self.multi.iter().copied());

@@ -10,6 +10,8 @@ pub(crate) enum Page {
     #[default]
     Recent,
     Export,
+    /// The plugin packages (RFC 0009).
+    Plugins,
 }
 
 /// What a side row shows before its label.
@@ -31,6 +33,13 @@ enum Do {
     Open(PathBuf),
     Forget(PathBuf),
     Close,
+    /// Switch a plugin package on or off.
+    PluginEnable(String, bool),
+    PluginRemove(String),
+    PluginInstall,
+    PluginFolder,
+    /// Export with a plugin's exporter: package and exporter ids.
+    PluginExport(String, String),
 }
 
 impl StructureApp {
@@ -71,6 +80,7 @@ impl StructureApp {
                     let picked = match page {
                         Page::Recent => self.recent_page(ui),
                         Page::Export => self.export_page(ui),
+                        Page::Plugins => self.plugins_page(ui),
                     };
                     if picked.is_some() {
                         todo = picked;
@@ -94,6 +104,14 @@ impl StructureApp {
                 self.open_path(&p);
             }
             Some(Do::Forget(p)) => self.recent.retain(|r| r != &p),
+            Some(Do::PluginEnable(id, on)) => self.plugin_enable(&id, on),
+            Some(Do::PluginRemove(id)) => self.plugin_remove(&id),
+            Some(Do::PluginInstall) => self.plugin_install(),
+            Some(Do::PluginFolder) => self.plugin_folder(),
+            Some(Do::PluginExport(p, e)) => {
+                self.backstage = None;
+                self.plugin_export(&p, &e);
+            }
             None => {}
         }
     }
@@ -156,6 +174,17 @@ impl StructureApp {
         .clicked()
         {
             todo = Some(Do::Page(Page::Export));
+        }
+        if side_row(
+            ui,
+            Glyph::Icon(Icon::Connect),
+            &tr(l, "ui.plugins.title"),
+            true,
+            page == Page::Plugins,
+        )
+        .clicked()
+        {
+            todo = Some(Do::Page(Page::Plugins));
         }
         let mut commands = |ui: &mut Ui, list: &[Action]| {
             for a in list {
@@ -292,48 +321,341 @@ impl StructureApp {
                 why = Some(tr(l, "ui.backstage.dxf_needs_2d"));
             }
             let enabled = why.is_none();
-            let sense = if enabled {
-                egui::Sense::click()
-            } else {
-                egui::Sense::hover()
-            };
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), sense);
-            if enabled && r.hovered() {
-                ui.painter().rect_filled(rect, 6.0, t.bg_faint);
-            }
-            let tones = icons::Tones::of(ui.visuals(), enabled, false);
-            icons::paint(
-                ui.painter(),
-                egui::pos2(rect.left() + 22.0, rect.center().y),
-                spec.icon.unwrap_or(Icon::Export),
-                icons::IconSize::Medium,
-                tones,
-                None,
-            );
-            let left = rect.left() + 48.0;
-            ui.painter().text(
-                egui::pos2(left, rect.top() + 17.0),
-                egui::Align2::LEFT_CENTER,
-                spec.title(l),
-                egui::FontId::proportional(14.0),
-                if enabled { t.text } else { t.text_weak },
-            );
-            let detail = why.clone().unwrap_or_else(|| tr(l, desc));
-            let col = if enabled { t.text_weak } else { t.warn };
-            let galley = ui.painter().layout(
-                detail,
-                egui::FontId::proportional(11.5),
-                col,
-                rect.width() - 56.0,
-            );
-            ui.painter()
-                .galley(egui::pos2(left, rect.top() + 28.0), galley, col);
-            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && enabled {
+            let detail = why.unwrap_or_else(|| tr(l, desc));
+            let icon = spec.icon.unwrap_or(Icon::Export);
+            if export_row(ui, t, icon, &spec.title(l), detail, enabled) {
                 todo = Some(Do::Run(a));
+            }
+        }
+        // the plugins' formats, with their package's name
+        let no_project = self
+            .session
+            .is_none()
+            .then(|| tr(l, "ui.backstage.plugin_no_project"));
+        let reg = app_api::plugins::registry();
+        for (p, e) in reg.exporters() {
+            let lt = l.tag();
+            let title = format!("{}…", e.name.get(lt));
+            let detail = no_project.clone().unwrap_or_else(|| {
+                let d = e.description.as_ref().map(|d| d.get(lt).to_string());
+                tra(
+                    l,
+                    "ui.backstage.plugin_format",
+                    &[
+                        ("description", d.as_deref().unwrap_or("")),
+                        ("plugin", &p.name(lt)),
+                    ],
+                )
+            });
+            if export_row(ui, t, Icon::Connect, &title, detail, no_project.is_none()) {
+                todo = Some(Do::PluginExport(p.id.clone(), e.id.clone()));
             }
         }
         todo
     }
+}
+
+/// A format of the Export page: icon, title and a line under it (the reason in the warning
+/// colour when `enabled` is false). True when clicked.
+fn export_row(
+    ui: &mut Ui,
+    t: &crate::theme::Tokens,
+    icon: Icon,
+    title: &str,
+    detail: String,
+    enabled: bool,
+) -> bool {
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), sense);
+    if enabled && r.hovered() {
+        ui.painter().rect_filled(rect, 6.0, t.bg_faint);
+    }
+    let tones = icons::Tones::of(ui.visuals(), enabled, false);
+    icons::paint(
+        ui.painter(),
+        egui::pos2(rect.left() + 22.0, rect.center().y),
+        icon,
+        icons::IconSize::Medium,
+        tones,
+        None,
+    );
+    let left = rect.left() + 48.0;
+    ui.painter().text(
+        egui::pos2(left, rect.top() + 17.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(14.0),
+        if enabled { t.text } else { t.text_weak },
+    );
+    let col = if enabled { t.text_weak } else { t.warn };
+    let galley = ui.painter().layout(
+        detail,
+        egui::FontId::proportional(11.5),
+        col,
+        rect.width() - 56.0,
+    );
+    ui.painter()
+        .galley(egui::pos2(left, rect.top() + 28.0), galley, col);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && enabled
+}
+
+impl StructureApp {
+    /// Exports with exporter `exporter` of package `plugin`, to a file the user picks.
+    fn plugin_export(&mut self, plugin: &str, exporter: &str) {
+        let reg = app_api::plugins::registry();
+        let Some(e) = reg
+            .active_package(plugin)
+            .and_then(|(_, m)| m.exporter(exporter))
+        else {
+            return;
+        };
+        let Some(s) = &mut self.session else { return };
+        let ext = e.extensions[0].clone();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(e.name.get(self.locale.tag()), &e.extensions)
+            .set_file_name(format!("{}.{ext}", s.model().info.name))
+            .save_file()
+        else {
+            return;
+        };
+        let ext = path
+            .extension()
+            .and_then(|x| x.to_str())
+            .map_or(ext, str::to_string);
+        let r = app_api::plugins::requests::export(s, plugin, exporter, &ext)
+            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+        match r {
+            Ok(()) => self.info(tra(
+                self.locale,
+                "ui.status.saved",
+                &[("file", &path.display().to_string())],
+            )),
+            Err(e) => self.error(e),
+        }
+    }
+}
+
+impl StructureApp {
+    /// Packages switched off on disk: the choices of this session, which apply at the next
+    /// start (the loaded registry keeps the state the app started with).
+    fn plugins_disabled(&self) -> Vec<String> {
+        self.plugin_disabled.clone().unwrap_or_else(|| {
+            app_api::plugins::home()
+                .map(|h| app_api::plugins::State::read(&h).disabled)
+                .unwrap_or_default()
+        })
+    }
+
+    /// The plugin packages: each with its name, version, what it provides and its status, a
+    /// switch, and Remove for installed ones; Install from folder and the plugins folder above.
+    fn plugins_page(&self, ui: &mut Ui) -> Option<Do> {
+        let l = self.locale;
+        let t = crate::theme::of(ui);
+        let reg = app_api::plugins::registry();
+        let disabled = self.plugins_disabled();
+        page_title(ui, &tr(l, "ui.plugins.title"));
+        let mut todo = None;
+        ui.set_max_width(720.0);
+        ui.label(RichText::new(tr(l, "ui.plugins.intro")).color(t.text_weak));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr(l, "ui.plugins.install")).clicked() {
+                todo = Some(Do::PluginInstall);
+            }
+            let home = app_api::plugins::home();
+            let folder = home
+                .as_ref()
+                .map(|h| app_api::plugins::plugins_dir(h).display().to_string())
+                .unwrap_or_default();
+            if ui
+                .add_enabled(
+                    home.is_some(),
+                    egui::Button::new(tr(l, "ui.plugins.folder")),
+                )
+                .on_hover_text(folder)
+                .clicked()
+            {
+                todo = Some(Do::PluginFolder);
+            }
+        });
+        if self.plugins_changed {
+            ui.add_space(8.0);
+            ui.label(RichText::new(tr(l, "ui.plugins.restart")).color(t.warn));
+        }
+        ui.add_space(12.0);
+        if reg.packages.is_empty() {
+            ui.label(RichText::new(tr(l, "ui.plugins.none")).color(t.text_weak));
+            return todo;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("backstage-plugins")
+            .show(ui, |ui| {
+                for p in &reg.packages {
+                    if let Some(d) = plugin_card(ui, l, p, !disabled.contains(&p.id)) {
+                        todo = Some(d);
+                    }
+                    ui.add_space(8.0);
+                }
+            });
+        todo
+    }
+
+    fn plugin_enable(&mut self, id: &str, on: bool) {
+        let Some(home) = app_api::plugins::home() else {
+            return;
+        };
+        match app_api::plugins::set_enabled(&home, id, on) {
+            Ok(()) => {
+                self.plugin_disabled = Some(app_api::plugins::State::read(&home).disabled);
+                self.plugins_changed = true;
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    fn plugin_remove(&mut self, id: &str) {
+        let Some(home) = app_api::plugins::home() else {
+            return;
+        };
+        match app_api::plugins::remove(&home, id) {
+            Ok(()) => {
+                self.plugins_changed = true;
+                self.info(tra(self.locale, "ui.plugins.removed", &[("id", id)]));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    fn plugin_install(&mut self) {
+        let Some(home) = app_api::plugins::home() else {
+            return self.error(tr(self.locale, "ui.plugins.no_home"));
+        };
+        let Some(dir) = rfd::FileDialog::new()
+            .set_title(tr(self.locale, "ui.plugins.install"))
+            .pick_folder()
+        else {
+            return;
+        };
+        let mut r = app_api::plugins::install(&home, &dir, false);
+        if r.as_ref().is_err_and(|e| e.contains("already installed"))
+            && rfd::MessageDialog::new()
+                .set_title(tr(self.locale, "ui.plugins.install"))
+                .set_description(tr(self.locale, "ui.plugins.replace"))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes
+        {
+            r = app_api::plugins::install(&home, &dir, true);
+        }
+        match r {
+            Ok(m) => {
+                self.plugins_changed = true;
+                self.plugin_disabled = Some(app_api::plugins::State::read(&home).disabled);
+                let name = m.name.get(self.locale.tag()).to_string();
+                self.info(tra(
+                    self.locale,
+                    "ui.plugins.installed_msg",
+                    &[("name", &name), ("version", &m.version)],
+                ));
+            }
+            Err(e) => self.error(e),
+        }
+    }
+
+    /// Opens the plugins folder in the system's file manager (created if missing).
+    fn plugin_folder(&mut self) {
+        let Some(home) = app_api::plugins::home() else {
+            return;
+        };
+        let dir = app_api::plugins::plugins_dir(&home);
+        let _ = std::fs::create_dir_all(&dir);
+        let opener = if cfg!(windows) {
+            "explorer"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        if let Err(e) = std::process::Command::new(opener).arg(&dir).spawn() {
+            self.error(format!("{}: {e}", dir.display()));
+        }
+    }
+}
+
+/// One package of the Plugins page; `on` is its switch as chosen this session.
+fn plugin_card(ui: &mut Ui, l: Locale, p: &app_api::plugins::Package, on: bool) -> Option<Do> {
+    let t = crate::theme::of(ui);
+    let lt = l.tag();
+    let mut todo = None;
+    egui::Frame::new()
+        .fill(t.bg_faint)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let version = p
+                    .manifest
+                    .as_ref()
+                    .map(|m| m.version.clone())
+                    .unwrap_or_default();
+                ui.label(RichText::new(p.name(lt)).size(15.0).strong().color(t.text));
+                ui.label(RichText::new(format!("{} {version}", p.id)).color(t.text_weak));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if p.source == app_api::plugins::Source::Installed
+                        && ui.button(tr(l, "ui.plugins.remove")).clicked()
+                    {
+                        todo = Some(Do::PluginRemove(p.id.clone()));
+                    }
+                    let mut v = on;
+                    if p.manifest.is_some()
+                        && ui.checkbox(&mut v, tr(l, "ui.plugins.enabled")).changed()
+                    {
+                        todo = Some(Do::PluginEnable(p.id.clone(), v));
+                    }
+                });
+            });
+            if let Some(m) = &p.manifest {
+                if let Some(d) = &m.description {
+                    ui.label(RichText::new(d.get(lt)).color(t.text));
+                }
+                let provides: Vec<String> = m
+                    .provides()
+                    .iter()
+                    .map(|(k, n)| tra(l, &format!("ui.plugins.n_{k}"), &[("n", &n.to_string())]))
+                    .collect();
+                let mut who = vec![provides.join(" · ")];
+                if !m.authors.is_empty() {
+                    who.push(m.authors.join(", "));
+                }
+                if let Some(lic) = &m.license {
+                    who.push(lic.clone());
+                }
+                ui.label(RichText::new(who.join("  —  ")).small().color(t.text_weak));
+            }
+            let source = match p.source {
+                app_api::plugins::Source::Installed => tr(l, "ui.plugins.installed"),
+                app_api::plugins::Source::Env => tr(l, "ui.plugins.from_env"),
+            };
+            ui.label(
+                RichText::new(format!("{source} · {}", p.dir.display()))
+                    .small()
+                    .color(t.text_weak),
+            );
+            let status = match &p.error {
+                Some(e) => Some(tra(l, "ui.plugins.broken", &[("error", e)])),
+                None if p.active() != on => Some(tr(l, "ui.plugins.pending")),
+                None => None,
+            };
+            if let Some(text) = status {
+                ui.label(RichText::new(text).color(t.warn));
+            }
+        });
+    todo
 }
 
 /// One row of the side column: an icon and a label; `current` marks the page shown.

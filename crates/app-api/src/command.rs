@@ -462,6 +462,21 @@ pub enum Command {
     DeleteComponent {
         component: String,
     },
+    /// Runs a generator of a plugin package (RFC 0009): the plugin receives the model, the
+    /// parameters (checked against its manifest, defaults filled) and the selection, and
+    /// returns commands that are planned in order as part of this transaction, e.g.
+    /// `{"op": "generate", "plugin": "demo-truss", "generator": "portal", "params": {"span": 20}}`.
+    /// What it creates is stored as ordinary changes: the project does not need the plugin
+    /// afterwards.
+    Generate {
+        plugin: String,
+        generator: String,
+        #[serde(default)]
+        params: serde_json::Map<String, serde_json::Value>,
+        /// Elements (marks or ids) the generator works on.
+        #[serde(default)]
+        selection: Vec<String>,
+    },
 }
 
 impl Command {
@@ -554,6 +569,7 @@ impl Command {
             Command::SetPlateThickness { .. } => "set_plate_thickness",
             Command::CreateComponent { .. } => "create_component",
             Command::DeleteComponent { .. } => "delete_component",
+            Command::Generate { .. } => "generate",
         }
     }
 
@@ -907,6 +923,12 @@ pub const COMMANDS: &[CommandSpec] = &[
             "excluir componente",
             "delete component",
         ],
+    },
+    CommandSpec {
+        id: "generate",
+        title_key: "cmd.generate",
+        mutating: true,
+        aliases: &["gerador", "gerar", "plugin", "generator", "generate"],
     },
     CommandSpec {
         id: "set_extension",

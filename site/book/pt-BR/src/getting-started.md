@@ -2,7 +2,7 @@
 
 ## Requisitos
 
-- [Rust](https://rustup.rs) **1.95** ou mais recente.
+- [Rust](https://rustup.rs) **1.96** ou mais recente.
 - Git.
 
 ## Instalação a partir do código-fonte

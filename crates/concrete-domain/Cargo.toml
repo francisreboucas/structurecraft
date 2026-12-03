@@ -14,6 +14,7 @@ i18n.workspace = true
 analysis-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

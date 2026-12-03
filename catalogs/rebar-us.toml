@@ -1,0 +1,43 @@
+# Reinforcing bars, United States (ASTM A615 and A706), by bar number; diameters in mm.
+format = 2
+kind = "rebar_series"
+id = "astm"
+name = "Deformed reinforcing bars (ASTM A615, A706)"
+region = "us"
+source = "fy of the grades (60 ksi taken as 420 MPa, as ACI 318M) and nominal diameters of ASTM A615/A615M-22; 60 ft and 40 ft stock; transcribed for illustration"
+status = "illustrative"
+
+[[grade]]
+name = "Grade 60"
+standard = "ASTM A615"
+fyk = 420.0
+surface = "ribbed"
+stock_lengths = [18.288, 12.192]
+diameters = [9.5, 12.7, 15.9, 19.1, 22.2, 25.4, 28.7, 32.3, 35.8, 43.0, 57.3]
+labels = ["#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10", "#11", "#14", "#18"]
+
+[[grade]]
+name = "Grade 80"
+standard = "ASTM A615"
+fyk = 550.0
+surface = "ribbed"
+stock_lengths = [18.288, 12.192]
+diameters = [9.5, 12.7, 15.9, 19.1, 22.2, 25.4, 28.7, 32.3, 35.8, 43.0, 57.3]
+labels = ["#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10", "#11", "#14", "#18"]
+
+[[grade]]
+name = "A706 Grade 60"
+standard = "ASTM A706"
+fyk = 420.0
+surface = "ribbed"
+stock_lengths = [18.288, 12.192]
+diameters = [9.5, 12.7, 15.9, 19.1, 22.2, 25.4, 28.7, 32.3, 35.8, 43.0, 57.3]
+labels = ["#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10", "#11", "#14", "#18"]
+
+[[grade]]
+name = "A1064"
+standard = "ASTM A1064"
+fyk = 450.0
+surface = "plain"
+stock_lengths = [6.096]
+diameters = [3.4, 4.1, 4.9, 5.7, 6.4, 8.1]

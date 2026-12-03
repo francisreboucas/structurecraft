@@ -36,6 +36,22 @@ pub struct ConcreteLine {
     pub volume: f64,
 }
 
+/// Welded mesh of one mesh (RFC 0011 §7): its sheets as laid.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct MeshLine {
+    /// "Q 138".
+    pub mesh: String,
+    /// Its series' id ("nbr7481").
+    pub series: String,
+    pub grade: String,
+    /// Sheets laid, and how many of them are cut.
+    pub sheets: u32,
+    pub cut: u32,
+    /// Area covered (m², laps included).
+    pub area: f64,
+    pub mass: f64,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RebarLine {
     /// Bar diameter (m).
@@ -168,6 +184,7 @@ pub struct Totals {
     pub steel_kg: f64,
     pub plates_kg: f64,
     pub concrete_m3: f64,
+    /// Bars and welded mesh.
     pub rebar_kg: f64,
     /// Reinforcement rate of the elements that have bars (kg/m³ of all concrete).
     pub rebar_kg_per_m3: f64,
@@ -178,6 +195,9 @@ pub struct MaterialList {
     pub steel: Vec<SteelLine>,
     pub concrete: Vec<ConcreteLine>,
     pub rebar: Vec<RebarLine>,
+    /// Welded mesh by mesh (RFC 0011 §7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<MeshLine>,
     pub plates: Vec<PlateLine>,
     pub plate_groups: Vec<PlateGroup>,
     pub bolts: Vec<BoltLine>,
@@ -186,6 +206,22 @@ pub struct MaterialList {
     /// Cladding panels by product.
     pub cladding: Vec<CladdingLine>,
     pub totals: Totals,
+}
+
+/// "Q 138 (nbr7481, CA-60): 6 sheets, 2 cut · 52.30 m² · 113.5 kg".
+pub fn mesh_text(l: &MeshLine, t: &dyn Fn(&str) -> String) -> String {
+    format!(
+        "{} ({}, {}): {} {}, {} {} · {:.2} m² · {:.1} kg",
+        l.mesh,
+        l.series,
+        l.grade,
+        l.sheets,
+        t("bom.mesh_sheets"),
+        l.cut,
+        t("bom.mesh_cut"),
+        l.area,
+        l.mass
+    )
 }
 
 /// The name of a plate by its thickness in the model's workspace: "CH 12.5" in Brazil,
@@ -478,6 +514,39 @@ pub fn material_list(model: &Model) -> MaterialList {
             }
         })
         .collect();
+    let mut meshes: Vec<MeshLine> = vec![];
+    for e in model
+        .elements
+        .values()
+        .filter(|e| e.material.family == core_bim::MaterialFamily::Concrete)
+    {
+        for s in crate::bars::element_bars(model, e).sheets {
+            let i = match meshes
+                .iter()
+                .position(|l| l.mesh == s.mesh && l.series == s.series)
+            {
+                Some(i) => i,
+                None => {
+                    meshes.push(MeshLine {
+                        mesh: s.mesh.clone(),
+                        series: s.series.clone(),
+                        grade: s.grade.clone(),
+                        sheets: 0,
+                        cut: 0,
+                        area: 0.0,
+                        mass: 0.0,
+                    });
+                    meshes.len() - 1
+                }
+            };
+            let l = &mut meshes[i];
+            l.sheets += 1;
+            l.cut += u32::from(s.cut);
+            l.area += s.area;
+            l.mass += s.mass;
+        }
+    }
+    meshes.sort_by(|a, b| a.mesh.cmp(&b.mesh));
     let bolts: Vec<BoltLine> = bolts
         .into_iter()
         .map(|((standard, d, length), n)| BoltLine {
@@ -502,7 +571,9 @@ pub fn material_list(model: &Model) -> MaterialList {
         })
         .collect();
     let concrete_m3: f64 = concrete.iter().map(|c| c.volume).sum::<f64>() + 0.0;
-    let rebar_kg: f64 = rebar.iter().map(|r| r.mass).sum::<f64>() + 0.0;
+    let rebar_kg: f64 = rebar.iter().map(|r| r.mass).sum::<f64>()
+        + meshes.iter().map(|m| m.mass).sum::<f64>()
+        + 0.0;
     let totals = Totals {
         steel_kg: steel.iter().map(|s| s.mass).sum::<f64>() + 0.0,
         plates_kg: plates.iter().map(|p| p.mass).sum::<f64>() + 0.0,
@@ -518,6 +589,7 @@ pub fn material_list(model: &Model) -> MaterialList {
         steel,
         concrete,
         rebar,
+        meshes,
         plates,
         plate_groups,
         bolts,
@@ -576,6 +648,12 @@ pub fn material_text(m: &MaterialList, f: &i18n::Formatter) -> String {
                 l.length,
                 l.mass
             );
+        }
+    }
+    if !m.meshes.is_empty() {
+        s += &format!("{}\n", t("bom.mesh"));
+        for l in &m.meshes {
+            s += &format!("  {}\n", mesh_text(l, &t));
         }
     }
     if !m.plates.is_empty() {

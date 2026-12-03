@@ -110,6 +110,30 @@ enum Cmd {
     Schedule {
         file: PathBuf,
     },
+    /// Bending schedule (RFC 0011 §9): one mark per identical bar of the project (or per
+    /// element), with its shape code, dimensions, count, cut length, mass and the elements it
+    /// goes in; with --summary the steel by grade and diameter and the stock bars to buy.
+    Bars {
+        file: PathBuf,
+        /// Only this element's marks (mark, UUID or prefix).
+        #[arg(long)]
+        element: Option<String>,
+        /// text, csv, html or dxf (a sheet of the shapes' sketches).
+        #[arg(long, default_value = "text")]
+        format: String,
+        /// Add the steel summary by grade and diameter.
+        #[arg(long)]
+        summary: bool,
+        /// Waste allowance on the summary's mass (%).
+        #[arg(long, default_value_t = 0.0)]
+        waste: f64,
+        /// Marks restart in each element, whatever the project's setting.
+        #[arg(long)]
+        per_element: bool,
+        /// Write to this file instead of the terminal.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Detail drawing of one element as DXF: reinforcement of a concrete beam, column, slab or
     /// footing, or the shop drawing of a steel member (with its holes) or connection plate.
     Drawing {
@@ -171,9 +195,9 @@ enum Cmd {
         #[arg(long)]
         exceptional_companions: Option<String>,
     },
-    /// Detailing settings (RFC 0010): shows the bolt system, the default bolt and anchor rod,
-    /// the level of detail and the detailing table in effect; the options change them first
-    /// ("default" returns one to the workspace's).
+    /// Detailing settings (RFC 0010, 0011): shows the bolt system, the default bolt and anchor
+    /// rod, the level of detail, the detailing table and the concrete detailing in effect; the
+    /// options change them first ("default" returns one to the workspace's).
     Detailing {
         file: PathBuf,
         /// inch | metric | default.
@@ -188,6 +212,10 @@ enum Cmd {
         /// schematic | detailed.
         #[arg(long)]
         level_of_detail: Option<String>,
+        /// Concrete detailing keys to change, as JSON (`null` returns one to its default):
+        /// '{"marks": "per_element", "slab_top_bars": {"rule": "fixed", "length": 1.5}}'.
+        #[arg(long)]
+        concrete: Option<String>,
     },
     /// Isolated footings under columns.
     #[command(subcommand)]
@@ -1017,7 +1045,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                             ApiError::Other(format!("--exporter {x}: write <package>:<exporter>"))
                         })?,
                 ),
-                None if !matches!(ext.as_str(), "ifc" | "dxf") => reg
+                None if !matches!(ext.as_str(), "ifc" | "dxf" | "abs") => reg
                     .exporter_for(&ext)
                     .map(|(p, e)| (p.id.clone(), e.id.clone())),
                 None => None,
@@ -1032,6 +1060,12 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let m = s.model();
             let text = match ext.as_str() {
                 "ifc" => app_api::export::ifc(m, &format!("stcad {}", env!("CARGO_PKG_VERSION"))),
+                // BVBS for bending machines (RFC 0011 §9)
+                "abs" => app_api::schedule::bvbs(
+                    &app_api::schedule::bending_schedule(m, false),
+                    &m.info.name,
+                    "1",
+                ),
                 "dxf" => {
                     let view = match (plan, elevation) {
                         (Some(l), None) => {
@@ -1052,7 +1086,11 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     app_api::export::dxf(m, view)
                 }
                 other => {
-                    let mut known = vec![".ifc".to_string(), ".dxf".to_string()];
+                    let mut known = vec![
+                        ".ifc".to_string(),
+                        ".dxf".to_string(),
+                        ".abs (BVBS)".to_string(),
+                    ];
                     for (p, e) in reg.exporters() {
                         for x in &e.extensions {
                             known.push(format!(".{x} ({}:{})", p.id, e.id));
@@ -1219,6 +1257,61 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, out) = open(cli, file)?;
             let rows = app_api::drawings::bar_schedule(s.model());
             out.print(&rows, || app_api::drawings::schedule_text(&rows));
+        }
+        Cmd::Bars {
+            file,
+            element,
+            format,
+            summary,
+            waste,
+            per_element,
+            out: dest,
+        } => {
+            let (s, out) = open(cli, file)?;
+            let m = s.model();
+            let rows = match element {
+                Some(el) => {
+                    let id = m.resolve(el)?;
+                    app_api::schedule::element_schedule(m, &m.elements[&id], *per_element)
+                }
+                None => app_api::schedule::bending_schedule(m, *per_element),
+            };
+            let sum = if *summary {
+                app_api::schedule::steel_summary(m, &rows, waste / 100.0)
+            } else {
+                vec![]
+            };
+            let text = match format.as_str() {
+                "text" => None,
+                "csv" => Some(app_api::schedule::schedule_csv(&rows)),
+                "html" => {
+                    let t = |k: &str| out.fmt.tr(k, &[]);
+                    Some(format!(
+                        "<!DOCTYPE html><meta charset=\"utf-8\"><title>{}</title><style>table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:2px 6px}}.n{{text-align:right}}</style>{}",
+                        m.info.name,
+                        app_api::schedule::schedule_html(&rows, &sum, &t)
+                    ))
+                }
+                "dxf" => Some(app_api::schedule::schedule_dxf(&rows)),
+                other => {
+                    return Err(ApiError::Other(format!(
+                        "--format {other}: text, csv, html or dxf"
+                    )));
+                }
+            };
+            match (dest, text) {
+                (Some(path), text) => {
+                    let text =
+                        text.unwrap_or_else(|| app_api::schedule::schedule_text(&rows, &sum));
+                    std::fs::write(path, text).map_err(|e| ApiError::Other(e.to_string()))?;
+                    println!("{}", path.display());
+                }
+                (None, Some(text)) => print!("{text}"),
+                (None, None) => out
+                    .print(&serde_json::json!({"marks": rows, "summary": sum}), || {
+                        app_api::schedule::schedule_text(&rows, &sum)
+                    }),
+            }
         }
         Cmd::Drawing {
             file,
@@ -2120,8 +2213,16 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             bolt,
             anchor,
             level_of_detail,
+            concrete,
         } => {
             let (mut s, out) = open(cli, file)?;
+            let concrete = match concrete {
+                None => None,
+                Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
+                    Ok(serde_json::Value::Object(m)) => Some(m),
+                    _ => return Err(ApiError::Other("--concrete takes a JSON object".into())),
+                },
+            };
             let nullable = |v: &Option<String>| -> Option<Option<String>> {
                 v.as_deref().map(|v| {
                     (!v.trim().eq_ignore_ascii_case("default")).then(|| v.trim().to_string())
@@ -2137,6 +2238,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 bolt: nullable(bolt),
                 anchor: nullable(anchor),
                 level_of_detail: parse_setting("level-of-detail", level_of_detail)?,
+                concrete,
             };
             let change = if patch.is_empty() {
                 None
@@ -2168,6 +2270,21 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     anchor.standard,
                     id(serde_json::json!(det.level_of_detail)),
                     det.table.unwrap_or("—"),
+                );
+                let c = &s.model().detailing.concrete;
+                t += &format!(
+                    "concrete: stock length {} · aggregate {} mm · laps {} · column splice {} · \
+                     stirrup hooks {}° · marks {} · slab top bars {} · mesh for slabs {}\n",
+                    c.stock_length
+                        .map(|v| format!("{v} m"))
+                        .unwrap_or_else(|| "series".into()),
+                    c.aggregate() * 1e3,
+                    id(serde_json::json!(c.lap_stagger())),
+                    id(serde_json::json!(c.column_splice())),
+                    id(serde_json::json!(c.stirrup_hooks())),
+                    id(serde_json::json!(c.marks())),
+                    serde_json::json!(c.slab_top_bars()),
+                    c.mesh_for_slabs(),
                 );
                 if let Some(table) = det.rows {
                     t += "  d       pitch  edge  gauge  plate  clip angle\n";
@@ -2497,6 +2614,24 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     c.detail_sizes.len(),
                     c.angles.len()
                 ),
+                CatalogKind::RebarSeries => {
+                    let r = app_api::concrete_domain::rebar::parse(&text)
+                        .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
+                    format!(
+                        "rebar series '{}', grades {}",
+                        r.id,
+                        r.grades
+                            .iter()
+                            .map(|g| format!("{} ({} diameters)", g.name, g.diameters.len()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+                CatalogKind::MeshSeries => {
+                    let m = app_api::concrete_domain::mesh::parse(&text)
+                        .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
+                    format!("mesh series '{}', {} meshes", m.id, m.meshes.len())
+                }
             };
             println!(
                 "{}: ok, format {}, {what}, status {} ({})",

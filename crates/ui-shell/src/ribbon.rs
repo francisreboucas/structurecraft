@@ -1210,6 +1210,12 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                     Action::ToggleLabels,
                 ),
                 (t("ui.view.detailed"), s, st.detailed, Action::ToggleDetail),
+                (
+                    t("ui.view.rebar"),
+                    s,
+                    st.view.show_rebar,
+                    Action::ToggleRebar,
+                ),
             ],
             out,
         );

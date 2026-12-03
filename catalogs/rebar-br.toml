@@ -1,0 +1,24 @@
+# Reinforcing steel, Brazil (ABNT NBR 7480). CA-50 ribbed bars and CA-60 wires are what is
+# used; CA-25 plain bars, still in the standard, are left to offices that need them (add the
+# grade in a series file of your own, in STCAD_CATALOGS).
+format = 2
+kind = "rebar_series"
+id = "nbr7480"
+name = "Aço para armaduras (ABNT NBR 7480)"
+region = "br"
+source = "fyk and nominal diameters from ABNT NBR 7480:2022; 12 m bars; transcribed for illustration"
+status = "illustrative"
+
+[[grade]]
+name = "CA-50"
+fyk = 500.0
+surface = "ribbed"
+stock_lengths = [12.0]
+diameters = [6.3, 8.0, 10.0, 12.5, 16.0, 20.0, 22.0, 25.0, 32.0, 40.0]
+
+[[grade]]
+name = "CA-60"
+fyk = 600.0
+surface = "indented"
+stock_lengths = [12.0]
+diameters = [4.2, 5.0, 6.0, 7.0, 8.0, 9.5]

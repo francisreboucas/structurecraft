@@ -24,6 +24,13 @@ pub mod colors {
     pub const SITE_WELD: [u8; 3] = [95, 40, 30];
     pub const ANCHOR: [u8; 3] = [95, 100, 110];
     pub const PANEL: [u8; 3] = [208, 214, 220];
+    /// Reinforcement by role (RFC 0011 §8): main bars, top bars, stirrups and ties, starter
+    /// bars, mesh.
+    pub const REBAR_MAIN: [u8; 3] = [196, 64, 52];
+    pub const REBAR_TOP: [u8; 3] = [52, 96, 196];
+    pub const REBAR_TRANSVERSE: [u8; 3] = [46, 150, 82];
+    pub const REBAR_STARTER: [u8; 3] = [224, 140, 30];
+    pub const REBAR_MESH: [u8; 3] = [130, 60, 160];
 }
 
 /// Sides of a section whose turn at both ends is below this, degrees: facets of an arc, drawn
@@ -606,6 +613,189 @@ pub fn element_solids(model: &Model, e: &Element) -> Vec<Solid> {
     }
 }
 
+/// The colour of a bar group's role.
+fn rebar_color(role: &str) -> [u8; 3] {
+    if role.starts_with("top") || role == "hangers" {
+        colors::REBAR_TOP
+    } else if role.contains("stirrup") || role.contains("ties") {
+        colors::REBAR_TRANSVERSE
+    } else if role.starts_with("starter") {
+        colors::REBAR_STARTER
+    } else if role.starts_with("mesh") {
+        colors::REBAR_MESH
+    } else {
+        colors::REBAR_MAIN
+    }
+}
+
+/// Above this many bars the reinforcement is drawn schematically whatever the level of detail
+/// (RFC 0011 §8).
+pub const SCHEMATIC_BARS: usize = 50_000;
+
+/// A tube of `sides` round the polyline `pts`, radius `r`: one prism per straight piece, the
+/// arcs cut in pieces of at most 22.5°.
+fn tube(s: &mut Solid, pts: &[DVec3], r: f64, sides: usize, smooth: bool) {
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let Some(axis) = (b - a).try_normalize() else {
+            continue;
+        };
+        let helper = if axis.z.abs() < 0.9 {
+            DVec3::Z
+        } else {
+            DVec3::X
+        };
+        let u = axis.cross(helper).normalize();
+        let v = axis.cross(u);
+        let ring: Vec<DVec3> = (0..sides)
+            .map(|k| {
+                let t = std::f64::consts::TAU * (k as f64 + 0.5) / sides as f64;
+                a + (u * t.cos() + v * t.sin()) * r
+            })
+            .collect();
+        let before = s.faces.len();
+        s.add_polygons(solids::parts::prism(&ring, b - a));
+        if smooth {
+            s.smooth_curved(before);
+        }
+    }
+}
+
+/// The centreline of a bar as a polyline: its legs, and its arcs in pieces of at most 22.5°.
+pub fn bar_polyline(bar: &concrete_domain::bars::Bar) -> Vec<[f64; 3]> {
+    use concrete_domain::bars::Segment;
+    let mut out: Vec<[f64; 3]> = vec![];
+    let mut push = |p: [f64; 3]| {
+        if out.last().is_none_or(|q: &[f64; 3]| {
+            (q[0] - p[0]).abs() + (q[1] - p[1]).abs() + (q[2] - p[2]).abs() > 1e-9
+        }) {
+            out.push(p);
+        }
+    };
+    for seg in bar.centreline() {
+        match seg {
+            Segment::Line { from, to } => {
+                push(from);
+                push(to);
+            }
+            Segment::Arc {
+                from,
+                mid,
+                to,
+                angle,
+                ..
+            } => {
+                // the circle through the three points
+                let (a, m, b) = (v3(from), v3(mid), v3(to));
+                let (u, v) = (m - a, b - a);
+                let w = u.cross(v);
+                if w.length_squared() < 1e-24 {
+                    push(from);
+                    push(to);
+                    continue;
+                }
+                let centre = a
+                    + (v.cross(w) * u.length_squared() + w.cross(u) * v.length_squared())
+                        / (2.0 * w.length_squared());
+                let n = w;
+                let pieces = ((angle / 22.5f64.to_radians()).ceil() as usize).max(1);
+                // a → mid → b turns positively about n
+                let ra = a - centre;
+                let axis = n.normalize();
+                for k in 0..=pieces {
+                    let t = angle * k as f64 / pieces as f64;
+                    let p = centre + glam::DQuat::from_axis_angle(axis, t) * ra;
+                    push(p.to_array());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The reinforcement of the model's concrete elements as solids (RFC 0011 §8): one solid per
+/// element and colour, each bar a tube along its centreline with its bends. Picking a bar
+/// picks its element.
+pub fn rebar_solids(model: &Model) -> Vec<Solid> {
+    let all: Vec<(&Element, crate::bars::ElementBars)> = model
+        .elements
+        .values()
+        .filter(|e| e.material.family == MaterialFamily::Concrete)
+        .map(|e| (e, crate::bars::element_bars(model, e)))
+        .collect();
+    let bars: usize = all
+        .iter()
+        .flat_map(|(_, eb)| &eb.groups)
+        .map(|g| g.offsets.len())
+        .sum();
+    // a smooth octagon in the detailed level, a square in the schematic one
+    let sides = if schematic(model) || bars > SCHEMATIC_BARS {
+        4
+    } else {
+        8
+    };
+    let smooth = sides > 4;
+    let mut out = vec![];
+    for (e, eb) in all {
+        let mut by_color: Vec<([u8; 3], Solid)> = vec![];
+        for g in &eb.groups {
+            let color = rebar_color(&g.role);
+            let i = match by_color.iter().position(|(c, _)| *c == color) {
+                Some(i) => i,
+                None => {
+                    by_color.push((color, Solid::new(e.id, Category::Rebar, color)));
+                    by_color.len() - 1
+                }
+            };
+            let line: Vec<DVec3> = bar_polyline(&g.bar)
+                .into_iter()
+                .map(|p| v3(eb.frame.to_world(p)))
+                .collect();
+            for o in &g.offsets {
+                let shift = v3(eb.frame.dir_to_world(*o));
+                let pts: Vec<DVec3> = line.iter().map(|p| *p + shift).collect();
+                tube(
+                    &mut by_color[i].1,
+                    &pts,
+                    g.bar.diameter / 2.0,
+                    sides,
+                    smooth,
+                );
+            }
+        }
+        // welded mesh: every wire, square (meshes have many thin wires)
+        if !eb.sheets.is_empty() {
+            let mut s = Solid::new(e.id, Category::Rebar, colors::REBAR_MESH);
+            for w in eb.sheets.iter().flat_map(|s| &s.wires) {
+                let pts = [v3(eb.frame.to_world(w.from)), v3(eb.frame.to_world(w.to))];
+                tube(&mut s, &pts, w.diameter / 2.0, 4, false);
+            }
+            by_color.push((colors::REBAR_MESH, s));
+        }
+        out.extend(by_color.into_iter().map(|(_, s)| s));
+    }
+    out
+}
+
+/// The model's solids with its reinforcement (RFC 0011 §8): the concrete see-through so the
+/// bars show inside it.
+pub fn build_with_rebar(model: &Model) -> ModelGeometry {
+    let mut g = build(model);
+    let concrete: std::collections::BTreeSet<ElementId> = model
+        .elements
+        .values()
+        .filter(|e| e.material.family == MaterialFamily::Concrete)
+        .map(|e| e.id)
+        .collect();
+    for s in &mut g.solids {
+        if concrete.contains(&s.element) {
+            s.transparency = s.transparency.max(0.7);
+        }
+    }
+    g.solids.extend(rebar_solids(model));
+    g
+}
+
 /// The model's solids.
 pub fn build(model: &Model) -> ModelGeometry {
     ModelGeometry {
@@ -977,6 +1167,146 @@ mod perf {
         assert!(!g.solids.is_empty());
         if !cfg!(debug_assertions) {
             assert!(took.as_secs_f64() < 1.0, "{beams} beams built in {took:?}");
+        }
+    }
+
+    /// RFC 0011 §8: with the reinforcement shown, every reinforced concrete element gets bar
+    /// solids (picking them picks the element) and its concrete turns see-through; the bars'
+    /// tubes follow the centrelines, bends included.
+    #[test]
+    fn reinforcement_is_drawn_inside_see_through_concrete() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let m = s.model();
+        let g = build_with_rebar(m);
+        let rebar: Vec<&Solid> = g
+            .solids
+            .iter()
+            .filter(|s| s.category == Category::Rebar)
+            .collect();
+        for e in m.elements.values() {
+            let has_bars = !crate::bars::element_bars(m, e).is_empty();
+            assert_eq!(
+                rebar.iter().any(|s| s.element == e.id),
+                has_bars,
+                "{}",
+                e.label()
+            );
+        }
+        assert!(
+            g.solids
+                .iter()
+                .filter(|s| s.category != Category::Rebar)
+                .all(|s| s.transparency >= 0.7)
+        );
+        // a beam's stirrups: one tube piece per straight leg or arc piece of each stirrup
+        let b1 = m.elements.values().find(|e| e.label() == "B1").unwrap();
+        let eb = crate::bars::element_bars(m, b1);
+        let st = eb.groups.iter().find(|g| g.role == "stirrups").unwrap();
+        let pieces = bar_polyline(&st.bar).len() - 1;
+        let green = rebar
+            .iter()
+            .find(|s| s.element == b1.id && s.color == colors::REBAR_TRANSVERSE)
+            .unwrap();
+        // eight sides and two caps per piece
+        assert_eq!(green.faces.len(), st.offsets.len() * pieces * (8 + 2));
+        // the bends are drawn as arcs
+        assert!(bar_polyline(&st.bar).len() > st.bar.points.len());
+        // the bars lie in the beam: within its section (centred on the axis at z = 3) and
+        // reaching into the columns at its ends
+        let (lo, hi) = rebar
+            .iter()
+            .filter(|s| s.element == b1.id)
+            .flat_map(|s| s.faces.iter().flat_map(|f| f.verts.iter().copied()))
+            .fold(
+                (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+                |(a, b), p| (a.min(p), b.max(p)),
+            );
+        assert!(lo.z >= 2.75 && hi.z <= 3.25, "{lo} {hi}");
+        assert!(lo.x >= -0.1 && hi.x <= 5.1, "{lo} {hi}");
+        assert!(lo.y >= -0.1 - 1e-6 && hi.y <= 0.1 + 1e-6, "{lo} {hi}");
+    }
+
+    /// RFC 0011 §8: the bars of a 10-storey building of 6 × 6 columns (about 50 000 bars)
+    /// are generated and drawn in under 2 s (release builds).
+    #[test]
+    fn a_building_s_reinforcement_builds_quickly() {
+        let mut cmds = vec![];
+        let (n, span, storey) = (6, 5.0, 3.0);
+        let col = serde_json::json!({"bars": {"count": 6, "diameter": 0.016},
+            "tie_diameter": 0.005, "tie_spacing": 0.19, "cover": 0.03});
+        let beam = serde_json::json!({"bottom": {"count": 3, "diameter": 0.0125},
+            "top": {"count": 2, "diameter": 0.010}, "stirrup_diameter": 0.005,
+            "stirrup_spacing": 0.15, "cover": 0.03});
+        let slab = serde_json::json!({"bottom_x": {"diameter": 0.008, "spacing": 0.15},
+            "bottom_y": {"diameter": 0.008, "spacing": 0.15},
+            "top_x": {"diameter": 0.008, "spacing": 0.20},
+            "top_y": {"diameter": 0.008, "spacing": 0.20}, "cover": 0.025});
+        for k in 0..10 {
+            let (z0, z1) = (k as f64 * storey, (k + 1) as f64 * storey);
+            cmds.push(
+                serde_json::json!({"op": "create_level", "name": format!("L{k}"), "elevation": z1}),
+            );
+            for i in 0..n {
+                for j in 0..n {
+                    let (x, y) = (i as f64 * span, j as f64 * span);
+                    let name = format!("P{k}_{i}_{j}");
+                    cmds.push(serde_json::json!({"op": "create_member", "kind": "column",
+                        "start": [x, y, z0], "end": [x, y, z1], "material": "C30",
+                        "section": {"type": "rectangular", "b": 0.30, "h": 0.40}, "name": name}));
+                    cmds.push(serde_json::json!({"op": "set_extension", "element": name,
+                        "key": "concrete.column_reinforcement", "value": col}));
+                    for (di, dj, d) in [(1, 0, "x"), (0, 1, "y")] {
+                        if i + di >= n || j + dj >= n {
+                            continue;
+                        }
+                        let name = format!("V{k}_{i}_{j}{d}");
+                        let (x1, y1) = ((i + di) as f64 * span, (j + dj) as f64 * span);
+                        cmds.push(serde_json::json!({"op": "create_member", "kind": "beam",
+                            "start": [x, y, z1], "end": [x1, y1, z1], "material": "C30",
+                            "section": {"type": "rectangular", "b": 0.20, "h": 0.50}, "name": name}));
+                        cmds.push(serde_json::json!({"op": "set_extension", "element": name,
+                            "key": "concrete.reinforcement", "value": beam}));
+                    }
+                    if i + 1 < n && j + 1 < n {
+                        let name = format!("L{k}_{i}_{j}");
+                        cmds.push(
+                            serde_json::json!({"op": "create_slab", "level": format!("L{k}"),
+                            "outline": [[x, y], [x + span, y], [x + span, y + span], [x, y + span]],
+                            "thickness": 0.12, "material": "C30", "name": name}),
+                        );
+                        cmds.push(serde_json::json!({"op": "set_extension", "element": name,
+                            "key": "concrete.slab_reinforcement", "value": slab}));
+                    }
+                }
+            }
+        }
+        let cmds: Vec<Command> = cmds
+            .into_iter()
+            .map(|c| serde_json::from_value(c).unwrap())
+            .collect();
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        for chunk in cmds.chunks(400) {
+            s.execute(chunk, &h).unwrap();
+        }
+        let m = s.model();
+        let t = std::time::Instant::now();
+        let solids = rebar_solids(m);
+        let took = t.elapsed();
+        let bars: usize = m
+            .elements
+            .values()
+            .flat_map(|e| crate::bars::element_bars(m, e).groups)
+            .map(|g| g.offsets.len())
+            .sum();
+        assert!(bars > 40_000, "{bars}");
+        assert!(!solids.is_empty());
+        if !cfg!(debug_assertions) {
+            assert!(took.as_secs_f64() < 2.0, "{bars} bars built in {took:?}");
         }
     }
 }

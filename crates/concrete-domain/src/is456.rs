@@ -20,11 +20,11 @@ pub const XU_MAX: f64 = 0.46;
 pub struct Is456;
 
 /// Flexural strength of a singly reinforced rectangle (G-1.1) with its record.
-pub fn flexure(b: f64, d: f64, ast: f64, fck: f64) -> (f64, Vec<S>) {
-    let xu = 0.87 * FY * ast / (0.36 * fck * b);
+pub fn flexure(b: f64, d: f64, ast: f64, fck: f64, fy: f64) -> (f64, Vec<S>) {
+    let xu = 0.87 * fy * ast / (0.36 * fck * b);
     let mu_lim = 0.36 * fck * b * XU_MAX * d * (d - 0.42 * XU_MAX * d);
     let mu = if xu <= XU_MAX * d {
-        0.87 * FY * ast * d * (1.0 - ast * FY / (b * d * fck))
+        0.87 * fy * ast * d * (1.0 - ast * fy / (b * d * fck))
     } else {
         mu_lim
     };
@@ -189,13 +189,15 @@ impl DesignCode for Is456 {
                 return vec![];
             };
             let fck = c.fck;
+            let fy = material::fyk_or(ctx.element, FY);
             return slab::check(
                 ctx,
                 &slab::Rules {
                     code: ID,
                     flexure_clause: "G-1.1 / 26.5.2.1",
                     as_min: &|h, _| (0.0012 * h, "0.12 %·b·D (26.5.2.1)"),
-                    strength: &|d, as_| flexure(1.0, d, as_, fck),
+                    strength: &|d, as_, fy| flexure(1.0, d, as_, fck, fy),
+                    fyk: fy,
                     deflection_ratio: 250.0,
                     deflection_clause: "23.2 (L/250)",
                 },
@@ -208,12 +210,17 @@ impl DesignCode for Is456 {
             return vec![];
         };
         let fck = c.fck;
+        // the element's bars (RFC 0011): Fe 500 unless its reinforcement names a grade
+        let (fy, fyt) = (
+            material::fyk_or(ctx.element, FY),
+            material::fywk_or(ctx.element, FY),
+        );
         let mut out = vec![];
         match ctx.element.member_kind() {
             Some(MemberKind::Beam) => {
                 let rebar = reinforcement::get(ctx.element);
                 let d = rebar.as_ref().map_or(h - 0.05, |r| r.effective_depth(h));
-                let as_min = 0.85 / (FY / 1e6) * b * d;
+                let as_min = 0.85 / (fy / 1e6) * b * d;
                 for (sagging, key, pick) in [
                     (
                         true,
@@ -246,7 +253,7 @@ impl DesignCode for Is456 {
                     };
                     match bars {
                         Some(bs) => {
-                            let (m_r, mut steps) = flexure(b, d_bars, bs.area(), fck);
+                            let (m_r, mut steps) = flexure(b, d_bars, bs.area(), fck, fy);
                             steps.insert(0, S::q("Mu", "step.md", "", mu, Quantity::Moment));
                             steps.insert(
                                 1,
@@ -272,7 +279,7 @@ impl DesignCode for Is456 {
                             if bs.area() < as_min {
                                 notes.push("note.below_minimum_steel");
                             }
-                            if 0.87 * FY * bs.area() / (0.36 * fck * b) > XU_MAX * d_bars {
+                            if 0.87 * fy * bs.area() / (0.36 * fck * b) > XU_MAX * d_bars {
                                 notes.push("note.over_reinforced");
                             }
                             out.push(
@@ -313,7 +320,7 @@ impl DesignCode for Is456 {
                             rb.stirrup_spacing,
                         )
                     });
-                    let vus = 0.87 * FY * asv * d / sv;
+                    let vus = 0.87 * fyt * asv * d / sv;
                     let v_max = tau_c_max(fck) * b * d;
                     let v_r = (vc + vus).min(v_max);
                     out.push(
@@ -399,15 +406,15 @@ impl DesignCode for Is456 {
                     0.008 * ag,
                     "0.8 %·Ag",
                 ));
-                let pu_r = 0.4 * fck * (ag - asc) + 0.67 * FY * asc;
-                let puz = 0.45 * fck * (ag - asc) + 0.75 * FY * asc;
+                let pu_r = 0.4 * fck * (ag - asc) + 0.67 * fy * asc;
+                let puz = 0.45 * fck * (ag - asc) + 0.75 * fy * asc;
                 let block = section::Block {
                     stress: 0.36 / 0.84 * fck,
                     depth_factor: 0.84,
                     eps_cu: 0.0035,
                 };
                 let steel = section::Steel {
-                    fy: 0.87 * FY,
+                    fy: 0.87 * fy,
                     es: ES,
                 };
                 let bars = if provided {
@@ -570,7 +577,7 @@ mod tests {
     /// xu = 0.87·500·942/(0.36·25·230) = 198 mm < 0.46·450 = 207 mm (under-reinforced).
     #[test]
     fn flexure_under_reinforced() {
-        let (mu, _) = flexure(0.23, 0.45, 942e-6, 25e6);
+        let (mu, _) = flexure(0.23, 0.45, 942e-6, 25e6, FY);
         let expect = 0.87 * 500e6 * 942e-6 * 0.45 * (1.0 - 942e-6 * 500e6 / (0.23 * 0.45 * 25e6));
         assert!((mu - expect).abs() < 1e-6);
         assert!((alpha_n(0.5) - 1.5).abs() < 1e-12);

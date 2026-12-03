@@ -19,7 +19,10 @@ pub mod parametric;
 pub mod section;
 pub mod tx;
 
-pub use detailing::{BoltSystem, DetailingSettings, LevelOfDetail};
+pub use detailing::{
+    BoltSystem, ColumnSplice, ConcreteDetailing, DetailingSettings, LapStagger, LevelOfDetail,
+    Marks, StirrupHooks, TopBarRule,
+};
 pub use document::{
     Document, FILE_EXTENSION, FORMAT_VERSION, MAX_FILE_BYTES, MergeConflict, MergeReport,
 };

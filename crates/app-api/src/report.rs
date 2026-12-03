@@ -255,6 +255,29 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
         }
         h += "</table>";
     }
+    if !m.meshes.is_empty() {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>m²</th><th>kg</th></tr>",
+            t("bom.mesh"),
+            t("bom.mesh_name"),
+            t("bom.grade"),
+            t("bom.mesh_sheets"),
+            t("bom.mesh_cut"),
+        );
+        for l in &m.meshes {
+            h += &format!(
+                "<tr><td>{} ({})</td><td>{}</td><td>{}</td><td>{}</td><td>{:.2}</td><td>{:.1}</td></tr>",
+                esc(&l.mesh),
+                esc(&l.series),
+                esc(&l.grade),
+                l.sheets,
+                l.cut,
+                l.area,
+                l.mass
+            );
+        }
+        h += "</table>";
+    }
     if !m.plates.is_empty() {
         h += &format!(
             "<h3>{}</h3><table><tr><th>{}</th><th>{}</th><th>{}</th><th>b × h (mm)</th><th>kg</th></tr>",
@@ -810,28 +833,12 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
     }
     h += "</table>";
     h += &materials_html(&crate::bom::material_list(model), &t);
-    let schedule = crate::drawings::bar_schedule(model);
+    // the bending schedule with each shape's sketch, and the steel summary (RFC 0011 §9)
+    let schedule = crate::schedule::bending_schedule(model, false);
     if !schedule.is_empty() {
-        h += &format!(
-            "<h2>{}</h2><table><tr><th>{}</th><th>{}</th><th>{}</th><th>ϕ (mm)</th><th>n</th><th>L (m)</th><th>kg</th></tr>",
-            t("report.schedule"),
-            t("bom.element"),
-            t("report.mark"),
-            t("report.role")
-        );
-        for r in &schedule {
-            h += &format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td class=\"n\">{:.1}</td><td class=\"n\">{}</td><td class=\"n\">{:.2}</td><td class=\"n\">{:.1}</td></tr>",
-                esc(&r.element),
-                esc(&r.mark),
-                esc(&r.role),
-                r.diameter * 1000.0,
-                r.count,
-                r.length,
-                r.mass
-            );
-        }
-        h += "</table>";
+        let summary = crate::schedule::steel_summary(model, &schedule, 0.0);
+        h += &format!("<h2>{}</h2>", t("report.schedule"));
+        h += &crate::schedule::schedule_html(&schedule, &summary, &t);
     }
     h += &format!("<h2>{}</h2>", t("report.records"));
     let mut last = String::new();

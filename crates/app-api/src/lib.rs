@@ -5,6 +5,8 @@
 //! need the same thing, it belongs here. This guarantees feature parity
 //! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
+pub mod bar_checks;
+pub mod bars;
 pub mod bench;
 pub mod bom;
 pub mod command;
@@ -19,6 +21,7 @@ pub mod parts3d;
 pub mod plugins;
 pub mod report;
 pub mod resolver;
+pub mod schedule;
 pub mod scripting;
 pub mod section_outline;
 pub mod session;

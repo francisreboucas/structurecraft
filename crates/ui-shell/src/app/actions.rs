@@ -751,6 +751,7 @@ impl StructureApp {
             Action::ToggleGrid => self.view.show_grid = !self.view.show_grid,
             Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
             Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
+            Action::ToggleRebar => self.view.show_rebar = !self.view.show_rebar,
             Action::ToggleDetail => {
                 use app_api::core_bim::LevelOfDetail;
                 let next = match self

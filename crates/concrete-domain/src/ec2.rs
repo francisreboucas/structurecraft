@@ -57,10 +57,10 @@ pub fn strut_angle(vs1: f64, vmax1: f64) -> (f64, f64, f64) {
 }
 
 /// Bending resistance of a singly reinforced rectangle with its record (x from equilibrium).
-pub fn bending(b: f64, d: f64, as_: f64, fck: f64) -> (f64, f64, Vec<S>) {
+pub fn bending(b: f64, d: f64, as_: f64, fck: f64, fyd: f64) -> (f64, f64, Vec<S>) {
     let fcd = fck / GAMMA_C;
-    let x = as_ * FYD / (0.8 * fcd * b);
-    let m = as_ * FYD * (d - 0.4 * x);
+    let x = as_ * fyd / (0.8 * fcd * b);
+    let m = as_ * fyd * (d - 0.4 * x);
     let steps = vec![
         S::q("As", "step.as_prov", "", as_, Quantity::Area),
         S::q(
@@ -73,8 +73,8 @@ pub fn bending(b: f64, d: f64, as_: f64, fck: f64) -> (f64, f64, Vec<S>) {
         S::q(
             "fyd",
             "step.fyd",
-            "fyk/γs (B500, γs = 1.15)",
-            FYD,
+            "fyk/γs (γs = 1.15)",
+            fyd,
             Quantity::Stress,
         ),
         S::q(
@@ -104,6 +104,7 @@ pub fn second_order(
     l0: f64,
     n: f64,
     omega: f64,
+    fyd: f64,
     axis: &str,
 ) -> (f64, Vec<S>) {
     let s = |sym: &str| format!("{sym},{axis}");
@@ -117,7 +118,7 @@ pub fn second_order(
         let d = h - d_prime;
         let nu = 1.0 + omega;
         let kr = ((nu - n) / (nu - 0.4)).clamp(0.0, 1.0);
-        (kr, ned * kr * (FYD / ES) / (0.45 * d) * l0 * l0 / 10.0)
+        (kr, ned * kr * (fyd / ES) / (0.45 * d) * l0 * l0 / 10.0)
     } else {
         (0.0, 0.0)
     };
@@ -220,16 +221,17 @@ impl DesignCode for Ec2 {
                 return vec![];
             };
             let fck = c.fck;
+            let fyk = material::fyk_or(ctx.element, FYK);
             let fctm = 0.30 * (fck / 1e6).powf(2.0 / 3.0) * 1e6;
-            let ratio = (0.26 * fctm / FYK).max(0.0013);
+            let ratio = (0.26 * fctm / fyk).max(0.0013);
             return slab::check(
                 ctx,
                 &slab::Rules {
                     code: ID,
                     flexure_clause: "6.1 / 9.3.1.1",
                     as_min: &|_, d| (ratio * d, "max(0.26·fctm/fyk; 0.0013)·b·d (9.2.1.1)"),
-                    strength: &|d, as_| {
-                        let (m, xd, mut steps) = bending(1.0, d, as_, fck);
+                    strength: &|d, as_, fyk| {
+                        let (m, xd, mut steps) = bending(1.0, d, as_, fck, fyk / 1.15);
                         let used = if xd <= 0.45 { m } else { 0.0 };
                         steps.push(S::q(
                             "MRd",
@@ -240,6 +242,7 @@ impl DesignCode for Ec2 {
                         ));
                         (used, steps)
                     },
+                    fyk,
                     deflection_ratio: 250.0,
                     deflection_clause: "7.4.1 (L/250)",
                 },
@@ -253,13 +256,16 @@ impl DesignCode for Ec2 {
         };
         let fck = c.fck;
         let fcd = fck / GAMMA_C;
+        // the element's bars (RFC 0011): B500 unless its reinforcement names a grade
+        let fyk = material::fyk_or(ctx.element, FYK);
+        let (fyd, fywd) = (fyk / 1.15, material::fywk_or(ctx.element, FYK) / 1.15);
         let mut out = vec![];
         match ctx.element.member_kind() {
             Some(MemberKind::Beam) => {
                 let rebar = reinforcement::get(ctx.element);
                 let d = rebar.as_ref().map_or(h - 0.05, |r| r.effective_depth(h));
                 let fctm = 0.30 * (fck / 1e6).powf(2.0 / 3.0) * 1e6;
-                let as_min = (0.26 * fctm / FYK).max(0.0013) * b * d;
+                let as_min = (0.26 * fctm / fyk).max(0.0013) * b * d;
                 for (sagging, key, pick) in [
                     (
                         true,
@@ -292,7 +298,7 @@ impl DesignCode for Ec2 {
                     };
                     match bars {
                         Some(bs) => {
-                            let (m_rd, xd, mut steps) = bending(b, d_bars, bs.area(), fck);
+                            let (m_rd, xd, mut steps) = bending(b, d_bars, bs.area(), fck, fyd);
                             steps.insert(0, S::q("MEd", "step.md", "", med, Quantity::Moment));
                             steps.insert(
                                 1,
@@ -367,7 +373,7 @@ impl DesignCode for Ec2 {
                         )
                     });
                     let nu1 = 0.6 * (1.0 - fck_mpa / 250.0);
-                    let (cot, v_s, v_max) = strut_angle(asw / s * z * FYD, b * z * nu1 * fcd);
+                    let (cot, v_s, v_max) = strut_angle(asw / s * z * fywd, b * z * nu1 * fcd);
                     let v_rd = if asw > 0.0 {
                         v_s.min(v_max).max(v_c)
                     } else {
@@ -466,7 +472,7 @@ impl DesignCode for Ec2 {
                     ctx,
                     ID,
                     "9.5.2(2)",
-                    (0.10 * n_max / FYD).max(0.002 * ac),
+                    (0.10 * n_max / fyd).max(0.002 * ac),
                     "max(0.10·NEd/fyd; 0.002·Ac)",
                 ));
                 let block = section::Block {
@@ -474,7 +480,7 @@ impl DesignCode for Ec2 {
                     depth_factor: 0.8,
                     eps_cu: 0.0035,
                 };
-                let steel = section::Steel { fy: FYD, es: ES };
+                let steel = section::Steel { fy: fyd, es: ES };
                 let n_rd = section::n_max(b, h, as_, block, steel);
                 let bars = if provided {
                     "note.bars_lumped_faces"
@@ -518,7 +524,7 @@ impl DesignCode for Ec2 {
                     );
                 }
                 let design = slender::ColumnDesign::get(ctx.element);
-                let omega = as_ * FYD / (ac * fcd);
+                let omega = as_ * fyd / (ac * fcd);
                 let worst = ctx
                     .results
                     .iter()
@@ -533,6 +539,7 @@ impl DesignCode for Ec2 {
                             design.le(r.length, true),
                             n,
                             omega,
+                            fyd,
                             "y",
                         );
                         let (mz, sz) = second_order(
@@ -543,6 +550,7 @@ impl DesignCode for Ec2 {
                             design.le(r.length, false),
                             n,
                             omega,
+                            fyd,
                             "z",
                         );
                         let ry = section::m_resist(b, h, as_ / 2.0, dp, block, steel, r.n);
@@ -627,7 +635,7 @@ mod tests {
     /// x = 1257·434.8/(0.8·20·300) = 113.9 mm, MRd = 1257·434.8·(450 − 45.5) = 221.1 kN·m.
     #[test]
     fn rectangular_block_bending() {
-        let (m, xd, _) = bending(0.30, 0.45, 1257e-6, 30e6);
+        let (m, xd, _) = bending(0.30, 0.45, 1257e-6, 30e6, FYD);
         let x = 1257e-6 * FYD / (0.8 * 20e6 * 0.30);
         assert!((x - 0.11387).abs() < 1e-4, "{x}");
         assert!((m - 1257e-6 * FYD * (0.45 - 0.4 * x)).abs() < 1e-6);

@@ -67,6 +67,8 @@ pub enum Action {
     ToggleLabels,
     /// Switch the 3D view between detailed and schematic connections (RFC 0010 §8).
     ToggleDetail,
+    /// Show or hide the reinforcement in the 3D view (RFC 0011 §8).
+    ToggleRebar,
     Language(Locale),
     Units(UnitSystem),
     Theme(ThemePreference),
@@ -411,6 +413,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ToggleLoads, "ui.cmd.toggle_loads").icon(Icon::Load),
         cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
         cmd(A::ToggleDetail, "ui.cmd.toggle_detail").icon(Icon::Labels),
+        cmd(A::ToggleRebar, "ui.cmd.toggle_rebar").icon(Icon::Labels),
         // preferences
         cmd(A::Theme(ThemePreference::Dark), "ui.cmd.theme_dark")
             .icon(Icon::Theme)

@@ -1,0 +1,162 @@
+# Welded mesh, Brazil (ABNT NBR 7481, telas soldadas nervuradas CA-60): Q square, L with the
+# main wires along the sheet, T with the main wires across it. Wire diameters and spacings in
+# mm; sheets of 2.45 m by 6.00 m.
+format = 2
+kind = "mesh_series"
+id = "nbr7481"
+name = "Telas soldadas (ABNT NBR 7481)"
+region = "br"
+source = "designations, wires and spacings of the usual NBR 7481 meshes; cross wires of the L and T series as commonly supplied; transcribed for illustration"
+status = "illustrative"
+grade = "CA-60"
+sheet = { length = 6.0, width = 2.45 }
+
+[[mesh]]
+name = "Q 61"
+long = { diameter = 3.4, spacing = 150 }
+cross = { diameter = 3.4, spacing = 150 }
+
+[[mesh]]
+name = "Q 75"
+long = { diameter = 3.8, spacing = 150 }
+cross = { diameter = 3.8, spacing = 150 }
+
+[[mesh]]
+name = "Q 92"
+long = { diameter = 4.2, spacing = 150 }
+cross = { diameter = 4.2, spacing = 150 }
+
+[[mesh]]
+name = "Q 113"
+long = { diameter = 3.8, spacing = 100 }
+cross = { diameter = 3.8, spacing = 100 }
+
+[[mesh]]
+name = "Q 138"
+long = { diameter = 4.2, spacing = 100 }
+cross = { diameter = 4.2, spacing = 100 }
+
+[[mesh]]
+name = "Q 159"
+long = { diameter = 4.5, spacing = 100 }
+cross = { diameter = 4.5, spacing = 100 }
+
+[[mesh]]
+name = "Q 196"
+long = { diameter = 5.0, spacing = 100 }
+cross = { diameter = 5.0, spacing = 100 }
+
+[[mesh]]
+name = "Q 246"
+long = { diameter = 5.6, spacing = 100 }
+cross = { diameter = 5.6, spacing = 100 }
+
+[[mesh]]
+name = "Q 283"
+long = { diameter = 6.0, spacing = 100 }
+cross = { diameter = 6.0, spacing = 100 }
+
+[[mesh]]
+name = "Q 335"
+long = { diameter = 8.0, spacing = 150 }
+cross = { diameter = 8.0, spacing = 150 }
+
+[[mesh]]
+name = "Q 396"
+long = { diameter = 7.1, spacing = 100 }
+cross = { diameter = 7.1, spacing = 100 }
+
+[[mesh]]
+name = "Q 503"
+long = { diameter = 8.0, spacing = 100 }
+cross = { diameter = 8.0, spacing = 100 }
+
+[[mesh]]
+name = "Q 636"
+long = { diameter = 9.0, spacing = 100 }
+cross = { diameter = 9.0, spacing = 100 }
+
+[[mesh]]
+name = "Q 785"
+long = { diameter = 10.0, spacing = 100 }
+cross = { diameter = 10.0, spacing = 100 }
+
+[[mesh]]
+name = "L 113"
+long = { diameter = 3.8, spacing = 100 }
+cross = { diameter = 3.4, spacing = 300 }
+
+[[mesh]]
+name = "L 138"
+long = { diameter = 4.2, spacing = 100 }
+cross = { diameter = 3.4, spacing = 300 }
+
+[[mesh]]
+name = "L 159"
+long = { diameter = 4.5, spacing = 100 }
+cross = { diameter = 3.4, spacing = 300 }
+
+[[mesh]]
+name = "L 196"
+long = { diameter = 5.0, spacing = 100 }
+cross = { diameter = 4.2, spacing = 300 }
+
+[[mesh]]
+name = "L 246"
+long = { diameter = 5.6, spacing = 100 }
+cross = { diameter = 4.2, spacing = 300 }
+
+[[mesh]]
+name = "L 283"
+long = { diameter = 6.0, spacing = 100 }
+cross = { diameter = 4.2, spacing = 300 }
+
+[[mesh]]
+name = "L 335"
+long = { diameter = 8.0, spacing = 150 }
+cross = { diameter = 5.0, spacing = 300 }
+
+[[mesh]]
+name = "L 396"
+long = { diameter = 7.1, spacing = 100 }
+cross = { diameter = 5.0, spacing = 300 }
+
+[[mesh]]
+name = "L 503"
+long = { diameter = 8.0, spacing = 100 }
+cross = { diameter = 5.6, spacing = 300 }
+
+[[mesh]]
+name = "L 636"
+long = { diameter = 9.0, spacing = 100 }
+cross = { diameter = 6.0, spacing = 300 }
+
+[[mesh]]
+name = "L 785"
+long = { diameter = 10.0, spacing = 100 }
+cross = { diameter = 6.0, spacing = 300 }
+
+[[mesh]]
+name = "T 196"
+long = { diameter = 4.2, spacing = 300 }
+cross = { diameter = 5.0, spacing = 100 }
+
+[[mesh]]
+name = "T 246"
+long = { diameter = 4.2, spacing = 300 }
+cross = { diameter = 5.6, spacing = 100 }
+
+[[mesh]]
+name = "T 283"
+long = { diameter = 4.2, spacing = 300 }
+cross = { diameter = 6.0, spacing = 100 }
+
+[[mesh]]
+name = "T 335"
+long = { diameter = 5.0, spacing = 300 }
+cross = { diameter = 8.0, spacing = 150 }
+
+[[mesh]]
+name = "T 503"
+long = { diameter = 5.6, spacing = 300 }
+cross = { diameter = 8.0, spacing = 100 }

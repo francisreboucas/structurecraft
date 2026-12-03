@@ -27,6 +27,8 @@ pub struct Frame<'a> {
     pub color: ColorMode,
     pub utilization: &'a HashMap<Id, f64>,
     pub errors: &'a BTreeSet<Id>,
+    /// Draw the reinforcement, the concrete see-through (RFC 0011 §8).
+    pub rebar: bool,
 }
 
 /// The renderer and the meshes uploaded to it.
@@ -72,14 +74,21 @@ impl View3D {
     /// The geometry of the frame: the model's solids, or with a preview the proposal's and the
     /// model's elements it deletes.
     fn geometry_key(f: &Frame) -> u64 {
-        hash((f.model_key, f.ghost.map(|g| g.1)))
+        hash((f.model_key, f.ghost.map(|g| g.1), f.rebar))
     }
 
     fn build_geometry(f: &Frame) -> ModelGeometry {
+        let build = |m: &Model| {
+            if f.rebar {
+                app_api::model_solids::build_with_rebar(m)
+            } else {
+                app_api::model_solids::build(m)
+            }
+        };
         match f.ghost {
-            None => app_api::model_solids::build(f.model),
+            None => build(f.model),
             Some((g, _)) => {
-                let mut geom = app_api::model_solids::build(g);
+                let mut geom = build(g);
                 for e in f.model.elements.values() {
                     if !g.elements.contains_key(&e.id) {
                         geom.solids

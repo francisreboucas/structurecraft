@@ -361,6 +361,32 @@ not resolved:
                 let m = app_api::bom::material_list(self.session.borrow().model());
                 Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
             }
+            "bar_schedule" => {
+                let session = self.session.borrow();
+                let m = session.model();
+                let per_element = args
+                    .get("per_element")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let rows = match args.get("element").and_then(Value::as_str) {
+                    Some(el) => {
+                        let id = m.resolve(el).map_err(|e| ToolError::Exec(e.to_string()))?;
+                        app_api::schedule::element_schedule(m, &m.elements[&id], per_element)
+                    }
+                    None => app_api::schedule::bending_schedule(m, per_element),
+                };
+                let waste = args.get("waste").and_then(Value::as_f64).unwrap_or(0.0);
+                let summary = app_api::schedule::steel_summary(m, &rows, waste);
+                let issues = session.summary().reinforcement_issues;
+                let mut text = app_api::schedule::schedule_text(&rows, &summary);
+                for i in &issues {
+                    text += &format!("! {i}\n");
+                }
+                Ok(text_result(
+                    text,
+                    json!({ "marks": rows, "summary": summary, "issues": issues }),
+                ))
+            }
             "explain_check" => {
                 let element = arg_str(args, "element")?;
                 let code = args.get("code").and_then(Value::as_str);
@@ -538,7 +564,7 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Geometric/referential consistency issues of the current model.",
           "inputSchema": empty, "annotations": ro },
         { "name": "propose_changes", "title": "Propose changes (dry-run)",
-          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; member loads (positions a, b in m from the member's i end: the start of beams, the base of columns): point {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"point\",\"q\":20000,\"a\":2.5}, partial or triangular {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"G\",\"kind\":\"trapezoidal\",\"q\":0,\"q2\":8000,\"b\":3}, moment about an axis {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"moment\",\"q\":15000,\"a\":2,\"direction\":\"local_z\"}, snow per horizontal length on a rafter {\"op\":\"add_member_load\",\"element\":\"R1\",\"case\":\"Q\",\"q\":1200,\"projected\":true} (directions: gravity, x, y, z, local_x, local_y, local_z); temperature in K (uniform dt, positive warming; dt_y = T(+y face) − T(−y face) across the depth, dt_z across the width; α from the material) in a case of category temperature {\"op\":\"create_load_case\",\"id\":\"T\",\"nature\":\"variable\",\"category\":\"temperature\"} then {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"T\",\"kind\":\"temperature\",\"dt\":15,\"dt_y\":-10}; a support settlement or rotation at a column base (m, rad, global) in a case of category indirect {\"op\":\"create_load_case\",\"id\":\"R\",\"nature\":\"permanent\",\"category\":\"indirect\"} then {\"op\":\"add_imposed_displacement\",\"position\":[6,0,0],\"case\":\"R\",\"translation\":[0,0,-0.01],\"rotation\":[0,0,0]}; loads on slabs and walls (points are panel coordinates in m: [x, y] in plan on a slab, [s, z] on a wall with s along its base line from its start and z the elevation; direction normal by default: down on a slab, the wall's local z): a point {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"kind\":\"point\",\"q\":10000,\"points\":[[2.5,2]]}, a line (N/m) {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"G\",\"kind\":\"line\",\"q\":5000,\"points\":[[0,2],[6,2]]}, a pressure (Pa) on a polygon {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"q\":3000,\"points\":[[0,0],[2,0],[2,1.5],[0,1.5]]} or the whole panel {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"q\":1500}, water or soil on a wall p = q + gamma·(z0 − z) below z0 {\"op\":\"add_panel_load\",\"element\":\"PAR1\",\"case\":\"H\",\"kind\":\"hydrostatic\",\"gamma\":10000,\"z0\":3}, temperature (K) {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"T\",\"kind\":\"temperature\",\"dt\":15,\"dt_t\":10}; delete with {\"op\":\"delete_load\",\"load\":\"<id from list_loads>\"}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}; a load case with its NBR 8681 category (the row of the tables, which must fit the nature): {\"op\":\"create_load_case\",\"id\":\"G1\",\"nature\":\"permanent\",\"category\":\"self_weight_cast\"}, edited with {\"op\":\"update_load_case\",\"id\":\"Q\",\"category\":\"residential\",\"psi2\":0.3} (\"clear\":[\"psi2\"] goes back to the table value); combination settings: {\"op\":\"set_combination_settings\",\"nbr8681\":{\"approach\":\"grouped\"}}; detailing settings (RFC 0010; bolt system inch or metric, default bolt and anchor rod from the workspace series, 3D level of detail schematic or detailed; null returns to the workspace default): {\"op\":\"set_detailing_settings\",\"bolt_system\":\"metric\",\"bolt\":\"ASTM A325M\"}; a bolt in a connection takes optional condition (N, X threads excluded, SC), washers (none, head, nut, both), lock_nut and a fixed length, and a bolt group takes hole ({\"type\":\"long_slot\",\"direction\":\"across\"}) and head (first or second); welds of connections: {\"type\":\"fillet\",\"throat\":0.005,\"length\":0.2} with optional sides (one, both), around, intermittent ({\"length\":0.05,\"pitch\":0.15}) and site; {\"type\":\"full_penetration\",\"length\":0.2,\"prep\":{\"shape\":\"single_bevel\"}} and {\"type\":\"partial_penetration\",\"throat\":0.006,\"length\":0.2,\"prep\":{\"shape\":\"single_v\"}}; installed plugins (see list_plugins) add generators {\"op\":\"generate\",\"plugin\":\"demo-truss\",\"generator\":\"portal\",\"params\":{\"span\":20}} and components {\"op\":\"create_component\",\"spec\":{\"component\":\"plugin\",\"plugin\":\"demo-truss\",\"id\":\"warren\",\"points\":[[0,0,6],[12,0,6]],\"params\":{\"depth\":1.2}}}.",
+          "description": "Plans and validates a batch of commands WITHOUT changing the model. Returns a human-readable diff, consistency errors it would introduce and a token. Units SI (m, N/m). Element refs accept mark (e.g. 'B101'), UUID or UUID prefix, including elements created earlier in the same batch. Example command: {\"op\":\"create_member\",\"kind\":\"beam\",\"start\":[0,0,3],\"end\":[6,0,3],\"material\":\"A572-50\",\"section\":{\"type\":\"catalog\",\"designation\":\"W250x25.3\"},\"name\":\"B101\"}; {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"q\":5000}; member loads (positions a, b in m from the member's i end: the start of beams, the base of columns): point {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"point\",\"q\":20000,\"a\":2.5}, partial or triangular {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"G\",\"kind\":\"trapezoidal\",\"q\":0,\"q2\":8000,\"b\":3}, moment about an axis {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"Q\",\"kind\":\"moment\",\"q\":15000,\"a\":2,\"direction\":\"local_z\"}, snow per horizontal length on a rafter {\"op\":\"add_member_load\",\"element\":\"R1\",\"case\":\"Q\",\"q\":1200,\"projected\":true} (directions: gravity, x, y, z, local_x, local_y, local_z); temperature in K (uniform dt, positive warming; dt_y = T(+y face) − T(−y face) across the depth, dt_z across the width; α from the material) in a case of category temperature {\"op\":\"create_load_case\",\"id\":\"T\",\"nature\":\"variable\",\"category\":\"temperature\"} then {\"op\":\"add_member_load\",\"element\":\"B101\",\"case\":\"T\",\"kind\":\"temperature\",\"dt\":15,\"dt_y\":-10}; a support settlement or rotation at a column base (m, rad, global) in a case of category indirect {\"op\":\"create_load_case\",\"id\":\"R\",\"nature\":\"permanent\",\"category\":\"indirect\"} then {\"op\":\"add_imposed_displacement\",\"position\":[6,0,0],\"case\":\"R\",\"translation\":[0,0,-0.01],\"rotation\":[0,0,0]}; loads on slabs and walls (points are panel coordinates in m: [x, y] in plan on a slab, [s, z] on a wall with s along its base line from its start and z the elevation; direction normal by default: down on a slab, the wall's local z): a point {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"kind\":\"point\",\"q\":10000,\"points\":[[2.5,2]]}, a line (N/m) {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"G\",\"kind\":\"line\",\"q\":5000,\"points\":[[0,2],[6,2]]}, a pressure (Pa) on a polygon {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"q\":3000,\"points\":[[0,0],[2,0],[2,1.5],[0,1.5]]} or the whole panel {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"Q\",\"q\":1500}, water or soil on a wall p = q + gamma·(z0 − z) below z0 {\"op\":\"add_panel_load\",\"element\":\"PAR1\",\"case\":\"H\",\"kind\":\"hydrostatic\",\"gamma\":10000,\"z0\":3}, temperature (K) {\"op\":\"add_panel_load\",\"element\":\"L1\",\"case\":\"T\",\"kind\":\"temperature\",\"dt\":15,\"dt_t\":10}; delete with {\"op\":\"delete_load\",\"load\":\"<id from list_loads>\"}; grid lines: {\"op\":\"create_grid_line\",\"name\":\"A\",\"direction\":\"y\",\"offset\":0} (x lines are numbered and sit at an X coordinate, y lines are lettered and sit at a Y coordinate); section rotation: {\"op\":\"set_rotation\",\"element\":\"C1\",\"degrees\":90} (at 0 a column's depth is along Y, a beam's is vertical); wind: {\"op\":\"create_load_case\",\"id\":\"W1\",\"nature\":\"wind\"} then {\"op\":\"add_member_load\",\"element\":\"C1\",\"case\":\"W1\",\"q\":1500,\"direction\":\"x\"} or {\"op\":\"add_nodal_load\",\"position\":[0,0,3],\"case\":\"W1\",\"force\":[5000,0,0]}; hinges: {\"op\":\"set_releases\",\"element\":\"B101\",\"releases\":{\"start\":{\"major\":true,\"minor\":true},\"end\":{\"major\":true,\"minor\":true}}}; a load case with its NBR 8681 category (the row of the tables, which must fit the nature): {\"op\":\"create_load_case\",\"id\":\"G1\",\"nature\":\"permanent\",\"category\":\"self_weight_cast\"}, edited with {\"op\":\"update_load_case\",\"id\":\"Q\",\"category\":\"residential\",\"psi2\":0.3} (\"clear\":[\"psi2\"] goes back to the table value); combination settings: {\"op\":\"set_combination_settings\",\"nbr8681\":{\"approach\":\"grouped\"}}; detailing settings (RFC 0010; bolt system inch or metric, default bolt and anchor rod from the workspace series, 3D level of detail schematic or detailed; null returns to the workspace default): {\"op\":\"set_detailing_settings\",\"bolt_system\":\"metric\",\"bolt\":\"ASTM A325M\"}; concrete detailing (RFC 0011; keys merge, null returns one to its default): {\"op\":\"set_detailing_settings\",\"concrete\":{\"marks\":\"per_element\",\"lap_stagger\":\"half\",\"stirrup_hooks\":\"135\",\"slab_top_bars\":{\"rule\":\"span_fraction\",\"fraction\":0.25}}}; a concrete design names its bar grade from the rebar series (\"CA-50\", \"CA-60\", \"Grade 60\", \"B500\", \"Fe 500\") with \"grade\" and optionally \"stirrup_grade\" / \"tie_grade\" in its concrete.* extension; a bolt in a connection takes optional condition (N, X threads excluded, SC), washers (none, head, nut, both), lock_nut and a fixed length, and a bolt group takes hole ({\"type\":\"long_slot\",\"direction\":\"across\"}) and head (first or second); welds of connections: {\"type\":\"fillet\",\"throat\":0.005,\"length\":0.2} with optional sides (one, both), around, intermittent ({\"length\":0.05,\"pitch\":0.15}) and site; {\"type\":\"full_penetration\",\"length\":0.2,\"prep\":{\"shape\":\"single_bevel\"}} and {\"type\":\"partial_penetration\",\"throat\":0.006,\"length\":0.2,\"prep\":{\"shape\":\"single_v\"}}; installed plugins (see list_plugins) add generators {\"op\":\"generate\",\"plugin\":\"demo-truss\",\"generator\":\"portal\",\"params\":{\"span\":20}} and components {\"op\":\"create_component\",\"spec\":{\"component\":\"plugin\",\"plugin\":\"demo-truss\",\"id\":\"warren\",\"points\":[[0,0,6],[12,0,6]],\"params\":{\"depth\":1.2}}}.",
           "inputSchema": { "type": "object", "required": ["intent", "commands"], "properties": {
               "intent": { "type": "string", "description": "Why: recorded in the audit journal." },
               "commands": { "type": "array", "minItems": 1, "items": command } } },
@@ -565,8 +591,15 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": { "type": "object", "required": ["code"], "properties": {
               "code": { "type": "string", "enum": codes } } } },
         { "name": "material_list", "title": "Material list",
-          "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, reinforcement by diameter, connection plates and bolts. Net quantities (no laps, anchorages or waste).",
+          "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, reinforcement by diameter (cut lengths with anchorages, hooks and laps) and welded mesh, connection plates and bolts. No waste.",
           "inputSchema": { "type": "object", "properties": {} },
+          "annotations": ro },
+        { "name": "bar_schedule", "title": "Bending schedule",
+          "description": "The bending schedule of the concrete elements (RFC 0011): one mark per identical bar of the project (or per element), with its ISO 3766 shape code, dimensions A, B… (m), diameter, grade, count, cut length, mass and the elements it goes in; the steel by grade and diameter with the stock bars to buy; and the anchorages and laps the bars cannot make. Use it to answer how much steel there is or which bars cannot anchor.",
+          "inputSchema": { "type": "object", "properties": {
+              "element": { "type": "string", "description": "Only this element's marks: mark, UUID or prefix" },
+              "per_element": { "type": "boolean", "description": "Marks restart in each element" },
+              "waste": { "type": "number", "description": "Waste allowance on the summary's mass, as a fraction (0.05 = 5 %)" } } },
           "annotations": ro },
         { "name": "explain_check", "title": "Explain checks of an element",
           "description": "Calculation record of an element's checks: inputs, formulas with the code's symbols, intermediate values, resistance, ratio, clause and assumptions. Use it to justify a result to the user or to understand why a member fails.",
@@ -890,5 +923,46 @@ mod tests {
         ] {
             assert!(tools.contains(op), "{op}");
         }
+    }
+
+    /// RFC 0011 §11: an agent reads the bending schedule, the steel by diameter and the bars
+    /// that cannot anchor.
+    #[test]
+    fn bar_schedule_for_agents() {
+        let mut s = server();
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        s.session
+            .execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let r = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "bar_schedule", "arguments": { "waste": 0.05 } }),
+        );
+        let sc = &r["result"]["structuredContent"];
+        let marks = sc["marks"].as_array().unwrap();
+        assert!(!marks.is_empty());
+        assert_eq!(marks[0]["mark"], "N1");
+        assert!(marks.iter().any(|m| m["shape_code"] == "51"));
+        assert!(!sc["summary"].as_array().unwrap().is_empty());
+        let one = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "bar_schedule", "arguments": { "element": "B1" } }),
+        );
+        let rows = one["result"]["structuredContent"]["marks"]
+            .as_array()
+            .unwrap();
+        assert!(rows.iter().all(|m| m["elements"][0][0] == "B1"));
+        let sum = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "get_model_summary", "arguments": {} }),
+        );
+        let steel = sum["result"]["structuredContent"]["steel_by_diameter"]
+            .as_object()
+            .unwrap();
+        assert!(steel.keys().any(|k| k.starts_with("CA-50")), "{steel:?}");
     }
 }

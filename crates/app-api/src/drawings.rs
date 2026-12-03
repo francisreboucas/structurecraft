@@ -1,9 +1,9 @@
 //! Detailing: the bar schedule (marks, diameters, counts, lengths, shapes, mass), DXF
 //! reinforcement drawings of beams (elevation and section), columns (section), slabs (plan with
 //! one representative bar per layer) and footings (plan), and steel shop drawings of members
-//! (elevation with the holes of their connections, section) and connection plates. Lengths are net: straight
-//! bars over the element length without laps or anchorages; stirrups and ties are closed with two
-//! hooks of 10 ϕ (at least 75 mm).
+//! (elevation with the holes of their connections, section) and connection plates. The bars are
+//! those of [`crate::bars`]: their shapes, bends and hooks per code (RFC 0011), cut lengths
+//! from their centrelines.
 
 use core_bim::{Element, ElementKind, MemberKind, Model, SectionRef};
 use serde::Serialize;
@@ -17,39 +17,56 @@ pub struct BarMark {
     pub element: String,
     /// "N1", "N2"… per element.
     pub mark: String,
-    /// "straight", "stirrup" (closed with hooks), "tie".
+    /// "straight", "bent", "stirrup" (closed with hooks), "tie".
     pub shape: String,
+    /// The ISO 3766 / BS 8666 shape code ("00", "11", "21", "51"…; RFC 0011 §3).
+    pub shape_code: String,
+    /// The shape's dimensions A, B, C… (m), out to out of the bar.
+    pub dims: Vec<f64>,
     /// What the bar is: "bottom", "top", "hangers", "stirrups", "longitudinal", "ties", "bottom X"…
     pub role: String,
+    /// The bars' grade ("CA-50").
+    pub grade: String,
     pub diameter: f64,
     pub count: u32,
-    /// Length of one bar (m).
+    /// Cut length of one bar (m): its centreline with the bends, rounded up to 10 mm.
     pub length: f64,
     pub mass: f64,
 }
 
-fn kg_per_m(d: f64) -> f64 {
-    std::f64::consts::PI * d * d / 4.0 * STEEL_DENSITY
-}
-
-/// Bars at no more than `spacing` over `length`, both ends included: a length the spacing does
-/// not divide takes one more gap, so the spacing as built is never wider than designed (5.60 m
-/// at 300 mm → 19 gaps, 20 bars; issue #4). The tolerance keeps a spacing that divides the
-/// length exactly from gaining a bar to rounding (12ϕ12.5 is stored as 0.15000000000000002 m,
-/// and 3.0 / that is 19.999…; issue #2).
-fn count_at(length: f64, spacing: f64) -> u32 {
-    (length / spacing - 1e-9).ceil().max(0.0) as u32 + 1
-}
-
-fn hooks(d: f64) -> f64 {
-    2.0 * (10.0 * d).max(0.075)
+impl BarMark {
+    pub fn of(element: String, mark: String, g: &crate::bars::BarGroup) -> BarMark {
+        let b = &g.bar;
+        let shape = if b.shape.is_closed() {
+            if g.role == "ties" { "tie" } else { "stirrup" }
+        } else if b.shape == concrete_domain::bars::ShapeCode::S00
+            && b.hooks.iter().all(Option::is_none)
+        {
+            "straight"
+        } else {
+            "bent"
+        };
+        BarMark {
+            element,
+            mark,
+            shape: shape.into(),
+            shape_code: b.shape.code().into(),
+            dims: b.dims.clone(),
+            role: g.role.clone(),
+            grade: b.grade.clone(),
+            diameter: b.diameter,
+            count: g.count(),
+            length: b.cut_length(),
+            mass: g.count() as f64 * b.mass(),
+        }
+    }
 }
 
 /// How far a point may stand off another member's axis and still be on it (m).
 const ON_AXIS: f64 = 1e-3;
 
 /// Whether `p` lies on the axis of `m` (at an end or along it).
-fn on_axis(m: &Element, p: &core_bim::Point3) -> bool {
+pub(crate) fn on_axis(m: &Element, p: &core_bim::Point3) -> bool {
     let Some(a) = m.axis() else { return false };
     let d = [
         a.end.x - a.start.x,
@@ -107,185 +124,74 @@ pub fn transverse_zone(model: &Model, e: &Element) -> (f64, f64) {
     out
 }
 
-/// The bars of one element, numbered N1, N2…; stirrups and ties are counted over the
-/// element's [`transverse_zone`] in `model`.
-pub fn element_bars(model: &Model, e: &Element) -> Vec<BarMark> {
-    let (z0, z1) = transverse_zone(model, e);
-    let mut v: Vec<(String, String, f64, u32, f64)> = vec![];
-    match &e.kind {
-        ElementKind::Member {
-            axis,
-            section: SectionRef::Rectangular { b, h },
-            kind,
-            ..
-        } => {
-            let l = axis.length();
-            if *kind == MemberKind::Beam
-                && let Some(r) = concrete_domain::reinforcement::get(e)
-            {
-                v.push((
-                    "straight".into(),
-                    "bottom".into(),
-                    r.bottom.diameter,
-                    r.bottom.count,
-                    l,
-                ));
-                match r.top {
-                    Some(t) => v.push(("straight".into(), "top".into(), t.diameter, t.count, l)),
-                    // no top bars by design: two hanger bars hold the stirrups' top corners, at
-                    // least as thick as the stirrup (NBR 6118 18.3.3.2, Amendment 1:2026)
-                    None => v.push((
-                        "straight".into(),
-                        "hangers".into(),
-                        r.stirrup_diameter,
-                        2,
-                        l,
-                    )),
-                }
-                let n = count_at(l - z0 - z1, r.stirrup_spacing);
-                let per = 2.0 * ((b - 2.0 * r.cover).max(0.0) + (h - 2.0 * r.cover).max(0.0));
-                v.push((
-                    "stirrup".into(),
-                    "stirrups".into(),
-                    r.stirrup_diameter,
-                    n,
-                    per + hooks(r.stirrup_diameter),
-                ));
-            }
-            if *kind == MemberKind::Wall
-                && let Some(r) = concrete_domain::wall::reinforcement(e)
-            {
-                // b is the thickness, h the length; the same mesh on both faces
-                let c = r.cover;
-                v.push((
-                    "straight".into(),
-                    "vertical".into(),
-                    r.vertical.diameter,
-                    2 * count_at(h - 2.0 * c, r.vertical.spacing),
-                    l - 2.0 * c,
-                ));
-                v.push((
-                    "straight".into(),
-                    "horizontal".into(),
-                    r.horizontal.diameter,
-                    2 * count_at(l - 2.0 * c, r.horizontal.spacing),
-                    h - 2.0 * c,
-                ));
-            }
-            if *kind == MemberKind::Column
-                && let Some(c) = concrete_domain::reinforcement::column(e)
-            {
-                v.push((
-                    "straight".into(),
-                    "longitudinal".into(),
-                    c.bars.diameter,
-                    c.bars.count,
-                    l,
-                ));
-                let n = count_at(l - z0 - z1, c.tie_spacing);
-                let per = 2.0 * ((b - 2.0 * c.cover).max(0.0) + (h - 2.0 * c.cover).max(0.0));
-                v.push((
-                    "tie".into(),
-                    "ties".into(),
-                    c.tie_diameter,
-                    n,
-                    per + hooks(c.tie_diameter),
-                ));
-            }
-        }
-        ElementKind::Slab { outline, .. } => {
-            if let Some(r) = concrete_domain::slab::get(e) {
-                let (x0, y0, x1, y1) = bbox(outline.iter().map(|p| (p.x, p.y)));
-                let (lx, ly) = (x1 - x0, y1 - y0);
-                let layer = |l: concrete_domain::slab::BarLayer, along: f64, across: f64| {
-                    (count_at(across, l.spacing), along)
-                };
-                for (role, l, along, across) in [
-                    ("bottom X", Some(r.bottom_x), lx, ly),
-                    ("bottom Y", Some(r.bottom_y), ly, lx),
-                    ("top X", r.top_x, lx, ly),
-                    ("top Y", r.top_y, ly, lx),
-                ] {
-                    if let Some(l) = l {
-                        let (n, len) = layer(l, along, across);
-                        v.push(("straight".into(), role.into(), l.diameter, n, len));
-                    }
-                }
-            }
-        }
-        ElementKind::StripFooting { axis, b, .. } => {
-            if let Some(d) = concrete_domain::strip_footing::design(e)
-                && let Some(bl) = d.bars
-            {
-                let n = count_at(axis.length() - 2.0 * d.cover, bl.spacing);
-                v.push((
-                    "straight".into(),
-                    "across".into(),
-                    bl.diameter,
-                    n,
-                    b - 2.0 * d.cover,
-                ));
-            }
-        }
-        ElementKind::Footing { b, l, .. } | ElementKind::PileCap { b, l, .. } => {
-            let layers = match &e.kind {
-                ElementKind::PileCap { .. } => {
-                    let d = concrete_domain::pile_cap::cap_design(e);
-                    Some((d.bars_x, d.bars_y, d.cover))
-                }
-                _ => concrete_domain::footing::design(e).map(|d| (d.bars_x, d.bars_y, d.cover)),
-            };
-            if let Some((bars_x, bars_y, cover)) = layers {
-                for (role, layer, along, across) in [("X", bars_x, *b, *l), ("Y", bars_y, *l, *b)] {
-                    if let Some(bl) = layer {
-                        let n = count_at(across - 2.0 * cover, bl.spacing);
-                        v.push((
-                            "straight".into(),
-                            role.into(),
-                            bl.diameter,
-                            n,
-                            along - 2.0 * cover,
-                        ));
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    v.into_iter()
+/// The marks of every element's bar groups, as the project numbers them (RFC 0011 §9: per
+/// project unless the `marks` setting says per element).
+pub(crate) fn project_marks(
+    model: &Model,
+) -> std::collections::BTreeMap<core_bim::Id, Vec<String>> {
+    let per_element = model.detailing.concrete.marks() == core_bim::Marks::PerElement;
+    crate::schedule::schedule_with_marks(model, per_element).1
+}
+
+fn marked(
+    e: &Element,
+    groups: Vec<crate::bars::BarGroup>,
+    marks: Option<&Vec<String>>,
+) -> Vec<BarMark> {
+    groups
+        .into_iter()
         .enumerate()
-        .map(|(i, (shape, role, d, n, len))| BarMark {
-            element: e.label(),
-            mark: format!("N{}", i + 1),
-            shape,
-            role,
-            diameter: d,
-            count: n,
-            length: len,
-            mass: n as f64 * len * kg_per_m(d),
+        .map(|(i, g)| {
+            let mark = marks
+                .and_then(|m| m.get(i).cloned())
+                .unwrap_or_else(|| format!("N{}", i + 1));
+            BarMark::of(e.label(), mark, &g)
         })
         .collect()
 }
 
-/// The bar schedule of the model, element by element (sorted by mark).
+/// The bars of one element, one row per group of identical bars of
+/// [`crate::bars::element_bars`], with the project's marks; stirrups and ties are counted over
+/// the element's [`transverse_zone`] in `model`.
+pub fn element_bars(model: &Model, e: &Element) -> Vec<BarMark> {
+    let marks = project_marks(model);
+    marked(
+        e,
+        crate::bars::element_bars(model, e).groups,
+        marks.get(&e.id),
+    )
+}
+
+/// The bar schedule of the model, element by element.
 pub fn bar_schedule(model: &Model) -> Vec<BarMark> {
+    let marks = project_marks(model);
     let mut els: Vec<&Element> = model.elements.values().collect();
     els.sort_by_key(|e| e.label());
     els.into_iter()
-        .flat_map(|e| element_bars(model, e))
+        .flat_map(|e| {
+            marked(
+                e,
+                crate::bars::element_bars(model, e).groups,
+                marks.get(&e.id),
+            )
+        })
         .collect()
 }
 
 /// Plain-text schedule for the terminal.
 pub fn schedule_text(rows: &[BarMark]) -> String {
-    let mut s =
-        String::from("Element  Mark  Role           ϕ (mm)     n     L (m)   Total (m)    kg\n");
+    let mut s = String::from(
+        "Element  Mark  Role           Shape  Dimensions (mm)        ϕ (mm)     n     L (m)   Total (m)    kg\n",
+    );
     for r in rows {
+        let dims: Vec<String> = r.dims.iter().map(|d| format!("{:.0}", d * 1e3)).collect();
         s += &format!(
-            "{:<8} {:<5} {:<14} {:>6.1} {:>5} {:>9.2} {:>11.2} {:>7.1}\n",
+            "{:<8} {:<5} {:<14} {:<6} {:<22} {:>6.1} {:>5} {:>9.2} {:>11.2} {:>7.1}\n",
             r.element,
             r.mark,
             r.role,
+            r.shape_code,
+            dims.join("/"),
             r.diameter * 1000.0,
             r.count,
             r.length,
@@ -294,11 +200,11 @@ pub fn schedule_text(rows: &[BarMark]) -> String {
         );
     }
     let total: f64 = rows.iter().map(|r| r.mass).sum::<f64>() + 0.0;
-    s += &format!("Total: {total:.1} kg (net lengths; stirrups and ties with two 10ϕ hooks)\n");
+    s += &format!("Total: {total:.1} kg (cut lengths with bends and hooks)\n");
     s
 }
 
-fn bbox(pts: impl Iterator<Item = (f64, f64)>) -> (f64, f64, f64, f64) {
+pub(crate) fn bbox(pts: impl Iterator<Item = (f64, f64)>) -> (f64, f64, f64, f64) {
     pts.fold(
         (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
         |(a, b, c, d), (x, y)| (a.min(x), b.min(y), c.max(x), d.max(y)),
@@ -1324,9 +1230,39 @@ mod tests {
         // ϕ5 @ 150 → 33 stirrups
         let b1: Vec<_> = rows.iter().filter(|r| r.element == "B1").collect();
         assert_eq!(b1.len(), 3);
-        assert_eq!((b1[0].count, b1[0].length), (3, 5.0));
+        // bottom bars hooked into the 25 cm columns (RFC 0011 §4.3): ϕ12.5 CA-50 in C30 needs
+        // lb = 12.5/4 · 434.8/3.258 = 417 mm straight, 0.7 lb = 292 mm hooked; the column
+        // leaves 25 − 3 = 22 cm, so they run to its far cover with 90° hooks (radius 3 ϕ, 8 ϕ
+        // past the bend) and the anchorage is reported short
+        assert_eq!(b1[0].shape_code, "21");
+        assert_eq!(b1[0].count, 3);
+        assert!((b1[0].dims[1] - 5.19).abs() < 1e-9, "{:?}", b1[0].dims);
+        assert!((b1[0].dims[0] - 0.14375).abs() < 1e-9, "{:?}", b1[0].dims);
+        assert!((b1[0].length - 5.43).abs() < 1e-9, "{}", b1[0].length);
+        let beam = s
+            .model()
+            .elements
+            .values()
+            .find(|e| e.label() == "B1")
+            .unwrap();
+        let issues = crate::bars::element_bars(s.model(), beam).issues;
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(issues.iter().all(|i| {
+            i.kind == "anchorage"
+                && (i.available - 0.22).abs() < 1e-9
+                && (i.required
+                    - 0.7 * 0.0125 / 4.0 * 500e6
+                        / 1.15
+                        / (2.25 * 0.7 * 0.3 * 30f64.powf(2.0 / 3.0) * 1e6 / 1.4))
+                    .abs()
+                    < 1e-6
+        }));
         assert_eq!(b1[2].count, 33);
-        assert!((b1[2].length - (2.0 * (0.14 + 0.44) + 0.15)).abs() < 1e-9);
+        // shape 51 round a 145 × 445 mm centreline (cover 30 mm), bent round a 3 ϕ mandrel
+        // (NBR 6118 Table 9.2) with 135° hooks of 50 mm: 1.226 m, cut at 1.23 m
+        assert_eq!(b1[2].shape_code, "51");
+        assert!((b1[2].length - 1.23).abs() < 1e-9, "{}", b1[2].length);
+        assert!((b1[2].dims[0] - 0.14).abs() < 1e-9 && (b1[2].dims[1] - 0.44).abs() < 1e-9);
         for name in ["B1", "C1", "S1", "F1"] {
             let e = s
                 .model()
@@ -1345,12 +1281,12 @@ mod tests {
     #[test]
     fn spacing_that_divides_the_length_keeps_its_last_bar() {
         // ties at 12ϕ12.5 over a 3 m column: 3.0 / 0.15 + 1 = 21, not 20
-        assert_eq!(count_at(3.0, 12.0 * 0.0125), 21);
-        assert_eq!(count_at(6.0, 0.30), 21);
-        assert_eq!(count_at(5.0, 0.15), 35);
-        assert_eq!(count_at(5.6, 0.30), 20);
-        assert_eq!(count_at(2.5, 0.15), 18);
-        assert_eq!(count_at(0.0, 0.15), 1);
+        assert_eq!(crate::bars::count_at(3.0, 12.0 * 0.0125), 21);
+        assert_eq!(crate::bars::count_at(6.0, 0.30), 21);
+        assert_eq!(crate::bars::count_at(5.0, 0.15), 35);
+        assert_eq!(crate::bars::count_at(5.6, 0.30), 20);
+        assert_eq!(crate::bars::count_at(2.5, 0.15), 18);
+        assert_eq!(crate::bars::count_at(0.0, 0.15), 1);
     }
 
     /// The portal of issues #1 and #4: columns 20×40 turned 90° (40 cm in the frame's plane),

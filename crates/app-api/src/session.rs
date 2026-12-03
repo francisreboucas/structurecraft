@@ -193,6 +193,15 @@ pub struct ModelSummary {
     /// the solver (fixed, or pinned with the pinned-bases solver).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub base_supports: BTreeMap<String, String>,
+    /// Reinforcement by grade and diameter (RFC 0011 §11): "CA-50 ϕ12.5" → kg, bars at their
+    /// cut lengths; welded mesh by name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub steel_by_diameter: BTreeMap<String, f64>,
+    /// Anchorages and laps the bars cannot make as the concrete code asks (with the forces of
+    /// the analysis when it is up to date): "B1 bottom start: anchorage 0.30 m needed, 0.22 m
+    /// available (18.3.2.4.1)".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reinforcement_issues: Vec<String>,
 }
 
 pub struct Session {
@@ -2237,6 +2246,7 @@ impl Session {
                     }
                 }
                 let before = m.detailing.clone();
+                patch.concrete(&before.concrete)?;
                 let after = patch.apply(before.clone());
                 if after == before {
                     vec![]
@@ -2354,6 +2364,46 @@ impl Session {
                     return Err(
                         "extension keys must be namespaced, e.g. 'concrete.reinforcement'".into(),
                     );
+                }
+                // the bar grades a concrete design names must be in a rebar series (RFC 0011 §1)
+                if key.starts_with("concrete.")
+                    && let Some(o) = value.as_object()
+                {
+                    for field in ["grade", "stirrup_grade", "tie_grade"] {
+                        let Some(v) = o.get(field).filter(|v| !v.is_null()) else {
+                            continue;
+                        };
+                        let name = v.as_str().unwrap_or_default();
+                        if concrete_domain::rebar::grade(name).is_none() {
+                            return Err(format!(
+                                "{key}.{field}: '{name}' is not a bar grade of the rebar series ({})",
+                                concrete_domain::rebar::grade_names().join(", ")
+                            ));
+                        }
+                    }
+                }
+                // welded mesh (RFC 0011 §7): slab and wall layers only, one mesh per face
+                if key == concrete_domain::slab::EXT_KEY {
+                    let r: concrete_domain::slab::SlabReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}"))?;
+                    concrete_domain::slab::mesh_pairs(&[
+                        ("bottom", Some(r.bottom_x), Some(r.bottom_y)),
+                        ("top", r.top_x, r.top_y),
+                    ])
+                    .map_err(|e| format!("{key}: {e}"))?;
+                } else if key == concrete_domain::wall::EXT_KEY {
+                    let r: concrete_domain::wall::WallReinforcement =
+                        serde_json::from_value(value.clone()).map_err(|e| format!("{key}: {e}"))?;
+                    concrete_domain::slab::mesh_pairs(&[(
+                        "wall's",
+                        Some(r.vertical),
+                        Some(r.horizontal),
+                    )])
+                    .map_err(|e| format!("{key}: {e}"))?;
+                } else if key.starts_with("concrete.") && value.to_string().contains("\"mesh\"") {
+                    return Err(format!(
+                        "{key}: welded mesh is for slab and wall reinforcement layers"
+                    ));
                 }
                 if key == concrete_domain::reinforcement::EXT_KEY
                     && serde_json::from_value::<concrete_domain::reinforcement::BeamReinforcement>(
@@ -3027,6 +3077,57 @@ impl Session {
             .collect()
     }
 
+    fn steel_by_diameter(&self) -> BTreeMap<String, f64> {
+        let m = &self.doc.model;
+        let mut out = BTreeMap::new();
+        for r in crate::schedule::bending_schedule(m, false) {
+            *out.entry(format!("{} ϕ{}", r.grade, r.diameter * 1e3))
+                .or_insert(0.0) += r.mass;
+        }
+        for l in crate::bom::material_list(m).meshes {
+            *out.entry(format!("{} {}", l.grade, l.mesh)).or_insert(0.0) += l.mass;
+        }
+        for v in out.values_mut() {
+            *v = (*v * 10.0).round() / 10.0;
+        }
+        out
+    }
+
+    fn reinforcement_issues(&self) -> Vec<String> {
+        let m = &self.doc.model;
+        let Some(code) = self
+            .active_codes()
+            .into_iter()
+            .find(|c| concrete_domain::bending::code_of(c).is_some())
+        else {
+            return vec![];
+        };
+        let results = self
+            .analysis
+            .as_ref()
+            .filter(|a| a.model_revision == m.revision);
+        m.elements
+            .values()
+            .filter(|e| e.material.family == core_bim::MaterialFamily::Concrete)
+            .flat_map(|e| crate::bar_checks::checks(m, code, e, results))
+            .filter(|c| {
+                matches!(c.check.as_str(), "check.anchorage" | "check.lap_diameter")
+                    && c.status == design_codes::CheckStatus::Fail
+            })
+            .map(|c| {
+                let what = if c.check == "check.anchorage" {
+                    "anchorage"
+                } else {
+                    "lap of a bar thicker than allowed"
+                };
+                format!(
+                    "{} {}: {what} {:.3} m needed, {:.3} m available ({})",
+                    c.element_label, c.combination, c.demand, c.capacity, c.clause
+                )
+            })
+            .collect()
+    }
+
     pub fn summary(&self) -> ModelSummary {
         let m = &self.doc.model;
         let mut element_counts = BTreeMap::new();
@@ -3085,6 +3186,8 @@ impl Session {
                 .analysis
                 .as_ref()
                 .is_some_and(|a| a.model_revision == m.revision),
+            steel_by_diameter: self.steel_by_diameter(),
+            reinforcement_issues: self.reinforcement_issues(),
             base_supports: m
                 .elements
                 .values()
@@ -3414,6 +3517,15 @@ pub(crate) fn element_checks(
             };
             out.extend(code.check_slab_punching(&ctx, e, above_ctx.as_ref()));
         }
+    }
+    // the bars as placed (RFC 0011 §10)
+    if e.material.family == core_bim::MaterialFamily::Concrete {
+        out.extend(crate::bar_checks::checks(
+            model,
+            code.id(),
+            e,
+            Some(results),
+        ));
     }
     out
 }
@@ -5795,6 +5907,101 @@ mod tests {
         assert!(s.model().detailing.is_default());
         s.undo(&h).unwrap();
         assert_eq!(s.model().detailing.bolt.as_deref(), Some("ISO 4017 8.8"));
+    }
+
+    /// RFC 0011 §1: an element's bar grade sets the steel of its checks; unknown grades are
+    /// refused; the concrete detailing settings merge, return to defaults with null, and are
+    /// saved.
+    #[test]
+    fn rebar_grades_and_concrete_detailing_settings() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "create_level", "name": "L0", "elevation": 0.0},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
+                 "name": "P1", "level": "L0"}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let set = |s: &mut Session, grade: &str| {
+            s.execute(
+                &json_cmds(&format!(
+                    r#"[{{"op": "set_extension", "element": "P1",
+                      "key": "concrete.column_reinforcement",
+                      "value": {{"bars": {{"count": 4, "diameter": 0.016}}, "tie_diameter": 0.005,
+                                 "tie_spacing": 0.15, "cover": 0.03, "grade": "{grade}"}}}}]"#
+                )),
+                &h,
+            )
+        };
+        let p1 = |s: &Session| {
+            s.model()
+                .elements
+                .values()
+                .find(|e| e.name.as_deref() == Some("P1"))
+                .unwrap()
+                .clone()
+        };
+        // no grade: CA-50
+        assert!((concrete_domain::material::fyd_of(&p1(&s)) - 500e6 / 1.15).abs() < 1.0);
+        set(&mut s, "ca 60").unwrap();
+        assert!((concrete_domain::material::fyd_of(&p1(&s)) - 600e6 / 1.15).abs() < 1.0);
+        assert_eq!(
+            concrete_domain::material::grade_name(&p1(&s), "CA-50"),
+            "CA-60"
+        );
+        let e = set(&mut s, "CA-25").unwrap_err().to_string();
+        assert!(e.contains("not a bar grade"), "{e}");
+
+        // settings: keys merge, null returns one to its default, bad values are refused
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_detailing_settings", "concrete": {"marks": "per_element",
+                     "slab_top_bars": {"rule": "fixed", "length": 1.5}}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_detailing_settings", "concrete": {"lap_stagger": "all",
+                     "marks": null}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let c = s.model().detailing.concrete.clone();
+        assert_eq!(c.marks(), core_bim::Marks::PerProject);
+        assert_eq!(c.lap_stagger(), core_bim::LapStagger::All);
+        assert_eq!(
+            c.slab_top_bars(),
+            core_bim::TopBarRule::Fixed { length: 1.5 }
+        );
+        for bad in [
+            r#"{"aggregate": -1}"#,
+            r#"{"marks": "per_floor"}"#,
+            r#"{"slab_top_bars": {"rule": "span_fraction", "fraction": 0.9}}"#,
+            r#"{"lap": "all"}"#,
+        ] {
+            let text = format!(r#"[{{"op": "set_detailing_settings", "concrete": {bad}}}]"#);
+            assert!(s.execute(&json_cmds(&text), &h).is_err(), "{bad}");
+        }
+        assert_eq!(s.model().detailing.concrete, c);
+
+        // saved and read back
+        let dir = std::env::temp_dir().join(format!("stcad-rebar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = s.save_as(&dir.join("m.stcad"), true).unwrap();
+        let back = Session::open(&path).unwrap();
+        assert_eq!(back.model().detailing.concrete, c);
+        assert_eq!(
+            concrete_domain::material::grade_name(&p1(&back), "CA-50"),
+            "CA-60"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// RFC 0010 §8: a schematic view draws plates without holes and members uncut.

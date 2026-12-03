@@ -21,16 +21,25 @@ pub struct WallReinforcement {
     pub horizontal: BarLayer,
     #[serde(default = "default_cover")]
     pub cover: f64,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
 }
 
 fn default_cover() -> f64 {
     0.025
 }
 
+/// A wall's reinforcement; a horizontal mesh layer is the mesh's cross wires (its long wires
+/// run up the wall).
 pub fn reinforcement(e: &Element) -> Option<WallReinforcement> {
     e.ext
         .get(EXT_KEY)
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .and_then(|v| serde_json::from_value::<WallReinforcement>(v.clone()).ok())
+        .map(|mut r| {
+            r.horizontal = r.horizontal.cross();
+            r
+        })
 }
 
 /// Thickness and height of a wall member, or None for other elements.

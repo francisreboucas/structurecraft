@@ -34,11 +34,11 @@ pub fn beta1(fc: f64) -> f64 {
 }
 
 /// Design flexural strength φMn of a singly reinforced rectangle, with its record.
-pub fn flexure(b: f64, d: f64, as_: f64, fc: f64) -> (f64, Vec<S>) {
-    let a = as_ * FY / (0.85 * fc * b);
+pub fn flexure(b: f64, d: f64, as_: f64, fc: f64, fy: f64) -> (f64, Vec<S>) {
+    let a = as_ * fy / (0.85 * fc * b);
     let c = a / beta1(fc);
     let eps_t = EPS_CU * (d - c) / c.max(1e-9);
-    let eps_y = FY / ES;
+    let eps_y = fy / ES;
     let phi = if eps_t >= 0.005 {
         0.90
     } else if eps_t <= eps_y {
@@ -46,7 +46,7 @@ pub fn flexure(b: f64, d: f64, as_: f64, fc: f64) -> (f64, Vec<S>) {
     } else {
         0.65 + 0.25 * (eps_t - eps_y) / (0.005 - eps_y)
     };
-    let mn = as_ * FY * (d - a / 2.0);
+    let mn = as_ * fy * (d - a / 2.0);
     let steps = vec![
         S::q("As", "step.as_prov", "", as_, Quantity::Area),
         S::q(
@@ -210,13 +210,15 @@ impl DesignCode for Aci318 {
                 return vec![];
             };
             let fc = c.fck;
+            let fy = material::fyk_or(ctx.element, FY);
             return slab::check(
                 ctx,
                 &slab::Rules {
                     code: ID,
                     flexure_clause: "22.2 / 7.6.1.1",
                     as_min: &|h, _| (0.0018 * h, "0.0018·b·h (7.6.1.1)"),
-                    strength: &|d, as_| flexure(1.0, d, as_, fc),
+                    strength: &|d, as_, fy| flexure(1.0, d, as_, fc, fy),
+                    fyk: fy,
                     deflection_ratio: 360.0,
                     deflection_clause: "Table 24.2.2 (L/360)",
                 },
@@ -229,12 +231,17 @@ impl DesignCode for Aci318 {
             return vec![];
         };
         let fc = c.fck;
+        // the element's bars (RFC 0011): Grade 60 unless its reinforcement names a grade
+        let (fy, fyt) = (
+            material::fyk_or(ctx.element, FY),
+            material::fywk_or(ctx.element, FY),
+        );
         let mut out = vec![];
         match ctx.element.member_kind() {
             Some(MemberKind::Beam) => {
                 let rebar = reinforcement::get(ctx.element);
                 let d = rebar.as_ref().map_or(h - 0.06, |r| r.effective_depth(h));
-                let as_min = (0.25 * (fc / 1e6).sqrt() / (FY / 1e6)).max(1.4 / (FY / 1e6)) * b * d;
+                let as_min = (0.25 * (fc / 1e6).sqrt() / (fy / 1e6)).max(1.4 / (fy / 1e6)) * b * d;
                 for (sagging, key, pick) in [
                     (
                         true,
@@ -267,7 +274,7 @@ impl DesignCode for Aci318 {
                     };
                     match bars {
                         Some(bs) => {
-                            let (phi_mn, mut steps) = flexure(b, d_bars, bs.area(), fc);
+                            let (phi_mn, mut steps) = flexure(b, d_bars, bs.area(), fc, fy);
                             steps.insert(0, S::q("Mu", "step.md", "", mu, Quantity::Moment));
                             steps.insert(
                                 1,
@@ -328,7 +335,7 @@ impl DesignCode for Aci318 {
                             rb.stirrup_diameter,
                         )
                     });
-                    let vs = (av * FY * d / s).min(0.66 * (fc / 1e6).sqrt() * 1e6 * b * d);
+                    let vs = (av * fyt * d / s).min(0.66 * (fc / 1e6).sqrt() * 1e6 * b * d);
                     let phi_vn = 0.75 * (vc + vs);
                     out.push(
                         ctx.result(
@@ -406,14 +413,14 @@ impl DesignCode for Aci318 {
                     0.01 * ag,
                     "0.01·Ag",
                 ));
-                let p0 = 0.85 * fc * (ag - ast) + FY * ast;
+                let p0 = 0.85 * fc * (ag - ast) + fy * ast;
                 let phi_pn = 0.80 * PHI_TIED * p0;
                 let block = section::Block {
                     stress: 0.85 * fc,
                     depth_factor: beta1(fc),
                     eps_cu: EPS_CU,
                 };
-                let steel = section::Steel { fy: FY, es: ES };
+                let steel = section::Steel { fy, es: ES };
                 let bars = if provided {
                     "note.bars_lumped_faces"
                 } else {
@@ -568,7 +575,7 @@ mod tests {
     /// a = 88.2 mm, Mn = 1500·420·(500 − 44.1) = 287.2 kN·m, tension-controlled (φ = 0.9).
     #[test]
     fn whitney_block_flexure() {
-        let (phi_mn, _) = flexure(0.30, 0.50, 1500e-6, 28e6);
+        let (phi_mn, _) = flexure(0.30, 0.50, 1500e-6, 28e6, FY);
         let a: f64 = 1500e-6 * 420e6 / (0.85 * 28e6 * 0.30);
         let mn = 1500e-6 * 420e6 * (0.50 - a / 2.0);
         assert!((a - 0.08824).abs() < 1e-4);

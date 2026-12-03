@@ -678,6 +678,9 @@ pub struct Detailing {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
     pub level_of_detail: core_bim::LevelOfDetail,
+    /// Concrete detailing (RFC 0011), when the project changes it.
+    #[serde(skip_serializing_if = "core_bim::ConcreteDetailing::is_default")]
+    pub concrete: core_bim::ConcreteDetailing,
     /// Id of the detailing table in use ("inch", "metric").
     pub table: Option<&'static str>,
     #[serde(skip)]
@@ -697,6 +700,7 @@ impl Detailing {
             bolt: s.bolt.clone(),
             anchor: s.anchor.clone(),
             level_of_detail: s.level_of_detail,
+            concrete: s.concrete.clone(),
             table: rows.map(|t| t.id()),
             rows,
         }

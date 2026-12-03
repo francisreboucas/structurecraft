@@ -1,6 +1,6 @@
 # RFC 0011: Reinforcement geometry: bends, hooks, anchorage, laps and welded mesh
 
-- Status: proposed
+- Status: implemented (phases 1–6, 2026-12-03)
 - Date: 2026-12-03
 - Touches: `concrete_domain::{material, reinforcement, slab, wall, footing, pile_cap,
   strip_footing}` and new modules `bars`, `bending`, `anchorage`, `mesh`; the catalog format
@@ -594,26 +594,129 @@ layer is a mesh.
 
 ## 12. Phases
 
-1. **Rebar series and grades.** `rebar_series` catalogs (four regions), `RebarGrade` with fyk,
-   surface and stock lengths; the reinforcement extensions' `grade`; `material::fyd` by grade;
-   the `concrete` detailing settings (format 13). No change to bars yet; checks unchanged with
-   the default grades.
-2. **Bends, hooks and shapes.** `concrete_domain::bending` (mandrels and hooks per code, in
-   `detailing` files), `bars::{Bar, ShapeCode, Segment}` with centrelines and cut lengths;
-   stirrups and ties become shape 51 with the code's hooks (their lengths change from today's
-   10 ϕ hooks to the code's); the bar schedule gains shape codes and dimensions; IFC bars with
-   their bends and shape codes.
-3. **Anchorage and laps.** `concrete_domain::anchorage` (bond zones, `lb`, `lb,nec`, laps) in
-   the four codes; beams, columns, slabs, walls and footings generate anchorages into their
-   supports, hooks where needed, laps at the stock length and at floors, starter bars, slab top
-   bars over supports, supplementary ties; quantities grow accordingly.
-4. **3D display.** Bars drawn in the 3D view (detailed and schematic), instancing, the *Show
-   reinforcement* toggle, picking.
-5. **Welded mesh.** `mesh_series` catalogs, mesh layers in slabs and walls, sheet layout with
-   laps, quantities, IFC meshes.
-6. **Outputs and checks.** The bending schedule with sketches (report, DXF, CSV), the steel
-   summary with stock bars, BVBS export, element drawings with laps and anchorages; the
-   checks of §10.
+1. **Rebar series and grades** (implemented). `rebar_series` catalogs (four regions:
+   `rebar-br.toml` NBR 7480 CA-50/CA-60, `rebar-us.toml` ASTM A615/A706/A1064,
+   `rebar-eu.toml` EN 10080 B500A/B/C, `rebar-in.toml` IS 1786), `concrete_domain::rebar::
+   {RebarSeries, RebarGrade, Surface}` with fyk, surface, ductility, stock lengths, diameters
+   and their labels and masses; an optional `grade` on every reinforcement extension, and
+   `stirrup_grade` / `tie_grade` on beams and columns, checked against the series by
+   `set_extension` and kept by auto design; the four codes and the footing, strip footing and
+   pile cap checks take fy (and fyw for shear) from the element's grade
+   (`material::{fyk_or, fywk_or, fyd_of}`), the code's default bar otherwise; the `concrete`
+   detailing settings (`core_bim::ConcreteDetailing`, format 13), merged key by key by
+   `set_detailing_settings` (`null` returns one to its default) and by `stcad detailing
+   --concrete '<json>'`, shown in the model summary. Checks are unchanged for elements without
+   a grade. Differences from the plan above: the mesh catalogs (`mesh_series`, NBR 7481,
+   BS 4483, ASTM A1064 styles) and their reader `concrete_domain::mesh` came with this phase,
+   for `stcad catalog check`; there is no Indian mesh series; rebar and mesh series load from
+   the built-ins and `STCAD_CATALOGS`, not yet from plugin packages; the workspace does not
+   yet name its rebar series (the grade is found in any series).
+2. **Bends, hooks and shapes** (implemented). `concrete_domain::bending::{mandrel, hook,
+   BendUse, HookKind, Hook}` (the tables of §2 per code, the NBR column chosen by the grade's
+   fyk) and `concrete_domain::bars::{Bar, ShapeCode, Segment, End}`: a bar is its centreline's
+   sharp-cornered polyline and its mandrel, filleted into legs and arcs; cut length is the
+   centreline's length rounded up to 10 mm (an L bar agrees with BS 8666's `A + B − 0.5 r − d`
+   within the step, tested), mass from the grade's nominal mass. `app_api::bars::element_bars`
+   generates every element's bars in its frame (members: the IFC placement's), grouped by
+   identical bars with their offsets; the bar schedule (`BarMark` gains `shape_code`, `dims`,
+   `grade`; `length` is the cut length) and the IFC export read them: each mark an
+   `IfcReinforcingBarType` with `BendingShapeCode` and `BendingParameters` (A, B… as lengths),
+   each bar an `IfcReinforcingBar` with a swept disk along an indexed polycurve with its arcs,
+   its grade and surface. Stirrups and ties are shape 51 (135° hooks) or 63 (`stirrup_hooks =
+   "90"`), round a centreline `cover + ϕt/2` in from the faces; a ϕ5 stirrup of a 20 × 50 beam
+   with 3 cm cover is 1.23 m instead of 1.31 m. Differences: the mandrel and hook tables are in
+   code, not yet in `detailing` catalog files (no user override); bending parameters carry the
+   dimensions, not the bend angles; slab, wall and foundation bars are not in the IFC yet
+   (phase 6).
+3. **Anchorage and laps** (implemented). `concrete_domain::anchorage::{bond, fbd, anchorage,
+   lap, max_lap_diameter, Bond, Ending, Anchorage, Lap}` in the four codes (NBR 6118: ϕ16
+   CA-50 in C25 gives lb = 37.7 ϕ, tested against the textbook 38 ϕ; ACI 318 Table 25.4.2.3
+   with ψt and ψg, hooked `ldh`; EN 1992 `lb,rqd` and α6; IS 456 τbd), with `As,calc/As,ef =
+   1`. The generators: beam bottom bars anchored straight into end supports when `lb,nec`
+   fits, else hooked up to the support's far cover (an `anchorage` issue when even that is
+   short), on past interior supports by 10 ϕ; top bars hooked down into end supports and
+   lapped half a lap past the axis over interior ones; columns run a compression lap above the
+   floor into the column above, whose bars are joggled in by one diameter at 1:6 (shape 41),
+   with 90° hooks into the roof at the top storey and supplementary ties (135° hooks) at bars
+   farther than 20 ϕt (NBR) or 150 mm from a corner; walls lap their vertical bars above the
+   floor and close their ends with U-bars a lap long; slab top layers become bars over the
+   beams under the edges and over edges shared with another slab (one set, bent down at both
+   ends, shape 21; shape 11 at end supports), reaching as `slab_top_bars` says or the slab's
+   own `top_bars`; footings, pile caps and strip footings hook their bars up (shape 21) and
+   footings and caps carry the starter bars of the column on them (shape 11, a 20 ϕ foot on the
+   bottom bars, a lap above the top, two ties), with an issue when the footing is too shallow
+   to anchor them in compression; every run longer than the stock length is cut into lapped
+   pieces with the joints of alternate bars 1.3 laps apart (`lap_stagger`). Differences: the
+   `envelope` rule of slab top bars uses 0.25 of the span until the analysis exposes the
+   envelope along the slab; slab bottom bars stop at the outline's cover (no extension past a
+   support's face); supports are found from member axes (a beam end on a column's or girder's
+   axis, a slab edge on a beam's axis), not walls under slabs; the new beam fields
+   (`bottom_continuous`, `first_stirrup`, `hooks`, `skin`), section changes between storeys
+   (starter bars in the lower column), round columns and spirals are not done.
+4. **3D display** (implemented). *Show → Reinforcement* (`ui.cmd.toggle_rebar`, also on the
+   View ribbon) draws every bar of `element_bars` in the 3D view as a tube along its centreline,
+   bends split into arcs of at most 22.5° (`model_solids::{bar_polyline, rebar_solids,
+   build_with_rebar}`), coloured by role (main, top, transverse, starter), with the concrete
+   turned see-through (70 %); octagonal tubes in the detailed level of detail, square ones in
+   the schematic level or above 50 000 bars (`SCHEMATIC_BARS`). A 10-storey building of 6 × 6
+   columns, about 50 000 bars, generates and builds its bars in about 1 s (release, tested).
+   Differences: no GPU instancing (the tubes are ordinary solids, built only while the toggle
+   is on, and cached with the rest of the geometry); picking a bar picks its element, not the
+   bar; the properties panel does not list the element's marks yet.
+5. **Welded mesh** (implemented). A slab or wall layer may be `{"mesh": "Q 138"}`
+   (`concrete_domain::slab::{BarLayer, MeshName}`): the X layer of a slab and the vertical layer
+   of a wall read the mesh's long wires, the Y and horizontal layers its cross wires; both
+   directions of a face name the same mesh (`set_extension` refuses a face mixing a mesh with
+   bars, an unknown mesh, or a mesh in other elements). The slab checks read the wires' area and
+   the series' grade (CA-60: fyk 600 MPa, the step and a note in the record); the wall ratios the
+   wires' areas. `app_api::bars` lays the sheets (`MeshSheet`, with their wires, size, cut flag,
+   area and mass) in rows over the outline less the cover, the last sheet of each row and the
+   last row cut, lapped end to end and side by side (NBR 6118 9.5.2.4: `l0t` of every wire
+   lapped, at least two cross-wire spacings, and one long-wire spacing plus 50 mm across;
+   ACI 318 25.5.3/25.5.4; EN 1992 8.7.5 with Table 8.4 across; IS 456 26.2.5.1); walls get a
+   sheet on each face, long wires up the wall, lapped above the floor with the wall above. Auto
+   design picks the lightest meshes of the series that pass (a slab's own series, or the
+   region's when `mesh_for_slabs` is on). The 3D view draws the wires; the bill of materials
+   lists meshes by name (sheets, cut sheets, area, mass) and counts them in the reinforcement
+   total; the IFC writes an `IfcReinforcingMesh` per sheet (its wires as swept disks, mesh
+   length and width, wire diameters, areas and spacings) aggregated to the slab or wall, and the
+   IFC now carries the bars of slabs, footings, pile caps and strip footings too (the phase 6
+   item). Differences: sheets are not staggered (every wire is lapped at a joint, hence `l0t`
+   for 100 %); top meshes cover the whole slab instead of the supports only; mesh walls have no
+   end U-bars; openings are not cut out (slabs and walls have none yet); the mesh catalogs have
+   no `overhang` field (the first wire lies half a spacing in from the sheet's edge).
+6. **Outputs and checks** (implemented). `app_api::schedule`: the bending schedule
+   (`ScheduleMark`), one mark per identical bar of the project (grade, diameter, shape code,
+   dimensions to the millimetre and cut length), numbered N1… by diameter, then shape, then
+   length, with the elements it goes in; per element with the `marks` setting or on request.
+   The per-element schedule (`drawings::bar_schedule`), the element drawings and the IFC tags
+   use the same marks. The steel summary by grade and diameter (length, mass, mass with a waste
+   allowance, the stock bars the cut lengths take and their off-cuts). Outputs: text, CSV, HTML
+   with an SVG sketch of each shape (also in the design report, replacing the per-element
+   table), a DXF sheet of sketches with each leg's length, and BVBS 2.0 (`BF2D` records:
+   `@H` project, plan, mark, cut length, count, mass, diameter, grade, mandrel; `G` legs and
+   signed bend angles; `C` checksum), with `stcad bars <file> [--element] [--format
+   text|csv|html|dxf] [--summary] [--waste %] [--per-element] [--out]` and `stcad export
+   <file> model.abs`; MCP `bar_schedule`, and the model summary's `steel_by_diameter` and
+   `reinforcement_issues`. The IFC carries the bars of slabs, walls, footings, pile caps and
+   strip footings (phase 5). `app_api::bar_checks`, run with every concrete element's checks:
+   `check.bars_fit` and `check.bar_clear_spacing` (beam layers, column faces),
+   `check.bar_max_spacing` (slab layers in the four codes; walls in ACI, EN and IS; columns in
+   NBR and IS), `check.tie_spacing`, `check.tie_corner` and `check.min_bar_diameter` (column
+   bars and ties), `check.anchorage` and `check.lap_diameter` from the generator's issues. The
+   anchorage at an end support asks `lb,nec·As,calc/As,ef` with `As,calc` from the support's
+   force (beams: `al·V/d` with `al = d`; starter bars: the compression the column's concrete
+   does not take, `N − 0.85·fcd·Ac`), never less than the code's minimum (NBR 18.3.2.4.1:
+   r + 5.5 ϕ and 60 mm); without analysis results the full `lb,nec`. Auto design keeps to the
+   code's clear spacing and judges candidates by check and case (an anchorage result appears
+   for some candidates only). Differences: `check.anchorage_force` is folded into
+   `check.anchorage` as above; `check.lap_length` and `check.mandrel` are not added (laps and
+   mandrels are the code's, never set by the user); NBR walls get no maximum spacing check; the
+   BVBS legs are measured between the sharp corners of the centreline and every shape is a
+   `BF2D` record (no `BF3D`, no `BFWE` for meshes); the checksum follows our reading of the
+   BVBS guideline (96 less the character sum up to `@C`, modulo 32) and is still to be checked
+   against a bending machine's reader; the stock bars are packed best-fit decreasing, not
+   first-fit; element drawings do not yet mark laps and anchorage lengths.
 
 Each phase keeps old files opening with the same design check results, and adds tests:
 

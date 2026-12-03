@@ -681,6 +681,14 @@ pub struct DetailingPatch {
     pub anchor: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level_of_detail: Option<core_bim::LevelOfDetail>,
+    /// Concrete detailing (RFC 0011): the keys given replace those of the model, a `null`
+    /// returns one to its default. Keys: `stock_length` (m), `aggregate` (m), `lap_stagger`
+    /// (`all`, `half`, `third`, `quarter`), `column_splice` (`lap_above_floor`, `continuous`,
+    /// `coupler`), `stirrup_hooks` (`135`, `90`), `marks` (`per_project`, `per_element`),
+    /// `slab_top_bars` (`{"rule": "span_fraction", "fraction": 0.25}`, `{"rule":
+    /// "envelope"}` or `{"rule": "fixed", "length": 1.5}`), `mesh_for_slabs` (bool).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concrete: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// A field given as `null` is `Some(None)`; a field left out stays `None`.
@@ -697,8 +705,38 @@ impl DetailingPatch {
         *self == DetailingPatch::default()
     }
 
-    /// `s` with the given fields changed.
+    /// The concrete settings after the patch, checked.
+    pub fn concrete(
+        &self,
+        current: &core_bim::ConcreteDetailing,
+    ) -> Result<core_bim::ConcreteDetailing, String> {
+        let Some(patch) = &self.concrete else {
+            return Ok(current.clone());
+        };
+        let serde_json::Value::Object(mut obj) =
+            serde_json::to_value(current).map_err(|e| e.to_string())?
+        else {
+            return Err("concrete settings are not an object".into());
+        };
+        for (k, v) in patch {
+            if v.is_null() {
+                obj.remove(k);
+            } else {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        let out: core_bim::ConcreteDetailing =
+            serde_json::from_value(obj.into()).map_err(|e| format!("concrete settings: {e}"))?;
+        out.validate()?;
+        Ok(out)
+    }
+
+    /// `s` with the given fields changed (a concrete patch that does not check is left out:
+    /// [`Self::concrete`] reports it).
     pub fn apply(&self, mut s: core_bim::DetailingSettings) -> core_bim::DetailingSettings {
+        if let Ok(c) = self.concrete(&s.concrete) {
+            s.concrete = c;
+        }
         if let Some(v) = self.bolt_system {
             s.bolt_system = v;
         }

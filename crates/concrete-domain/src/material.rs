@@ -6,7 +6,7 @@ pub struct ConcreteGrade {
 
 pub const GAMMA_C: f64 = 1.4;
 pub const GAMMA_S: f64 = 1.15;
-/// CA-50.
+/// CA-50, the bars an element takes when it names no grade (NBR 6118 projects).
 pub const FYK: f64 = 500e6;
 
 impl ConcreteGrade {
@@ -26,6 +26,48 @@ impl ConcreteGrade {
 
 pub fn fyd() -> f64 {
     FYK / GAMMA_S
+}
+
+/// The grade named by a field `key` of any of the element's concrete extensions
+/// (`concrete.reinforcement`, `concrete.slab_reinforcement`…).
+fn named_grade(e: &core_bim::Element, key: &str) -> Option<&'static crate::rebar::RebarGrade> {
+    e.ext
+        .iter()
+        .filter(|(k, _)| k.starts_with("concrete."))
+        .find_map(|(_, v)| v.get(key).and_then(|g| g.as_str()))
+        .and_then(crate::rebar::grade)
+}
+
+/// The grade of an element's main bars (RFC 0011 §1.1), when its reinforcement names one.
+pub fn rebar_grade(e: &core_bim::Element) -> Option<&'static crate::rebar::RebarGrade> {
+    named_grade(e, "grade")
+}
+
+/// The grade of an element's stirrups or ties: their own, else the main bars'.
+pub fn transverse_grade(e: &core_bim::Element) -> Option<&'static crate::rebar::RebarGrade> {
+    named_grade(e, "stirrup_grade")
+        .or_else(|| named_grade(e, "tie_grade"))
+        .or_else(|| rebar_grade(e))
+}
+
+/// fyk of an element's main bars (Pa): its grade's, else the code's `default`.
+pub fn fyk_or(e: &core_bim::Element, default: f64) -> f64 {
+    rebar_grade(e).map_or(default, |g| g.fyk_pa())
+}
+
+/// fyk of an element's stirrups or ties (Pa): their grade's, else the code's `default`.
+pub fn fywk_or(e: &core_bim::Element, default: f64) -> f64 {
+    transverse_grade(e).map_or(default, |g| g.fyk_pa())
+}
+
+/// fyd of an element's main bars under NBR 6118 (Pa).
+pub fn fyd_of(e: &core_bim::Element) -> f64 {
+    fyk_or(e, FYK) / GAMMA_S
+}
+
+/// The name of an element's main bars' grade, else `default`.
+pub fn grade_name(e: &core_bim::Element, default: &'static str) -> String {
+    rebar_grade(e).map_or_else(|| default.to_string(), |g| g.name.clone())
 }
 
 /// Classes available in the MVP (group I).

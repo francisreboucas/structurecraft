@@ -31,6 +31,10 @@ pub enum CatalogKind {
     PanelSeries,
     /// Detailing defaults of a bolt system (RFC 0010 §5): pitch, edge, gauges, clearances.
     Detailing,
+    /// Reinforcing steel and welded mesh (RFC 0011): read by `concrete_domain::rebar`, passed
+    /// over here.
+    RebarSeries,
+    MeshSeries,
 }
 
 /// A catalog file.
@@ -712,6 +716,7 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
             }
         }
         CatalogKind::Detailing => crate::detailing::validate(&c)?,
+        CatalogKind::RebarSeries | CatalogKind::MeshSeries => {}
         CatalogKind::BoltSeries => {
             if c.format < 2 || c.id.is_empty() || c.bolts.is_empty() {
                 return Err("a bolt series needs format 2, an id and bolts".into());

@@ -27,6 +27,12 @@ pub struct BeamReinforcement {
     /// Nominal cover (m) — depends on the environmental aggressiveness class
     /// (NBR 6118 Table 7.2).
     pub cover: f64,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
+    /// Grade of the stirrups when it differs from the main bars' ("CA-60").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stirrup_grade: Option<String>,
 }
 
 impl BeamReinforcement {
@@ -59,6 +65,12 @@ pub struct ColumnReinforcement {
     /// joint); false stops them at the beams' faces and leaves the joint to the beams (#4).
     #[serde(default = "through_joint", skip_serializing_if = "is_through_joint")]
     pub ties_through_joint: bool,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
+    /// Grade of the ties when it differs from the main bars' ("CA-60").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie_grade: Option<String>,
 }
 
 const fn through_joint() -> bool {

@@ -1,6 +1,7 @@
 //! `concrete-domain`: the reinforced concrete track (workflows inspired by TQS/CYPECAD).
 //!
-//! - `material`: concrete classes (C20–C50) and CA-50 reinforcing steel.
+//! - `material`: concrete classes (C20–C50) and the reinforcing steel of an element.
+//! - `rebar`, `mesh`: the rebar and welded mesh series of each region (RFC 0011).
 //! - `reinforcement`: typed reinforcement, stored in `Element::ext["concrete.reinforcement"]`.
 //! - `nbr6118`: ABNT NBR 6118:2023 checks (MVP subset).
 //! - `aci318`: ACI 318-19 checks (United States, subset).
@@ -14,13 +15,18 @@
 //! slabs (grillage/shell), foundations, automatic detailing and drawing sheets.
 
 pub mod aci318;
+pub mod anchorage;
+pub mod bars;
+pub mod bending;
 pub mod crack;
 pub mod ec2;
 pub mod footing;
 pub mod is456;
 pub mod material;
+pub mod mesh;
 pub mod nbr6118;
 pub mod pile_cap;
+pub mod rebar;
 pub mod reinforcement;
 pub mod section;
 pub mod slab;

@@ -28,6 +28,9 @@ pub struct StripFootingDesign {
     pub bars: Option<BarLayer>,
     #[serde(default = "default_cover")]
     pub cover: f64,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
 }
 
 pub fn design(e: &Element) -> Option<StripFootingDesign> {
@@ -253,13 +256,14 @@ pub fn check(f: Family, code: &str, on: &[CheckContext], footing: &Element) -> V
     let dia = des.bars.map_or(0.0125, |l| l.diameter);
     let d = h - des.cover - dia / 2.0;
     let m = q * a * a / 2.0;
-    let (amin, fmin) = as_min(f, h, d, fck);
+    let fyk = crate::footing::fyk_of(f, footing);
+    let (amin, fmin) = as_min(f, h, d, fck, fyk);
     let (as_, notes): (f64, Vec<&str>) = match des.bars {
         Some(l) if l.area() < amin => (l.area(), vec!["note.below_minimum_steel"]),
         Some(l) => (l.area(), vec![]),
         None => (amin, vec!["note.slab_as_min_assumed"]),
     };
-    let (m_rd, rec) = strength(f, d, as_, fck);
+    let (m_rd, rec) = strength(f, d, as_, fck, fyk);
     let mut steps = vec![
         S::q("qu", "step.pressure", "ΣNu/(B·L)", q, Quantity::Stress),
         S::q(

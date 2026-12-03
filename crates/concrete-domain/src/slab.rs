@@ -11,17 +11,138 @@ use serde::{Deserialize, Serialize};
 
 pub const EXT_KEY: &str = "concrete.slab_reinforcement";
 
-/// A layer of bars: diameter and spacing (m).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// A layer of bars: diameter and spacing (m); or one direction of a welded mesh,
+/// `{"mesh": "Q 138"}` (RFC 0011 §7), whose diameter and spacing are its wires': the long
+/// wires as read, the cross wires once [`BarLayer::cross`] turns the layer (Y layers of slabs,
+/// horizontal layers of walls).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "RawLayer")]
 pub struct BarLayer {
     pub diameter: f64,
     pub spacing: f64,
+    pub mesh: Option<MeshName>,
+}
+
+#[derive(Deserialize)]
+struct RawLayer {
+    diameter: Option<f64>,
+    spacing: Option<f64>,
+    mesh: Option<String>,
+}
+
+impl TryFrom<RawLayer> for BarLayer {
+    type Error = String;
+    fn try_from(r: RawLayer) -> Result<Self, String> {
+        match (r.mesh, r.diameter, r.spacing) {
+            (Some(m), None, None) => MeshName::of(&m)
+                .map(BarLayer::of_mesh)
+                .ok_or_else(|| format!("{m:?} is not a welded mesh of the catalogs")),
+            (Some(_), _, _) => {
+                Err("a mesh layer takes its wires from the mesh: give only its name".into())
+            }
+            (None, Some(diameter), Some(spacing)) => Ok(BarLayer::bars(diameter, spacing)),
+            _ => Err("a layer needs a diameter and a spacing, or a mesh".into()),
+        }
+    }
+}
+
+impl Serialize for BarLayer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self.mesh {
+            Some(m) => {
+                let mut map = s.serialize_map(Some(1))?;
+                map.serialize_entry("mesh", m.name())?;
+                map.end()
+            }
+            None => {
+                let mut map = s.serialize_map(Some(2))?;
+                map.serialize_entry("diameter", &self.diameter)?;
+                map.serialize_entry("spacing", &self.spacing)?;
+                map.end()
+            }
+        }
+    }
 }
 
 impl BarLayer {
+    /// Loose bars of diameter `d` every `s` (m).
+    pub fn bars(diameter: f64, spacing: f64) -> BarLayer {
+        BarLayer {
+            diameter,
+            spacing,
+            mesh: None,
+        }
+    }
+    /// A mesh's long wires.
+    pub fn of_mesh(m: MeshName) -> BarLayer {
+        let w = m.mesh().long;
+        BarLayer {
+            diameter: w.diameter * 1e-3,
+            spacing: w.spacing * 1e-3,
+            mesh: Some(m),
+        }
+    }
+    /// The layer across this one: a mesh's cross wires (loose bars stay as they are).
+    pub fn cross(self) -> BarLayer {
+        match self.mesh {
+            Some(m) => {
+                let w = m.mesh().cross;
+                BarLayer {
+                    diameter: w.diameter * 1e-3,
+                    spacing: w.spacing * 1e-3,
+                    mesh: Some(m),
+                }
+            }
+            None => self,
+        }
+    }
     /// Area per metre of width (m²/m).
     pub fn area(&self) -> f64 {
         std::f64::consts::PI * self.diameter.powi(2) / 4.0 / self.spacing
+    }
+    /// The grade of a mesh's wires (CA-60); loose bars take the element's.
+    pub fn mesh_grade(&self) -> Option<&'static crate::rebar::RebarGrade> {
+        self.mesh
+            .and_then(|m| crate::rebar::grade(&m.series().grade))
+    }
+}
+
+/// A welded mesh of the catalogs, by its name ("Q 138").
+#[derive(Clone, Copy)]
+pub struct MeshName(&'static crate::mesh::MeshSeries, &'static crate::mesh::Mesh);
+
+impl PartialEq for MeshName {
+    fn eq(&self, o: &Self) -> bool {
+        std::ptr::eq(self.1, o.1)
+    }
+}
+
+impl std::fmt::Debug for MeshName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.1.name)
+    }
+}
+
+impl MeshName {
+    pub fn of(name: &str) -> Option<MeshName> {
+        crate::mesh::find(name).map(|(s, m)| MeshName(s, m))
+    }
+    /// A mesh of a series.
+    pub fn in_series(
+        s: &'static crate::mesh::MeshSeries,
+        m: &'static crate::mesh::Mesh,
+    ) -> MeshName {
+        MeshName(s, m)
+    }
+    pub fn name(self) -> &'static str {
+        &self.1.name
+    }
+    pub fn series(self) -> &'static crate::mesh::MeshSeries {
+        self.0
+    }
+    pub fn mesh(self) -> &'static crate::mesh::Mesh {
+        self.1
     }
 }
 
@@ -36,12 +157,39 @@ pub struct SlabReinforcement {
     #[serde(default)]
     pub top_y: Option<BarLayer>,
     pub cover: f64,
+    /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<String>,
+    /// How far the top bars reach past their supports (RFC 0011 §6.3); the project's
+    /// `slab_top_bars` setting when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_bars: Option<core_bim::TopBarRule>,
 }
 
+/// A slab's reinforcement; mesh layers in Y are the mesh's cross wires.
 pub fn get(e: &Element) -> Option<SlabReinforcement> {
     e.ext
         .get(EXT_KEY)
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .and_then(|v| serde_json::from_value::<SlabReinforcement>(v.clone()).ok())
+        .map(|mut r| {
+            r.bottom_y = r.bottom_y.cross();
+            r.top_y = r.top_y.map(BarLayer::cross);
+            r
+        })
+}
+
+/// Why a slab or wall reinforcement's meshes cannot be laid: the two directions of a face must
+/// be the same mesh (its long and cross wires), or both bars.
+pub fn mesh_pairs(pairs: &[(&str, Option<BarLayer>, Option<BarLayer>)]) -> Result<(), String> {
+    for (face, a, b) in pairs {
+        let (ma, mb) = (a.and_then(|l| l.mesh), b.and_then(|l| l.mesh));
+        if (ma.is_some() || mb.is_some()) && ma != mb {
+            return Err(format!(
+                "a welded mesh covers both directions of the {face} face: name the same mesh in both"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// What a design code supplies to check a slab.
@@ -50,8 +198,11 @@ pub struct Rules<'a> {
     pub flexure_clause: &'a str,
     /// Minimum reinforcement per metre for thickness h and effective depth d, with its formula.
     pub as_min: &'a dyn Fn(f64, f64) -> (f64, &'static str),
-    /// Moment strength per metre for effective depth d and area per metre, with its record.
-    pub strength: &'a dyn Fn(f64, f64) -> (f64, Vec<S>),
+    /// Moment strength per metre for effective depth d, area per metre and the steel's fyk,
+    /// with its record.
+    pub strength: &'a dyn Fn(f64, f64, f64) -> (f64, Vec<S>),
+    /// fyk of the element's bars (Pa); a mesh layer has its wires'.
+    pub fyk: f64,
     pub deflection_ratio: f64,
     pub deflection_clause: &'a str,
 }
@@ -129,8 +280,11 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
                 )
             }
         };
+        let fyk = layer
+            .and_then(|l| l.mesh_grade())
+            .map_or(rules.fyk, |g| g.fyk_pa());
         let (m_rd, rec) = if as_ > 0.0 {
-            (rules.strength)(d, as_)
+            (rules.strength)(d, as_, fyk)
         } else {
             (0.0, vec![])
         };
@@ -147,6 +301,10 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
             S::q("As,min", "step.as_min", min_formula, as_min, Quantity::Area),
             S::q("As", label, formula, as_, Quantity::Area),
         ];
+        if let Some(m) = layer.and_then(|l| l.mesh) {
+            notes.push("note.welded_mesh");
+            steps.push(S::q("fyk", "step.fy", m.name(), fyk, Quantity::Stress));
+        }
         steps.extend(rec);
         out.push(
             ctx.result(
@@ -365,10 +523,32 @@ mod tests {
     #[test]
     fn layer_area_per_metre() {
         // ϕ10 every 150 mm: 78.54/0.15 = 523.6 mm²/m
-        let l = BarLayer {
-            diameter: 0.010,
-            spacing: 0.15,
-        };
+        let l = BarLayer::bars(0.010, 0.15);
         assert!((l.area() - 523.6e-6).abs() < 1e-8);
+    }
+
+    /// RFC 0011 §7.2: a mesh layer reads its wires from the catalog, the cross wires across.
+    #[test]
+    fn mesh_layers_read_their_wires() {
+        let l: BarLayer = serde_json::from_value(serde_json::json!({"mesh": "L 196"})).unwrap();
+        assert_eq!(l.mesh.unwrap().name(), "L 196");
+        assert!(l.area() > l.cross().area());
+        assert_eq!(l.mesh_grade().unwrap().name, "CA-60");
+        assert_eq!(
+            serde_json::to_value(l).unwrap(),
+            serde_json::json!({"mesh": "L 196"})
+        );
+        for bad in [
+            serde_json::json!({"mesh": "Q 999"}),
+            serde_json::json!({"mesh": "Q 138", "diameter": 0.004}),
+            serde_json::json!({"diameter": 0.008}),
+        ] {
+            assert!(serde_json::from_value::<BarLayer>(bad).is_err());
+        }
+        let b = BarLayer::bars(0.008, 0.15);
+        assert_eq!(
+            serde_json::to_value(b).unwrap(),
+            serde_json::json!({"diameter": 0.008, "spacing": 0.15})
+        );
     }
 }

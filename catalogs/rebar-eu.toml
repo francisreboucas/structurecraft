@@ -1,0 +1,32 @@
+# Reinforcing steel, Europe (EN 10080, the classes of EN 1992-1-1 Annex C).
+format = 2
+kind = "rebar_series"
+id = "en10080"
+name = "Reinforcing steel B500 (EN 10080)"
+region = "eu"
+source = "fyk and ductility classes of EN 1992-1-1 Annex C; common diameters; 12 m bars; transcribed for illustration"
+status = "illustrative"
+
+[[grade]]
+name = "B500"
+fyk = 500.0
+surface = "ribbed"
+ductility = "B"
+stock_lengths = [12.0]
+diameters = [6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 25.0, 28.0, 32.0, 40.0]
+
+[[grade]]
+name = "B500A"
+fyk = 500.0
+surface = "ribbed"
+ductility = "A"
+stock_lengths = [12.0]
+diameters = [5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0]
+
+[[grade]]
+name = "B500C"
+fyk = 500.0
+surface = "ribbed"
+ductility = "C"
+stock_lengths = [12.0]
+diameters = [8.0, 10.0, 12.0, 14.0, 16.0, 20.0, 25.0, 28.0, 32.0, 40.0]

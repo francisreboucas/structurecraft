@@ -59,6 +59,34 @@ fn example_plugin_checks_a_beam() {
     checks_a_beam(&r);
 }
 
+/// The same package served by the embedded interpreter: only the manifest changes
+/// (`script = "asd.py"` for `command`), and no Python needs to be installed.
+#[test]
+fn a_script_package_checks_a_beam() {
+    let d = temp("script-pkg");
+    let manifest = std::fs::read_to_string(example("demo-asd").join("plugin.toml")).unwrap();
+    write(
+        &d.join("plugin.toml"),
+        &manifest.replace("command = [\"python\", \"asd.py\"]", "script = \"asd.py\""),
+    );
+    std::fs::copy(example("demo-asd").join("asd.py"), d.join("asd.py")).unwrap();
+    let r = Registry::load(None, std::slice::from_ref(&d));
+    assert!(r.packages[0].manifest.as_ref().unwrap().script.is_some());
+    checks_a_beam(&r);
+    // a script that does not load is a process error with its traceback
+    write(&d.join("asd.py"), "import nope\n");
+    let r = Registry::load(None, std::slice::from_ref(&d));
+    let e = r.packages[0]
+        .process()
+        .unwrap()
+        .request(serde_json::json!({"method": "hello"}))
+        .unwrap_err();
+    assert!(
+        matches!(&e, PluginError::Process(m) if m.contains("nope")),
+        "{e:?}"
+    );
+}
+
 fn checks_a_beam(r: &Registry) {
     assert!(r.packages[0].active(), "{:?}", r.packages[0].error);
     let code = &r.codes()[0];

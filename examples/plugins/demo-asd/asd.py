@@ -5,6 +5,9 @@ protocol only: it is not a design code.
 StructureCraft writes one JSON request per line on stdin and reads one JSON reply per line on
 stdout. Request: {"method": "check_member", "element": …, "props": …, "results": [...]}.
 Reply: {"checks": [CheckResult, …]} or {"error": "…"}. Units are SI (N, m, Pa).
+
+The same file serves a manifest with `script = "asd.py"` instead of `command`: the embedded
+interpreter then calls `check_member(req)` directly and `main()` does not run.
 """
 import json
 import sys

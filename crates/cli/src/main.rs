@@ -14,6 +14,7 @@ use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, r
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod plugin;
+mod script;
 
 #[derive(Parser)]
 #[command(
@@ -261,6 +262,9 @@ enum Cmd {
     /// Plugins: packages that add design codes, catalogs, components, generators and exporters.
     #[command(subcommand)]
     Plugin(plugin::PluginCmd),
+    /// Python scripts on a project, with the embedded interpreter (`import structurecraft`).
+    #[command(subcommand)]
+    Script(script::ScriptCmd),
 }
 
 #[derive(Subcommand)]
@@ -965,6 +969,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 *dry_run,
             )?;
         }
+        Cmd::Script(c) => return script::run(c),
         Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Export {
             file,

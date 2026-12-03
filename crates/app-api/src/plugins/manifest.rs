@@ -298,6 +298,10 @@ pub struct Manifest {
     /// The process serving codes, components, generators and exporters.
     #[serde(default)]
     pub command: Vec<String>,
+    /// Or a Python file (relative to the manifest) served by the embedded interpreter: each
+    /// request calls its function named like the method.
+    #[serde(default)]
+    pub script: Option<String>,
     /// Catalog files or folders, relative to the manifest.
     #[serde(default)]
     pub catalogs: Vec<String>,
@@ -364,6 +368,7 @@ impl Manifest {
                     license: None,
                     homepage: None,
                     command: v1.command,
+                    script: None,
                     catalogs: vec![],
                     codes: vec![CodeDecl {
                         id: v1.id,
@@ -396,9 +401,19 @@ impl Manifest {
             || !self.components.is_empty()
             || !self.generators.is_empty()
             || !self.exporters.is_empty();
-        if needs_process && self.command.is_empty() {
+        if needs_process && self.command.is_empty() && self.script.is_none() {
             return Err(format!(
-                "{id}: a `command` is needed to serve its contributions"
+                "{id}: a `command` or a `script` is needed to serve its contributions"
+            ));
+        }
+        if !self.command.is_empty() && self.script.is_some() {
+            return Err(format!("{id}: give a `command` or a `script`, not both"));
+        }
+        if let Some(s) = &self.script
+            && (s.trim().is_empty() || std::path::Path::new(s).is_absolute())
+        {
+            return Err(format!(
+                "{id}: `script` is a Python file in the package (\"main.py\")"
             ));
         }
         if !needs_process && self.catalogs.is_empty() {

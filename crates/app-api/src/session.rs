@@ -398,6 +398,12 @@ impl Session {
         Ok(serde_json::from_str(&text).map_err(core_bim::BimError::from)?)
     }
 
+    /// Keeps working in memory: changes are no longer saved to the project's file (dry runs).
+    pub fn detach(&mut self) {
+        self.path = None;
+        self.disk_mtime = None;
+    }
+
     /// Creates a new file (fails if it exists).
     pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
         Self::create_in(path, name, locale, core_bim::DEFAULT_WORKSPACE)

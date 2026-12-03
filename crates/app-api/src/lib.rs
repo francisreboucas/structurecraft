@@ -19,6 +19,7 @@ pub mod parts3d;
 pub mod plugins;
 pub mod report;
 pub mod resolver;
+pub mod scripting;
 pub mod section_outline;
 pub mod session;
 pub mod workspace;

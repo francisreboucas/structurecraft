@@ -60,6 +60,20 @@ fn len(sym: &str, label: &str, formula: &str, v: f64) -> S {
     S::q(sym, label, formula, v, Quantity::SectionLength)
 }
 
+/// The smallest tie diameter for column bars of diameter `d` (m), with its clause and formula.
+pub(crate) fn min_tie(code: BarCode, d: f64) -> (f64, &'static str, &'static str) {
+    match code {
+        BarCode::Nbr6118 => ((0.005f64).max(d / 4.0), "18.4.3", "max(5 mm; ϕ/4)"),
+        BarCode::Aci318 => (
+            if d <= 0.0323 { 0.0095 } else { 0.0127 },
+            "25.7.2.2",
+            "No. 3 (No. 4 for bars over No. 10)",
+        ),
+        BarCode::Ec2 => ((0.006f64).max(d / 4.0), "9.5.3(1)", "max(6 mm; ϕ/4)"),
+        BarCode::Is456 => ((0.006f64).max(d / 4.0), "26.5.3.2(c)", "max(6 mm; ϕ/4)"),
+    }
+}
+
 /// The smallest clear spacing between parallel bars of diameter `d` side by side (m), with its
 /// clause and formula.
 pub(crate) fn min_clear(
@@ -502,16 +516,7 @@ fn column(
             ],
         );
     }
-    let (tmin, clause, formula) = match code {
-        BarCode::Nbr6118 => ((0.005f64).max(d / 4.0), "18.4.3", "max(5 mm; ϕ/4)"),
-        BarCode::Aci318 => (
-            if d <= 0.0323 { 0.0095 } else { 0.0127 },
-            "25.7.2.2",
-            "No. 3 (No. 4 for bars over No. 10)",
-        ),
-        BarCode::Ec2 => ((0.006f64).max(d / 4.0), "9.5.3(1)", "max(6 mm; ϕ/4)"),
-        BarCode::Is456 => ((0.006f64).max(d / 4.0), "26.5.3.2(c)", "max(6 mm; ϕ/4)"),
-    };
+    let (tmin, clause, formula) = min_tie(code, d);
     out.push(
         clause,
         "check.min_bar_diameter",

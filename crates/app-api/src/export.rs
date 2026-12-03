@@ -600,6 +600,29 @@ impl Centreline {
                 }
             }
         }
+        // A closed stirrup or tie ends where it starts: its two hooks would lie on each other
+        // (and their volume count twice). The bent bar carries its closing leg past the first
+        // hook, so that leg climbs one diameter out of the stirrup's plane, its hook with it.
+        let n = segments.len();
+        let closed = n >= 5
+            && points.len() >= 2
+            && len(sub(points[0], points[points.len() - 1])) < bar.diameter
+            && segments[n - 3].len() == 2
+            && segments[n - 2].len() == 3;
+        let normal = bar
+            .points
+            .windows(3)
+            .map(|w| cross(sub(w[1], w[0]), sub(w[2], w[1])))
+            .find(|c| len(*c) > 1e-9)
+            .map(unit);
+        if let (true, Some(nv)) = (closed, normal) {
+            let from = segments[n - 3][1] - 1;
+            for p in &mut points[from..] {
+                for (c, v) in p.iter_mut().zip(nv) {
+                    *c += v * bar.diameter;
+                }
+            }
+        }
         Centreline { points, segments }
     }
 }
@@ -1094,9 +1117,6 @@ pub fn ifc(model: &Model, generator: &str) -> String {
                 "IFCSWEPTDISKSOLID(#{curve},{},$,$,$)",
                 real(m.diameter / 2.0)
             ));
-            let rep = st.add(format!(
-                "IFCSHAPEREPRESENTATION(#{body},'Body','AdvancedSweptSolid',(#{solid}))"
-            ));
             let ptype = match m.shape.as_str() {
                 "stirrup" => ".SHEAR.",
                 "tie" => ".LIGATURE.",
@@ -1133,6 +1153,11 @@ pub fn ifc(model: &Model, generator: &str) -> String {
                 let loc = st.point(along(*o));
                 let a3 = st.add(format!("IFCAXIS2PLACEMENT3D(#{loc},$,$)"));
                 let plc = st.add(format!("IFCLOCALPLACEMENT(#{host_plc},#{a3})"));
+                // a representation belongs to one product shape (IFC4 WR21): the swept solid
+                // is shared, its representation is not
+                let rep = st.add(format!(
+                    "IFCSHAPEREPRESENTATION(#{body},'Body','AdvancedSweptSolid',(#{solid}))"
+                ));
                 let shape = st.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"));
                 these.push(st.add(format!(
                     "IFCREINFORCINGBAR({},$,{},$,{},#{plc},#{shape},{},{},{},{},{},{ptype},{surface})",

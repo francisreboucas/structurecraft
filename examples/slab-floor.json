@@ -41,23 +41,23 @@
       "bottom": { "count": 3, "diameter": 0.0125 }, "top": { "count": 3, "diameter": 0.0125 },
       "stirrup_diameter": 0.005, "stirrup_spacing": 0.15, "cover": 0.03 } },
   { "op": "set_extension", "element": "C1", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.010, "tie_spacing": 0.20, "cover": 0.04 } },
   { "op": "set_extension", "element": "C2", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.010, "tie_spacing": 0.20, "cover": 0.04 } },
   { "op": "set_extension", "element": "C3", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.010, "tie_spacing": 0.20, "cover": 0.04 } },
   { "op": "set_extension", "element": "C4", "key": "concrete.column_reinforcement", "value": {
-      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.005, "tie_spacing": 0.20, "cover": 0.03 } },
-  { "op": "create_footing", "column": "C1", "b": 1.2, "l": 1.2, "h": 0.40, "material": "C30", "soil_pressure": 150000, "name": "F1" },
+      "bars": { "count": 4, "diameter": 0.020 }, "tie_diameter": 0.010, "tie_spacing": 0.20, "cover": 0.04 } },
+  { "op": "create_footing", "column": "C1", "b": 1.2, "l": 1.2, "h": 0.50, "material": "C30", "soil_pressure": 150000, "name": "F1" },
   { "op": "set_extension", "element": "F1", "key": "concrete.footing", "value": {
       "soil_pressure": 150000, "bars_x": { "diameter": 0.010, "spacing": 0.20 }, "bars_y": { "diameter": 0.010, "spacing": 0.20 }, "cover": 0.05 } },
-  { "op": "create_footing", "column": "C2", "b": 1.2, "l": 1.2, "h": 0.40, "material": "C30", "soil_pressure": 150000, "name": "F2" },
+  { "op": "create_footing", "column": "C2", "b": 1.2, "l": 1.2, "h": 0.50, "material": "C30", "soil_pressure": 150000, "name": "F2" },
   { "op": "set_extension", "element": "F2", "key": "concrete.footing", "value": {
       "soil_pressure": 150000, "bars_x": { "diameter": 0.010, "spacing": 0.20 }, "bars_y": { "diameter": 0.010, "spacing": 0.20 }, "cover": 0.05 } },
-  { "op": "create_footing", "column": "C3", "b": 1.2, "l": 1.2, "h": 0.40, "material": "C30", "soil_pressure": 150000, "name": "F3" },
+  { "op": "create_footing", "column": "C3", "b": 1.2, "l": 1.2, "h": 0.50, "material": "C30", "soil_pressure": 150000, "name": "F3" },
   { "op": "set_extension", "element": "F3", "key": "concrete.footing", "value": {
       "soil_pressure": 150000, "bars_x": { "diameter": 0.010, "spacing": 0.20 }, "bars_y": { "diameter": 0.010, "spacing": 0.20 }, "cover": 0.05 } },
-  { "op": "create_footing", "column": "C4", "b": 1.2, "l": 1.2, "h": 0.40, "material": "C30", "soil_pressure": 150000, "name": "F4" },
+  { "op": "create_footing", "column": "C4", "b": 1.2, "l": 1.2, "h": 0.50, "material": "C30", "soil_pressure": 150000, "name": "F4" },
   { "op": "set_extension", "element": "F4", "key": "concrete.footing", "value": {
       "soil_pressure": 150000, "bars_x": { "diameter": 0.010, "spacing": 0.20 }, "bars_y": { "diameter": 0.010, "spacing": 0.20 }, "cover": 0.05 } }
 ]

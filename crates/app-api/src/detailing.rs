@@ -375,17 +375,31 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                 let cover = old.as_ref().map_or(0.03, |c| c.cover);
                 let through = old.as_ref().is_none_or(|c| c.ties_through_joint);
                 let face = b.max(*h);
+                let code_bars = concrete_domain::bending::code_of(code.id());
                 let mut cands: Vec<ColumnReinforcement> = vec![];
                 for d in BARS.iter().copied().filter(|d| *d >= 0.0125) {
+                    // the code's smallest tie and clear spacing (RFC 0011 §10)
+                    let (tmin, smin) = code_bars.map_or((d / 4.0, d.max(0.02)), |c| {
+                        (
+                            crate::bar_checks::min_tie(c, d).0,
+                            crate::bar_checks::min_clear(
+                                c,
+                                d,
+                                model.detailing.concrete.aggregate(),
+                                true,
+                            )
+                            .0,
+                        )
+                    });
+                    let tie = STIRRUPS
+                        .iter()
+                        .copied()
+                        .find(|t| *t >= tmin - 1e-9)
+                        .unwrap_or(0.0125);
                     for n in [4u32, 6, 8, 10, 12] {
                         let per_face = (n / 2) as f64;
-                        let tie = STIRRUPS
-                            .iter()
-                            .copied()
-                            .find(|t| *t >= d / 4.0)
-                            .unwrap_or(0.010);
                         let clear = (face - 2.0 * (cover + tie) - per_face * d) / (per_face - 1.0);
-                        if clear >= d.max(0.02) {
+                        if clear >= smin {
                             cands.push(ColumnReinforcement {
                                 bars: BarSet {
                                     count: n,

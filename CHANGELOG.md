@@ -6,7 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Nothing has been released yet; everything below will make up 0.1.0.
+## [0.1.0] - 2026-12-04
+
+The first release.
 
 ### Added
 
@@ -158,4 +160,5 @@ Nothing has been released yet; everything below will make up 0.1.0.
 - The results panel showed such a column with its shear but no moment: its M+ and M− columns are the strong-axis moments. It now also lists the weak-axis moment (`m_minor`).
 - The properties panel no longer spills past its right edge in a narrow window: its two columns share the panel's width, long values and labels wrap, rows of several controls (the type picker and its *Edit* button, coordinates, rotation) wrap inside their cell, and the property grids start afresh when the panel's width changes (egui grids never shrink a column).
 
-[Unreleased]: https://github.com/francisreboucas/structurecraft/commits/main
+[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/francisreboucas/structurecraft/releases/tag/v0.1.0

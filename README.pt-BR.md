@@ -8,6 +8,33 @@ Aplicativo desktop (`structurecraft`), CLI (`stcad`) e servidor **MCP** para age
 > ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e a série VS,
 > a tabela ISMB e as séries de espessuras de chapa ainda são ilustrativas. **Não use em projeto real.**
 
+[![Edifício de concreto armado de 5 níveis no StructureCraft](site/assets/screenshots/concrete-building-3d.png)](site/assets/screenshots/concrete-building-3d.png)
+
+*Edifício de concreto armado de 5 níveis com escadas de concreto em U e reservatório: 205 elementos armados automaticamente, 2339 verificações da NBR 6118 aprovadas.*
+
+## Capturas de tela
+
+<table>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/concrete-building-utilization.png"><img src="site/assets/screenshots/concrete-building-utilization.png" alt="Colorir por taxa de utilização"></a><br><sub>Colorir por taxa de utilização</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/concrete-building-plan.png"><img src="site/assets/screenshots/concrete-building-plan.png" alt="Planta com as verificações da viga selecionada"></a><br><sub>Planta com as verificações da viga selecionada</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/steel-building-3d.png"><img src="site/assets/screenshots/steel-building-3d.png" alt="Edifício metálico: cargas, ligações, chapas de base"></a><br><sub>Edifício metálico: cargas, ligações, chapas de base</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/steel-building-bracing-stair.png"><img src="site/assets/screenshots/steel-building-bracing-stair.png" alt="Contraventamento em X, escada metálica e guarda-corpos"></a><br><sub>Contraventamento em X, escada metálica e guarda-corpos</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/calculation-record.png"><img src="site/assets/screenshots/calculation-record.png" alt="Memória de cálculo de cada verificação"></a><br><sub>Memória de cálculo de cada verificação</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/components-and-combinations.png"><img src="site/assets/screenshots/components-and-combinations.png" alt="Combinações da NBR 8681 e o painel de componentes"></a><br><sub>Combinações da NBR 8681 e o painel de componentes</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/levels-dialog.png"><img src="site/assets/screenshots/levels-dialog.png" alt="Pavimentos e alturas"></a><br><sub>Pavimentos e alturas</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/grid-dialog.png"><img src="site/assets/screenshots/grid-dialog.png" alt="Eixos digitados como espaçamentos"></a><br><sub>Eixos digitados como espaçamentos</sub></td>
+  </tr>
+</table>
+
+Mais no [site](https://francisreboucas.github.io/structurecraft/pt-BR/#capturas).
+
 ## Início rápido
 
 ```bash

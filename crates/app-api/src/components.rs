@@ -41,7 +41,7 @@ pub const NON_STRUCTURAL: &str = analysis_engine::NON_STRUCTURAL_EXT;
 pub enum Discipline {
     /// Details of the steel structure: connections, bases, bracing.
     Steel,
-    /// Details of the concrete structure (none yet).
+    /// Assemblies of the concrete structure: stairs, water tanks (RFC 0012).
     Concrete,
     /// What the building needs whatever its structure: envelope, access, finishes.
     General,
@@ -82,6 +82,9 @@ pub enum Category {
     Connections,
     Bases,
     Bracing,
+    // concrete
+    ConcreteStairs,
+    Reservoirs,
     // general
     RoofWalls,
     Access,
@@ -92,12 +95,14 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 11] = [
         Category::Splices,
         Category::Connections,
         Category::Bases,
         Category::Bracing,
         Category::SteelPlugins,
+        Category::ConcreteStairs,
+        Category::Reservoirs,
         Category::ConcretePlugins,
         Category::RoofWalls,
         Category::Access,
@@ -110,6 +115,8 @@ impl Category {
             Category::Connections => "comp.cat.connections",
             Category::Bases => "comp.cat.bases",
             Category::Bracing => "comp.cat.bracing",
+            Category::ConcreteStairs => "comp.cat.concrete_stairs",
+            Category::Reservoirs => "comp.cat.reservoirs",
             Category::RoofWalls => "comp.cat.roof_walls",
             Category::Access => "comp.cat.access",
             Category::SteelPlugins | Category::ConcretePlugins | Category::GeneralPlugins => {
@@ -126,7 +133,9 @@ impl Category {
                 Discipline::General
             }
             Category::SteelPlugins => Discipline::Steel,
-            Category::ConcretePlugins => Discipline::Concrete,
+            Category::ConcreteStairs | Category::Reservoirs | Category::ConcretePlugins => {
+                Discipline::Concrete
+            }
         }
     }
 }
@@ -488,6 +497,37 @@ pub const ITEMS: &[Item] = &[
         "rod_end",
         Pick::BraceEnd,
         &["apoio do tensor", "garfo", "olhal", "clevis", "rod end"],
+    ),
+    comp(
+        "concrete_stair",
+        2001,
+        &[C::ConcreteStairs],
+        Pick::TwoPoints,
+        &[
+            "escada",
+            "escada de concreto",
+            "lance",
+            "patamar",
+            "degrau",
+            "stair",
+            "flight",
+            "landing",
+        ],
+    ),
+    comp(
+        "water_tank",
+        2010,
+        &[C::Reservoirs],
+        Pick::TwoPoints,
+        &[
+            "reservatório",
+            "caixa d'água",
+            "caixa dagua",
+            "cisterna",
+            "water tank",
+            "reservoir",
+            "cistern",
+        ],
     ),
     comp(
         "roof_cladding",
@@ -986,6 +1026,94 @@ pub enum ComponentSpec {
         #[serde(default)]
         material: Option<String>,
     },
+    /// A cast-in-place concrete stair (RFC 0012) from `start` (foot of the first flight, middle
+    /// of its first riser line, at the lower floor) towards `end` (plan: the last riser line
+    /// of a straight stair, the far edge of the landing of a U-shaped one; elevation: the upper
+    /// floor). Flights and landings are concrete strips of the stair's width and the waist's
+    /// thickness, analysed with the frame; their foot and top must bear on a beam, a wall or a
+    /// slab. A U-shaped stair's landing bears on `landing_beam` (two columns between which a
+    /// landing beam is built at half height) or on an existing member.
+    ConcreteStair {
+        start: [f64; 3],
+        end: [f64; 3],
+        #[serde(default)]
+        layout: StairLayout,
+        /// Where the second flight of a U-shaped stair runs, looking up the first.
+        #[serde(default)]
+        side: Side,
+        /// Clear width of a flight (m); 1.20 when omitted.
+        #[serde(default)]
+        width: Option<f64>,
+        /// Slab thickness across the slope (m); the horizontal span / 30 (≥ 0.10) when omitted.
+        #[serde(default)]
+        waist: Option<f64>,
+        /// Well between the flights of a U-shaped stair (m); 0.10 when omitted.
+        #[serde(default)]
+        gap: Option<f64>,
+        /// Depth of the landing along the run (m); the width when omitted.
+        #[serde(default)]
+        landing: Option<f64>,
+        /// Largest riser (m); 0.18 when omitted.
+        #[serde(default)]
+        max_riser: Option<f64>,
+        /// Two columns: a landing beam is built between them at the landing's elevation.
+        #[serde(default)]
+        landing_beam: Option<[String; 2]>,
+        /// Section of the landing beam; 0.15 × 0.40 m when omitted.
+        #[serde(default)]
+        landing_beam_section: Option<SectionRef>,
+        /// Finishes on the steps and the landing (Pa, case G); 1000 when omitted.
+        #[serde(default)]
+        finishes: Option<f64>,
+        /// Live load (Pa, case Q); 3000 when omitted (NBR 6120 stairs with public access).
+        #[serde(default)]
+        live_load: Option<f64>,
+        /// Concrete class; C30 (or the workspace's first) when omitted.
+        #[serde(default)]
+        material: Option<String>,
+    },
+    /// An elevated concrete water tank (RFC 0012): bottom slab, four walls and a lid on the
+    /// rectangle whose opposite wall-axis corners are `start` and `end`, from `start`'s
+    /// elevation up `height` (or to `end`'s elevation), and the water as hydrostatic loads in
+    /// case `case` (category silo_reservoir).
+    WaterTank {
+        start: [f64; 3],
+        end: [f64; 3],
+        /// Height from the bottom slab to the lid (m); `end`'s elevation minus `start`'s when
+        /// omitted.
+        #[serde(default)]
+        height: Option<f64>,
+        /// Wall thickness (m); 0.20 when omitted (NBR 6118 13.2.3: 19 cm for walls).
+        #[serde(default)]
+        wall: Option<f64>,
+        /// Bottom slab thickness (m); 0.15 when omitted.
+        #[serde(default)]
+        base: Option<f64>,
+        /// Lid thickness (m); 0.10 when omitted.
+        #[serde(default)]
+        lid: Option<f64>,
+        /// Build the bottom slab; `false` puts the water on the existing slab there.
+        #[serde(default = "yes")]
+        base_slab: bool,
+        /// Build the lid.
+        #[serde(default = "yes")]
+        lid_slab: bool,
+        /// Distance from the water's surface to the lid (m); 0.30 when omitted.
+        #[serde(default)]
+        freeboard: Option<f64>,
+        /// Load case of the water; "A" when omitted, created if missing.
+        #[serde(default)]
+        case: Option<String>,
+        /// Waterproofing and screed on the bottom and the lid (Pa, case G); 1000 when omitted.
+        #[serde(default)]
+        finishes: Option<f64>,
+        /// Live load on the lid (Pa, case Q); 1000 when omitted.
+        #[serde(default)]
+        lid_live_load: Option<f64>,
+        /// Concrete class; C30 (or the workspace's first) when omitted.
+        #[serde(default)]
+        material: Option<String>,
+    },
     /// A component of a plugin package (RFC 0009), built by its process from the picks and
     /// the parameters its manifest declares (defaults fill the missing ones).
     Plugin {
@@ -1013,12 +1141,38 @@ pub enum ComponentSpec {
     },
 }
 
+/// How a concrete stair runs between its floors.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StairLayout {
+    /// One flight from floor to floor.
+    #[default]
+    Straight,
+    /// Two flights side by side, turning on a landing at half height.
+    UTurn,
+}
+
+/// A side, looking along a direction.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    #[default]
+    Left,
+    Right,
+}
+
 impl ComponentSpec {
     pub fn kind(&self) -> &'static str {
         match self {
             ComponentSpec::XBracing { .. } => "x_bracing",
             ComponentSpec::TensionRods { .. } => "tension_rods",
             ComponentSpec::Stair { .. } => "stair",
+            ComponentSpec::ConcreteStair { .. } => "concrete_stair",
+            ComponentSpec::WaterTank { .. } => "water_tank",
             ComponentSpec::Guardrail { .. } => "guardrail",
             ComponentSpec::Cladding { .. } => "cladding",
             ComponentSpec::Plugin { .. } => "plugin",
@@ -1037,7 +1191,8 @@ impl ComponentSpec {
         match self {
             ComponentSpec::XBracing { .. } => "CV",
             ComponentSpec::TensionRods { .. } => "TR",
-            ComponentSpec::Stair { .. } => "ESC",
+            ComponentSpec::Stair { .. } | ComponentSpec::ConcreteStair { .. } => "ESC",
+            ComponentSpec::WaterTank { .. } => "RES",
             ComponentSpec::Guardrail { .. } => "GC",
             ComponentSpec::Cladding { .. } => "PN",
             ComponentSpec::Plugin { .. } => unreachable!("handled above"),
@@ -1095,6 +1250,45 @@ impl ComponentSpec {
                     stringer: None,
                     tread_thickness: None,
                     max_riser: None,
+                    material: None,
+                }
+            }
+            "concrete_stair" => {
+                let (start, end) = pts?;
+                ComponentSpec::ConcreteStair {
+                    start,
+                    end,
+                    layout: StairLayout::Straight,
+                    side: Side::Left,
+                    width: Some(1.2),
+                    waist: None,
+                    gap: Some(0.10),
+                    landing: None,
+                    max_riser: Some(0.18),
+                    landing_beam: None,
+                    landing_beam_section: None,
+                    finishes: Some(1000.0),
+                    live_load: Some(3000.0),
+                    material: None,
+                }
+            }
+            "water_tank" => {
+                let (start, end) = pts?;
+                // two points picked on one plane give the plan; the height is then the default
+                let height = ((end[2] - start[2]).abs() < 0.5).then_some(2.0);
+                ComponentSpec::WaterTank {
+                    start,
+                    end,
+                    height,
+                    wall: Some(0.20),
+                    base: Some(0.15),
+                    lid: Some(0.10),
+                    base_slab: true,
+                    lid_slab: true,
+                    freeboard: Some(0.30),
+                    case: None,
+                    finishes: Some(1000.0),
+                    lid_live_load: Some(1000.0),
                     material: None,
                 }
             }
@@ -1419,6 +1613,12 @@ pub fn expand(
                 parts.push(n);
             }
         }
+        ComponentSpec::ConcreteStair { .. } => {
+            concrete_stair(m, ws, spec, name, &mut cmds, &mut parts)?;
+        }
+        ComponentSpec::WaterTank { .. } => {
+            water_tank(m, ws, spec, name, &mut cmds, &mut parts)?;
+        }
         ComponentSpec::Guardrail {
             start,
             end,
@@ -1595,6 +1795,546 @@ pub fn expand(
         parts,
         non_structural,
     })
+}
+
+// ------------------------------------------------------------------ concrete (RFC 0012)
+
+/// Unit weight of reinforced concrete (N/m³), for the steps cast on a flight.
+const GAMMA_CONCRETE: f64 = 25e3;
+/// Unit weight of water (N/m³).
+const GAMMA_WATER: f64 = 10e3;
+/// How far a support point may lie from a member's axis (m).
+const BEARING_TOL: f64 = 0.02;
+
+/// The concrete class parts are made of: the one given, C30, or the workspace's first.
+fn concrete_class(ws: &Workspace, given: &Option<String>) -> String {
+    given.clone().unwrap_or_else(|| {
+        ws.concrete_classes
+            .iter()
+            .find(|c| **c == "C30")
+            .or(ws.concrete_classes.first())
+            .copied()
+            .unwrap_or("C30")
+            .to_string()
+    })
+}
+
+fn rect(b: f64, h: f64) -> SectionRef {
+    SectionRef::Rectangular { b, h }
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+fn to_segment(p: P, a: P, b: P) -> f64 {
+    let ab = sub(b, a);
+    let l2 = dot(ab, ab);
+    let t = if l2 < 1e-12 {
+        0.0
+    } else {
+        (dot(sub(p, a), ab) / l2).clamp(0.0, 1.0)
+    };
+    len(sub(p, add(a, mul(ab, t))))
+}
+
+/// Whether the plan point (x, y) is inside the polygon (ray casting).
+fn inside(x: f64, y: f64, poly: &[core_bim::Point3]) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + n - 1) % n]);
+        if (a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// Whether something in the model carries a point: the axis of a structural member passes
+/// through it, or a slab at its elevation covers it.
+fn bears(m: &Model, p: P) -> bool {
+    m.elements.values().any(|e| {
+        if e.ext.get(NON_STRUCTURAL).and_then(|v| v.as_bool()) == Some(true) {
+            return false;
+        }
+        if let Some(a) = e.axis() {
+            return to_segment(p, pt(a.start), pt(a.end)) <= BEARING_TOL;
+        }
+        match &e.kind {
+            ElementKind::Slab { outline, .. } => outline
+                .first()
+                .is_some_and(|o| (o.z - p[2]).abs() <= BEARING_TOL && inside(p[0], p[1], outline)),
+            _ => false,
+        }
+    })
+}
+
+/// The name of the level at elevation `z`, if there is one.
+fn level_at(m: &Model, z: f64) -> Option<String> {
+    m.levels
+        .values()
+        .find(|l| (l.elevation - z).abs() < 1e-3)
+        .map(|l| l.name.clone())
+}
+
+/// `create_load_case` for G or Q when the model lacks it.
+fn ensure_case(m: &Model, cmds: &mut Vec<Command>, id: &str) {
+    if !m.load_cases.contains_key(id)
+        && !cmds
+            .iter()
+            .any(|c| matches!(c, Command::CreateLoadCase { id: x, .. } if x == id))
+    {
+        let nature = if id == "G" {
+            LoadNature::Permanent
+        } else {
+            LoadNature::Variable
+        };
+        cmds.push(Command::create_load_case(id, nature, String::new()));
+    }
+}
+
+fn fmt_point(p: P) -> String {
+    format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])
+}
+
+fn concrete_stair(
+    m: &Model,
+    ws: &Workspace,
+    spec: &ComponentSpec,
+    name: &str,
+    cmds: &mut Vec<Command>,
+    parts: &mut Vec<String>,
+) -> Result<(), String> {
+    let ComponentSpec::ConcreteStair {
+        start,
+        end,
+        layout,
+        side,
+        width,
+        waist,
+        gap,
+        landing,
+        max_riser,
+        landing_beam,
+        landing_beam_section,
+        finishes,
+        live_load,
+        material,
+    } = spec
+    else {
+        unreachable!("called for concrete stairs")
+    };
+    let w = width.unwrap_or(1.2);
+    let h_total = end[2] - start[2];
+    let plan = [end[0] - start[0], end[1] - start[1], 0.0];
+    if h_total < 0.5 || len(plan) < 0.5 || w < 0.6 {
+        return Err(
+            "a concrete stair needs at least 0.5 m of rise and run and 0.6 m of width".into(),
+        );
+    }
+    let u = unit(plan);
+    let left = cross([0.0, 0.0, 1.0], u);
+    let max_r = max_riser.unwrap_or(0.18);
+    if !(0.10..=0.25).contains(&max_r) {
+        return Err("the largest riser must be between 0.10 and 0.25 m".into());
+    }
+    let u_turn = *layout == StairLayout::UTurn;
+    let mat = concrete_class(ws, material);
+    let el = |r: &str| -> Result<&core_bim::Element, String> {
+        let id = m.resolve(r).map_err(|e| e.to_string())?;
+        Ok(&m.elements[&id])
+    };
+
+    // risers: an even number in a U-shaped stair, so that the landing is at half height
+    let mut n = (h_total / max_r - 1e-9).ceil().max(2.0) as usize;
+    if u_turn && n % 2 == 1 {
+        n += 1;
+    }
+    let r = h_total / n as f64;
+    let z_land = start[2] + h_total / 2.0;
+    let well = gap.unwrap_or(0.10).max(0.0);
+    let across = mul(
+        left,
+        if *side == Side::Left {
+            w + well
+        } else {
+            -(w + well)
+        },
+    );
+
+    // the run: to the landing beam's line when there is one, else to `end`
+    let mut beam_line: Option<(P, P)> = None;
+    let run = if u_turn {
+        match landing_beam {
+            Some([a, b]) => {
+                let mut ends = vec![];
+                for c in [a, b] {
+                    let e = el(c)?;
+                    if e.member_kind() != Some(MemberKind::Column) {
+                        return Err(format!("{} is not a column", e.label()));
+                    }
+                    let ax = e.axis().ok_or("column without axis")?;
+                    let (lo, hi) = (pt(ax.lower()), pt(ax.upper()));
+                    if !(lo[2] + 0.1..=hi[2] - 0.1).contains(&z_land) {
+                        return Err(format!(
+                            "{} does not reach the landing at {z_land:.2} m",
+                            e.label()
+                        ));
+                    }
+                    ends.push([lo[0], lo[1], z_land]);
+                }
+                let d = sub(ends[1], ends[0]);
+                if len(d) < 0.5 {
+                    return Err("the two landing beam columns must stand apart".into());
+                }
+                if dot(unit(d), u).abs() > 0.02 {
+                    return Err(
+                        "the landing beam must run across the stair (square to the flights)".into(),
+                    );
+                }
+                let t = dot(sub(ends[0], *start), u);
+                beam_line = Some((ends[0], ends[1]));
+                t
+            }
+            None => len(plan),
+        }
+    } else {
+        len(plan)
+    };
+    let depth = landing.unwrap_or(w);
+    let (flight_run, treads) = if u_turn {
+        (run - depth, n / 2 - 1)
+    } else {
+        (run, n - 1)
+    };
+    if flight_run <= 0.0 || treads == 0 {
+        return Err(format!(
+            "no room for the flights: a run of {run:.2} m less the {depth:.2} m landing"
+        ));
+    }
+    let g = flight_run / treads as f64;
+    let blondel = 2.0 * r + g;
+    if r > 0.19 || g < 0.25 || !(0.60..=0.66).contains(&blondel) {
+        let fit = treads as f64 * (0.63 - 2.0 * r).max(0.25) + if u_turn { depth } else { 0.0 };
+        return Err(format!(
+            "{n} risers of {:.0} mm leave goings of {:.0} mm (2r + g = {:.0} mm); \
+             NBR 9077 asks 2r + g between 630 and 640 mm: make the run about {fit:.2} m",
+            r * 1000.0,
+            g * 1000.0,
+            blondel * 1000.0,
+        ));
+    }
+    let h = waist.unwrap_or_else(|| round_up(run / 30.0, 0.01).max(0.10));
+    if !(0.08..=0.40).contains(&h) {
+        return Err("the waist must be between 0.08 and 0.40 m".into());
+    }
+
+    // points: A along the first flight, B along the second
+    let at = |p: P, along: f64, z: f64| -> P {
+        let q = add(p, mul(u, along));
+        [q[0], q[1], z]
+    };
+    let a0 = *start;
+    let b_foot = add(*start, across);
+    let section = rect(w, h);
+    let strip = |n: &str, a: P, b: P, rel: core_bim::Releases| Command::CreateMember {
+        kind: MemberKind::Beam,
+        start: a,
+        end: b,
+        material: mat.clone(),
+        section: section.clone(),
+        name: Some(n.to_string()),
+        level: None,
+        rotation: 0.0,
+        releases: Some(rel),
+        member_type: None,
+    };
+    let pin_start = core_bim::Releases {
+        start: core_bim::EndRelease::PINNED,
+        end: core_bim::EndRelease::RIGID,
+    };
+    let pin_end = core_bim::Releases {
+        start: core_bim::EndRelease::RIGID,
+        end: core_bim::EndRelease::PINNED,
+    };
+    // (part, is a flight)
+    let mut strips: Vec<(String, bool)> = vec![];
+    let mut supports: Vec<P> = vec![a0];
+    if u_turn {
+        if let Some((c0, c1)) = beam_line {
+            let n_vp = format!("{name}-VP");
+            cmds.push(Command::CreateMember {
+                kind: MemberKind::Beam,
+                start: c0,
+                end: c1,
+                material: mat.clone(),
+                section: landing_beam_section.clone().unwrap_or(rect(0.15, 0.40)),
+                name: Some(n_vp.clone()),
+                level: None,
+                rotation: 0.0,
+                releases: None,
+                member_type: None,
+            });
+            parts.push(n_vp);
+        }
+        let a1 = at(a0, flight_run, z_land);
+        let a2 = at(a0, run, z_land);
+        let b1 = at(b_foot, flight_run, z_land);
+        let b2 = at(b_foot, run, z_land);
+        let b0 = [b_foot[0], b_foot[1], end[2]];
+        for (n, a, b, rel, flight) in [
+            ("L1", a0, a1, pin_start, true),
+            ("P1", a1, a2, pin_end, false),
+            ("L2", b1, b0, pin_end, true),
+            ("P2", b1, b2, pin_end, false),
+        ] {
+            let n = format!("{name}-{n}");
+            cmds.push(strip(&n, a, b, rel));
+            strips.push((n, flight));
+        }
+        supports.push(b0);
+        match beam_line {
+            Some((c0, c1)) => {
+                for p in [a2, b2] {
+                    if to_segment(p, c0, c1) > BEARING_TOL {
+                        return Err(format!(
+                            "the landing's edge at {} is off the landing beam: widen the bay \
+                             or move the stair",
+                            fmt_point(p)
+                        ));
+                    }
+                }
+            }
+            None => supports.extend([a2, b2]),
+        }
+    } else {
+        let top = at(a0, run, end[2]);
+        let n = format!("{name}-L1");
+        cmds.push(strip(&n, a0, top, core_bim::Releases::PINNED));
+        strips.push((n, true));
+        supports.push(top);
+    }
+    for p in supports {
+        if !bears(m, p) {
+            return Err(format!(
+                "nothing carries the stair at {}: it needs a beam, a wall or a slab there",
+                fmt_point(p)
+            ));
+        }
+    }
+
+    // loads per horizontal metre: steps and finishes (G), live load (Q)
+    let fin = finishes.unwrap_or(1000.0);
+    let live = live_load.unwrap_or(3000.0);
+    ensure_case(m, cmds, "G");
+    ensure_case(m, cmds, "Q");
+    for (n, flight) in &strips {
+        let g_load = (if *flight {
+            GAMMA_CONCRETE * r / 2.0
+        } else {
+            0.0
+        } + fin)
+            * w;
+        for (case, q) in [("G", g_load), ("Q", live * w)] {
+            if q > 0.0 {
+                let mut c = Command::uniform_load(n, case, q, LoadDirection::Gravity);
+                if let Command::AddMemberLoad { projected, .. } = &mut c {
+                    *projected = *flight;
+                }
+                cmds.push(c);
+            }
+        }
+        // a strip of a one-way slab: slab bars and slab checks, not a beam's (RFC 0012)
+        cmds.push(Command::SetExtension {
+            element: n.clone(),
+            key: concrete_domain::slab::STRIP_EXT.into(),
+            value: true.into(),
+        });
+        parts.push(n.clone());
+    }
+    Ok(())
+}
+
+fn water_tank(
+    m: &Model,
+    ws: &Workspace,
+    spec: &ComponentSpec,
+    name: &str,
+    cmds: &mut Vec<Command>,
+    parts: &mut Vec<String>,
+) -> Result<(), String> {
+    use core_bim::{LoadCategory, PanelLoadDirection, PanelLoadKind};
+    let ComponentSpec::WaterTank {
+        start,
+        end,
+        height,
+        wall,
+        base,
+        lid,
+        base_slab,
+        lid_slab,
+        freeboard,
+        case,
+        finishes,
+        lid_live_load,
+        material,
+    } = spec
+    else {
+        unreachable!("called for water tanks")
+    };
+    let (x0, x1) = (start[0].min(end[0]), start[0].max(end[0]));
+    let (y0, y1) = (start[1].min(end[1]), start[1].max(end[1]));
+    let zb = start[2];
+    let hgt = height.unwrap_or(end[2] - start[2]);
+    if x1 - x0 < 0.5 || y1 - y0 < 0.5 || hgt < 0.5 {
+        return Err("a water tank needs at least 0.5 m of length, width and height".into());
+    }
+    let zt = zb + hgt;
+    let fb = freeboard.unwrap_or(0.30);
+    let hw = hgt - fb;
+    if !(fb >= 0.0 && hw > 0.05) {
+        return Err("the freeboard leaves no water in the tank".into());
+    }
+    let zs = zb + hw;
+    let (tw, tb, tl) = (
+        wall.unwrap_or(0.20),
+        base.unwrap_or(0.15),
+        lid.unwrap_or(0.10),
+    );
+    let mat = concrete_class(ws, material);
+    let outline = vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let case = case.clone().unwrap_or_else(|| "A".into());
+    let level = |z: f64, tag: &str, cmds: &mut Vec<Command>| -> String {
+        level_at(m, z).unwrap_or_else(|| {
+            let n = format!("{name} {tag}");
+            cmds.push(Command::CreateLevel {
+                name: n.clone(),
+                elevation: z,
+            });
+            n
+        })
+    };
+    let panel = |element: &str, case: &str, kind: PanelLoadKind, q: f64| Command::AddPanelLoad {
+        element: element.to_string(),
+        case: case.to_string(),
+        kind,
+        direction: PanelLoadDirection::Normal,
+        q: Some(q),
+        q2: None,
+        points: vec![],
+        gamma: None,
+        z0: None,
+        dt: None,
+        dt_t: None,
+    };
+    let hydro = |element: &str, points: Vec<[f64; 2]>| Command::AddPanelLoad {
+        element: element.to_string(),
+        case: case.clone(),
+        kind: PanelLoadKind::Hydrostatic,
+        direction: PanelLoadDirection::Normal,
+        q: Some(0.0),
+        q2: None,
+        points,
+        gamma: Some(GAMMA_WATER),
+        z0: Some(zs),
+        dt: None,
+        dt_t: None,
+    };
+    // where the water stands: the tank's own bottom, or the slab already there
+    let floor = if *base_slab {
+        let lv = level(zb, "bottom", cmds);
+        let n = format!("{name}-F");
+        cmds.push(Command::CreateSlab {
+            level: lv,
+            outline: outline.clone(),
+            thickness: tb,
+            material: mat.clone(),
+            name: Some(n.clone()),
+        });
+        parts.push(n.clone());
+        n
+    } else {
+        let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        m.elements
+            .values()
+            .find(|e| match &e.kind {
+                ElementKind::Slab { outline, .. } => outline
+                    .first()
+                    .is_some_and(|o| (o.z - zb).abs() < 1e-3 && inside(cx, cy, outline)),
+                _ => false,
+            })
+            .map(|e| e.id.to_string())
+            .ok_or_else(|| format!("no slab at {zb:.2} m under the tank: build its bottom slab"))?
+    };
+    // walls walked clockwise in plan: each wall's local z (its left) points out of the tank
+    let corners = [[x0, y0], [x0, y1], [x1, y1], [x1, y0]];
+    for i in 0..4 {
+        let n = format!("{name}-PA{}", i + 1);
+        cmds.push(Command::CreateWall {
+            start: corners[i],
+            end: corners[(i + 1) % 4],
+            base: zb,
+            top: zt,
+            thickness: tw,
+            material: mat.clone(),
+            name: Some(n.clone()),
+            level: None,
+        });
+        parts.push(n);
+    }
+    if *lid_slab {
+        let lv = level(zt, "top", cmds);
+        let n = format!("{name}-T");
+        cmds.push(Command::CreateSlab {
+            level: lv,
+            outline: outline.clone(),
+            thickness: tl,
+            material: mat.clone(),
+            name: Some(n.clone()),
+        });
+        parts.push(n);
+    }
+    // the water: a variable action of the contents of a reservoir (γ truncated, ψ = 1.0)
+    if !m.load_cases.contains_key(&case) {
+        let mut c =
+            Command::create_load_case(case.clone(), LoadNature::Variable, "Water in the reservoir");
+        if let Command::CreateLoadCase { category, .. } = &mut c {
+            *category = Some(LoadCategory::SiloReservoir);
+        }
+        cmds.push(c);
+    }
+    for i in 0..4 {
+        cmds.push(hydro(&format!("{name}-PA{}", i + 1), vec![]));
+    }
+    // on the floor: the pressure at the bottom, over the tank's footprint
+    let footprint = if *base_slab { vec![] } else { outline.clone() };
+    cmds.push(hydro(&floor, footprint.clone()));
+    ensure_case(m, cmds, "G");
+    ensure_case(m, cmds, "Q");
+    let fin = finishes.unwrap_or(1000.0);
+    if fin > 0.0 {
+        let mut c = panel(&floor, "G", PanelLoadKind::Pressure, fin);
+        if let Command::AddPanelLoad { points, .. } = &mut c {
+            *points = footprint;
+        }
+        cmds.push(c);
+        if *lid_slab {
+            cmds.push(panel(
+                &format!("{name}-T"),
+                "G",
+                PanelLoadKind::Pressure,
+                fin,
+            ));
+        }
+    }
+    let live = lid_live_load.unwrap_or(1000.0);
+    if *lid_slab && live > 0.0 {
+        cmds.push(panel(
+            &format!("{name}-T"),
+            "Q",
+            PanelLoadKind::Pressure,
+            live,
+        ));
+    }
+    Ok(())
 }
 
 /// The component an element is a part of: (id, extension value).

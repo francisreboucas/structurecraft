@@ -184,7 +184,7 @@ impl DesignCode for Is456 {
     }
 
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
-        if matches!(ctx.element.kind, core_bim::ElementKind::Slab { .. }) {
+        if slab::is_slab_like(ctx.element) {
             let Some(c) = material::grade(&ctx.element.material.grade) else {
                 return vec![];
             };

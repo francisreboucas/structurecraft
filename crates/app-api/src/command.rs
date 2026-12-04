@@ -454,11 +454,14 @@ pub enum Command {
         thickness: f64,
     },
     /// An assembled component (Applications and components): X bracing, tension rods, a
-    /// stair, a guardrail or cladding panels, built of ordinary parts (members, plates,
-    /// connections, loads) tagged `component.part`, e.g.
-    /// `{"op": "create_component", "spec": {"component": "stair", "start": [0, 0, 0],
-    /// "end": [4, 0, 3]}}`. `name` is the component's mark (its parts are `<name>-…`); the
-    /// next free one of its kind (CV1, TR1, ESC1, GC1, PN1) when omitted.
+    /// steel stair, a guardrail, cladding panels, a concrete stair or a water tank (RFC 0012),
+    /// built of ordinary parts (members, plates, slabs, walls, connections, loads) tagged
+    /// `component.part`, e.g. `{"op": "create_component", "spec": {"component": "stair",
+    /// "start": [0, 0, 0], "end": [4, 0, 3]}}` or `{"op": "create_component", "spec":
+    /// {"component": "concrete_stair", "layout": "u_turn", "start": [0, 0.65, 0], "end":
+    /// [3.6, 0.65, 3], "landing_beam": ["P2", "P4"]}}`. `name` is the component's mark (its
+    /// parts are `<name>-…`); the next free one of its kind (CV1, TR1, ESC1, GC1, PN1, RES1)
+    /// when omitted.
     CreateComponent {
         spec: crate::components::ComponentSpec,
         #[serde(default)]
@@ -1012,11 +1015,15 @@ pub const COMMANDS: &[CommandSpec] = &[
             "tirante",
             "telha",
             "painel",
+            "reservatório",
+            "caixa d'água",
             "component",
             "stair",
             "guardrail",
             "bracing",
             "cladding",
+            "water tank",
+            "reservoir",
         ],
     },
     CommandSpec {

@@ -185,6 +185,44 @@ pub fn checks(
     };
     let dmax = model.detailing.concrete.aggregate();
     match (&e.kind, e.member_kind()) {
+        // slabs, and the one-way strips of stairs (RFC 0012) before the beams
+        _ if concrete_domain::slab::is_slab_like(e) => {
+            if let Some(r) = concrete_domain::slab::get(e) {
+                let t = match (&e.kind, e.section()) {
+                    (ElementKind::Slab { thickness, .. }, _) => *thickness,
+                    (_, Some(SectionRef::Rectangular { h, .. })) => *h,
+                    _ => 0.0,
+                };
+                let (max, clause, formula) = match code {
+                    BarCode::Nbr6118 => ((2.0 * t).min(0.20), "20.1", "min(2·h; 20 cm)"),
+                    BarCode::Aci318 => ((2.0 * t).min(0.45), "8.7.2.2", "min(2·h; 18 in)"),
+                    BarCode::Ec2 => ((3.0 * t).min(0.40), "9.3.1.1(3)", "min(3·h; 400 mm)"),
+                    BarCode::Is456 => ((3.0 * t).min(0.30), "26.3.3", "min(3·d; 300 mm)"),
+                };
+                for (what, l) in [
+                    ("bottom X", Some(r.bottom_x)),
+                    ("bottom Y", Some(r.bottom_y)),
+                    ("top X", r.top_x),
+                    ("top Y", r.top_y),
+                ] {
+                    let Some(l) = l.filter(|l| l.mesh.is_none()) else {
+                        continue;
+                    };
+                    out.push(
+                        clause,
+                        "check.bar_max_spacing",
+                        what,
+                        l.spacing,
+                        max,
+                        &[],
+                        vec![
+                            len("s", "step.bar_spacing", "", l.spacing),
+                            len("smax", "step.bar_spacing_max", formula, max),
+                        ],
+                    );
+                }
+            }
+        }
         (
             ElementKind::Member {
                 section: SectionRef::Rectangular { b, .. },
@@ -231,39 +269,6 @@ pub fn checks(
                         BarCode::Ec2 => (0.40, "9.6.3(2)", "400 mm"),
                         BarCode::Is456 => ((3.0 * b).min(0.45), "32.5", "min(3·t; 450 mm)"),
                         BarCode::Nbr6118 => continue,
-                    };
-                    out.push(
-                        clause,
-                        "check.bar_max_spacing",
-                        what,
-                        l.spacing,
-                        max,
-                        &[],
-                        vec![
-                            len("s", "step.bar_spacing", "", l.spacing),
-                            len("smax", "step.bar_spacing_max", formula, max),
-                        ],
-                    );
-                }
-            }
-        }
-        (ElementKind::Slab { thickness, .. }, _) => {
-            if let Some(r) = concrete_domain::slab::get(e) {
-                let t = *thickness;
-                let (max, clause, formula) = match code {
-                    BarCode::Nbr6118 => ((2.0 * t).min(0.20), "20.1", "min(2·h; 20 cm)"),
-                    BarCode::Aci318 => ((2.0 * t).min(0.45), "8.7.2.2", "min(2·h; 18 in)"),
-                    BarCode::Ec2 => ((3.0 * t).min(0.40), "9.3.1.1(3)", "min(3·h; 400 mm)"),
-                    BarCode::Is456 => ((3.0 * t).min(0.30), "26.3.3", "min(3·d; 300 mm)"),
-                };
-                for (what, l) in [
-                    ("bottom X", Some(r.bottom_x)),
-                    ("bottom Y", Some(r.bottom_y)),
-                    ("top X", r.top_x),
-                    ("top Y", r.top_y),
-                ] {
-                    let Some(l) = l.filter(|l| l.mesh.is_none()) else {
-                        continue;
                     };
                     out.push(
                         clause,

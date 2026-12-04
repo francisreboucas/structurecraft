@@ -254,6 +254,92 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
         .filter(|e| e.material.family == MaterialFamily::Concrete)
     {
         match (&e.kind, e.member_kind()) {
+            // slabs, and the one-way strips of stairs (RFC 0012) before the beams
+            _ if concrete_domain::slab::is_slab_like(e) => {
+                let key = concrete_domain::slab::EXT_KEY;
+                let cover = concrete_domain::slab::get(e).map_or(0.025, |r| r.cover);
+                if let Some(series) = mesh_series_for(model, e) {
+                    slab_mesh(&mut out, e, series, cover, &check);
+                    continue;
+                }
+                let mut mesh: Vec<BarLayer> = MESH_BARS
+                    .iter()
+                    .flat_map(|d| MESH_SPACINGS.iter().map(move |s| BarLayer::bars(*d, *s)))
+                    .collect();
+                mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
+                let big = *mesh.last().expect("mesh");
+                let mut r = SlabReinforcement {
+                    bottom_x: big,
+                    bottom_y: big,
+                    top_x: Some(big),
+                    top_y: Some(big),
+                    cover,
+                    grade: kept(e, key, "grade"),
+                    top_bars: e
+                        .ext
+                        .get(key)
+                        .and_then(|v| v.get("top_bars"))
+                        .and_then(|v| serde_json::from_value(v.clone()).ok()),
+                };
+                let try_r = |r: &SlabReinforcement| {
+                    check(&with_ext(e, key, serde_json::to_value(r).expect("json")))
+                };
+                let (bx, ok1) = first_passing(&mesh, |l| {
+                    try_r(&SlabReinforcement {
+                        bottom_x: *l,
+                        ..r.clone()
+                    })
+                });
+                r.bottom_x = bx;
+                let (by, ok2) = first_passing(&mesh, |l| {
+                    try_r(&SlabReinforcement {
+                        bottom_y: *l,
+                        ..r.clone()
+                    })
+                });
+                r.bottom_y = by;
+                let tops: Vec<Option<BarLayer>> = std::iter::once(None)
+                    .chain(mesh.iter().copied().map(Some))
+                    .collect();
+                let (tx, ok3) = first_passing(&tops, |l| {
+                    try_r(&SlabReinforcement {
+                        top_x: *l,
+                        ..r.clone()
+                    })
+                });
+                r.top_x = tx;
+                let (ty, ok4) = first_passing(&tops, |l| {
+                    try_r(&SlabReinforcement {
+                        top_y: *l,
+                        ..r.clone()
+                    })
+                });
+                r.top_y = ty;
+                let layer = |l: Option<BarLayer>| {
+                    l.map_or("—".to_string(), |l| {
+                        format!("ϕ{} @ {:.0}", mm(l.diameter), l.spacing * 1000.0)
+                    })
+                };
+                let line = format!(
+                    "{}: bottom X {}, bottom Y {}, top X {}, top Y {}",
+                    e.label(),
+                    layer(Some(r.bottom_x)),
+                    layer(Some(r.bottom_y)),
+                    layer(r.top_x),
+                    layer(r.top_y)
+                );
+                let whole = passes(&check(&with_ext(
+                    e,
+                    key,
+                    serde_json::to_value(&r).expect("json"),
+                )));
+                if ok1 && ok2 && ok3 && ok4 && whole {
+                    out.designed.push(line);
+                } else {
+                    out.unresolved.push(line);
+                }
+                set(&mut out, e, key, serde_json::to_value(&r).expect("json"));
+            }
             (
                 ElementKind::Member {
                     section: SectionRef::Rectangular { b, .. },
@@ -443,91 +529,6 @@ pub fn design(session: &mut Session, code: &str) -> Result<Detailing, ApiError> 
                     out.unresolved.push(line);
                 }
                 set(&mut out, e, key, serde_json::to_value(&c).expect("json"));
-            }
-            (ElementKind::Slab { .. }, _) => {
-                let key = concrete_domain::slab::EXT_KEY;
-                let cover = concrete_domain::slab::get(e).map_or(0.025, |r| r.cover);
-                if let Some(series) = mesh_series_for(model, e) {
-                    slab_mesh(&mut out, e, series, cover, &check);
-                    continue;
-                }
-                let mut mesh: Vec<BarLayer> = MESH_BARS
-                    .iter()
-                    .flat_map(|d| MESH_SPACINGS.iter().map(move |s| BarLayer::bars(*d, *s)))
-                    .collect();
-                mesh.sort_by(|a, b| a.area().total_cmp(&b.area()));
-                let big = *mesh.last().expect("mesh");
-                let mut r = SlabReinforcement {
-                    bottom_x: big,
-                    bottom_y: big,
-                    top_x: Some(big),
-                    top_y: Some(big),
-                    cover,
-                    grade: kept(e, key, "grade"),
-                    top_bars: e
-                        .ext
-                        .get(key)
-                        .and_then(|v| v.get("top_bars"))
-                        .and_then(|v| serde_json::from_value(v.clone()).ok()),
-                };
-                let try_r = |r: &SlabReinforcement| {
-                    check(&with_ext(e, key, serde_json::to_value(r).expect("json")))
-                };
-                let (bx, ok1) = first_passing(&mesh, |l| {
-                    try_r(&SlabReinforcement {
-                        bottom_x: *l,
-                        ..r.clone()
-                    })
-                });
-                r.bottom_x = bx;
-                let (by, ok2) = first_passing(&mesh, |l| {
-                    try_r(&SlabReinforcement {
-                        bottom_y: *l,
-                        ..r.clone()
-                    })
-                });
-                r.bottom_y = by;
-                let tops: Vec<Option<BarLayer>> = std::iter::once(None)
-                    .chain(mesh.iter().copied().map(Some))
-                    .collect();
-                let (tx, ok3) = first_passing(&tops, |l| {
-                    try_r(&SlabReinforcement {
-                        top_x: *l,
-                        ..r.clone()
-                    })
-                });
-                r.top_x = tx;
-                let (ty, ok4) = first_passing(&tops, |l| {
-                    try_r(&SlabReinforcement {
-                        top_y: *l,
-                        ..r.clone()
-                    })
-                });
-                r.top_y = ty;
-                let layer = |l: Option<BarLayer>| {
-                    l.map_or("—".to_string(), |l| {
-                        format!("ϕ{} @ {:.0}", mm(l.diameter), l.spacing * 1000.0)
-                    })
-                };
-                let line = format!(
-                    "{}: bottom X {}, bottom Y {}, top X {}, top Y {}",
-                    e.label(),
-                    layer(Some(r.bottom_x)),
-                    layer(Some(r.bottom_y)),
-                    layer(r.top_x),
-                    layer(r.top_y)
-                );
-                let whole = passes(&check(&with_ext(
-                    e,
-                    key,
-                    serde_json::to_value(&r).expect("json"),
-                )));
-                if ok1 && ok2 && ok3 && ok4 && whole {
-                    out.designed.push(line);
-                } else {
-                    out.unresolved.push(line);
-                }
-                set(&mut out, e, key, serde_json::to_value(&r).expect("json"));
             }
             (ElementKind::Member { .. }, Some(MemberKind::Wall)) => {
                 // the lightest mesh on both faces that passes the wall's checks

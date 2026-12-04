@@ -2,6 +2,10 @@
 //! moments per metre of width): flexure of the bottom and top reinforcement in X and Y, checked
 //! per metre with each code's section strength, and deflection relative to the supports. The
 //! bars come from `concrete.slab_reinforcement`; without them each code's minimum is assumed.
+//!
+//! A member tagged [`STRIP_EXT`] is a strip of a one-way slab (RFC 0012: the flights and
+//! landings of a concrete stair): it is checked the same way, its moments divided by its width
+//! and its bars along it being the X layers.
 
 use analysis_engine::{MemberResult, grillage::StripDir};
 use core_bim::{Element, ElementKind, LimitState};
@@ -10,6 +14,19 @@ use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
 pub const EXT_KEY: &str = "concrete.slab_reinforcement";
+/// Extension (`true`) on a rectangular member that is a strip of a one-way slab, `b` wide and
+/// `h` thick (RFC 0012): it takes slab reinforcement and slab checks instead of a beam's.
+pub const STRIP_EXT: &str = "concrete.slab_strip";
+
+/// Whether a member is a one-way slab strip ([`STRIP_EXT`]).
+pub fn is_strip(e: &Element) -> bool {
+    e.member_kind().is_some() && e.ext.get(STRIP_EXT).and_then(|v| v.as_bool()) == Some(true)
+}
+
+/// Whether an element is designed as a slab: a slab, or a one-way slab strip.
+pub fn is_slab_like(e: &Element) -> bool {
+    matches!(e.kind, ElementKind::Slab { .. }) || is_strip(e)
+}
 
 /// A layer of bars: diameter and spacing (m); or one direction of a welded mesh,
 /// `{"mesh": "Q 138"}` (RFC 0011 §7), whose diameter and spacing are its wires': the long
@@ -212,15 +229,31 @@ const DEFAULT_COVER: f64 = 0.025;
 const DEFAULT_BAR: f64 = 0.008;
 
 pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
-    let ElementKind::Slab { thickness: h, .. } = ctx.element.kind else {
-        return vec![];
+    // a slab's thickness, or a one-way strip's thickness and width
+    let (h, width) = match (&ctx.element.kind, ctx.element.section()) {
+        (ElementKind::Slab { thickness, .. }, _) => (*thickness, None),
+        (_, Some(core_bim::SectionRef::Rectangular { b, h })) if is_strip(ctx.element) => {
+            (*h, Some(*b))
+        }
+        _ => return vec![],
+    };
+    let per_metre = width.unwrap_or(1.0);
+    let basis = if width.is_some() {
+        "note.slab_strip"
+    } else {
+        "note.slab_grillage"
     };
     let rebar = get(ctx.element);
     let mut out = vec![];
+    // a strip's whole-member rows act along it (X); a slab's come per grillage direction
+    let in_dir = |r: &MemberResult, dir: StripDir| match width {
+        Some(_) => dir == StripDir::X && r.strip.is_none(),
+        None => r.strip.map(|s| s.dir) == Some(dir),
+    };
     let row = |dir: StripDir, ls: LimitState, f: &dyn Fn(&MemberResult) -> f64| {
         ctx.results
             .iter()
-            .filter(|r| r.limit_state == ls && r.strip.map(|s| s.dir) == Some(dir))
+            .filter(|r| r.limit_state == ls && in_dir(r, dir))
             .max_by(|a, b| f(a).total_cmp(&f(b)))
             .copied()
     };
@@ -234,7 +267,7 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
         let Some(r) = row(dir, LimitState::Uls, &pick) else {
             continue;
         };
-        let m = pick(r);
+        let m = pick(r) / per_metre;
         if m <= 0.0 {
             continue;
         }
@@ -259,7 +292,7 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
         };
         let d = h - cover - inner - dia / 2.0;
         let (as_min, min_formula) = (rules.as_min)(h, d);
-        let mut notes: Vec<&str> = vec!["note.slab_grillage"];
+        let mut notes: Vec<&str> = vec![basis];
         let (as_, label, formula) = match layer {
             Some(l) => {
                 if l.area() < as_min {
@@ -340,7 +373,7 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
                 Quantity::Deflection,
                 r.deflection,
                 lim,
-                &["note.elastic_uncracked", "note.slab_grillage"],
+                &["note.elastic_uncracked", basis],
             )
             .with_steps(vec![
                 S::q("L", "step.span", "strip span", r.length, Quantity::Length),

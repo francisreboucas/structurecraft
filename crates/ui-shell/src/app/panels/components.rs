@@ -339,6 +339,20 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
             (-30.0, 22.0),
             vec![],
         ),
+        Pick::TwoPoints if item.id == "concrete_stair" => (
+            [("V0", 0.0), ("V1", 4.5)]
+                .into_iter()
+                .map(|(n, x)| {
+                    let z = if x > 0.0 { 3.0 } else { 0.0 };
+                    cmd(serde_json::json!({"op": "create_member", "kind": "beam",
+                        "start": [x, -0.8, z], "end": [x, 0.8, z], "material": "C30",
+                        "section": {"type": "rectangular", "b": 0.15, "h": 0.4}, "name": n}))
+                })
+                .collect(),
+            (-35.0, 22.0),
+            vec![],
+        ),
+        Pick::TwoPoints if item.id == "water_tank" => (vec![], (-40.0, 25.0), vec![]),
         Pick::Nothing => (vec![], (-45.0, 25.0), vec![]),
         Pick::TwoPoints => (
             vec![member(
@@ -377,6 +391,8 @@ fn thumb_model(item: &Item) -> Option<(Model, f64, f64, bool)> {
     } else {
         let pts: &[[f64; 3]] = match item.id {
             "stair" => &[[0.0, 0.0, 0.0], [3.6, 0.0, 2.4]],
+            "concrete_stair" => &[[0.0, 0.0, 0.0], [4.5, 0.0, 3.0]],
+            "water_tank" => &[[0.0, 0.0, 0.0], [3.0, 2.0, 2.0]],
             "guardrail" => &[[0.0, 0.0, 0.125], [3.0, 0.0, 0.125]],
             _ => &[],
         };
@@ -1540,7 +1556,18 @@ fn is_length(key: &str) -> bool {
             | "max_riser"
             | "spacing"
             | "overhang"
+            | "waist"
+            | "landing"
+            | "wall"
+            | "base"
+            | "lid"
+            | "freeboard"
     )
+}
+
+/// Keys that are area loads (Pa, shown in kPa).
+fn is_pressure(key: &str) -> bool {
+    matches!(key, "finishes" | "live_load" | "lid_live_load")
 }
 
 /// Keys whose value is a plate thickness of the series.
@@ -1807,6 +1834,21 @@ fn value_row(
         J::Bool(b) => {
             ui.checkbox(b, "");
         }
+        J::Number(n) if is_pressure(key) => {
+            let mut kpa = n.as_f64().unwrap_or(0.0) / 1000.0;
+            if ui
+                .add_sized(
+                    [w, h],
+                    egui::DragValue::new(&mut kpa)
+                        .range(0.0..=100.0)
+                        .speed(0.05)
+                        .suffix(" kPa"),
+                )
+                .changed()
+            {
+                *v = (kpa * 1000.0).into();
+            }
+        }
         J::Number(n) => {
             let x = n.as_f64().unwrap_or(0.0);
             if matches!(key, "rows" | "cols") {
@@ -1879,11 +1921,13 @@ fn value_row(
                 });
             *s = chosen;
         }
-        J::String(s) if matches!(key, "anchor_shape" | "layout") => {
-            let options: &[&str] = if key == "anchor_shape" {
-                &["straight", "j_hook", "l_hook", "headed"]
-            } else {
-                &["web", "flanges", "both"]
+        J::String(s) if matches!(key, "anchor_shape" | "layout" | "side") => {
+            let options: &[&str] = match key {
+                "anchor_shape" => &["straight", "j_hook", "l_hook", "headed"],
+                "side" => &["left", "right"],
+                // a concrete stair's layout, or the stiffeners' of a base plate
+                _ if matches!(s.as_str(), "straight" | "u_turn") => &["straight", "u_turn"],
+                _ => &["web", "flanges", "both"],
             };
             let mut chosen = s.clone();
             egui::ComboBox::from_id_salt(("comp-enum", key))
@@ -1925,7 +1969,18 @@ fn value_row(
         J::Null
             if matches!(
                 key,
-                "section" | "stringer" | "post" | "rail" | "material" | "diameter"
+                "section"
+                    | "stringer"
+                    | "post"
+                    | "rail"
+                    | "material"
+                    | "diameter"
+                    | "waist"
+                    | "landing"
+                    | "landing_beam"
+                    | "landing_beam_section"
+                    | "height"
+                    | "case"
             ) =>
         {
             ui.label(RichText::new(tr(l, "comp.ui.default")).weak());

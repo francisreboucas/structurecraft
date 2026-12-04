@@ -1725,6 +1725,9 @@ impl Session {
                         Op::Insert {
                             after: Entity::MemberLoad(l),
                         } => Some(l.id.to_string()),
+                        Op::Insert {
+                            after: Entity::PanelLoad(l),
+                        } => Some(l.id.to_string()),
                         _ => None,
                     })
                     .collect();
@@ -1809,6 +1812,13 @@ impl Session {
                     if ids.contains(&l.element) || recorded.contains(&l.id.to_string()) {
                         ops.push(Op::Delete {
                             before: Entity::MemberLoad(l.clone()),
+                        });
+                    }
+                }
+                for l in m.panel_loads.values() {
+                    if ids.contains(&l.element) || recorded.contains(&l.id.to_string()) {
+                        ops.push(Op::Delete {
+                            before: Entity::PanelLoad(l.clone()),
                         });
                     }
                 }
@@ -4776,7 +4786,7 @@ mod tests {
         // 2 braces + 4 gussets; 2 rods + 4 rod ends
         assert_eq!(components::parts(m, "CV1").len(), 6);
         assert_eq!(components::parts(m, "TR1").len(), 6);
-        let esc = components::parts(m, "ESC1");
+        let esc = crate::components::parts(m, "ESC1");
         // 17 risers of 176 mm: 2 stringers + 16 treads
         assert_eq!(esc.len(), 18, "{esc:?}");
         let gc = components::parts(m, "GC1");
@@ -4844,6 +4854,209 @@ mod tests {
         let steep = create(serde_json::json!({"component": "stair", "start": [0, 0, 0],
             "end": [0.5, 0, 3]}));
         assert!(s.execute(&[steep], &h).is_err());
+    }
+
+    /// A concrete frame around a stairwell: columns at the corners of `x` by `y`, beams at
+    /// every elevation of `zs` along the four sides.
+    fn concrete_bay(x: f64, y: f64, zs: &[f64]) -> Vec<Command> {
+        let mut cmds: Vec<Command> = vec![];
+        let top = *zs.last().unwrap();
+        for (i, (cx, cy)) in [(0.0, 0.0), (x, 0.0), (0.0, y), (x, y)]
+            .into_iter()
+            .enumerate()
+        {
+            cmds.push(
+                serde_json::from_value(serde_json::json!({"op": "create_member",
+                    "kind": "column", "start": [cx, cy, 0.0], "end": [cx, cy, top],
+                    "material": "C30", "section": {"type": "rectangular", "b": 0.2, "h": 0.4},
+                    "name": format!("P{}", i + 1)}))
+                .unwrap(),
+            );
+        }
+        for (k, z) in zs.iter().enumerate() {
+            for (j, (a, b)) in [
+                ([0.0, 0.0], [x, 0.0]),
+                ([0.0, y], [x, y]),
+                ([0.0, 0.0], [0.0, y]),
+                ([x, 0.0], [x, y]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                cmds.push(
+                    serde_json::from_value(serde_json::json!({"op": "create_member",
+                        "kind": "beam", "start": [a[0], a[1], z], "end": [b[0], b[1], z],
+                        "material": "C30",
+                        "section": {"type": "rectangular", "b": 0.15, "h": 0.4},
+                        "name": format!("V{k}{j}")}))
+                    .unwrap(),
+                );
+            }
+        }
+        cmds
+    }
+
+    /// RFC 0012: a U-shaped concrete stair with its landing beam between two columns, and a
+    /// water tank on the stairwell: both are analysed with the frame, and deleting them takes
+    /// away every part and load (the water's level stays).
+    #[test]
+    fn concrete_stairs_and_water_tanks() {
+        let create = |spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({"op": "create_component",
+                "spec": spec}))
+            .unwrap()
+        };
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let mut cmds = vec![Command::CreateLevel {
+            name: "Roof".into(),
+            elevation: 3.0,
+        }];
+        cmds.extend(concrete_bay(3.6, 2.6, &[0.0, 3.0]));
+        // the columns go up to the tank's lid
+        s.execute(&cmds, &h).unwrap();
+        for i in 1..=4 {
+            let c = s.model().resolve(&format!("P{i}")).unwrap();
+            let a = s.model().elements[&c].axis().unwrap();
+            let (x, y) = (a.start.x, a.start.y);
+            s.execute(
+                &[Command::SetAxis {
+                    element: format!("P{i}"),
+                    start: [x, y, 0.0],
+                    end: [x, y, 5.0],
+                }],
+                &h,
+            )
+            .unwrap();
+        }
+        let loads = s.model().member_loads.len();
+        s.execute(
+            &[
+                create(
+                    serde_json::json!({"component": "concrete_stair", "layout": "u_turn",
+                    "start": [0, 0.65, 0], "end": [3.6, 0.65, 3], "landing_beam": ["P2", "P4"]}),
+                ),
+                create(
+                    serde_json::json!({"component": "water_tank", "start": [0, 0, 3],
+                    "end": [3.6, 2.6, 5]}),
+                ),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        let esc = crate::components::parts(m, "ESC1");
+        // two flights, two half landings and the landing beam
+        assert_eq!(esc.len(), 5, "{esc:?}");
+        let flight = &m.elements[&m.resolve("ESC1-L1").unwrap()];
+        let ax = flight.axis().unwrap();
+        // 18 risers of 167 mm, 8 goings of 300 mm per flight: the landing at 1.5 m
+        assert!((ax.end.z - 1.5).abs() < 1e-9 && (ax.end.x - 2.4).abs() < 1e-9);
+        assert_eq!(
+            flight.section(),
+            Some(&SectionRef::Rectangular { b: 1.2, h: 0.12 })
+        );
+        assert!(concrete_domain::slab::is_strip(flight));
+        let vp = &m.elements[&m.resolve("ESC1-VP").unwrap()];
+        assert!((vp.axis().unwrap().start.z - 1.5).abs() < 1e-9);
+        // the steps (25 kN/m³ · r/2) and finishes in G, per horizontal metre, on 1.2 m
+        let g = m
+            .member_loads
+            .values()
+            .find(|l| l.element == flight.id && l.case == "G")
+            .unwrap();
+        assert!(g.projected);
+        assert!((g.q - (25e3 * (3.0 / 18.0) / 2.0 + 1000.0) * 1.2).abs() < 1e-6);
+        // the tank: bottom, four walls, lid; the water a reservoir action
+        let res = crate::components::parts(m, "RES1");
+        assert_eq!(res.len(), 6);
+        assert_eq!(
+            m.load_cases["A"].category,
+            Some(core_bim::LoadCategory::SiloReservoir)
+        );
+        assert!(m.levels.values().any(|l| l.name == "RES1 top"));
+        let water: Vec<_> = m.panel_loads.values().filter(|l| l.case == "A").collect();
+        assert_eq!(water.len(), 5);
+        assert!(water.iter().all(|l| l.z0 == Some(4.7)));
+
+        let (l1, vp) = (
+            s.model().resolve("ESC1-L1").unwrap(),
+            s.model().resolve("ESC1-VP").unwrap(),
+        );
+        let r = s.analyze();
+        assert!(
+            !r.warnings
+                .iter()
+                .any(|w| w.contains("singular") || w.contains("mechanism")),
+            "{:?}",
+            r.warnings
+        );
+        let m_flight = r
+            .members
+            .iter()
+            .filter(|x| x.element == l1)
+            .map(|x| x.m_pos)
+            .fold(0.0, f64::max);
+        assert!(m_flight > 1e3, "the flight bends: {m_flight}");
+        assert!(r.members.iter().any(|x| x.element == vp && x.v_max > 1e3));
+
+        for c in ["ESC1", "RES1"] {
+            s.execute(
+                &[Command::DeleteComponent {
+                    component: c.into(),
+                }],
+                &h,
+            )
+            .unwrap();
+            assert!(crate::components::parts(s.model(), c).is_empty());
+        }
+        assert_eq!(s.model().member_loads.len(), loads);
+        assert!(s.model().panel_loads.is_empty());
+    }
+
+    /// A straight concrete stair bears on the beams at both floors; one with nothing under its
+    /// foot, or too steep for its run, is refused with the reason.
+    #[test]
+    fn a_concrete_stair_needs_its_supports_and_a_comfortable_step() {
+        let create = |spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({"op": "create_component",
+                "spec": spec}))
+            .unwrap()
+        };
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        s.execute(&concrete_bay(4.5, 2.0, &[0.0, 3.0]), &h).unwrap();
+        s.execute(
+            &[create(serde_json::json!({"component": "concrete_stair",
+                "start": [0, 1, 0], "end": [4.5, 1, 3], "width": 1.0}))],
+            &h,
+        )
+        .unwrap();
+        let id = s.model().resolve("ESC1-L1").unwrap();
+        let r = s.analyze();
+        assert!(
+            r.members.iter().any(|x| x.element == id && x.m_pos > 1e3),
+            "{:?}",
+            r.warnings
+        );
+        // 17 risers of 176 mm over 16 goings of 281 mm
+        let floating = s.execute(
+            &[create(serde_json::json!({"component": "concrete_stair",
+                "start": [1, 1, 0], "end": [5.5, 1, 3]}))],
+            &h,
+        );
+        assert!(
+            floating
+                .unwrap_err()
+                .to_string()
+                .contains("nothing carries")
+        );
+        let steep = s.execute(
+            &[create(serde_json::json!({"component": "concrete_stair",
+                "start": [0, 1, 0], "end": [2.5, 1, 3]}))],
+            &h,
+        );
+        assert!(steep.unwrap_err().to_string().contains("2r + g"));
     }
 
     /// The example's bolts and anchor rods are in the Brazilian catalog; another region's bolt

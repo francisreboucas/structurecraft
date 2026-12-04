@@ -141,6 +141,22 @@ section .sub { color: var(--ink-2); margin: 0 0 28px; max-width: 70ch; }
 .card p { margin: 0; color: var(--ink-2); font-size: 0.95rem; }
 .card code { font-family: var(--mono); font-size: 0.9em; }
 
+/* Screenshots */
+.shot { margin: 0; }
+.shot a { display: block; }
+.shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper-2);
+}
+.shot figcaption { margin-top: 8px; color: var(--ink-2); font-size: 0.9rem; }
+.hero-shot { margin: 8px 0 48px; }
+.gallery { display: grid; gap: 24px 16px; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); }
+@media (max-width: 520px) { .gallery { grid-template-columns: 1fr; } }
+
 /* Code */
 pre {
   background: var(--code-bg);

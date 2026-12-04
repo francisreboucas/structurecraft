@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Vertical tabs on the side panels.** The panel groups beside the model show their tabs in a vertical strip on their outer edge, each with its icon and its name turned on its side; the tab bars on top (the results below, the model) show the icon before the name too. Any group switches between vertical and horizontal tabs from its context menu, a group keeps its vertical tabs when a panel is dragged out of it, and a layout saved by 0.1.0 gets vertical tabs on its side groups. The panel tab menus are translated.
+
 ## [0.1.0] - 2026-12-04
 
 The first release.

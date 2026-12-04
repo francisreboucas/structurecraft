@@ -5,9 +5,15 @@
 //! the palette or Ctrl+1…8 — in the group they were in when they were closed. The layout is saved
 //! with the app settings; "Restore default layout" is always one click away.
 //!
+//! The groups beside the viewport show their tabs in a vertical strip on their outer edge
+//! (icon and name, turned on their side); the others keep a tab bar on top, icon beside the
+//! name. Any group switches between the two from its context menu ("hide tab bar" in
+//! `egui_dock`'s terms: a hidden tab bar is a vertical strip here).
+//!
 //! The dock tree is taken out of the app while it is drawn (the tabs need `&mut StructureApp`),
 //! so panel changes requested from inside a tab are queued in `panel_ops` and applied after.
 
+use egui::Rect;
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use serde::{Deserialize, Serialize};
 
@@ -125,9 +131,12 @@ impl Layout {
         let t = d.main_surface_mut();
         match self {
             Layout::Modeling => {
-                let [view, _] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
-                let [view, _] =
+                let [view, left] =
+                    t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
+                let [view, right] =
                     t.split_right(view, 0.78, vec![P::Properties, P::Proposals, P::Components]);
+                t[left].set_tab_bar_hidden(true);
+                t[right].set_tab_bar_hidden(true);
                 t.split_below(
                     view,
                     0.72,
@@ -135,15 +144,21 @@ impl Layout {
                 );
             }
             Layout::Analysis => {
-                let [view, _] = t.split_left(NodeIndex::root(), 0.16, vec![P::Navigator, P::Views]);
-                let [view, _] = t.split_right(view, 0.8, vec![P::Properties, P::Components]);
+                let [view, left] =
+                    t.split_left(NodeIndex::root(), 0.16, vec![P::Navigator, P::Views]);
+                let [view, right] = t.split_right(view, 0.8, vec![P::Properties, P::Components]);
+                t[left].set_tab_bar_hidden(true);
+                t[right].set_tab_bar_hidden(true);
                 let [_, bottom] = t.split_below(view, 0.55, vec![P::Checks, P::Issues]);
                 t.split_right(bottom, 0.5, vec![P::Analysis, P::History]);
             }
             Layout::Review => {
-                let [view, _] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
-                let [view, _] =
+                let [view, left] =
+                    t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
+                let [view, right] =
                     t.split_right(view, 0.68, vec![P::Proposals, P::Properties, P::Components]);
+                t[left].set_tab_bar_hidden(true);
+                t[right].set_tab_bar_hidden(true);
                 t.split_below(
                     view,
                     0.7,
@@ -163,10 +178,14 @@ pub enum PanelOp {
     /// Close it if open, else show it.
     Toggle(Panel),
     Layout(Layout),
+    /// Shows the tabs of the panel's group in a vertical strip (true) or a tab bar on top.
+    VerticalTabs(Panel, bool),
 }
 
 /// Storage key of the saved layout; bump the suffix when `Panel` changes incompatibly.
-pub const STORAGE_KEY: &str = "dock.v1";
+pub const STORAGE_KEY: &str = "dock.v2";
+/// The layout saved before the side groups had vertical tabs (see [`migrate_v1`]).
+pub const LEGACY_STORAGE_KEY: &str = "dock.v1";
 
 /// The layout as JSON. Areas not laid out yet are NaN, which JSON cannot hold, so they are
 /// zeroed (they are recomputed on the next frame anyway).
@@ -195,6 +214,22 @@ pub fn save(dock: &DockState<Panel>) -> Option<String> {
 pub fn load(json: &str) -> Option<DockState<Panel>> {
     let d: DockState<Panel> = serde_json::from_str(json).ok()?;
     d.find_tab(&Panel::Viewport).is_some().then_some(d)
+}
+
+/// A layout saved before vertical tabs: the groups beside the viewport (taller than wide, or
+/// holding only left and right panels when the size is not known) get vertical tabs.
+pub fn migrate_v1(json: &str) -> Option<DockState<Panel>> {
+    let mut d = load(json)?;
+    for (_, leaf) in d.iter_leaves_mut() {
+        let r = leaf.rect;
+        let tall = if r.width() > 0.0 && r.height() > 0.0 {
+            r.height() > r.width()
+        } else {
+            leaf.tabs.iter().all(|p| p.home() != Home::Bottom)
+        };
+        leaf.tab_bar_hidden = tall && !leaf.tabs.contains(&Panel::Viewport);
+    }
+    Some(d)
 }
 
 impl StructureApp {
@@ -234,6 +269,13 @@ impl StructureApp {
                 }
                 PanelOp::Toggle(_) => {}
                 PanelOp::Show(p) => show(dock, &self.panel_homes, p),
+                PanelOp::VerticalTabs(p, v) => {
+                    if let Some(path) = dock.find_tab(&p)
+                        && let Ok(leaf) = dock.leaf_mut(path.node_path())
+                    {
+                        leaf.tab_bar_hidden = v && !leaf.tabs.contains(&Panel::Viewport);
+                    }
+                }
             }
         }
     }
@@ -249,6 +291,22 @@ impl StructureApp {
                 remember_home(&mut self.panel_homes, &dock, p);
             }
         }
+        let l = self.locale;
+        let menu = &mut dock.translations.tab_context_menu;
+        menu.close_button = tr(l, "ui.close");
+        menu.eject_button = tr(l, "ui.dock.float");
+        menu.hide_tab_bar_button = tr(l, "ui.dock.vertical_tabs");
+        menu.show_tab_bar_button = tr(l, "ui.dock.horizontal_tabs");
+        let (strips, active) = strips(&dock);
+        // egui_dock shows the tab bar again on a group a tab is dragged out of; a group that
+        // had vertical tabs keeps them
+        let before: HashMap<Panel, (bool, usize)> = dock
+            .iter_leaves()
+            .flat_map(|(_, leaf)| {
+                let entry = (leaf.tab_bar_hidden, leaf.tabs.len());
+                leaf.tabs.iter().map(move |p| (*p, entry))
+            })
+            .collect();
         let style = crate::theme::dock_style(ui.style());
         DockArea::new(&mut dock)
             .id(egui::Id::new("workspace"))
@@ -256,13 +314,30 @@ impl StructureApp {
             .show_leaf_close_all_buttons(false)
             .show_leaf_collapse_buttons(false)
             .tab_context_menus(true)
+            .hidable_tab_bars(true)
             .show_inside(
                 ui,
                 &mut Tabs {
                     dark: ui.visuals().dark_mode,
+                    strips,
+                    active,
                     app: self,
                 },
             );
+        for (_, leaf) in dock.iter_leaves_mut() {
+            if leaf.tabs.contains(&Panel::Viewport) {
+                leaf.tab_bar_hidden = false;
+            } else if !leaf.tab_bar_hidden
+                && !leaf.tabs.is_empty()
+                && leaf.tabs.iter().all(|p| {
+                    before
+                        .get(p)
+                        .is_some_and(|&(hidden, n)| hidden && leaf.tabs.len() < n)
+                })
+            {
+                leaf.tab_bar_hidden = true;
+            }
+        }
         self.dock = Some(dock);
         self.apply_panel_ops();
     }
@@ -304,11 +379,12 @@ fn show(dock: &mut DockState<Panel>, homes: &HashMap<Panel, Vec<Panel>>, p: Pane
                     return;
                 };
                 let t = dock.main_surface_mut();
-                match p.home() {
+                let [_, new] = match p.home() {
                     Home::Left => t.split_left(view, 0.8, vec![p]),
                     Home::Right => t.split_right(view, 0.78, vec![p]),
                     Home::Bottom => t.split_below(view, 0.72, vec![p]),
                 };
+                t[new].set_tab_bar_hidden(p.home() != Home::Bottom);
             }
         }
     }
@@ -318,10 +394,277 @@ fn show(dock: &mut DockState<Panel>, homes: &HashMap<Panel, Vec<Panel>>, p: Pane
     }
 }
 
+/// Which edge of its group a vertical tab strip sits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Left,
+    Right,
+}
+
+/// The vertical tab strip of a group: its tabs, the active one and the edge it sits on.
+#[derive(Debug, Clone)]
+struct Strip {
+    tabs: Vec<Panel>,
+    edge: Edge,
+}
+
+/// Width of a vertical tab strip.
+const STRIP_WIDTH: f32 = 30.0;
+/// Top of a strip left free to drag the group's active panel by (`egui_dock`'s grab area).
+const STRIP_GRAB: f32 = 6.0;
+
+/// The strip of every panel shown in a group with vertical tabs, and the active panels.
+fn strips(dock: &DockState<Panel>) -> (HashMap<Panel, Strip>, Vec<Panel>) {
+    let view = dock
+        .iter_leaves()
+        .find(|(_, leaf)| leaf.tabs.contains(&Panel::Viewport))
+        .map(|(_, leaf)| leaf.rect.center().x)
+        .filter(|x| x.is_finite());
+    let mut out = HashMap::new();
+    let mut active = Vec::new();
+    for (_, leaf) in dock.iter_leaves() {
+        if let Some(p) = leaf.tabs.get(leaf.active.0) {
+            active.push(*p);
+        }
+        if !leaf.tab_bar_hidden || leaf.tabs.contains(&Panel::Viewport) {
+            continue;
+        }
+        // the strip goes on the edge away from the viewport
+        let x = leaf.rect.center().x;
+        let edge = match view {
+            Some(v) if x.is_finite() => {
+                if x < v {
+                    Edge::Left
+                } else {
+                    Edge::Right
+                }
+            }
+            _ => match leaf.tabs.first().map(|p| p.home()) {
+                Some(Home::Right) => Edge::Right,
+                _ => Edge::Left,
+            },
+        };
+        let strip = Strip {
+            tabs: leaf.tabs.clone(),
+            edge,
+        };
+        for p in &leaf.tabs {
+            out.insert(*p, strip.clone());
+        }
+    }
+    (out, active)
+}
+
+/// Room left before a tab title for its icon.
+const TITLE_ICON_ROOM: f32 = 22.0;
+
 struct Tabs<'a> {
     /// The theme the panels are drawn in.
     dark: bool,
+    /// Panels in groups with vertical tabs.
+    strips: HashMap<Panel, Strip>,
+    /// The active panel of each group.
+    active: Vec<Panel>,
     app: &'a mut StructureApp,
+}
+
+impl Tabs<'_> {
+    /// The tab name with its count (problems, proposals), as the vertical strip shows it.
+    fn short_title(&self, tab: Panel) -> String {
+        let base = tr(self.app.locale, tab.label());
+        let s = self.app.session.as_ref();
+        let n = match tab {
+            Panel::Issues => s.map(|s| s.validate().len()).unwrap_or(0),
+            Panel::Proposals => s.map(|s| s.proposals().len()).unwrap_or(0),
+            _ => 0,
+        };
+        if n > 0 { format!("{base} ({n})") } else { base }
+    }
+
+    /// The vertical strip of tabs on the group's outer edge, then the panel beside it.
+    fn strip_ui(&mut self, ui: &mut Ui, tab: Panel, strip: &Strip) {
+        let tk = crate::theme::for_dark(self.dark);
+        let full = ui.available_rect_before_wrap();
+        let (bar, content) = match strip.edge {
+            Edge::Left => {
+                let bar = Rect::from_min_size(full.min, egui::vec2(STRIP_WIDTH, full.height()));
+                (
+                    bar,
+                    Rect::from_min_max(egui::pos2(bar.right(), full.top()), full.max),
+                )
+            }
+            Edge::Right => {
+                let bar = Rect::from_min_max(
+                    egui::pos2(full.right() - STRIP_WIDTH, full.top()),
+                    full.max,
+                );
+                (
+                    bar,
+                    Rect::from_min_max(full.min, egui::pos2(bar.left(), full.bottom())),
+                )
+            }
+        };
+        ui.allocate_rect(full, egui::Sense::hover());
+        let painter = ui.painter_at(bar);
+        painter.rect_filled(bar, 0.0, tk.bg_faint);
+        let inner_x = match strip.edge {
+            Edge::Left => bar.right() - 0.5,
+            Edge::Right => bar.left() + 0.5,
+        };
+        painter.vline(inner_x, bar.y_range(), egui::Stroke::new(1.0, tk.border));
+
+        let font = egui::FontId::proportional(crate::theme::text::BODY - 0.5);
+        let icon = crate::icons::IconSize::Small.points();
+        let (pad, gap) = (8.0, 6.0);
+        let mut y = bar.top() + STRIP_GRAB;
+        for &p in &strip.tabs {
+            let galley = painter.layout_no_wrap(self.short_title(p), font.clone(), tk.text);
+            let len = pad + icon + gap + galley.size().x + pad + 2.0;
+            let rect = Rect::from_min_size(
+                egui::pos2(bar.left(), y),
+                egui::vec2(STRIP_WIDTH - 1.0, len),
+            );
+            let rect = match strip.edge {
+                Edge::Left => rect,
+                Edge::Right => rect.translate(egui::vec2(1.0, 0.0)),
+            };
+            y += len + 2.0;
+            let resp = ui
+                .interact(rect, ui.id().with(("strip", p)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let current = p == tab;
+            let bg = if current {
+                tk.bg_panel
+            } else if resp.hovered() {
+                tk.hover
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            painter.rect_filled(rect, 3.0, bg);
+            if current {
+                let x = match strip.edge {
+                    Edge::Left => rect.left() + 1.0,
+                    Edge::Right => rect.right() - 1.0,
+                };
+                painter.vline(
+                    x,
+                    rect.shrink2(egui::vec2(0.0, 4.0)).y_range(),
+                    egui::Stroke::new(2.0, tk.accent),
+                );
+            }
+            let ink = if current || resp.hovered() {
+                tk.text
+            } else {
+                tk.text_weak
+            };
+            let cx = rect.center().x;
+            let (icon_y, text_shape) = match strip.edge {
+                // read top to bottom: icon first, then the name turned clockwise
+                Edge::Right => {
+                    let top = rect.top() + pad + icon + gap;
+                    let pos = egui::pos2(cx + galley.size().y / 2.0, top);
+                    (
+                        rect.top() + pad + icon / 2.0,
+                        egui::epaint::TextShape::new(pos, galley, ink)
+                            .with_angle(std::f32::consts::FRAC_PI_2),
+                    )
+                }
+                // read bottom to top: the icon at the bottom, the name turned counterclockwise
+                Edge::Left => {
+                    let bottom = rect.bottom() - pad - icon - gap;
+                    let pos = egui::pos2(cx - galley.size().y / 2.0, bottom);
+                    (
+                        rect.bottom() - pad - icon / 2.0,
+                        egui::epaint::TextShape::new(pos, galley, ink)
+                            .with_angle(-std::f32::consts::FRAC_PI_2),
+                    )
+                }
+            };
+            painter.add(text_shape);
+            let tones = crate::icons::Tones {
+                ink,
+                tint: tk.accent.gamma_multiply(0.75),
+            };
+            crate::icons::paint(
+                &painter,
+                egui::pos2(cx, icon_y),
+                p.icon(),
+                crate::icons::IconSize::Small,
+                tones,
+                None,
+            );
+            if resp.clicked() && !current {
+                self.app.request_panel(PanelOp::Show(p));
+            }
+            if resp.middle_clicked() {
+                self.app.request_panel(PanelOp::Toggle(p));
+            }
+            resp.context_menu(|ui| {
+                let l = self.app.locale;
+                if ui.button(tr(l, "ui.dock.horizontal_tabs")).clicked() {
+                    self.app.request_panel(PanelOp::VerticalTabs(p, false));
+                    ui.close();
+                }
+                if ui.button(tr(l, "ui.close")).clicked() {
+                    self.app.request_panel(PanelOp::Toggle(p));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr(l, "ui.layout.reset")).clicked() {
+                    self.app.request_panel(PanelOp::Layout(Layout::Modeling));
+                    ui.close();
+                }
+            });
+        }
+
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(content)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(content.intersect(ui.clip_rect()));
+        let [h, v] = scroll_bars(tab);
+        if h || v {
+            egui::ScrollArea::new([h, v])
+                .id_salt(("strip-scroll", tab))
+                .auto_shrink(false)
+                .show(&mut child, |ui| self.panel_ui(ui, tab));
+        } else {
+            self.panel_ui(&mut child, tab);
+        }
+    }
+
+    /// The panel's own content, in its frame.
+    fn panel_ui(&mut self, ui: &mut Ui, tab: Panel) {
+        let app = &mut *self.app;
+        let pad = crate::theme::space::PANEL as i8;
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad, pad / 2 + 2))
+            .show(ui, |ui| match tab {
+                Panel::Viewport => {}
+                Panel::Navigator => app.navigator(ui),
+                Panel::Views => app.views_panel(ui),
+                Panel::Properties => app.properties(ui),
+                Panel::Checks => app.checks_tab(ui),
+                Panel::Analysis => app.analysis_tab(ui),
+                Panel::Issues => app.issues_tab(ui),
+                Panel::History => app.history_tab(ui),
+                Panel::Proposals => app.proposals_tab(ui),
+                Panel::Components => app.components_panel(ui),
+                Panel::Script => app.script_panel(ui),
+            });
+    }
+}
+
+/// The scroll bars a panel's content needs.
+fn scroll_bars(tab: Panel) -> [bool; 2] {
+    match tab {
+        Panel::Viewport | Panel::Navigator | Panel::Properties | Panel::Components => {
+            [false, false]
+        }
+        Panel::Views | Panel::Proposals => [false, true],
+        _ => [true, true],
+    }
 }
 
 impl TabViewer for Tabs<'_> {
@@ -366,7 +709,7 @@ impl TabViewer for Tabs<'_> {
                     let font = egui::FontId::proportional(crate::theme::text::BODY);
                     job.append(
                         &base,
-                        0.0,
+                        TITLE_ICON_ROOM,
                         egui::TextFormat::simple(font.clone(), egui::Color32::PLACEHOLDER),
                     );
                     job.append(
@@ -379,30 +722,72 @@ impl TabViewer for Tabs<'_> {
             }
             _ => base,
         };
-        egui::WidgetText::from(text)
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &text,
+            TITLE_ICON_ROOM,
+            egui::TextFormat::simple(
+                egui::FontId::proportional(crate::theme::text::BODY),
+                egui::Color32::PLACEHOLDER,
+            ),
+        );
+        egui::WidgetText::from(job)
+    }
+
+    /// The icon before the title, in the room the title leaves for it.
+    fn on_tab_button(&mut self, tab: &mut Panel, response: &egui::Response) {
+        if self.strips.contains_key(tab) || !response.rect.is_positive() {
+            return;
+        }
+        let ctx = response.ctx.clone();
+        let egui::WidgetText::LayoutJob(job) = self.title(tab) else {
+            return;
+        };
+        let mut job = (*job).clone();
+        job.wrap.max_width = f32::INFINITY;
+        let width = ctx.fonts_mut(|f| f.layout_job(job)).size().x;
+        // where egui_dock puts the title: centered in the tab, less the close button
+        let close = if self.is_closeable(tab) {
+            24.0 // egui_dock's TAB_CLOSE_BUTTON_SIZE (the tab bar is taller)
+        } else {
+            0.0
+        };
+        let mut text = response.rect;
+        text.set_width(text.width() - close);
+        let left = text.center().x - width / 2.0;
+        let tk = crate::theme::for_dark(self.dark);
+        let current = self.active.contains(tab);
+        let ink = if current || response.hovered() {
+            tk.text
+        } else {
+            tk.text_weak
+        };
+        let tones = crate::icons::Tones {
+            ink,
+            tint: tk.accent.gamma_multiply(0.75),
+        };
+        let painter = ctx
+            .layer_painter(response.layer_id)
+            .with_clip_rect(response.rect);
+        let size = crate::icons::IconSize::Small;
+        crate::icons::paint(
+            &painter,
+            egui::pos2(left + size.points() / 2.0, response.rect.center().y),
+            tab.icon(),
+            size,
+            tones,
+            None,
+        );
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut Panel) {
-        let app = &mut *self.app;
         if *tab == Panel::Viewport {
-            return app.viewport_panel(ui);
+            return self.app.viewport_panel(ui);
         }
-        let pad = crate::theme::space::PANEL as i8;
-        egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(pad, pad / 2 + 2))
-            .show(ui, |ui| match tab {
-                Panel::Viewport => {}
-                Panel::Navigator => app.navigator(ui),
-                Panel::Views => app.views_panel(ui),
-                Panel::Properties => app.properties(ui),
-                Panel::Checks => app.checks_tab(ui),
-                Panel::Analysis => app.analysis_tab(ui),
-                Panel::Issues => app.issues_tab(ui),
-                Panel::History => app.history_tab(ui),
-                Panel::Proposals => app.proposals_tab(ui),
-                Panel::Components => app.components_panel(ui),
-                Panel::Script => app.script_panel(ui),
-            });
+        if let Some(strip) = self.strips.get(tab).cloned() {
+            return self.strip_ui(ui, *tab, &strip);
+        }
+        self.panel_ui(ui, *tab);
     }
 
     fn tab_style_override(
@@ -427,12 +812,11 @@ impl TabViewer for Tabs<'_> {
     }
 
     fn scroll_bars(&self, tab: &Panel) -> [bool; 2] {
-        match tab {
-            Panel::Viewport | Panel::Navigator | Panel::Properties | Panel::Components => {
-                [false, false]
-            }
-            Panel::Views | Panel::Proposals => [false, true],
-            _ => [true, true],
+        // a panel beside a vertical strip scrolls on its own, so the strip stays put
+        if self.strips.contains_key(tab) {
+            [false, false]
+        } else {
+            scroll_bars(*tab)
         }
     }
 
@@ -471,6 +855,33 @@ mod tests {
         for p in Panel::TOGGLABLE {
             assert!(d.find_tab(&p).is_some(), "{p:?}");
         }
+    }
+
+    #[test]
+    fn side_groups_have_vertical_tabs() {
+        for l in Layout::ALL {
+            let d = l.build();
+            for (_, leaf) in d.iter_leaves() {
+                let side = leaf.tabs.iter().all(|p| p.home() != Home::Bottom)
+                    && !leaf.tabs.contains(&Panel::Viewport);
+                assert_eq!(leaf.tab_bar_hidden, side, "{l:?}: {:?}", leaf.tabs);
+            }
+        }
+    }
+
+    #[test]
+    fn a_v1_layout_gets_vertical_side_tabs() {
+        let mut d = Layout::Modeling.build();
+        for (_, leaf) in d.iter_leaves_mut() {
+            leaf.tab_bar_hidden = false;
+        }
+        let d = migrate_v1(&save(&d).unwrap()).unwrap();
+        let hidden = |p| {
+            let path = d.find_tab(&p).unwrap();
+            d.leaf(path.node_path()).unwrap().tab_bar_hidden
+        };
+        assert!(hidden(Panel::Navigator) && hidden(Panel::Properties));
+        assert!(!hidden(Panel::Checks) && !hidden(Panel::Viewport));
     }
 
     #[test]

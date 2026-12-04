@@ -410,6 +410,11 @@ impl StructureApp {
                 get(workspace::STORAGE_KEY)
                     .as_deref()
                     .and_then(workspace::load)
+                    .or_else(|| {
+                        get(workspace::LEGACY_STORAGE_KEY)
+                            .as_deref()
+                            .and_then(workspace::migrate_v1)
+                    })
                     .unwrap_or_else(|| Layout::Modeling.build()),
             ),
             panel_ops: Vec::new(),
@@ -505,7 +510,9 @@ impl StructureApp {
         {
             app.open_path(&last);
         }
-        if get(workspace::STORAGE_KEY).is_some() && get(COMPONENTS_SEEN_KEY).is_none() {
+        let saved_layout =
+            get(workspace::STORAGE_KEY).is_some() || get(workspace::LEGACY_STORAGE_KEY).is_some();
+        if saved_layout && get(COMPONENTS_SEEN_KEY).is_none() {
             app.panel_ops.push(PanelOp::Show(Panel::Components));
         }
         app

@@ -1049,6 +1049,9 @@ ui.layout.modeling = Layout: modelagem
 ui.layout.analysis = Layout: análise
 ui.layout.review = Layout: revisão de agente
 ui.layout.reset = Restaurar layout padrão
+ui.dock.vertical_tabs = Abas na vertical
+ui.dock.horizontal_tabs = Abas na horizontal
+ui.dock.float = Desacoplar em janela
 ui.rb.layout = Layout
 
 ## Context menus, visibility and status bar

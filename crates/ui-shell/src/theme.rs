@@ -322,6 +322,11 @@ pub fn dock_style(style: &Style) -> egui_dock::Style {
     s.buttons.close_tab_color = t.text_faint;
     s.buttons.close_tab_active_color = t.text;
     s.buttons.close_tab_bg_fill = t.pressed;
+    // a hidden tab bar is a vertical strip of tabs (see `app::workspace`): no triangle to bring
+    // the bar back (the group's context menu does it); its top margin still drags the panel
+    s.buttons.show_tab_bar_size = 0.0;
+    s.buttons.show_tab_bar_hover_expand = 0.0;
+    s.tab.tab_body.hidden_tab_bar_drag_height = Some(6.0);
     s.overlay.selection_color = t.accent.gamma_multiply(0.35);
     s
 }

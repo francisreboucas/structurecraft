@@ -10,6 +10,33 @@ A desktop app (`structurecraft`), a CLI (`stcad`) and an **MCP** server for AI a
 > ⚠️ Early stage (v0.1). Design-code checks are subsets with declared assumptions, and the VS
 > series, the ISMB table and the plate thickness series are still illustrative. **Do not use it for real projects.**
 
+[![A five-level reinforced concrete building in StructureCraft](site/assets/screenshots/concrete-building-3d.png)](site/assets/screenshots/concrete-building-3d.png)
+
+*A five-level reinforced concrete building with U-shaped concrete stairs and a water tank: 205 elements reinforced automatically, 2339 NBR 6118 checks passing.*
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/concrete-building-utilization.png"><img src="site/assets/screenshots/concrete-building-utilization.png" alt="Colour by utilization ratio"></a><br><sub>Colour by utilization ratio</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/concrete-building-plan.png"><img src="site/assets/screenshots/concrete-building-plan.png" alt="Plan view with the checks of the selected beam"></a><br><sub>Plan view with the checks of the selected beam</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/steel-building-3d.png"><img src="site/assets/screenshots/steel-building-3d.png" alt="Steel building: loads, connections, base plates"></a><br><sub>Steel building: loads, connections, base plates</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/steel-building-bracing-stair.png"><img src="site/assets/screenshots/steel-building-bracing-stair.png" alt="X bracing, steel stair and guardrails"></a><br><sub>X bracing, steel stair and guardrails</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/calculation-record.png"><img src="site/assets/screenshots/calculation-record.png" alt="Calculation record of every check"></a><br><sub>Calculation record of every check</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/components-and-combinations.png"><img src="site/assets/screenshots/components-and-combinations.png" alt="NBR 8681 combinations and the components panel"></a><br><sub>NBR 8681 combinations and the components panel</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/assets/screenshots/levels-dialog.png"><img src="site/assets/screenshots/levels-dialog.png" alt="Levels and storey heights"></a><br><sub>Levels and storey heights</sub></td>
+    <td width="50%"><a href="site/assets/screenshots/grid-dialog.png"><img src="site/assets/screenshots/grid-dialog.png" alt="Grid typed as spacings"></a><br><sub>Grid typed as spacings</sub></td>
+  </tr>
+</table>
+
+More on the [site](https://francisreboucas.github.io/structurecraft/#screenshots).
+
 ## Quick start
 
 ```bash

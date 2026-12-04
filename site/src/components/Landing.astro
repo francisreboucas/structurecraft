@@ -1,0 +1,128 @@
+---
+// The landing page below the hero: the workflow in three steps, the regional workspaces, the
+// scope, agents, the screenshots and a quick start, closed by a title block like a drawing's.
+import { Code } from "@astrojs/starlight/components";
+import { shots, strings } from "./strings";
+
+const lang = Astro.locals.starlightRoute.lang;
+const t = strings(lang);
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+const docs = base + (lang === "pt-BR" ? "pt-br/docs/" : "docs/");
+const repo = "https://github.com/francisreboucas/structurecraft";
+const license = t.license.replace(
+  "{link}",
+  `<a href="${repo}/blob/main/LICENSE">GPL-3.0-or-later</a>`,
+);
+---
+
+<div class="sc-landing not-content">
+  <section id="how-it-works" class="sc-section">
+    <p class="sc-label">{t.stepsLabel}</p>
+    <h2>{t.stepsTitle}</h2>
+    <p class="sc-sub">{t.stepsSub}</p>
+    <ol class="sc-steps">
+      {
+        t.steps.map((s, i) => (
+          <li class="sc-step">
+            <div class="sc-step-text">
+              <span class="sc-step-n">{String(i + 1).padStart(2, "0")}</span>
+              <h3>{s.title}</h3>
+              <p>{s.text}</p>
+              <Code code={s.code} lang="sh" />
+            </div>
+            <a class="sc-step-shot" href={base + shots[s.shot]}>
+              <img src={base + shots[s.shot]} alt={s.alt} width="1720" height="696" loading="lazy" />
+            </a>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <section id="workspaces" class="sc-section">
+    <p class="sc-label">{t.codesLabel}</p>
+    <h2>{t.codesTitle}</h2>
+    <p class="sc-sub">{t.codesSub}</p>
+    <div class="sc-table">
+      <table>
+        <thead>
+          <tr>{t.codesHead.map((h) => <th>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {t.codesRows.map((r) => <tr>{r.map((c) => <td set:html={c} />)}</tr>)}
+        </tbody>
+      </table>
+    </div>
+    <h3 class="sc-h3">{t.scopeTitle}</h3>
+    <dl class="sc-scope">
+      {
+        t.scope.map((s) => (
+          <div>
+            <dt>{s.title}</dt>
+            <dd>{s.text}</dd>
+          </div>
+        ))
+      }
+    </dl>
+  </section>
+
+  <section id="agents" class="sc-section sc-two">
+    <div>
+      <p class="sc-label">{t.agentsLabel}</p>
+      <h2>{t.agentsTitle}</h2>
+      <p class="sc-sub" set:html={t.agentsText} />
+      <p><a class="sc-more" href={docs + "mcp/"}>{t.agentsLink} →</a></p>
+    </div>
+    <Code
+      code={`claude mcp add structurecraft -- \\
+  stcad mcp demo.stcad --mode propose
+
+stcad proposal list demo.stcad
+stcad proposal apply demo.stcad <token>`}
+      lang="sh"
+    />
+  </section>
+
+  <section id="screenshots" class="sc-section">
+    <p class="sc-label">{t.galleryLabel}</p>
+    <h2>{t.galleryTitle}</h2>
+    <div class="sc-gallery">
+      {
+        t.gallery.map((g) => (
+          <figure>
+            <a href={base + shots[g.shot]}>
+              <img src={base + shots[g.shot]} alt={g.alt} width="1720" height="696" loading="lazy" />
+            </a>
+            <figcaption>{g.caption}</figcaption>
+          </figure>
+        ))
+      }
+    </div>
+  </section>
+
+  <section id="quick-start" class="sc-section sc-two">
+    <div>
+      <p class="sc-label">{t.startLabel}</p>
+      <h2>{t.startTitle}</h2>
+      <p class="sc-sub">{t.startText}</p>
+      <p><a class="sc-more" href={docs + "getting-started/"}>{t.startLink} →</a></p>
+    </div>
+    <Code code={t.startCode} lang="sh" />
+  </section>
+
+  <footer class="sc-titleblock">
+    <div>
+      <span class="sc-label">{t.footProject}</span>
+      StructureCraft — <Fragment set:html={license} />
+    </div>
+    <div>
+      <span class="sc-label">{t.footSource}</span>
+      <a href={repo}>GitHub</a> · <a href={docs}>{t.docs}</a> ·
+      <a href={docs + "ref/contributing/"}>{t.contributing}</a>
+    </div>
+    <div>
+      <span class="sc-label">{t.footAuthors}</span>
+      Francis Rebouças · Sergio Santos de Assis
+    </div>
+  </footer>
+</div>

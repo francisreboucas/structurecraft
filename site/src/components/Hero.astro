@@ -1,0 +1,53 @@
+---
+// Replaces Starlight's centred hero on the landing pages: the product's own screenshot,
+// full width in a drawing-sheet frame, and the numbers measured on that model.
+import { LinkButton } from "@astrojs/starlight/components";
+import { shots, strings } from "./strings";
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+const t = strings(Astro.locals.starlightRoute.lang);
+const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+---
+
+<div class="sc-hero">
+  <p class="sc-tag">{t.tag}</p>
+  <h1 id="_top" data-page-title set:html={title} />
+  {tagline && <p class="sc-lead" set:html={tagline} />}
+  {
+    actions.length > 0 && (
+      <div class="sc-actions sl-flex">
+        {actions.map(({ attrs, icon, link, text, variant }) => (
+          <LinkButton href={link} variant={variant} icon={icon?.name} {...attrs}>
+            {text}
+          </LinkButton>
+        ))}
+      </div>
+    )
+  }
+  <p class="sc-warn" set:html={t.warning} />
+</div>
+
+<figure class="sc-sheet">
+  <a href={base + shots.building3d}>
+    <img
+      src={base + shots.building3d}
+      alt={t.heroAlt}
+      width="1720"
+      height="696"
+      fetchpriority="high"
+    />
+  </a>
+  <figcaption>{t.heroCaption}</figcaption>
+</figure>
+
+<dl class="sc-stats">
+  {
+    t.stats.map(([n, label]) => (
+      <div>
+        <dt>{n}</dt>
+        <dd>{label}</dd>
+      </div>
+    ))
+  }
+</dl>

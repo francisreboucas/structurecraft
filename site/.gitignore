@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+# written by scripts/sync-docs.mjs
+src/content/docs/docs/ref/
+public/icon.png
+src/assets/icon.png

@@ -185,7 +185,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Workspace, `core-bim` with Op/journal/undo, `app-api`, CLI, MCP stdio, i18n en-US/pt-BR
 - [x] NBR 8800 / NBR 6118 (subset), NBR 8681 combinations, teaching solver
 - [x] Versioned `.stcad` file (RON), proposals file shared by CLI, MCP and app
-- [x] 3D space-frame solver (direct stiffness, skyline), supports, releases, nodal and horizontal (wind) loads, joint displacements
+- [x] 3D space-frame solver (direct stiffness, sparse LDLᵀ), supports, releases, nodal and horizontal (wind) loads, joint displacements
 - [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
 - [x] Versioned benchmarks + `stcad bench` (`benchmarks/*.json`, run by tests and CI)
 - [x] TOML catalogs (`catalogs/*.toml`, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
@@ -201,7 +201,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] N/V/M diagrams and legend in plan and elevation views
 - [x] Calculation records for every check (steps with symbols, formulas, values), HTML report, `explain_check`
 - [x] Regional workspaces (`br-abnt`, `us`, `eu`, `in`) stored in the project: codes, combinations, units, catalogs
-- [x] Linear 3D frame solver (direct stiffness, skyline, RCM, member splitting, mechanism detection), stations for diagrams
+- [x] Linear 3D frame solver (direct stiffness, sparse LDLᵀ in minimum-degree order, member splitting, mechanism detection), stations for diagrams
 - [x] Section rotation (column orientation), member end releases, combined axial + bending checks (NBR 8800 5.5.1.2, NBR 6118 17.2.5.2 simplified)
 - [x] AISC 360-22 (United States) and EN 1993-1-1 (Europe) for steel
 - [x] ACI 318-19 (United States) and EN 1992-1-1 (Europe) for concrete; column bars per member

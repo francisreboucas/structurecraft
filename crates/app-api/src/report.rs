@@ -763,6 +763,20 @@ pub fn html_report(model: &Model, checks: &[CheckResult], f: &Formatter, trace: 
         esc(generator)
     );
     h += &format!("<p class=\"warn\">{}</p>", t("report.disclaimer"));
+    // the building's settings (RFC 0013), when it has been set up
+    if let Some(b) = &model.building {
+        let pages = crate::building::rows(b, f);
+        if !pages.is_empty() {
+            h += &format!("<h2>{}</h2>", t("report.building"));
+            for (page, rows) in pages {
+                h += &format!("<h3>{}</h3><table>", esc(&page));
+                for (k, v) in rows {
+                    h += &format!("<tr><td>{}</td><td>{}</td></tr>", esc(&k), esc(&v));
+                }
+                h += "</table>";
+            }
+        }
+    }
     // traceability: what this report was computed from (machine-readable copy for --verify)
     h += &format!(
         "<h2>{}</h2><table><tr><td>{}</td><td><code>{}</code></td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr><tr><td>{}</td><td>{}</td></tr></table><p class=\"muted\">{}</p>",

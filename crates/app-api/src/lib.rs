@@ -9,6 +9,7 @@ pub mod bar_checks;
 pub mod bars;
 pub mod bench;
 pub mod bom;
+pub mod building;
 pub mod command;
 pub mod components;
 pub mod detailing;

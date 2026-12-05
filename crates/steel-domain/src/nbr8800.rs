@@ -15,6 +15,15 @@ use crate::shape::IShape;
 pub const GAMMA_A1: f64 = 1.10;
 const ID: &str = "nbr8800:2008";
 
+/// A deflection divisor as written in a limit: 350, 287.5.
+fn fmt_div(d: f64) -> String {
+    if d.fract() == 0.0 {
+        format!("{d:.0}")
+    } else {
+        format!("{d}")
+    }
+}
+
 pub struct Nbr8800;
 
 /// Global buckling reduction factor χ (5.3.3).
@@ -428,15 +437,21 @@ impl DesignCode for Nbr8800 {
                     );
                 }
                 if let Some(r) = ctx.governing(LimitState::Sls, |r| r.deflection) {
+                    // the building's floor limit (RFC 0013), else Table C.1's L/350
+                    let div = ctx
+                        .building
+                        .and_then(|b| b.criteria.floor_deflection)
+                        .unwrap_or(350.0);
+                    let lim = format!("L / {}", fmt_div(div));
                     out.push(
                         ctx.result(
                             ID,
-                            "Annex C, Table C.1 (L/350)",
+                            &format!("Annex C, Table C.1 ({})", lim.replace(' ', "")),
                             "check.deflection",
                             &r.combination,
                             Quantity::Deflection,
                             r.deflection,
-                            r.length / 350.0,
+                            r.length / div,
                             &[],
                         )
                         .with_steps(vec![
@@ -451,8 +466,8 @@ impl DesignCode for Nbr8800 {
                             S::q(
                                 "δlim",
                                 "step.deflection_limit",
-                                "L / 350",
-                                r.length / 350.0,
+                                &lim,
+                                r.length / div,
                                 Quantity::Deflection,
                             ),
                         ]),
@@ -602,11 +617,68 @@ mod tests {
             element: &e,
             props: &props,
             results: vec![&r],
+            building: None,
         };
         let out = Nbr8800.check_member(&ctx);
         let bend = out.iter().find(|c| c.check == "check.bending").unwrap();
         assert!((bend.capacity - 97_572.0).abs() < 10.0, "{}", bend.capacity);
         assert!(bend.utilization < 1.0);
+    }
+
+    /// The building's floor limit (RFC 0013) replaces Table C.1's L/350.
+    #[test]
+    fn deflection_limit_comes_from_the_building() {
+        let e = beam();
+        let props = MemberProperties {
+            section: crate::catalog::lookup("W250x25.3").unwrap(),
+            e_modulus: material::E_STEEL,
+            unit_weight: crate::UNIT_WEIGHT,
+            thermal_expansion: crate::THERMAL_EXPANSION,
+        };
+        let r = MemberResult {
+            element: e.id,
+            combination: "ELS1".into(),
+            limit_state: LimitState::Sls,
+            n: 0.0,
+            v_max: 0.0,
+            m_max: 0.0,
+            deflection: 0.012,
+            length: 6.0,
+            m_pos: 0.0,
+            m_neg: 0.0,
+            m_minor: 0.0,
+            v_minor: 0.0,
+            stations: vec![],
+            strip: None,
+        };
+        let mut b = core_bim::BuildingSettings::default();
+        let limit = |b: Option<&core_bim::BuildingSettings>| {
+            let ctx = CheckContext {
+                element: &e,
+                props: &props,
+                results: vec![&r],
+                building: b,
+            };
+            let out = Nbr8800.check_member(&ctx);
+            let d = out.iter().find(|c| c.check == "check.deflection").unwrap();
+            (d.capacity, d.clause.clone())
+        };
+        let (cap, clause) = limit(None);
+        assert!(
+            (cap - 6.0 / 350.0).abs() < 1e-12 && clause.contains("L/350"),
+            "{clause}"
+        );
+        assert_eq!(
+            limit(Some(&b)).0,
+            cap,
+            "a building without the criterion keeps L/350"
+        );
+        b.criteria.floor_deflection = Some(500.0);
+        let (cap, clause) = limit(Some(&b));
+        assert!(
+            (cap - 6.0 / 500.0).abs() < 1e-12 && clause.contains("L/500"),
+            "{clause}"
+        );
     }
 
     #[test]
@@ -776,6 +848,7 @@ mod tests {
             element: &e,
             props: &props,
             results: vec![&r],
+            building: None,
         };
         let bolts = |condition: &str, hole: serde_json::Value| {
             serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.01905,

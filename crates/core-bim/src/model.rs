@@ -70,6 +70,10 @@ pub struct Model {
     /// models that do not set them are written as before.
     #[serde(default, skip_serializing_if = "crate::DetailingSettings::is_default")]
     pub detailing: crate::DetailingSettings,
+    /// The building's settings (RFC 0013), once its building has been set up. Older files
+    /// have none, and models without them are written as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<crate::BuildingSettings>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -108,6 +112,9 @@ pub struct MemberType {
 }
 
 /// Anything versionable in the model.
+// The settings singletons are larger than the elements; entities live in short-lived ops and
+// in the journal, where boxing them would change every constructor for little gain.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entity", rename_all = "snake_case")]
 pub enum Entity {
@@ -124,6 +131,10 @@ pub enum Entity {
     CombinationSettings(CombinationSettings),
     /// The project's detailing settings (a singleton: only updated).
     DetailingSettings(crate::DetailingSettings),
+    /// The project's name, language and workspace (a singleton: only updated).
+    ProjectInfo(ProjectInfo),
+    /// The building's settings (RFC 0013): inserted by *New building*, then updated.
+    Building(crate::BuildingSettings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -140,6 +151,8 @@ pub enum EntityKey {
     PanelLoad(Id),
     CombinationSettings,
     DetailingSettings,
+    ProjectInfo,
+    Building,
 }
 
 impl fmt::Display for EntityKey {
@@ -158,6 +171,8 @@ impl fmt::Display for EntityKey {
             EntityKey::PanelLoad(id) => write!(f, "panel_load:{}", id.short()),
             EntityKey::CombinationSettings => write!(f, "combination_settings"),
             EntityKey::DetailingSettings => write!(f, "detailing_settings"),
+            EntityKey::ProjectInfo => write!(f, "project_info"),
+            EntityKey::Building => write!(f, "building"),
         }
     }
 }
@@ -176,6 +191,8 @@ impl Entity {
             Entity::PanelLoad(l) => EntityKey::PanelLoad(l.id),
             Entity::CombinationSettings(_) => EntityKey::CombinationSettings,
             Entity::DetailingSettings(_) => EntityKey::DetailingSettings,
+            Entity::ProjectInfo(_) => EntityKey::ProjectInfo,
+            Entity::Building(_) => EntityKey::Building,
         }
     }
 }
@@ -274,6 +291,7 @@ impl Model {
             panel_loads: BTreeMap::new(),
             combination_settings: CombinationSettings::default(),
             detailing: crate::DetailingSettings::default(),
+            building: None,
         }
     }
 
@@ -296,6 +314,8 @@ impl Model {
                 Some(Entity::CombinationSettings(self.combination_settings))
             }
             EntityKey::DetailingSettings => Some(Entity::DetailingSettings(self.detailing.clone())),
+            EntityKey::ProjectInfo => Some(Entity::ProjectInfo(self.info.clone())),
+            EntityKey::Building => self.building.clone().map(Entity::Building),
         }
     }
 
@@ -330,6 +350,8 @@ impl Model {
             }
             Entity::CombinationSettings(c) => self.combination_settings = c,
             Entity::DetailingSettings(d) => self.detailing = d,
+            Entity::ProjectInfo(i) => self.info = i,
+            Entity::Building(b) => self.building = Some(b),
         }
     }
 
@@ -369,6 +391,9 @@ impl Model {
             EntityKey::DetailingSettings => {
                 self.detailing = crate::DetailingSettings::default();
             }
+            // the project always has its info: deleting it is refused before getting here
+            EntityKey::ProjectInfo => {}
+            EntityKey::Building => self.building = None,
         }
     }
 
@@ -396,7 +421,9 @@ impl Model {
             Op::Delete { before } => {
                 match current {
                     None => return Err(BimError::NotFound(key)),
-                    Some(c) if &c != before => return Err(BimError::Conflict(key)),
+                    Some(c) if &c != before || key == EntityKey::ProjectInfo => {
+                        return Err(BimError::Conflict(key));
+                    }
                     _ => {}
                 }
                 self.remove(&key);

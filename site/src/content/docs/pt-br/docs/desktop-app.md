@@ -23,6 +23,21 @@ ou um agente gravou o arquivo depois da última abertura. Fixe um projeto para m
 digite para buscar; setas e Enter abrem; Delete tira da lista (não apaga o arquivo); um arquivo
 ausente oferece Localizar…. Em Preferências › Arquivos dá para reabrir o último projeto ao iniciar.
 
+## A edificação
+
+A aba **Modelo** começa com **Nova edificação**. O assistente pede, página a página, os dados do
+projeto (cliente, endereço, responsável técnico e ART), o sistema estrutural (concreto, aço, misto ou
+partes em aço e em concreto; uso; estabilidade em X e em Y), as classes de material com que os novos
+elementos são lançados, durabilidade e incêndio (CAA, corrosividade, proteção, TRRF), vento, zona
+sísmica e temperatura, os critérios de projeto (flechas, deslocamento horizontal, frequência dos
+pisos, ligação padrão das vigas de aço) e, no aço, os limites de fabricação; a última página cria os
+eixos e os pavimentos (térreo, pavimentos tipo e cobertura). **Criar edificação** faz tudo num passo
+(um só desfazer). Depois o botão vira **Editar edificação** e mostra as mesmas páginas; eixos e
+pavimentos são editados em **Eixos** e **Pavimentos**. O relatório imprime estes dados, os elementos
+de concreto sem classe de agressividade própria adotam a da edificação e as vigas de aço são
+verificadas com a sua flecha limite de piso. Pela linha de comando: `stcad building demo.stcad --init
+--set '{"system": {"material": "steel"}}'`. Veja a [RFC 0013](/structurecraft/docs/ref/rfcs/0013-building-settings/).
+
 ## Aplicações e componentes
 
 O painel **Aplicações e componentes** (ao lado de Propriedades, Ctrl+9) é um catálogo visual de

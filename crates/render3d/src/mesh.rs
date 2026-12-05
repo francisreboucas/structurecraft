@@ -844,7 +844,7 @@ pub(crate) mod tests {
             srgb_to_linear(190),
             srgb_to_linear(180),
         ];
-        assert!(textured.vertices.iter().any(|v| v.color[..3] == wall));
+        assert!(textured.vertices.iter().any(|v| same_color(v, wall)));
     }
 
     #[test]
@@ -877,10 +877,20 @@ pub(crate) mod tests {
             consistent
                 .vertices
                 .iter()
-                .filter(|v| v.color[..3] == want)
+                .filter(|v| same_color(v, want))
                 .count(),
             4
         );
+    }
+
+    /// Whether a vertex has the colour `want`, within a rounding: an optimized build may fold
+    /// the expected `srgb_to_linear` at compile time while the mesh's is computed by the
+    /// platform's `powf`, and the two can differ in the last bit.
+    fn same_color(v: &Vertex, want: [f32; 3]) -> bool {
+        v.color[..3]
+            .iter()
+            .zip(want)
+            .all(|(c, w)| (c - w).abs() < 1e-6)
     }
 
     /// The vertices of triangles or lines, sorted, to compare what two meshes draw.

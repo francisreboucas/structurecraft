@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ## [0.2.0] - 2026-12-05
+
 ### Added
 
 - **The building: New building and Edit building ([RFC 0013](docs/rfcs/0013-building-settings.md)).** The Model tab opens with a Building group whose button reads *New building* until the building is set up, then *Edit building*. The assistant walks through numbered pages (project and responsible engineer, structural system and stability per direction, material classes, durability and fire, wind/seismic/temperature, design criteria, steel fabrication, grid and levels) and *Create building* makes the settings, the grid and the levels (ground floor, typical floors, roof) in one transaction; *Edit building* shows the same pages as a sidebar. Pages follow the structural material: concrete, steel, composite or mixed. New command `set_building` (a `name` and a JSON merge patch over the settings, validated, material names checked against the catalogs); the project name and the building are versioned entities (undo, journal, proposals; file format 14). The settings take effect: the placement and foundation tools take the building's concrete classes, steel grade and default steel-beam joint; NBR 6118 crack checks take the building's aggressiveness class when a member gives none; the NBR 8800 deflection check takes the building's floor limit instead of L/350; the HTML report gains a Building section. `stcad building` shows and changes them (`--init`, `--set`, `--name`); `get_model_summary` carries them; `CheckContext` exposes them to design codes and plugins.
@@ -170,5 +171,6 @@ The first release.
 - The results panel showed such a column with its shear but no moment: its M+ and M− columns are the strong-axis moments. It now also lists the weak-axis moment (`m_minor`).
 - The properties panel no longer spills past its right edge in a narrow window: its two columns share the panel's width, long values and labels wrap, rows of several controls (the type picker and its *Edit* button, coordinates, rotation) wrap inside their cell, and the property grids start afresh when the panel's width changes (egui grids never shrink a column).
 
-[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/francisreboucas/structurecraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/francisreboucas/structurecraft/releases/tag/v0.1.0

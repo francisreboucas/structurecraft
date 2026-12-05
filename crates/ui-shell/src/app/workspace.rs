@@ -235,7 +235,7 @@ pub fn migrate_v1(json: &str) -> Option<DockState<Panel>> {
 impl StructureApp {
     /// A proposal that just arrived brings the Proposals panel forward (opening it if closed).
     pub(crate) fn bring_new_proposals_forward(&mut self) {
-        let n = self.session.as_ref().map_or(0, |s| s.proposals().len());
+        let n = self.session.as_ref().map_or(0, |s| s.proposal_count());
         if n > self.proposals_seen {
             self.request_panel(PanelOp::Show(Panel::Proposals));
         }
@@ -474,8 +474,8 @@ impl Tabs<'_> {
         let base = tr(self.app.locale, tab.label());
         let s = self.app.session.as_ref();
         let n = match tab {
-            Panel::Issues => s.map(|s| s.validate().len()).unwrap_or(0),
-            Panel::Proposals => s.map(|s| s.proposals().len()).unwrap_or(0),
+            Panel::Issues => s.map_or(0, |_| self.app.issues.len()),
+            Panel::Proposals => s.map_or(0, |s| s.proposal_count()),
             _ => 0,
         };
         if n > 0 { format!("{base} ({n})") } else { base }
@@ -680,11 +680,11 @@ impl TabViewer for Tabs<'_> {
         let s = self.app.session.as_ref();
         let text = match tab {
             Panel::Issues => {
-                let n = s.map(|s| s.validate().len()).unwrap_or(0);
+                let n = s.map_or(0, |_| self.app.issues.len());
                 if n > 0 { format!("{base} ({n})") } else { base }
             }
             Panel::Proposals => {
-                let n = s.map(|s| s.proposals().len()).unwrap_or(0);
+                let n = s.map_or(0, |s| s.proposal_count());
                 if n > 0 { format!("{base} ({n})") } else { base }
             }
             Panel::Viewport => match self.app.view_kind {

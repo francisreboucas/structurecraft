@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::SystemTime;
 
@@ -217,10 +219,60 @@ pub struct Session {
     /// Plugin codes and the workspaces they serve.
     plugin_ws: Vec<(&'static str, Vec<String>)>,
     tol: Tolerance,
-    analysis: Option<AnalysisResults>,
+    /// The results of the last analysis, shared with whoever shows them.
+    analysis: Option<Arc<AnalysisResults>>,
+    /// Names what the analysis is computed from (model, solver, self-weight): a new value
+    /// whenever one of them changes, never used by another session.
+    analysis_epoch: u64,
     subscribers: Vec<Sender<Event>>,
     solver: SolverKind,
     self_weight: bool,
+}
+
+/// A fresh value for [`Session::analysis_epoch`], unique in the process.
+fn next_epoch() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// An analysis to run away from the session (see [`Session::analysis_job`]).
+pub struct AnalysisJob {
+    model: Model,
+    tol: Tolerance,
+    solver: SolverKind,
+    self_weight: bool,
+    combinations: Vec<core_bim::Combination>,
+    epoch: u64,
+}
+
+impl AnalysisJob {
+    /// Derives the analytical model, collects the loads and solves every combination.
+    pub fn run(self) -> FinishedAnalysis {
+        let m = &self.model;
+        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
+        let combos = &self.combinations;
+        let results = match self.solver {
+            SolverKind::Frame => FrameSolver {
+                pinned_bases: false,
+            }
+            .solve(&am, &loads, combos),
+            SolverKind::FramePinned => {
+                FrameSolver { pinned_bases: true }.solve(&am, &loads, combos)
+            }
+            SolverKind::SimpleSpan => SimpleSpanSolver.solve(&am, &loads, combos),
+        };
+        FinishedAnalysis {
+            results,
+            epoch: self.epoch,
+        }
+    }
+}
+
+/// The outcome of an [`AnalysisJob`], for [`Session::accept_analysis`].
+pub struct FinishedAnalysis {
+    results: AnalysisResults,
+    epoch: u64,
 }
 
 /// Which solver `analyze` uses.
@@ -410,6 +462,7 @@ impl Session {
             plugin_ws,
             tol: Tolerance::default(),
             analysis: None,
+            analysis_epoch: next_epoch(),
             subscribers: Vec::new(),
             solver: SolverKind::default(),
             self_weight: true,
@@ -556,7 +609,7 @@ impl Session {
         self.doc = Document::load(&path)?;
         self.proposals = Self::load_proposals(&path)?;
         self.disk_mtime = mtime(&path);
-        self.analysis = None;
+        self.invalidate_analysis();
         let rev = self.doc.model.revision;
         self.emit(Event::ReloadedFromDisk { revision: rev });
         Ok(true)
@@ -2860,6 +2913,11 @@ impl Session {
         Ok(p)
     }
 
+    /// How many proposals wait for review.
+    pub fn proposal_count(&self) -> usize {
+        self.proposals.len()
+    }
+
     pub fn proposal(&self, token: &str) -> Option<&Proposal> {
         self.proposals.get(token)
     }
@@ -2973,7 +3031,7 @@ impl Session {
         ctx: &ExecContext,
         intent: &str,
     ) -> Result<(), ApiError> {
-        self.analysis = None;
+        self.invalidate_analysis();
         self.save()?;
         let revision = self.doc.model.revision;
         self.emit(Event::Committed {
@@ -3174,7 +3232,7 @@ impl Session {
         };
         let results = self
             .analysis
-            .as_ref()
+            .as_deref()
             .filter(|a| a.model_revision == m.revision);
         m.elements
             .values()
@@ -3291,7 +3349,7 @@ impl Session {
     pub fn set_self_weight(&mut self, on: bool) {
         if on != self.self_weight {
             self.self_weight = on;
-            self.analysis = None;
+            self.invalidate_analysis();
         }
     }
 
@@ -3299,31 +3357,63 @@ impl Session {
     pub fn set_solver(&mut self, s: SolverKind) {
         if s != self.solver {
             self.solver = s;
-            self.analysis = None;
+            self.invalidate_analysis();
         }
     }
 
     pub fn analyze(&mut self) -> &AnalysisResults {
-        let rev = self.doc.model.revision;
-        if self.analysis.as_ref().map(|a| a.model_revision) != Some(rev) {
-            let m = &self.doc.model;
-            let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
-            let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
-            let combos = self.combinations();
-            let r = match self.solver {
-                SolverKind::Frame => FrameSolver {
-                    pinned_bases: false,
-                }
-                .solve(&am, &loads, &combos),
-                SolverKind::FramePinned => {
-                    FrameSolver { pinned_bases: true }.solve(&am, &loads, &combos)
-                }
-                SolverKind::SimpleSpan => SimpleSpanSolver.solve(&am, &loads, &combos),
-            };
-            self.analysis = Some(r);
-            self.emit(Event::AnalysisCompleted { revision: rev });
+        if !self.analysis_is_current() {
+            let done = self.analysis_job().run();
+            self.accept_analysis(done);
         }
-        self.analysis.as_ref().expect("just computed")
+        self.analysis.as_deref().expect("just computed")
+    }
+
+    fn invalidate_analysis(&mut self) {
+        self.analysis = None;
+        self.analysis_epoch = next_epoch();
+    }
+
+    /// Whether the analysis of the current revision is at hand (`analyze` returns at once).
+    pub fn analysis_is_current(&self) -> bool {
+        self.analysis
+            .as_ref()
+            .is_some_and(|a| a.model_revision == self.doc.model.revision)
+    }
+
+    /// The results of the current revision, if they are at hand, shared rather than copied.
+    pub fn current_analysis(&self) -> Option<Arc<AnalysisResults>> {
+        self.analysis
+            .clone()
+            .filter(|a| a.model_revision == self.doc.model.revision)
+    }
+
+    /// What `analyze` would compute, to run on another thread (the desktop app keeps drawing
+    /// meanwhile): a copy of the model with the solver's settings. Hand the outcome to
+    /// [`Session::accept_analysis`].
+    pub fn analysis_job(&self) -> AnalysisJob {
+        AnalysisJob {
+            model: self.doc.model.clone(),
+            tol: self.tol,
+            solver: self.solver,
+            self_weight: self.self_weight,
+            combinations: self.combinations(),
+            epoch: self.analysis_epoch,
+        }
+    }
+
+    /// Takes the outcome of an [`AnalysisJob`] of this session. Refused (`false`) when the
+    /// model, the solver or the self-weight setting changed since the job was made.
+    pub fn accept_analysis(&mut self, done: FinishedAnalysis) -> bool {
+        if done.epoch != self.analysis_epoch
+            || done.results.model_revision != self.doc.model.revision
+        {
+            return false;
+        }
+        let revision = done.results.model_revision;
+        self.analysis = Some(Arc::new(done.results));
+        self.emit(Event::AnalysisCompleted { revision });
+        true
     }
 
     /// The load combinations of the model's cases under its combination settings, by the
@@ -3383,7 +3473,7 @@ impl Session {
             )));
         }
         self.analyze();
-        let results = self.analysis.as_ref().expect("analyzed");
+        let results = self.analysis.as_deref().expect("analyzed");
         let code = self.codes.get(code).expect("checked");
         let model = &self.doc.model;
         let mut out = Vec::new();
@@ -3404,7 +3494,7 @@ impl Session {
         let theirs = Document::load(other)?;
         let report = self.doc.merge(&theirs, prefer_theirs, ctx.author.clone())?;
         if !report.applied.is_empty() {
-            self.analysis = None;
+            self.invalidate_analysis();
             self.save()?;
             let revision = self.doc.model.revision;
             self.emit(Event::ReloadedFromDisk { revision });
@@ -3430,7 +3520,7 @@ impl Session {
         Ok((
             code,
             &self.doc.model,
-            self.analysis.as_ref().expect("analyzed"),
+            self.analysis.as_deref().expect("analyzed"),
             self.tol,
         ))
     }

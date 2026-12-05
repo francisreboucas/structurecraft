@@ -1089,6 +1089,7 @@ ui.status.log_hint = Clique para ver as mensagens recentes
 ui.status.log_empty = Nenhuma mensagem ainda.
 ui.status.first_point = clique o primeiro ponto · Esc cancela
 ui.status.second_point = clique o segundo ponto · Esc cancela
+ui.status.analyzing = Analisando…
 ui.status.checks_ok = { $n } verificações OK
 ui.status.fails = { $n } verificações reprovadas
 ui.status.hidden = { $n } ocultos

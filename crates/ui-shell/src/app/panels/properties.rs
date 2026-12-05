@@ -530,7 +530,17 @@ impl StructureApp {
     fn project_properties(&mut self, ui: &mut Ui) {
         let l = self.locale;
         let Some(s) = &self.session else { return };
-        let sum = s.summary();
+        // only what the panel shows: the session's summary also schedules the reinforcement
+        // and checks its anchorages, far too much for every frame
+        let m = s.model();
+        let name = m.info.name.clone();
+        let revision = m.revision;
+        let design_codes = s.active_codes();
+        let load_cases: Vec<String> = m.load_cases.keys().cloned().collect();
+        let mut element_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for v in s.elements() {
+            *element_counts.entry(v.category).or_insert(0) += 1;
+        }
         let ws_name = tr(l, s.workspace().name_key);
         let combos = s.workspace().combinations_name;
         let path = s
@@ -545,8 +555,8 @@ impl StructureApp {
         self.props_header(
             ui,
             Icon::Properties,
-            &sum.name,
-            &format!("{} · rev {}", file, sum.revision),
+            &name,
+            &format!("{} · rev {}", file, revision),
             &path,
         );
         let filter = Filter(self.props_filter.trim().to_lowercase());
@@ -557,18 +567,18 @@ impl StructureApp {
                 let cat = tr(l, "ui.props.project");
                 category(ui, "project", &cat, true, filter.active(), |ui| {
                     for (k, v) in [
-                        ("ui.props.name", sum.name.clone()),
+                        ("ui.props.name", name.clone()),
                         ("ui.ws.title", ws_name.clone()),
                         ("ui.ws.combinations", combos.to_string()),
                         (
                             "ui.props.codes",
-                            if sum.design_codes.is_empty() {
+                            if design_codes.is_empty() {
                                 "—".to_string()
                             } else {
-                                sum.design_codes.join(", ")
+                                design_codes.join(", ")
                             },
                         ),
-                        ("ui.props.load_cases", sum.load_cases.join(", ")),
+                        ("ui.props.load_cases", load_cases.join(", ")),
                     ] {
                         let name = tr(l, k);
                         if filter.row(&cat, &name) {
@@ -583,7 +593,7 @@ impl StructureApp {
                     // one row per kind ("connection:steel.shear_tab" and
                     // "connection:steel.base_plate" are both connections), the variants on hover
                     let mut kinds: BTreeMap<&str, (usize, Vec<String>)> = BTreeMap::new();
-                    for (k, n) in &sum.element_counts {
+                    for (k, n) in &element_counts {
                         let (kind, variant) = k.split_once(':').unwrap_or((k, ""));
                         let e = kinds.entry(kind).or_default();
                         e.0 += n;

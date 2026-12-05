@@ -46,3 +46,13 @@ render3d = { path = "crates/render3d" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Debug builds are what `cargo run` and `cargo test` use while developing, and without any
+# optimization the app is too slow to judge: the frames of egui, the tessellation and the
+# analysis take ten times longer. The dependencies (built once) are fully optimized and the
+# workspace's own crates lightly, which keeps their rebuilds quick and debuggable.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,4 +1,123 @@
 use super::*;
+use crate::app::table;
+
+/// Width of the utilization bar of the checks table.
+const RATIO_BAR: f32 = 90.0;
+
+/// What the checks table was made from: the generation of the checks, the code and ratio
+/// filters, the language and the units.
+type CheckKey = (u64, Option<&'static str>, u8, Locale, UnitSystem);
+
+/// The rows of the checks table as shown (filtered, the most used first), with their texts,
+/// so a frame only draws those in view.
+#[derive(Default)]
+pub(crate) struct CheckRows {
+    key: Option<CheckKey>,
+    rows: Vec<CheckRow>,
+    /// The widest cell of each column (found on the first frame the rows are drawn).
+    widths: Option<[f32; 8]>,
+}
+
+struct CheckRow {
+    element: Id,
+    label: String,
+    code: String,
+    /// The check's i18n key, and its name.
+    check: String,
+    name: String,
+    not_checked: bool,
+    demand: String,
+    capacity: String,
+    utilization: f64,
+    status: CheckStatus,
+    clause: String,
+    combination: String,
+}
+
+impl CheckRows {
+    fn new(key: CheckKey, checks: &[CheckResult], f: &Formatter) -> Self {
+        let (_, filter, ratio, locale, _) = key;
+        let mut shown: Vec<&CheckResult> = checks
+            .iter()
+            .filter(|c| filter.is_none_or(|f| c.code.starts_with(f)))
+            .filter(|c| match ratio {
+                1 => c.utilization > 0.9,
+                2 => c.status == CheckStatus::Fail,
+                _ => true,
+            })
+            .collect();
+        shown.sort_by(|a, b| b.utilization.total_cmp(&a.utilization));
+        let rows = shown
+            .into_iter()
+            .map(|c| CheckRow {
+                element: c.element,
+                label: c.element_label.clone(),
+                code: c.code.clone(),
+                check: c.check.clone(),
+                name: tr(locale, &c.check),
+                not_checked: c.status == CheckStatus::NotApplicable && c.combination.is_empty(),
+                demand: f.quantity(c.quantity, c.demand),
+                capacity: f.quantity(c.quantity, c.capacity),
+                utilization: c.utilization,
+                status: c.status,
+                clause: format!("{} {}", c.code.to_uppercase(), c.clause),
+                combination: c.combination.clone(),
+            })
+            .collect();
+        Self {
+            key: Some(key),
+            rows,
+            widths: None,
+        }
+    }
+}
+
+/// What the analysis table was made from: the results (their address), the model's revision
+/// (the marks), the language and the units.
+type AnalysisKey = (usize, u64, Locale, UnitSystem);
+
+/// The rows of the analysis table: the member of each and the texts of its cells.
+#[derive(Default)]
+pub(crate) struct AnalysisRows {
+    key: Option<AnalysisKey>,
+    rows: Vec<(Id, [String; 9])>,
+    widths: Option<[f32; 9]>,
+}
+
+impl AnalysisRows {
+    fn new(key: AnalysisKey, res: &app_api::AnalysisResults, m: &Model, f: &Formatter) -> Self {
+        let rows = res
+            .members
+            .iter()
+            .map(|r| {
+                let label = m
+                    .elements
+                    .get(&r.element)
+                    .map(|e| e.label())
+                    .unwrap_or_else(|| r.element.short());
+                (
+                    r.element,
+                    [
+                        label,
+                        r.combination.clone(),
+                        f.quantity(Quantity::Force, r.n),
+                        f.quantity(Quantity::Force, r.shear()),
+                        f.quantity(Quantity::Moment, r.m_pos),
+                        f.quantity(Quantity::Moment, r.m_neg),
+                        f.quantity(Quantity::Moment, r.m_minor),
+                        f.quantity(Quantity::Deflection, r.deflection),
+                        f.quantity(Quantity::Length, r.length),
+                    ],
+                )
+            })
+            .collect();
+        Self {
+            key: Some(key),
+            rows,
+            widths: None,
+        }
+    }
+}
 
 impl StructureApp {
     pub(crate) fn checks_tab(&mut self, ui: &mut Ui) {
@@ -39,73 +158,95 @@ impl StructureApp {
             ui.separator();
             ui.weak(tr(self.locale, "ui.checks.click_hint"));
         });
-        let f = self.fmt();
+        // the rows are made when the checks, the filters, the language or the units change
+        let key = (
+            self.checks_gen,
+            self.checks_filter,
+            self.ratio_filter,
+            self.locale,
+            self.units,
+        );
+        if self.check_rows.key != Some(key) {
+            self.check_rows = CheckRows::new(key, &self.checks, &self.fmt());
+        }
+        let mut table = std::mem::take(&mut self.check_rows);
+        let l = self.locale;
+        let headers = [
+            "report.element",
+            "report.check",
+            "report.demand",
+            "report.capacity",
+            "report.utilization",
+            "report.status",
+            "report.clause",
+            "ui.checks.combination",
+        ];
+        let widths = *table.widths.get_or_insert_with(|| {
+            let rows = &table.rows;
+            let col = |k: usize, cells: &mut dyn Iterator<Item = &str>| {
+                table::column_width(ui, cells, table::text_width(ui, &tr(l, headers[k])))
+            };
+            let status = ["status.pass", "status.fail", "status.na"].map(|k| tr(l, k));
+            [
+                // a selectable label pads its text
+                col(0, &mut rows.iter().map(|r| r.label.as_str()))
+                    + 2.0 * ui.spacing().button_padding.x,
+                col(1, &mut rows.iter().map(|r| r.name.as_str())),
+                col(2, &mut rows.iter().map(|r| r.demand.as_str())),
+                col(3, &mut rows.iter().map(|r| r.capacity.as_str())),
+                col(4, &mut std::iter::empty()).max(RATIO_BAR),
+                col(5, &mut status.iter().map(|s| s.as_str())),
+                col(6, &mut rows.iter().map(|r| r.clause.as_str())),
+                col(7, &mut rows.iter().map(|r| r.combination.as_str())),
+            ]
+        });
         let mut clicked = None;
         egui::Grid::new("checks")
             .striped(true)
             .num_columns(8)
-            .spacing([14.0, 4.0])
+            .spacing(table::SPACING)
+            .min_row_height(table::row_height(ui))
             .show(ui, |ui| {
-                for h in [
-                    "report.element",
-                    "report.check",
-                    "report.demand",
-                    "report.capacity",
-                    "report.utilization",
-                    "report.status",
-                    "report.clause",
-                    "ui.checks.combination",
-                ] {
-                    ui.label(RichText::new(tr(self.locale, h)).strong());
+                for (h, w) in headers.iter().zip(widths) {
+                    table::header(ui, &tr(l, h), w);
                 }
                 ui.end_row();
-                let filter = self.checks_filter;
-                let ratio = self.ratio_filter;
-                let mut rows: Vec<_> = self
-                    .checks
-                    .iter()
-                    .filter(|c| filter.is_none_or(|f| c.code.starts_with(f)))
-                    .filter(|c| match ratio {
-                        1 => c.utilization > 0.9,
-                        2 => c.status == CheckStatus::Fail,
-                        _ => true,
-                    })
-                    .cloned()
-                    .collect();
-                rows.sort_by(|a, b| b.utilization.total_cmp(&a.utilization));
-                for c in rows {
-                    let r = ui.selectable_label(self.selected == Some(c.element), &c.element_label);
+                let id = ui.id().with("rows");
+                table::rows(ui, id, table.rows.len(), |ui, i| {
+                    let c = &table.rows[i];
+                    let r = ui.selectable_label(self.selected == Some(c.element), &c.label);
                     if r.clicked() {
                         clicked = Some(c.element);
                     }
                     r.context_menu(|ui| self.check_menu(ui, c.element, &c.code, &c.check));
-                    let r = ui.link(tr(self.locale, &c.check));
+                    let r = ui.link(&c.name);
                     if r.clicked() {
                         self.report_check = Some((c.element, c.code.clone(), c.check.clone()));
                         clicked = Some(c.element);
                     }
                     r.context_menu(|ui| self.check_menu(ui, c.element, &c.code, &c.check));
-                    if c.status == CheckStatus::NotApplicable && c.combination.is_empty() {
+                    if c.not_checked {
                         // not checked (a section the code does not cover): no numbers
                         ui.weak("—");
                         ui.weak("—");
                         ui.weak("—");
                     } else {
-                        ui.label(f.quantity(c.quantity, c.demand));
-                        ui.label(f.quantity(c.quantity, c.capacity));
-                        ratio_bar(ui, c.utilization, 90.0);
+                        ui.label(&c.demand);
+                        ui.label(&c.capacity);
+                        ratio_bar(ui, c.utilization, RATIO_BAR);
                     }
                     let (k, col) = match c.status {
                         CheckStatus::Pass => ("status.pass", crate::theme::of(ui).ok),
                         CheckStatus::Fail => ("status.fail", crate::theme::of(ui).error),
                         CheckStatus::NotApplicable => ("status.na", crate::theme::of(ui).text_weak),
                     };
-                    ui.label(RichText::new(tr(self.locale, k)).color(col).strong());
-                    ui.label(format!("{} {}", c.code.to_uppercase(), c.clause));
+                    ui.label(RichText::new(tr(l, k)).color(col).strong());
+                    ui.label(&c.clause);
                     ui.label(&c.combination);
                     ui.end_row();
-                }
+                });
             });
+        self.check_rows = table;
         let notes: BTreeSet<_> = self
             .checks
             .iter()
@@ -124,25 +265,24 @@ impl StructureApp {
     }
 
     pub(crate) fn analysis_tab(&mut self, ui: &mut Ui) {
-        let f = self.fmt();
-        // the simplifications behind the combinations (NBR 8681 categories and settings)
-        let notes = self
-            .session
-            .as_ref()
-            .map(|s| s.combination_notes())
-            .unwrap_or_default();
-        let Some(s) = self.session.as_mut() else {
+        let l = self.locale;
+        let Some(s) = self.session.as_ref() else {
             return;
         };
-        let res = s.analyze().clone();
-        let m = s.model().clone();
+        // the simplifications behind the combinations (NBR 8681 categories and settings)
+        let notes = s.combination_notes();
         ui.weak(format!(
             "{}: {}",
-            tr(self.locale, "ui.ws.combinations"),
+            tr(l, "ui.ws.combinations"),
             self.ws().combinations_name
         ));
+        let Some(res) = self.results.clone() else {
+            // the first analysis of the project is still running
+            ui.weak(tr(l, "ui.status.analyzing"));
+            return;
+        };
         ui.weak(tra(
-            self.locale,
+            l,
             "ui.analysis.header",
             &[
                 ("solver", &res.solver),
@@ -152,50 +292,69 @@ impl StructureApp {
         for w in &res.warnings {
             ui.colored_label(crate::theme::of(ui).warn, w.to_string());
         }
-        crate::app::windows::cases::notes_ui(ui, &notes, self.locale);
+        crate::app::windows::cases::notes_ui(ui, &notes, l);
+        // the rows are made when the results, the model (its marks), the language or the
+        // units change
+        let key = (
+            std::sync::Arc::as_ptr(&res) as usize,
+            s.model().revision,
+            l,
+            self.units,
+        );
+        if self.analysis_rows.key != Some(key) {
+            self.analysis_rows = AnalysisRows::new(key, &res, s.model(), &self.fmt());
+        }
+        let mut table = std::mem::take(&mut self.analysis_rows);
+        let headers = [
+            "report.element",
+            "ui.checks.combination",
+            "ui.analysis.n",
+            "ui.analysis.v",
+            "ui.analysis.m_pos",
+            "ui.analysis.m_neg",
+            "ui.analysis.m_minor",
+            "ui.analysis.deflection",
+            "ui.props.length",
+        ];
+        let widths = *table.widths.get_or_insert_with(|| {
+            let mut w = [0.0; 9];
+            for (k, w) in w.iter_mut().enumerate() {
+                *w = table::column_width(
+                    ui,
+                    table.rows.iter().map(|r| r.1[k].as_str()),
+                    table::text_width(ui, &tr(l, headers[k])),
+                );
+            }
+            w[0] += 2.0 * ui.spacing().button_padding.x;
+            w
+        });
         let mut clicked = None;
         egui::Grid::new("analysis")
             .striped(true)
             .num_columns(9)
-            .spacing([14.0, 4.0])
+            .spacing(table::SPACING)
+            .min_row_height(table::row_height(ui))
             .show(ui, |ui| {
-                for h in [
-                    "report.element",
-                    "ui.checks.combination",
-                    "ui.analysis.n",
-                    "ui.analysis.v",
-                    "ui.analysis.m_pos",
-                    "ui.analysis.m_neg",
-                    "ui.analysis.m_minor",
-                    "ui.analysis.deflection",
-                    "ui.props.length",
-                ] {
-                    ui.label(RichText::new(tr(self.locale, h)).strong());
+                for (h, w) in headers.iter().zip(widths) {
+                    table::header(ui, &tr(l, h), w);
                 }
                 ui.end_row();
-                for r in &res.members {
-                    let label = m
-                        .elements
-                        .get(&r.element)
-                        .map(|e| e.label())
-                        .unwrap_or_else(|| r.element.short());
+                let id = ui.id().with("rows");
+                table::rows(ui, id, table.rows.len(), |ui, i| {
+                    let (element, cells) = &table.rows[i];
                     if ui
-                        .selectable_label(self.selected == Some(r.element), label)
+                        .selectable_label(self.selected == Some(*element), &cells[0])
                         .clicked()
                     {
-                        clicked = Some(r.element);
+                        clicked = Some(*element);
                     }
-                    ui.label(&r.combination);
-                    ui.label(f.quantity(Quantity::Force, r.n));
-                    ui.label(f.quantity(Quantity::Force, r.shear()));
-                    ui.label(f.quantity(Quantity::Moment, r.m_pos));
-                    ui.label(f.quantity(Quantity::Moment, r.m_neg));
-                    ui.label(f.quantity(Quantity::Moment, r.m_minor));
-                    ui.label(f.quantity(Quantity::Deflection, r.deflection));
-                    ui.label(f.quantity(Quantity::Length, r.length));
+                    for c in &cells[1..] {
+                        ui.label(c);
+                    }
                     ui.end_row();
-                }
+                });
             });
+        self.analysis_rows = table;
         if clicked.is_some() {
             self.select(clicked, false);
         }
@@ -203,7 +362,7 @@ impl StructureApp {
 
     pub(crate) fn issues_tab(&mut self, ui: &mut Ui) {
         let Some(s) = &self.session else { return };
-        let issues = s.validate();
+        let issues = &self.issues;
         if issues.is_empty() {
             ui.label(RichText::new(tr(self.locale, "issue.none")).color(crate::theme::of(ui).ok));
             return;

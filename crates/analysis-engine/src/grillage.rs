@@ -17,7 +17,7 @@ use core_bim::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{AnalysisResults, AnalyticalModel, Bar, MemberResult, node_at};
+use crate::{AnalysisResults, AnalyticalModel, Bar, MemberResult};
 
 /// Target distance between grid lines (m).
 pub const TARGET_SPACING: f64 = 0.5;
@@ -541,7 +541,7 @@ pub fn add_slab(
     let areas = grid.areas(&poly);
     for (n, a) in grid.nodes.iter_mut().zip(areas) {
         n.1 = a;
-        node_at(&mut am.nodes, n.0, tol);
+        am.node_at(n.0, tol);
     }
     let strip = |width: f64| MemberProperties {
         section: scale(&props.section, width),
@@ -552,8 +552,8 @@ pub fn add_slab(
     let mut k = 0;
     for (j, y) in ys.iter().enumerate() {
         for (a, b) in intervals(&poly, *y, true) {
-            let n1 = node_at(&mut am.nodes, Point3::new(a, *y, z), tol);
-            let n2 = node_at(&mut am.nodes, Point3::new(b, *y, z), tol);
+            let n1 = am.node_at(Point3::new(a, *y, z), tol);
+            let n2 = am.node_at(Point3::new(b, *y, z), tol);
             let info = StripInfo {
                 offset: *y,
                 dir: StripDir::X,
@@ -568,8 +568,8 @@ pub fn add_slab(
     let mut k = 0;
     for (i, x) in xs.iter().enumerate() {
         for (a, b) in intervals(&poly, *x, false) {
-            let n1 = node_at(&mut am.nodes, Point3::new(*x, a, z), tol);
-            let n2 = node_at(&mut am.nodes, Point3::new(*x, b, z), tol);
+            let n1 = am.node_at(Point3::new(*x, a, z), tol);
+            let n2 = am.node_at(Point3::new(*x, b, z), tol);
             let info = StripInfo {
                 offset: *x,
                 dir: StripDir::Y,

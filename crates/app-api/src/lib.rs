@@ -34,8 +34,9 @@ pub use command::{
 };
 pub use error::ApiError;
 pub use session::{
-    AgentMode, CommitOutcome, ElementView, Event, ExecContext, ModelSummary, Policy, Proposal,
-    Session, SolverKind, pending_proposal_count, project_path, template_settings,
+    AgentMode, AnalysisJob, CommitOutcome, ElementView, Event, ExecContext, FinishedAnalysis,
+    ModelSummary, Policy, Proposal, Session, SolverKind, pending_proposal_count, project_path,
+    template_settings,
 };
 
 // Re-exports so adapters don't depend on internal crates directly.

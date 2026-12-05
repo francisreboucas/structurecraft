@@ -524,7 +524,7 @@ impl StructureApp {
         let (proposals, issues) = self
             .session
             .as_ref()
-            .map(|s| (s.proposals().len(), s.validate().len()))
+            .map(|s| (s.proposal_count(), self.issues.len()))
             .unwrap_or((0, 0));
         let state = ribbon::State {
             locale: self.locale,

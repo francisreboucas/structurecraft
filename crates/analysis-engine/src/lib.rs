@@ -11,7 +11,7 @@
 pub mod frame3d;
 pub mod grillage;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use core_bim::{
     Combination, Element, ElementKind, Id, LimitState, LoadDirection, MemberKind, MemberLoadKind,
@@ -143,10 +143,108 @@ pub struct AnalyticalModel {
     /// Grids of the slabs (grillage analogy), for applying their area loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slabs: Vec<grillage::SlabGrid>,
+    /// Where the nodes are, for [`AnalyticalModel::node_at`] (made again when `nodes` was
+    /// changed some other way).
+    #[serde(skip)]
+    index: NodeIndex,
 }
 
+/// The nodes by position, in the cells of a grid: the node at a point is looked for in the
+/// point's cell and those around it rather than among all nodes (a slab alone brings hundreds).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NodeIndex {
+    /// Side of a cell, no smaller than the tolerance: a match lies in the point's cell or in
+    /// one beside it.
+    cell: f64,
+    cells: HashMap<[i64; 3], Vec<usize>>,
+    /// How many nodes are in the cells.
+    len: usize,
+}
+
+impl NodeIndex {
+    fn cell_for(tol: &Tolerance) -> f64 {
+        tol.length.max(1e-3)
+    }
+
+    pub(crate) fn of(nodes: &[Node], tol: &Tolerance) -> Self {
+        let mut index = Self {
+            cell: Self::cell_for(tol),
+            cells: HashMap::new(),
+            len: 0,
+        };
+        for n in nodes {
+            index.insert(n);
+        }
+        index
+    }
+
+    fn key(&self, p: &Point3) -> [i64; 3] {
+        [p.x, p.y, p.z].map(|v| (v / self.cell).floor() as i64)
+    }
+
+    fn insert(&mut self, n: &Node) {
+        self.cells
+            .entry(self.key(&n.position))
+            .or_default()
+            .push(n.index);
+        self.len += 1;
+    }
+
+    /// The first node (lowest index) within `tol` of `p` that `keep` accepts, as a search
+    /// through `nodes` in order finds it.
+    pub(crate) fn find(
+        &self,
+        nodes: &[Node],
+        p: &Point3,
+        tol: &Tolerance,
+        keep: impl Fn(&Node) -> bool,
+    ) -> Option<usize> {
+        let k = self.key(p);
+        let mut best: Option<usize> = None;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = self.cells.get(&[k[0] + dx, k[1] + dy, k[2] + dz]) else {
+                        continue;
+                    };
+                    for &i in list {
+                        let n = &nodes[i];
+                        if best.is_none_or(|b| i < b) && n.position.approx_eq(p, tol) && keep(n) {
+                            best = Some(i);
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+impl AnalyticalModel {
+    /// The node at `p` (within the tolerance), made if there is none.
+    pub(crate) fn node_at(&mut self, p: Point3, tol: &Tolerance) -> usize {
+        if self.index.len != self.nodes.len() || self.index.cell != NodeIndex::cell_for(tol) {
+            self.index = NodeIndex::of(&self.nodes, tol);
+        }
+        if let Some(i) = self.index.find(&self.nodes, &p, tol, |_| true) {
+            return i;
+        }
+        let index = self.nodes.len();
+        self.nodes.push(Node {
+            index,
+            position: p,
+            support: false,
+            base: None,
+        });
+        self.index.insert(&self.nodes[index]);
+        index
+    }
+}
+
+/// The node at `p` among `nodes`, made if there is none (the tests build small models node by
+/// node; [`AnalyticalModel::node_at`] does the same through its index).
+#[cfg(test)]
 pub(crate) fn node_at(nodes: &mut Vec<Node>, p: Point3, tol: &Tolerance) -> usize {
-    // O(n) per lookup; Phase 1: spatial hash (grid) for large models.
     if let Some(n) = nodes.iter().find(|n| n.position.approx_eq(&p, tol)) {
         return n.index;
     }
@@ -231,8 +329,8 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
         if flipped {
             std::mem::swap(&mut releases.start, &mut releases.end);
         }
-        let n1 = node_at(&mut am.nodes, a, tol);
-        let n2 = node_at(&mut am.nodes, b, tol);
+        let n1 = am.node_at(a, tol);
+        let n2 = am.node_at(b, tol);
         am.bars.push(Bar {
             element: e.id,
             label: e.label(),

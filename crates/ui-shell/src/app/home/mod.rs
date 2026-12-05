@@ -269,7 +269,7 @@ impl StructureApp {
             return;
         };
         // the checks (and with them the summary) of the revision being left
-        self.sync_checks();
+        self.sync_checks_now();
         // written again even at the same revision: the file's time may have moved (proposals)
         self.home_summary();
         let (Some(s), Some(rs)) = (&self.session, &self.render_state) else {

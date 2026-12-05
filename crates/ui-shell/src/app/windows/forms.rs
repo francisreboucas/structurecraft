@@ -40,7 +40,7 @@ impl StructureApp {
             .values()
             .filter(|e| e.member_kind().is_some())
             .collect();
-        members.sort_by_key(|e| e.label());
+        members.sort_by_cached_key(|e| e.label());
         let labels: Vec<String> = members.iter().map(|e| e.label()).collect();
         let selected_member = self
             .selected
@@ -541,7 +541,7 @@ impl StructureApp {
             .values()
             .filter(|e| app_api::core_bim::panel_outline(e).is_some())
             .collect();
-        panels.sort_by_key(|e| e.label());
+        panels.sort_by_cached_key(|e| e.label());
         let labels: Vec<String> = panels.iter().map(|e| e.label()).collect();
         let selected_panel = self
             .selected

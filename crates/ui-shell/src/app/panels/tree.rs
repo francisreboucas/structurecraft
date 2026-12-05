@@ -193,7 +193,7 @@ impl StructureApp {
             }
         }
         for g in &mut groups {
-            g.2.sort_by_key(|e| e.label());
+            g.2.sort_by_cached_key(|e| e.label());
         }
         // flat order of the rows, for Shift ranges and the arrow keys
         let order: Vec<Id> = groups

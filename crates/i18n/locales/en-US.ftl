@@ -1090,6 +1090,7 @@ ui.status.log_hint = Click to see recent messages
 ui.status.log_empty = No messages yet.
 ui.status.first_point = click the first point · Esc cancels
 ui.status.second_point = click the second point · Esc cancels
+ui.status.analyzing = Analyzing…
 ui.status.checks_ok = { $n } checks OK
 ui.status.fails = { $n } failing checks
 ui.status.hidden = { $n } hidden

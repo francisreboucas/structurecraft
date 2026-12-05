@@ -169,7 +169,15 @@ impl StructureApp {
                         act = Some(Action::ShowChecks(None));
                     }
                 }
-                let n = s.proposals().len();
+                if self.analysis_job.is_some() {
+                    ui.spinner();
+                    ui.label(
+                        RichText::new(tr(l, "ui.status.analyzing"))
+                            .small()
+                            .color(t.text_weak),
+                    );
+                }
+                let n = s.proposal_count();
                 if n > 0 {
                     let text = tra(l, "ui.status.proposals", &[("n", &n.to_string())]);
                     if chip(ui, &text, t.agent).clicked() {

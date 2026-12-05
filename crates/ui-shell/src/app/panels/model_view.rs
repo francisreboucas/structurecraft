@@ -42,7 +42,7 @@ impl StructureApp {
                 tool: self.tool,
                 pending: self.pending,
                 diagram: self.view.diagram,
-                results: self.results.as_ref(),
+                results: self.results.as_deref(),
                 legend: &legend,
             };
             let out = view2d::show(ui, &mut self.cam2d, &scene);
@@ -79,7 +79,7 @@ impl StructureApp {
             utilization: &self.utilization,
             selection: &self.multi,
             errors: &self.errors,
-            results: self.results.as_ref(),
+            results: self.results.as_deref(),
             fmt: &fmt,
             legend: viewport::Legend {
                 utilization: tr(self.locale, "ui.legend.utilization"),

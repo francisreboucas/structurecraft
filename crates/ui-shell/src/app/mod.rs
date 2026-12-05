@@ -36,6 +36,7 @@ mod placing;
 mod preferences;
 mod section_preview;
 mod settings;
+mod table;
 mod windows;
 pub mod workspace;
 
@@ -256,6 +257,16 @@ pub struct StructureApp {
     checks: Vec<CheckResult>,
     utilization: HashMap<Id, f64>,
     checks_rev: Option<u64>,
+    /// Counts the times `checks` was computed (the checks table follows it).
+    checks_gen: u64,
+    /// The analysis of the current revision, running on its own thread.
+    analysis_job: Option<std::sync::mpsc::Receiver<app_api::FinishedAnalysis>>,
+    /// The model's problems (`Session::validate`) at `issues_rev`.
+    issues: Vec<app_api::core_bim::Issue>,
+    issues_rev: Option<u64>,
+    /// The rows of the Checks and Analysis tables.
+    check_rows: panels::CheckRows,
+    analysis_rows: panels::AnalysisRows,
     status: Option<Status>,
     /// Placement tools: their settings and presets (side panel).
     placing: placing::Placing,
@@ -321,7 +332,7 @@ pub struct StructureApp {
     multi: BTreeSet<Id>,
     /// Tab to return to when the selection is cleared (contextual Selection tab).
     tab_before_selection: Option<ribbon::Tab>,
-    results: Option<app_api::AnalysisResults>,
+    results: Option<std::sync::Arc<app_api::AnalysisResults>>,
     errors: BTreeSet<Id>,
     checks_filter: Option<&'static str>,
     help_open: bool,
@@ -445,6 +456,12 @@ impl StructureApp {
             checks: vec![],
             utilization: HashMap::new(),
             checks_rev: None,
+            checks_gen: 0,
+            analysis_job: None,
+            issues: vec![],
+            issues_rev: None,
+            check_rows: Default::default(),
+            analysis_rows: Default::default(),
             status: None,
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
             comps: Default::default(),
@@ -647,27 +664,105 @@ impl StructureApp {
         self.view_kind = ViewKind::ThreeD;
         self.tool = Tool::Select;
         self.pending = None;
+        // nothing of the project being left stays on screen while the new one is analysed
         self.checks_rev = None;
+        self.issues_rev = None;
+        self.analysis_job = None;
+        self.checks.clear();
+        self.checks_gen += 1;
+        self.utilization.clear();
+        self.results = None;
         self.ghost = None;
         self.ghost_model = None;
         self.fit_pending = true;
     }
 
-    /// Recomputes checks and the utilization map when the model changes.
-    fn sync_checks(&mut self) {
+    /// Whether the analysis of the current revision is still running (results and checks on
+    /// screen are those of the revision before).
+    pub fn analyzing(&self) -> bool {
+        self.analysis_job.is_some()
+    }
+
+    /// Brings what follows the model up to date when it changes. Its problems are found at
+    /// once. The analysis runs on a thread of its own, so the window keeps drawing: until it
+    /// arrives the results, checks and utilization on screen are those of the revision before;
+    /// the design checks are then made from it here.
+    fn sync_checks(&mut self, ctx: &egui::Context) {
+        self.sync(Some(ctx));
+    }
+
+    /// The same without leaving anything for later: the analysis runs here if it has to (the
+    /// project is being left and its summary is written).
+    fn sync_checks_now(&mut self) {
+        self.sync(None);
+    }
+
+    /// See [`Self::sync_checks`]; with a context the analysis runs on its own thread, which
+    /// asks for a frame when it ends.
+    fn sync(&mut self, background: Option<&egui::Context>) {
+        use std::sync::mpsc::TryRecvError;
         let Some(s) = self.session.as_mut() else {
+            self.analysis_job = None;
             return;
         };
         let rev = s.model().revision;
+        if self.issues_rev != Some(rev) {
+            self.issues = s.validate();
+            self.errors = self
+                .issues
+                .iter()
+                .filter(|i| i.severity == Severity::Error)
+                .filter_map(|i| i.entity)
+                .collect();
+            self.issues_rev = Some(rev);
+        }
         if self.checks_rev == Some(rev) {
             return;
         }
+        if background.is_none() {
+            // its outcome is no longer waited for
+            self.analysis_job = None;
+        }
+        if let Some(job) = &self.analysis_job {
+            match job.try_recv() {
+                // refused when the model changed meanwhile: another job follows below
+                Ok(done) => {
+                    s.accept_analysis(done);
+                }
+                Err(TryRecvError::Empty) => return,
+                // the thread died: the analysis runs here, where its failure shows
+                Err(TryRecvError::Disconnected) => {
+                    s.analyze();
+                }
+            }
+            self.analysis_job = None;
+        }
+        if !s.analysis_is_current()
+            && let Some(ctx) = background
+        {
+            let job = s.analysis_job();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = ctx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("analysis".into())
+                .spawn(move || {
+                    let _ = tx.send(job.run());
+                    wake.request_repaint();
+                });
+            if spawned.is_ok() {
+                self.analysis_job = Some(rx);
+                return;
+            }
+        }
+        // not left to a thread (or none to be had): it runs here
+        s.analyze();
         self.checks.clear();
-        for code in s.codes().ids() {
+        for code in s.active_codes() {
             if let Ok(mut c) = s.check(code) {
                 self.checks.append(&mut c);
             }
         }
+        self.checks_gen += 1;
         self.utilization.clear();
         for c in &self.checks {
             if c.status != CheckStatus::NotApplicable {
@@ -675,13 +770,7 @@ impl StructureApp {
                 *u = u.max(c.utilization);
             }
         }
-        self.results = Some(s.analyze().clone());
-        self.errors = s
-            .validate()
-            .into_iter()
-            .filter(|i| i.severity == Severity::Error)
-            .filter_map(|i| i.entity)
-            .collect();
+        self.results = s.current_analysis();
         self.checks_rev = Some(rev);
         self.home_summary();
     }
@@ -956,7 +1045,7 @@ impl eframe::App for StructureApp {
         self.refresh_from_disk();
         self.poll_agents(&ctx);
         self.shortcuts(&ctx);
-        self.sync_checks();
+        self.sync_checks(&ctx);
         self.sync_ghost();
         self.follow_selection();
         self.follow_selection_in_navigator();
@@ -1037,6 +1126,7 @@ mod tests {
         include_str!("mod.rs"),
         include_str!("panels/components.rs"),
         include_str!("../view3d.rs"),
+        include_str!("table.rs"),
         include_str!("actions.rs"),
         include_str!("chrome.rs"),
         include_str!("home/mod.rs"),

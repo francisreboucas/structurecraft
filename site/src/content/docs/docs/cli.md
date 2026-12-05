@@ -17,7 +17,7 @@ title: "Command line (stcad)"
 
 | Group | Commands |
 |---|---|
-| Projects | `new`, `info`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
+| Projects | `new`, `info`, `building`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
 | Modeling | `apply` (JSON command file), `level`, `grid`, `member`, `load`, `footing`, `wall`, `strip-footing`, `pile-cap`, `slab`, `connection`, `ls`, `catalog`, `schema` |
 | Analysis and design | `analyze`, `check`, `design`, `combinations` |
 | Outputs | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (DXF details), `schedule` (bars), `bom` (materials) |

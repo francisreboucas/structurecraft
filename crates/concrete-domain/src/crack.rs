@@ -24,14 +24,19 @@ struct Design {
     exposure_class: Option<u8>,
 }
 
-/// Environmental aggressiveness class (CAA I–IV, Table 6.1) of a member, and whether it is the
-/// default (II) because none was given.
-pub fn exposure_class(e: &core_bim::Element) -> (u8, bool) {
+/// Environmental aggressiveness class (CAA I–IV, Table 6.1) of a member: its own, else the
+/// building's (RFC 0013), else the default (II); and whether it is the default because neither
+/// was given.
+pub fn exposure_class(
+    e: &core_bim::Element,
+    building: Option<&core_bim::BuildingSettings>,
+) -> (u8, bool) {
     let set = e
         .ext
         .get(DESIGN_EXT)
         .and_then(|v| serde_json::from_value::<Design>(v.clone()).ok())
         .and_then(|d| d.exposure_class)
+        .or_else(|| building.and_then(|b| b.durability.exposure_class))
         .filter(|c| (1..=4).contains(c));
     (set.unwrap_or(2), set.is_none())
 }
@@ -185,6 +190,40 @@ mod tests {
         let (wk, steps) = width(s, bars, 50e3);
         assert!((wk - 1.312_498e-4).abs() / 1.312_498e-4 < 1e-4, "{wk}");
         assert_eq!(steps.last().unwrap().value, wk);
+    }
+
+    /// A member's own class wins, then the building's (RFC 0013), then class II.
+    #[test]
+    fn exposure_class_falls_back_on_the_building() {
+        use core_bim::*;
+        let mut e = Element {
+            member_type: None,
+            id: Id::new(),
+            name: None,
+            level: None,
+            material: MaterialRef {
+                family: MaterialFamily::Concrete,
+                grade: "C30".into(),
+            },
+            kind: ElementKind::Member {
+                kind: MemberKind::Beam,
+                axis: Line3::new(Point3::new(0.0, 0.0, 3.0), Point3::new(6.0, 0.0, 3.0)),
+                section: SectionRef::Rectangular { b: 0.2, h: 0.5 },
+                rotation: 0.0,
+                releases: Default::default(),
+            },
+            ext: Default::default(),
+        };
+        let mut b = BuildingSettings::default();
+        assert_eq!(exposure_class(&e, None), (2, true));
+        assert_eq!(exposure_class(&e, Some(&b)), (2, true));
+        b.durability.exposure_class = Some(4);
+        assert_eq!(exposure_class(&e, Some(&b)), (4, false));
+        e.ext.insert(
+            DESIGN_EXT.into(),
+            serde_json::json!({ "exposure_class": 1 }),
+        );
+        assert_eq!(exposure_class(&e, Some(&b)), (1, false));
     }
 
     #[test]

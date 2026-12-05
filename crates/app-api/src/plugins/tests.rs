@@ -109,6 +109,7 @@ fn checks_a_beam(r: &Registry) {
         element: &beam,
         props: &props,
         results: results.for_element(beam.id).collect(),
+        building: None,
     };
     let checks = code.check_member(&ctx);
     assert_eq!(checks.len(), 2, "{checks:?}");

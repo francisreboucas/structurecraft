@@ -202,6 +202,31 @@ impl Placing {
         s
     }
 
+    /// Takes the building's material classes (RFC 0013) into the working settings of every
+    /// tool: the concrete class of each kind, the steel grade of shapes and, for steel beams,
+    /// the default joint. What the building leaves unset stays as it is.
+    pub(crate) fn apply_building(
+        &mut self,
+        b: &app_api::core_bim::BuildingSettings,
+        ws: &Workspace,
+    ) {
+        use app_api::core_bim::DefaultJoint;
+        for kind in [MemberKind::Beam, MemberKind::Column, MemberKind::Wall] {
+            if let Some(c) = b.materials.concrete_for(kind) {
+                self.settings(kind, MaterialFamily::Concrete, ws).grade = c.to_string();
+            }
+        }
+        for kind in [MemberKind::Beam, MemberKind::Column, MemberKind::Brace] {
+            if let Some(g) = &b.materials.steel_shapes {
+                self.settings(kind, MaterialFamily::Steel, ws).grade = g.clone();
+            }
+        }
+        if let Some(j) = b.criteria.steel_joints {
+            self.settings(MemberKind::Beam, MaterialFamily::Steel, ws)
+                .pinned = j == DefaultJoint::Pinned;
+        }
+    }
+
     /// Names of a tool's presets, "standard" first.
     pub(crate) fn preset_names(&self, kind: MemberKind, family: MaterialFamily) -> Vec<String> {
         let mut v = vec![STANDARD.to_string()];
@@ -523,6 +548,28 @@ impl StructureApp {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_building_gives_the_tools_their_materials() {
+        let br = app_api::workspace::workspace("br-abnt");
+        let mut p = Placing::default();
+        let mut b = app_api::core_bim::BuildingSettings::default();
+        b.materials.concrete_columns = Some("C40".into());
+        b.materials.steel_shapes = Some("A36".into());
+        b.criteria.steel_joints = Some(app_api::core_bim::DefaultJoint::Pinned);
+        p.apply_building(&b, br);
+        let (c, f) = (MemberKind::Column, MaterialFamily::Concrete);
+        assert_eq!(p.settings(c, f, br).grade, "C40");
+        // beams keep the workspace's class: the building gives none
+        let std = PlaceSettings::standard(MemberKind::Beam, f, br).grade;
+        assert_eq!(p.settings(MemberKind::Beam, f, br).grade, std);
+        let s = p
+            .settings(MemberKind::Beam, MaterialFamily::Steel, br)
+            .clone();
+        assert_eq!(s.grade, "A36");
+        assert!(s.pinned);
+    }
+
     use super::*;
 
     /// A tool starts on its standard settings; a saved preset loads back, a modified one is

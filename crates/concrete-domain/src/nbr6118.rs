@@ -293,7 +293,7 @@ fn crack_checks(
     h: f64,
     fck: f64,
 ) -> Vec<CheckResult> {
-    let (class, default) = crate::crack::exposure_class(ctx.element);
+    let (class, default) = crate::crack::exposure_class(ctx.element, ctx.building);
     let lim = crate::crack::wk_lim(class);
     let mut notes = vec!["note.crack_corner_bar"];
     if default {

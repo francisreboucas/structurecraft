@@ -23,6 +23,21 @@ since it was last open. Pin a project to keep it on top; type to search; arrows 
 Delete removes it from the list (not from disk); a missing file offers Locate…. Preferences › Files
 can reopen the last project at start-up instead.
 
+## The building
+
+The **Model** tab starts with **New building**. The assistant asks, page by page, for the project
+data (client, address, responsible engineer and ART), the structural system (concrete, steel,
+composite or mixed; occupancy; stability along X and Y), the material classes new members are
+placed with, durability and fire (CAA, corrosivity, protection, TRRF), wind, seismic zone and
+temperature, the design criteria (deflection limits, drift, floor frequency, default joint of steel
+beams) and, for steel, fabrication limits; its last page makes the grid and the levels (ground floor,
+typical floors and roof). **Create building** does it all in one step (one undo). Afterwards the
+button reads **Edit building** and shows the same pages; the grid and the levels are edited with
+**Axes** and **Levels**. The report prints these data, concrete members without their own
+aggressiveness class take the building's, and steel beams are checked against its floor deflection
+limit. From the command line: `stcad building demo.stcad --init --set '{"system": {"material":
+"steel"}}'`. See [RFC 0013](/structurecraft/docs/ref/rfcs/0013-building-settings/).
+
 ## Applications and components
 
 The **Applications and components** panel (beside Properties, Ctrl+9) is a visual catalog of steel

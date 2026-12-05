@@ -41,6 +41,9 @@ pub enum Action {
     Delete,
     Palette,
     Level,
+    /// Open the building window (RFC 0013): *New building* until the building is set up,
+    /// then *Edit building*.
+    Building,
     /// Place a member of this kind and material (the Steel and Concrete tabs).
     Member(MemberKind, MaterialFamily),
     /// Show a foundation tool (the Concrete tab); it acts on the selection.
@@ -353,6 +356,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::SupportDisplacement, "ui.action.support_displacement")
             .icon(Icon::Load)
             .model("add_imposed_displacement"),
+        cmd(A::Building, "ui.action.building")
+            .icon(Icon::Building)
+            .model("set_building"),
         cmd(A::CombinationSettings, "ui.action.combination_settings")
             .icon(Icon::Combinations)
             .model("set_combination_settings"),

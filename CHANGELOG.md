@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The building: New building and Edit building ([RFC 0013](docs/rfcs/0013-building-settings.md)).** The Model tab opens with a Building group whose button reads *New building* until the building is set up, then *Edit building*. The assistant walks through numbered pages (project and responsible engineer, structural system and stability per direction, material classes, durability and fire, wind/seismic/temperature, design criteria, steel fabrication, grid and levels) and *Create building* makes the settings, the grid and the levels (ground floor, typical floors, roof) in one transaction; *Edit building* shows the same pages as a sidebar. Pages follow the structural material: concrete, steel, composite or mixed. New command `set_building` (a `name` and a JSON merge patch over the settings, validated, material names checked against the catalogs); the project name and the building are versioned entities (undo, journal, proposals; file format 14). The settings take effect: the placement and foundation tools take the building's concrete classes, steel grade and default steel-beam joint; NBR 6118 crack checks take the building's aggressiveness class when a member gives none; the NBR 8800 deflection check takes the building's floor limit instead of L/350; the HTML report gains a Building section. `stcad building` shows and changes them (`--init`, `--set`, `--name`); `get_model_summary` carries them; `CheckContext` exposes them to design codes and plugins.
+
 ### Changed
 
 - **Vertical tabs on the side panels.** The panel groups beside the model show their tabs in a vertical strip on their outer edge, each with its icon and its name turned on its side; the tab bars on top (the results below, the model) show the icon before the name too. Any group switches between vertical and horizontal tabs from its context menu, a group keeps its vertical tabs when a panel is dragged out of it, and a layout saved by 0.1.0 gets vertical tabs on its side groups. The panel tab menus are translated.

@@ -76,6 +76,8 @@ pub struct State<'a> {
     pub selection: usize,
     /// The project combines its loads by NBR 8681 (combination settings available).
     pub nbr8681: bool,
+    /// The model's building has been set up (RFC 0013): *Edit building* instead of *New*.
+    pub has_building: bool,
     /// Connections are drawn in detail (holes, washers, cuts), not schematically.
     pub detailed: bool,
     /// Design codes of the project's workspace ("nbr8800:2008").
@@ -785,6 +787,18 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
+    group(ui, &t("ui.ribbon.group.building"), None, |ui| {
+        let (badge, label) = if st.has_building {
+            (None, "ui.rb.edit_building")
+        } else {
+            (Some(Badge::New), "ui.rb.new_building")
+        };
+        fire(
+            big(ui, Icon::Building, badge, &t(label), s, false),
+            Action::Building,
+            out,
+        );
+    });
     let launched = group(
         ui,
         &t("ui.ribbon.group.levels"),

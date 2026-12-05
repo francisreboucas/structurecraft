@@ -173,6 +173,9 @@ pub struct ModelSummary {
     /// Detailing settings in effect (RFC 0010): the bolt system, default bolt and anchor rod,
     /// level of detail and detailing table.
     pub detailing: crate::components::Detailing,
+    /// The building's settings (RFC 0013); none until the building has been set up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub building: Option<core_bim::BuildingSettings>,
     /// i18n keys (`note.*`) of the simplifications behind the combinations (e.g. load cases
     /// without an NBR 8681 category combined with the simplified factors).
     pub combination_notes: Vec<&'static str>,
@@ -2267,6 +2270,43 @@ impl Session {
                     }]
                 }
             }
+            Command::SetBuilding { name, settings } => {
+                let mut ops = vec![];
+                if let Some(name) = name {
+                    let name = name.trim();
+                    if name.is_empty() {
+                        return Err("the project name cannot be empty".into());
+                    }
+                    if name != m.info.name {
+                        let mut after = m.info.clone();
+                        after.name = name.to_string();
+                        ops.push(Op::Update {
+                            before: Entity::ProjectInfo(m.info.clone()),
+                            after: Entity::ProjectInfo(after),
+                        });
+                    }
+                }
+                let current = m.building.clone().unwrap_or_default();
+                let after = match settings {
+                    Some(p) => crate::building::patched(&current, p)?,
+                    None => current,
+                };
+                match &m.building {
+                    None => ops.push(Op::Insert {
+                        after: Entity::Building(after),
+                    }),
+                    Some(before) if *before != after => ops.push(Op::Update {
+                        before: Entity::Building(before.clone()),
+                        after: Entity::Building(after),
+                    }),
+                    Some(_) => {}
+                }
+                if ops.is_empty() && name.is_none() && settings.is_none() {
+                    return Err("nothing to change: give a name or the settings to change,                          e.g. {\"settings\": {\"criteria\": {\"floor_deflection\": 350}}}"
+                        .into());
+                }
+                ops
+            }
             Command::SetCombinationSettings { nbr8681 } => {
                 if nbr8681.is_empty() {
                     return Err("nothing to change: give the settings to change, e.g. \
@@ -2693,6 +2733,26 @@ impl Session {
                 }
                 parts.push(format!("level of detail {}", enum_id(&d.level_of_detail)));
                 format!("detailing settings ({})", parts.join(", "))
+            }
+            Entity::ProjectInfo(i) => format!("project {} ({}, {})", i.name, i.locale, i.workspace),
+            Entity::Building(b) => {
+                let v = serde_json::to_value(b).unwrap_or_default();
+                let parts: Vec<String> = v
+                    .as_object()
+                    .map(|o| {
+                        o.iter()
+                            .map(|(k, v)| {
+                                let n = v.as_object().map_or(0, |o| o.len());
+                                format!("{k} {n}")
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if parts.is_empty() {
+                    "building (no settings given)".into()
+                } else {
+                    format!("building ({})", parts.join(", "))
+                }
             }
             Entity::CombinationSettings(c) => {
                 let n = &c.nbr8681;
@@ -3171,6 +3231,7 @@ impl Session {
             load_case_details: m.load_cases.values().cloned().collect(),
             combination_settings: m.combination_settings,
             detailing: crate::components::Detailing::of_model(m),
+            building: m.building.clone(),
             combination_notes: self.combination_notes(),
             member_loads: m.member_loads.len(),
             nodal_loads: m.nodal_loads.len(),
@@ -3400,6 +3461,7 @@ pub(crate) fn element_checks(
                     element: e,
                     props: &props,
                     results: results.for_element(e.id).collect(),
+                    building: model.building.as_ref(),
                 };
                 out.extend(code.check_member(&ctx));
             }
@@ -3414,6 +3476,7 @@ pub(crate) fn element_checks(
                     element: &m,
                     props: &props,
                     results: results.for_element(m.id).collect(),
+                    building: model.building.as_ref(),
                 };
                 out.extend(code.check_connection(&ctx, e));
                 // a coped beam end, from the geometry the steel codes do not see (RFC 0010 §10)
@@ -3434,6 +3497,7 @@ pub(crate) fn element_checks(
                     element: &col,
                     props: &props,
                     results: results.for_element(col.id).collect(),
+                    building: model.building.as_ref(),
                 };
                 out.extend(code.check_footing(&ctx, e));
             }
@@ -3449,6 +3513,7 @@ pub(crate) fn element_checks(
                     element: m,
                     props,
                     results: results.for_element(m.id).collect(),
+                    building: model.building.as_ref(),
                 })
                 .collect();
             if !ctxs.is_empty() {
@@ -3478,6 +3543,7 @@ pub(crate) fn element_checks(
                     element: &col,
                     props: &props,
                     results: results.for_element(col.id).collect(),
+                    building: model.building.as_ref(),
                 };
                 out.extend(
                     code.check_pile_cap(&ctx, &cap, &piles)
@@ -3514,6 +3580,7 @@ pub(crate) fn element_checks(
                 element: col,
                 props: &props,
                 results: results.for_element(col.id).collect(),
+                building: model.building.as_ref(),
             };
             let above = footing_column(model, &top, tol);
             let above_props = above.and_then(|a| DomainResolver.resolve(a).ok());
@@ -3522,6 +3589,7 @@ pub(crate) fn element_checks(
                     element: a,
                     props: p,
                     results: results.for_element(a.id).collect(),
+                    building: model.building.as_ref(),
                 }),
                 _ => None,
             };
@@ -6051,6 +6119,122 @@ mod tests {
     /// RFC 0010 §1: the detailing settings choose the bolt system and default bolts; they
     /// are validated against the workspace's bolt series, undone like any change, and a
     /// `null` returns a field to the workspace's default.
+    #[test]
+    fn the_building_is_set_up_changed_renamed_and_undone() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        assert!(s.model().building.is_none());
+        // the first set_building sets the building up, even with nothing else given
+        s.execute(&json_cmds(r#"[{"op": "set_building"}]"#), &h)
+            .unwrap();
+        assert_eq!(
+            s.model().building,
+            Some(core_bim::BuildingSettings::default())
+        );
+        let err = s
+            .execute(&json_cmds(r#"[{"op": "set_building"}]"#), &h)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing to change"), "{err}");
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_building", "name": "Tower A", "settings": {
+                    "identification": {"client": "ACME", "engineer": "J. Silva"},
+                    "system": {"material": "mixed", "stability_x": "braced"},
+                    "durability": {"exposure_class": 3},
+                    "criteria": {"floor_deflection": 500}}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        assert_eq!(m.info.name, "Tower A");
+        let b = m.building.as_ref().unwrap();
+        assert_eq!(b.identification.client, "ACME");
+        assert_eq!(b.system.material, Some(core_bim::SystemMaterial::Mixed));
+        assert_eq!(b.durability.exposure_class, Some(3));
+        assert!(s.summary().building.is_some());
+        // a null clears a value; the rest stays
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_building", "settings": {"identification": {"client": null}}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let b = s.model().building.clone().unwrap();
+        assert!(b.identification.client.is_empty());
+        assert_eq!(b.identification.engineer, "J. Silva");
+        // bad values and unknown materials or keys are refused
+        for bad in [
+            r#"{"durability": {"exposure_class": 7}}"#,
+            r#"{"materials": {"concrete_beams": "C999"}}"#,
+            r#"{"criteria": {"deflexion": 300}}"#,
+        ] {
+            let cmd = format!(r#"[{{"op": "set_building", "settings": {bad}}}]"#);
+            assert!(s.execute(&json_cmds(&cmd), &h).is_err(), "{bad}");
+        }
+        // one undo per command: the rename and the settings went together
+        s.undo(&h).unwrap();
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().info.name, "t");
+        assert_eq!(
+            s.model().building,
+            Some(core_bim::BuildingSettings::default())
+        );
+        s.undo(&h).unwrap();
+        assert!(s.model().building.is_none());
+    }
+
+    #[test]
+    fn the_new_building_assistant_command_makes_grids_levels_and_settings_in_one_step() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let mut b = crate::building::suggested(s.workspace());
+        b.identification.client = "ACME".into();
+        let mut cmds = vec![crate::building::set_building(s.model(), "Tower", &b).unwrap()];
+        cmds.extend(crate::grid_commands("0 2*6", "0 5").unwrap());
+        let storeys = crate::building::Storeys {
+            base: 0.0,
+            first: 4.0,
+            typical: 3,
+            height: 3.0,
+            names: ["Ground".into(), "Floor {n}".into(), "Roof".into()],
+        };
+        cmds.extend(storeys.commands().unwrap());
+        s.execute(&cmds, &h).unwrap();
+        let m = s.model();
+        assert_eq!(m.building.as_ref(), Some(&b));
+        assert_eq!((m.grids.len(), m.levels.len()), (5, 5));
+        assert_eq!(m.info.name, "Tower");
+        // nothing changed: no command
+        assert!(crate::building::set_building(m, "Tower", &b).is_none());
+        s.undo(&h).unwrap();
+        assert!(s.model().building.is_none() && s.model().levels.is_empty());
+    }
+
+    #[test]
+    fn the_report_shows_the_building() {
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        s.execute(
+            &json_cmds(
+                r#"[{"op": "set_building", "settings": {
+                    "identification": {"client": "ACME Corp", "registration": "ART 123"},
+                    "criteria": {"drift": 400}}}]"#,
+            ),
+            &h,
+        )
+        .unwrap();
+        let f = i18n::Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn);
+        let pages = crate::building::rows(s.model().building.as_ref().unwrap(), &f);
+        assert_eq!(pages.len(), 2, "{pages:?}");
+        assert!(pages[1].1.iter().any(|(_, v)| v == "H/400"), "{pages:?}");
+        let trace = crate::report::trace(&s, "test");
+        let html = crate::report::html_report(s.model(), &[], &f, &trace);
+        assert!(html.contains("ACME Corp") && html.contains("ART 123"));
+    }
+
     #[test]
     fn detailing_settings_choose_the_default_bolts() {
         use crate::components::{Detailing, connection_preset, item};

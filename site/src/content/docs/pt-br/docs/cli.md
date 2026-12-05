@@ -18,7 +18,7 @@ todas as opções.
 
 | Grupo | Comandos |
 |---|---|
-| Projetos | `new`, `info`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
+| Projetos | `new`, `info`, `building`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
 | Modelagem | `apply` (arquivo de comandos JSON), `level`, `grid`, `member`, `load`, `footing`, `wall`, `strip-footing`, `pile-cap`, `slab`, `connection`, `ls`, `catalog`, `schema` |
 | Análise e dimensionamento | `analyze`, `check`, `design`, `combinations` |
 | Saídas | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (detalhes DXF), `schedule` (quadro de ferros), `bom` (lista de materiais) |

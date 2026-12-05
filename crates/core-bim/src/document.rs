@@ -30,7 +30,9 @@ pub const FILE_EXTENSION: &str = "stcad";
 /// 12: detailing settings (RFC 0010), which older builds would drop.
 /// 13: reinforcement detailing settings and rebar grades (RFC 0011), which older builds would
 ///     drop.
-pub const FORMAT_VERSION: u32 = 13;
+/// 14: the project name as a versioned entity and the building settings (RFC 0013), which
+///     older builds would drop or cannot read.
+pub const FORMAT_VERSION: u32 = 14;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -545,7 +547,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 13,
+  format_version: 14,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -606,7 +608,7 @@ mod tests {
     }
 
     /// A version 9 file (before RFC 0007) opens with every case uncategorized, no overrides
-    /// and the default combination settings, and is saved as version 13.
+    /// and the default combination settings, and is saved as version 14.
     #[test]
     fn version_9_files_load_with_default_categories_and_settings() {
         let v9 = r#"(
@@ -656,7 +658,7 @@ mod tests {
             crate::CombinationSettings::default()
         );
         let text = doc.to_ron().unwrap();
-        assert!(text.contains("format_version: 13,"));
+        assert!(text.contains("format_version: 14,"));
         assert!(
             !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0:"),
             "uncategorized cases are written as before"
@@ -758,7 +760,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 13,", "format_version: 99,");
+            .replace("format_version: 14,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))
@@ -884,7 +886,7 @@ mod tests {
         assert_eq!(
             doc.to_ron().unwrap(),
             FORMAT_9
-                .replace("format_version: 9,", "format_version: 13,")
+                .replace("format_version: 9,", "format_version: 14,")
                 .replace(
                     MEMBER_TYPES_END,
                     &format!("{MEMBER_TYPES_END}{DEFAULT_SETTINGS}")
@@ -969,7 +971,7 @@ mod tests {
         assert_eq!((x.q, x.direction), (1500.0, LoadDirection::X));
         assert_eq!(
             doc.to_ron().unwrap(),
-            text.replace("format_version: 10,", "format_version: 13,")
+            text.replace("format_version: 10,", "format_version: 14,")
                 .trim_end()
         );
     }

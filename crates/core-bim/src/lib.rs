@@ -9,6 +9,7 @@
 //! - **Small, stable core**; domain-specific data (reinforcement, connection parameters)
 //!   lives in `Element::ext` under namespaced keys, typed by the domain crates.
 
+pub mod building;
 pub mod detailing;
 pub mod document;
 pub mod element;
@@ -19,6 +20,11 @@ pub mod parametric;
 pub mod section;
 pub mod tx;
 
+pub use building::{
+    Actions, BuildingSettings, CorrosionProtection, Corrosivity, DefaultJoint, DesignCriteria,
+    Durability, Identification, Joining, MaterialClasses, Occupancy, Stability, SteelFabrication,
+    StructuralSystem, SystemMaterial, Wind, WindClass,
+};
 pub use detailing::{
     BoltSystem, ColumnSplice, ConcreteDetailing, DetailingSettings, LapStagger, LevelOfDetail,
     Marks, StirrupHooks, TopBarRule,

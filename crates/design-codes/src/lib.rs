@@ -140,6 +140,9 @@ pub struct CheckContext<'a> {
     pub element: &'a Element,
     pub props: &'a MemberProperties,
     pub results: Vec<&'a MemberResult>,
+    /// The building's settings (RFC 0013), when the model has them: default exposure class,
+    /// deflection limits.
+    pub building: Option<&'a core_bim::BuildingSettings>,
 }
 
 impl CheckContext<'_> {

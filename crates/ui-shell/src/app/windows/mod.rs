@@ -2,6 +2,7 @@ use super::*;
 use crate::app::dialog::{self, Choice, Footer, Spec};
 
 mod about;
+pub(crate) mod building;
 pub(crate) mod cases;
 mod forms;
 mod levels;
@@ -23,6 +24,7 @@ impl StructureApp {
         self.help_window(ctx);
         self.about_window(ctx);
         self.preferences_window(ctx);
+        self.building_window(ctx);
         self.type_window(ctx);
         self.profile_picker_window(ctx);
         self.material_picker_window(ctx);
@@ -46,6 +48,7 @@ impl StructureApp {
             || self.connect_open
             || self.report_check.is_some()
             || self.prefs.is_some()
+            || self.building.is_some()
             || self.type_form.ty.is_some()
     }
 

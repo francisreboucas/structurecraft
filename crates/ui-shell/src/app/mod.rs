@@ -228,6 +228,8 @@ pub struct StructureApp {
     type_form: windows::types::TypeForm,
     /// The open Preferences window.
     prefs: Option<preferences::PrefsDialog>,
+    /// The building window (RFC 0013), when open.
+    building: Option<windows::building::BuildingDialog>,
     /// Commands added to the quick access toolbar (registry label keys).
     quick_access: Vec<&'static str>,
     /// The ribbon shows only its tab titles.
@@ -427,6 +429,7 @@ impl StructureApp {
             script: Default::default(),
             plugins_changed: false,
             prefs: None,
+            building: None,
             type_form: Default::default(),
             quick_access: get("quick_access")
                 .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
@@ -651,6 +654,7 @@ impl StructureApp {
         self.ghost = None;
         self.ghost_model = None;
         self.fit_pending = true;
+        self.building_applied();
     }
 
     /// Recomputes checks and the utilization map when the model changes.
@@ -1055,6 +1059,7 @@ mod tests {
         include_str!("settings.rs"),
         include_str!("windows/levels.rs"),
         include_str!("windows/types.rs"),
+        include_str!("windows/building.rs"),
         include_str!("dialog.rs"),
         include_str!("panels/model_view.rs"),
         include_str!("../ribbon.rs"),

@@ -306,6 +306,19 @@ pub enum Command {
     /// to the workspace's default, e.g. `{"op": "set_detailing_settings", "bolt_system":
     /// "metric", "bolt": "ASTM A325M"}`. Existing connections keep their bolts.
     SetDetailingSettings(DetailingPatch),
+    /// Sets up the building (RFC 0013) or changes it: `name` renames the project, `settings`
+    /// is a JSON merge patch (RFC 7396) over the building settings, whose keys are
+    /// `identification`, `system`, `materials`, `durability`, `actions`, `criteria` and
+    /// `fabrication` (`stcad schema` lists their fields): the keys given replace those of the
+    /// model and a `null` clears one. The first `set_building` sets the building up, even
+    /// with nothing else given, e.g. `{"op": "set_building", "name": "Tower A", "settings":
+    /// {"system": {"material": "steel"}, "criteria": {"floor_deflection": 350}}}`.
+    SetBuilding {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<serde_json::Map<String, serde_json::Value>>,
+    },
     /// Deletes a load of any family — member, nodal, imposed displacement or panel — by its id
     /// (UUID or a prefix of at least 4 characters; `stcad load ls` and MCP `list_loads` list
     /// them).
@@ -565,6 +578,7 @@ impl Command {
             Command::UpdateLoadCase { .. } => "update_load_case",
             Command::SetCombinationSettings { .. } => "set_combination_settings",
             Command::SetDetailingSettings(_) => "set_detailing_settings",
+            Command::SetBuilding { .. } => "set_building",
             Command::DeleteLoad { .. } => "delete_load",
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
@@ -1141,6 +1155,25 @@ pub const COMMANDS: &[CommandSpec] = &[
             "inch bolts",
             "metric bolts",
             "level of detail",
+        ],
+    },
+    CommandSpec {
+        id: "set_building",
+        title_key: "cmd.set_building",
+        mutating: true,
+        aliases: &[
+            "edificação",
+            "nova edificação",
+            "editar edificação",
+            "dados do projeto",
+            "responsável técnico",
+            "classe de agressividade",
+            "dados da obra",
+            "building",
+            "new building",
+            "edit building",
+            "project data",
+            "design criteria",
         ],
     },
     CommandSpec {

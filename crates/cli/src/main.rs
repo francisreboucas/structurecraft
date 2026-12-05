@@ -217,6 +217,22 @@ enum Cmd {
         #[arg(long)]
         concrete: Option<String>,
     },
+    /// The building (RFC 0013): shows its settings (project data, structural system, material
+    /// classes, durability, actions, design criteria, fabrication); the options set it up or
+    /// change it first.
+    Building {
+        file: PathBuf,
+        /// Renames the project.
+        #[arg(long)]
+        name: Option<String>,
+        /// Settings to change, as a JSON merge patch (`null` clears one):
+        /// '{"identification": {"client": "ACME"}, "criteria": {"floor_deflection": 350}}'.
+        #[arg(long)]
+        set: Option<String>,
+        /// Sets the building up with the workspace's suggested settings (when it has none).
+        #[arg(long)]
+        init: bool,
+    },
     /// Isolated footings under columns.
     #[command(subcommand)]
     Footing(FootingCmd),
@@ -2206,6 +2222,91 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             };
             let (mut s, out) = open(cli, file)?;
             run_commands(&mut s, &out, vec![cmd], &intent, false)?;
+        }
+        Cmd::Building {
+            file,
+            name,
+            set,
+            init,
+        } => {
+            let (mut s, out) = open(cli, file)?;
+            let mut settings = match set {
+                None => None,
+                Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
+                    Ok(serde_json::Value::Object(m)) => Some(m),
+                    _ => return Err(ApiError::Other("--set takes a JSON object".into())),
+                },
+            };
+            if *init && s.model().building.is_none() {
+                let suggested = app_api::building::suggested(s.workspace());
+                let mut base = serde_json::to_value(suggested).unwrap_or_default();
+                if let Some(p) = &settings {
+                    app_api::building::merge_patch(
+                        &mut base,
+                        &serde_json::Value::Object(p.clone()),
+                    );
+                }
+                settings = base.as_object().cloned();
+            }
+            let change = if name.is_some() || settings.is_some() || *init {
+                let ctx = ExecContext::local_human(Origin::Cli, "set the building");
+                let cmd = Command::SetBuilding {
+                    name: name.clone(),
+                    settings,
+                };
+                Some(s.execute(&[cmd], &ctx)?)
+            } else {
+                None
+            };
+            let m = s.model();
+            let value = serde_json::json!({
+                "change": change,
+                "name": m.info.name,
+                "building": m.building,
+            });
+            out.print(&value, || {
+                let mut t = String::new();
+                if let Some(r) = &change {
+                    t += &format!(
+                        "rev {} · {}
+{}
+",
+                        r.revision,
+                        r.author,
+                        r.diff.join(
+                            "
+"
+                        )
+                    );
+                }
+                t += &format!(
+                    "{}
+",
+                    m.info.name
+                );
+                match &m.building {
+                    None => {
+                        t += "no building yet: stcad building <file> --init
+"
+                    }
+                    Some(b) => {
+                        let f = formatter(cli, Some(&m.info.locale));
+                        for (page, rows) in app_api::building::rows(b, &f) {
+                            t += &format!(
+                                "{page}
+"
+                            );
+                            for (k, v) in rows {
+                                t += &format!(
+                                    "  {k}: {v}
+"
+                                );
+                            }
+                        }
+                    }
+                }
+                t
+            });
         }
         Cmd::Detailing {
             file,

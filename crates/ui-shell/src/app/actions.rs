@@ -472,6 +472,7 @@ impl StructureApp {
         let typing = ctx.memory(|m| m.focused().is_some())
             || self.palette.open
             || self.prefs.is_some()
+            || self.building.is_some()
             || self.type_form.ty.is_some()
             || self.backstage.is_some()
             // Home over a project: letters go to its search, Esc back to the project
@@ -552,6 +553,10 @@ impl StructureApp {
             checks_filter: self.checks_filter,
             selection: self.multi.len(),
             nbr8681: self.session.is_some() && self.nbr8681(),
+            has_building: self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.model().building.is_some()),
             detailed: self.session.as_ref().is_none_or(|s| {
                 s.model().detailing.level_of_detail == app_api::core_bim::LevelOfDetail::Detailed
             }),
@@ -655,6 +660,7 @@ impl StructureApp {
             }
             Action::Foundation(kind) => self.foundation_action(kind),
             Action::Grids => self.grid_form.open = true,
+            Action::Building => self.open_building(),
             Action::ThreeD => self.set_view(ViewKind::ThreeD),
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
             Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),

@@ -1507,6 +1507,9 @@ fn diagrams(
     };
     let fill = color.gamma_multiply(0.25);
     let stroke = Stroke::new(1.5, color);
+    // every strip goes into one plain mesh, drawn under the outlines and the values
+    let mut mesh = egui::epaint::Mesh::default();
+    let mut over: Vec<Shape> = vec![];
     for (id, prof, peak_i) in profiles {
         let Some(e) = model.elements.get(&id) else {
             continue;
@@ -1531,23 +1534,22 @@ fn diagrams(
             })
             .collect();
         for w in pts.windows(2) {
-            // two triangles keep the strips convex where the diagram crosses zero
-            for tri in [[w[0].0, w[1].0, w[1].1], [w[0].0, w[1].1, w[0].1]] {
-                if let Some(q2) = tri
-                    .iter()
-                    .map(|p| pr.project(*p).map(|x| x.0))
-                    .collect::<Option<Vec<_>>>()
-                {
-                    painter.add(Shape::convex_polygon(q2, fill, Stroke::NONE));
-                }
+            let quad = [w[0].0, w[1].0, w[1].1, w[0].1]
+                .iter()
+                .map(|p| pr.project(*p).map(|x| x.0))
+                .collect::<Option<Vec<_>>>();
+            if let Some(q) = quad {
+                strip_quad(&mut mesh, [q[0], q[1], q[2], q[3]], fill);
             }
         }
         let outline: Option<Vec<Pos2>> = pts
             .iter()
             .map(|(_, o)| pr.project(*o).map(|x| x.0))
             .collect();
-        if let Some(line) = outline {
-            painter.add(Shape::line(line, stroke));
+        if let Some(line) = outline.map(dedup_px)
+            && line.len() >= 2
+        {
+            over.push(Shape::line(line, stroke));
         }
         // the peak value, and the other end's value when it differs in sign (hogging)
         let mut labels = vec![peak_i];
@@ -1561,16 +1563,45 @@ fn diagrams(
         }
         for i in labels {
             if let Some((p, _)) = pr.project(pts[i].1) {
-                painter.text(
-                    p + Vec2::new(4.0, 2.0),
-                    Align2::LEFT_TOP,
+                let galley = painter.layout_no_wrap(
                     scene.fmt.quantity(q, prof[i].1),
                     FontId::proportional(11.0),
                     color,
                 );
+                over.push(Shape::galley(p + Vec2::new(4.0, 2.0), galley, color));
             }
         }
     }
+    if !mesh.is_empty() {
+        painter.add(Shape::mesh(mesh));
+    }
+    painter.extend(over);
+}
+
+/// One segment of a diagram strip (base start, base end, offset end, offset start, on screen)
+/// as two plain triangles. Not `Shape::convex_polygon`: its anti-aliased edge pushes each
+/// vertex out by 1/sin of half its angle, so the sliver triangles of a strip near zero, or
+/// seen edge-on, threw spikes across the whole view.
+pub(crate) fn strip_quad(mesh: &mut egui::epaint::Mesh, q: [Pos2; 4], fill: Color32) {
+    let i = mesh.vertices.len() as u32;
+    for p in q {
+        mesh.colored_vertex(p, fill);
+    }
+    // two triangles cover the strip also where the diagram crosses zero (a crossed quad)
+    mesh.add_triangle(i, i + 1, i + 2);
+    mesh.add_triangle(i, i + 2, i + 3);
+}
+
+/// The points without those that repeat the one before (within a tenth of a pixel): a line
+/// through the same point three times has no direction there, and egui draws it to infinity.
+pub(crate) fn dedup_px(pts: Vec<Pos2>) -> Vec<Pos2> {
+    let mut out: Vec<Pos2> = Vec::with_capacity(pts.len());
+    for p in pts {
+        if out.last().is_none_or(|q| q.distance(p) > 0.1) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// Legend in the bottom-right corner: utilization ramp and/or the diagram shown.
@@ -1836,6 +1867,48 @@ fn nav_gizmo_draw(painter: &egui::Painter, pr: &Projector, rect: Rect, st: &NavS
 }
 #[cfg(test)]
 mod tests {
+
+    /// The bug of the 3D diagrams: a sliver strip (a value near zero, or a strip seen almost
+    /// edge-on) tessellated as an anti-aliased convex polygon puts a vertex hundreds of pixels
+    /// away; as a plain mesh every vertex stays on the strip. Repeated outline points go.
+    #[test]
+    fn diagram_strips_stay_where_they_are_drawn() {
+        use egui::epaint::{Mesh, TessellationOptions, Tessellator};
+        let sliver = [
+            Pos2::new(100.0, 100.0),
+            Pos2::new(400.0, 100.0),
+            Pos2::new(400.0, 100.05),
+            Pos2::new(100.0, 100.0),
+        ];
+        let far = |m: &Mesh| {
+            m.vertices
+                .iter()
+                .map(|v| (v.pos.x - 250.0).abs().max((v.pos.y - 100.0).abs()))
+                .fold(0.0, f32::max)
+        };
+        let mut tess = Tessellator::new(1.0, TessellationOptions::default(), [1, 1], vec![]);
+        let mut old = Mesh::default();
+        tess.tessellate_shape(
+            Shape::convex_polygon(sliver[..3].to_vec(), Color32::RED, Stroke::NONE),
+            &mut old,
+        );
+        assert!(far(&old) > 1000.0, "the old way spiked: {}", far(&old));
+        let mut mesh = Mesh::default();
+        strip_quad(&mut mesh, sliver, Color32::RED);
+        let mut new = Mesh::default();
+        tess.tessellate_shape(Shape::mesh(mesh), &mut new);
+        assert!(far(&new) <= 151.0, "{}", far(&new));
+        assert_eq!(new.indices.len(), 6);
+
+        let line = dedup_px(vec![
+            Pos2::new(0.0, 0.0),
+            Pos2::new(0.0, 0.0),
+            Pos2::new(0.0, 0.05),
+            Pos2::new(5.0, 0.0),
+        ]);
+        assert_eq!(line, vec![Pos2::new(0.0, 0.0), Pos2::new(5.0, 0.0)]);
+    }
+
     use super::*;
 
     /// Panel loads (RFC 0008) are drawn on their slab or wall with their values: an arrow at a

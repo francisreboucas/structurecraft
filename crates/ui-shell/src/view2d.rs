@@ -598,19 +598,21 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
                         (base, base + n * (val / vmax) as f32 * 60.0)
                     })
                     .collect();
+                // plain triangles: anti-aliased slivers spike across the view (see
+                // `viewport::strip_quad`)
+                let mut mesh = egui::epaint::Mesh::default();
                 for w in pts.windows(2) {
-                    for tri in [vec![w[0].0, w[1].0, w[1].1], vec![w[0].0, w[1].1, w[0].1]] {
-                        painter.add(Shape::convex_polygon(
-                            tri,
-                            color.gamma_multiply(0.25),
-                            Stroke::NONE,
-                        ));
-                    }
+                    crate::viewport::strip_quad(
+                        &mut mesh,
+                        [w[0].0, w[1].0, w[1].1, w[0].1],
+                        color.gamma_multiply(0.25),
+                    );
                 }
-                painter.add(Shape::line(
-                    pts.iter().map(|p| p.1).collect(),
-                    Stroke::new(1.5, color),
-                ));
+                painter.add(Shape::mesh(mesh));
+                let line = crate::viewport::dedup_px(pts.iter().map(|p| p.1).collect());
+                if line.len() >= 2 {
+                    painter.add(Shape::line(line, Stroke::new(1.5, color)));
+                }
                 let mut labels = vec![peak_i];
                 if let Some((i_min, _)) = prof
                     .iter()

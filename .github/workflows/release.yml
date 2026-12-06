@@ -50,7 +50,13 @@ jobs:
             echo "::error::CHANGELOG.md has no section for $version"
             exit 1
           fi
-          gh release create "$TAG" --draft --verify-tag --title "StructureCraft $version" --notes-file notes.md
+          # a release made on github.com (which is how a tag is made without git) already exists:
+          # take it back to a draft, with the CHANGELOG's notes, until every platform is attached
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --draft --title "StructureCraft $version" --notes-file notes.md
+          else
+            gh release create "$TAG" --draft --verify-tag --title "StructureCraft $version" --notes-file notes.md
+          fi
 
   build:
     name: Build (${{ matrix.target }})

@@ -887,12 +887,23 @@ mod tests {
             doc.to_ron().unwrap(),
             FORMAT_9
                 .replace("format_version: 9,", "format_version: 14,")
+                .replace(FORMAT_9_GENERATOR, &current_generator())
                 .replace(
                     MEMBER_TYPES_END,
                     &format!("{MEMBER_TYPES_END}{DEFAULT_SETTINGS}")
                 )
                 .trim_end()
         );
+    }
+
+    /// The build that wrote `FORMAT_9`; saving it again stamps the running build instead.
+    const FORMAT_9_GENERATOR: &str = "generator: \"StructureCraft 0.1.0\",";
+
+    fn current_generator() -> String {
+        format!(
+            "generator: \"StructureCraft {}\",",
+            env!("CARGO_PKG_VERSION")
+        )
     }
 
     /// End of the model's records in `FORMAT_9`, where later formats append their own.
@@ -972,6 +983,7 @@ mod tests {
         assert_eq!(
             doc.to_ron().unwrap(),
             text.replace("format_version: 10,", "format_version: 14,")
+                .replace(FORMAT_9_GENERATOR, &current_generator())
                 .trim_end()
         );
     }

@@ -26,12 +26,13 @@ planned = ["IS 1893 seismic", "IS 875 (Part 3) wind"]
 engine = "is875"
 name = "IS 875 (Part 5) / IS 456"
 
+# The grades and classes, the first of each list the default, are the materials library;
+# here only the reinforcing steel of the region's concrete code.
 [materials]
-steel = ["E250", "E350"]
-concrete = ["M20", "M25", "M30", "M35", "M40"]
 rebar = "Fe 500"
 
 [libraries]
+materials = "materials.toml"
 profiles = ["ismb.toml", "w-shapes.toml"]
 profile_series = ["ISMB", "W"]
 plates = "plates.toml"

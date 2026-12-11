@@ -56,9 +56,14 @@ that it is distributed under that license (*inbound = outbound*). Sign off your 
 3. A new region is a new environment ([RFC 0014](docs/rfcs/0014-environments.md)): a folder
    `environments/<country>/` with its `environment.toml` (title and translations, units, codes,
    combination engine, materials, marks, hole table) and its library files (sections, plates,
-   bolts, panels, rebar, mesh, detailing). No code changes unless it needs a combination engine
-   or a code this build lacks. `stcad env validate environments/<country>` checks it, and the
-   tests of `environment-files` and `environment` admit every shipped environment.
+   bolts, panels, rebar, mesh, detailing, and `materials.toml` with its steel grades and concrete
+   classes). An environment is complete: a project uses what its environment offers and nothing
+   else, so list every section, grade and bar the region's practice uses. A table shared with
+   another region is copied into each folder and the copies must stay identical (a test checks
+   it); a name (designation, grade, series id) means one thing in every environment. No code
+   changes unless it needs a combination engine or a code this build lacks.
+   `stcad env validate environments/<country>` checks it, and the tests of `environment-files`
+   and `environment` admit every shipped environment.
 
 ## Adding a manufacturer's section table
 Section tables are libraries of the environments: `environments/<country>/*.toml` (format 2: see
@@ -78,5 +83,10 @@ hand:
 4. A row that fails is either a misread value (fix the spec) or an error in the manufacturer's
    table: check it against the PDF and, only then, list it under `[checks.skip]` with a comment.
    Scanned PDFs need OCR first; review every failing row by hand.
+
+An office that only needs a table for its own work does not change the shipped environments:
+`stcad env new acme-brazil --from brazil --libraries <folder>` makes an environment of its own
+with the tables of the folder, and `stcad project env update <file> --to acme-brazil` moves a
+project to it.
 5. Mark the file `status = "official"` only for the manufacturer's own table, cite it in
    `source` with its revision, and do not commit the PDF: only the numbers go in.

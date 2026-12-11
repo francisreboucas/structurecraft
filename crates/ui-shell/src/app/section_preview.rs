@@ -278,7 +278,13 @@ fn table(ui: &mut Ui, g: &Geometry, f: &Formatter, steel: bool) {
         rows.push(("t".into(), format!("{} mm", mm(t))));
     }
     if steel {
-        rows.push(("m".into(), format!("{} kg/m", f.number(p.area * 7850.0, 1))));
+        rows.push((
+            "m".into(),
+            format!(
+                "{} kg/m",
+                f.number(p.area * app_api::steel_domain::material::DENSITY, 1)
+            ),
+        ));
     }
     rows.push(("A".into(), format!("{} cm²", f.number(p.area * 1e4, 1))));
     rows.push(("Ix".into(), format!("{} cm⁴", f.number(p.i_major * 1e8, 0))));

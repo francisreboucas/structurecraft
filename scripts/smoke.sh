@@ -14,10 +14,23 @@ mkdir -p "$OUT"
 
 "$STCAD" workspaces > "$OUT/workspaces.txt"
 
+# The examples are written with Brazilian sections and materials. A project uses only what its
+# environment offers (RFC 0014), so each workspace gets a copy with its own equivalents.
+localize() { # localize <example> <workspace> <copy>
+  case "$2" in
+    us) map='s|"C30"|"C28"|g' ;;
+    eu) map='s|"A572-50"|"S355"|g; s|"A36"|"S275"|g; s|"C30"|"C30/37"|g; s|"W250x25.3"|"IPE240"|g; s|"W200x46.1"|"HEB200"|g' ;;
+    in) map='s|"A572-50"|"E350"|g; s|"A36"|"E250"|g; s|"C30"|"M30"|g' ;;
+    *) map='' ;;
+  esac
+  sed -e "$map" "$1" > "$3"
+}
+
 for ws in br-abnt us eu in; do
   f="$OUT/$ws.stcad"
   "$STCAD" new "$f" --name "Smoke $ws" --workspace "$ws"
-  "$STCAD" apply "$f" "$EXAMPLE" --intent "Example frame"
+  localize "$EXAMPLE" "$ws" "$OUT/example-$ws.json"
+  "$STCAD" apply "$f" "$OUT/example-$ws.json" --intent "Example frame"
   "$STCAD" grid add "$f" --x "0 5 1" --y "0 8"
   "$STCAD" member rotate "$f" C1 0
   "$STCAD" member rotate "$f" C1 90
@@ -89,13 +102,15 @@ for pair in br-abnt:nbr6118 us:aci318 eu:ec2 in:is456; do
   code=${pair##*:}
   sf="$OUT/slab-$ws.stcad"
   "$STCAD" new "$sf" --name "Slab $ws" --workspace "$ws"
-  "$STCAD" apply "$sf" "$SLAB" --intent "Slab floor"
+  localize "$SLAB" "$ws" "$OUT/slab-$ws.json"
+  "$STCAD" apply "$sf" "$OUT/slab-$ws.json" --intent "Slab floor"
   "$STCAD" check "$sf" --code "$code" --fail-on-error | tee "$OUT/slab-$code.txt"
   grep -q "S1" "$OUT/slab-$code.txt"
   # a flat slab on columns (no beams): punching at every column
   ff="$OUT/flat-$ws.stcad"
   "$STCAD" new "$ff" --name "Flat $ws" --workspace "$ws"
-  "$STCAD" apply "$ff" "$(dirname "$0")/../examples/flat-slab.json" --intent "Flat slab"
+  localize "$(dirname "$0")/../examples/flat-slab.json" "$ws" "$OUT/flat-$ws.json"
+  "$STCAD" apply "$ff" "$OUT/flat-$ws.json" --intent "Flat slab"
   "$STCAD" check "$ff" --code "$code" --fail-on-error | tee "$OUT/flat-$code.txt"
   grep -q "punching" "$OUT/flat-$code.txt"
 done

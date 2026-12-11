@@ -2,7 +2,7 @@
 # profiled sheets. The manufacturer is a field of each row, so products of several makers sit in
 # one series. Values are typical of the catalogues of the Brazilian market, transcribed for
 # illustration: check the manufacturer's current technical sheet (mass, cover width, spans)
-# before real use, or replace this file through STCAD_CATALOGS.
+# before real use, or bring your own in an environment of your own (`stcad env new --libraries`).
 # Units: t and width in mm, mass in kg/m², u in W/(m²·K).
 format = 2
 kind = "panel_series"

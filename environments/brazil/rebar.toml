@@ -1,6 +1,6 @@
 # Reinforcing steel, Brazil (ABNT NBR 7480). CA-50 ribbed bars and CA-60 wires are what is
 # used; CA-25 plain bars, still in the standard, are left to offices that need them (add the
-# grade in a series file of your own, in STCAD_CATALOGS).
+# grade in a rebar library of an environment of your own).
 format = 2
 kind = "rebar_series"
 id = "nbr7480"

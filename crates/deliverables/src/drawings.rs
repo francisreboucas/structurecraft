@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::export::Dxf;
 
-const STEEL_DENSITY: f64 = 7850.0;
+use steel_domain::material::DENSITY as STEEL_DENSITY;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BarMark {

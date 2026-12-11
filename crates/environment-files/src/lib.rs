@@ -115,14 +115,11 @@ pub struct Combinations {
     pub name: String,
 }
 
-/// The materials offered, by name; the first of each list is the default of new members.
+/// Regional material choices that are not a library: the steel grades and concrete classes
+/// themselves are the `materials` library.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Materials {
-    #[serde(default)]
-    pub steel: Vec<String>,
-    #[serde(default)]
-    pub concrete: Vec<String>,
     /// Reinforcing steel of the region's concrete code.
     #[serde(default)]
     pub rebar: Option<String>,
@@ -150,6 +147,10 @@ pub struct Libraries {
     pub mesh: Option<String>,
     #[serde(default)]
     pub detailing: Vec<String>,
+    /// Steel grades and concrete classes (`kind = "materials"`), the first of each list being
+    /// the default of new members.
+    #[serde(default)]
+    pub materials: Option<String>,
 }
 
 impl Libraries {
@@ -163,6 +164,7 @@ impl Libraries {
             (&self.panels, "panel_series"),
             (&self.rebar, "rebar_series"),
             (&self.mesh, "mesh_series"),
+            (&self.materials, "materials"),
         ] {
             if let Some(f) = f {
                 v.push((f.as_str(), kind));
@@ -577,11 +579,127 @@ pub fn find_builtin(id: &str) -> Option<&'static Environment> {
     builtin().iter().find(|e| e.answers(id))
 }
 
-/// Every library text of the built-in environments, in list order, each distinct text once
-/// (a table copied into several environments is the same table).
-pub fn builtin_library_texts() -> Vec<&'static str> {
+/// StructureCraft's folder for user data: `STCAD_HOME`, else `StructureCraft` in the system's
+/// configuration folder (RFC 0009). `None` when neither can be found.
+pub fn home() -> Option<PathBuf> {
+    if let Some(h) = std::env::var_os("STCAD_HOME").filter(|h| !h.is_empty()) {
+        return Some(PathBuf::from(h));
+    }
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    let config = if cfg!(windows) {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
+    }?;
+    Some(config.join("StructureCraft"))
+}
+
+/// The user's own environments folder: `<home>/environments`.
+pub fn user_dir() -> Option<PathBuf> {
+    home().map(|h| h.join("environments"))
+}
+
+/// The environment folders of the user layer: each sub-folder of [`user_dir`], then each
+/// folder listed in `STCAD_ENVIRONMENTS` (an office's shared folder), which is either an
+/// environment itself or a folder of environments.
+pub fn user_folders() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = user_dir().into_iter().collect();
+    if let Some(list) = std::env::var_os("STCAD_ENVIRONMENTS") {
+        roots.extend(std::env::split_paths(&list).filter(|p| !p.as_os_str().is_empty()));
+    }
+    let mut out = vec![];
+    for root in roots {
+        if root.join(MANIFEST).is_file() {
+            out.push(root);
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join(MANIFEST).is_file())
+            .collect();
+        dirs.sort();
+        out.extend(dirs);
+    }
+    out
+}
+
+/// The environments of every layer and the folders refused, as [`all`] and [`refused`] give
+/// them.
+struct Layers {
+    all: Vec<Environment>,
+    refused: Vec<(String, Vec<Refusal>)>,
+}
+
+fn layers() -> &'static Layers {
+    static LAYERS: OnceLock<Layers> = OnceLock::new();
+    LAYERS.get_or_init(|| {
+        let mut all: Vec<Environment> = builtin().to_vec();
+        let mut refused = vec![];
+        let mut user = vec![];
+        for dir in user_folders() {
+            match read_folder(&dir) {
+                Ok(env) => user.push(env),
+                Err(r) => refused.push((dir.display().to_string(), r)),
+            }
+        }
+        user.sort_by(|a, b| (a.spec.order, &a.spec.id).cmp(&(b.spec.order, &b.spec.id)));
+        // ids are unique across all layers: a second environment with a taken name is not served
+        for env in user {
+            let taken = std::iter::once(&env.spec.id)
+                .chain(&env.spec.aliases)
+                .find(|n| all.iter().any(|e| e.answers(n)));
+            match taken {
+                Some(n) => refused.push((
+                    match &env.origin {
+                        Origin::Folder(p) => p.display().to_string(),
+                        Origin::BuiltIn => env.spec.id.clone(),
+                    },
+                    vec![Refusal::new(
+                        "ENV_CONFLICT",
+                        MANIFEST,
+                        format!(
+                            "'{n}' already names an environment: make one based on it under a new id"
+                        ),
+                    )],
+                )),
+                None => all.push(env),
+            }
+        }
+        Layers { all, refused }
+    })
+}
+
+/// Every environment served: the built-in ones, then the user layer's, in list order.
+pub fn all() -> &'static [Environment] {
+    &layers().all
+}
+
+/// The user-layer folders that were not admitted, with their refusals (listed by
+/// `stcad env list` and the start screen instead of being offered).
+pub fn refused() -> &'static [(String, Vec<Refusal>)] {
+    &layers().refused
+}
+
+/// The environment `id` names (its id or an alias), in any layer.
+pub fn find(id: &str) -> Option<&'static Environment> {
+    all().iter().find(|e| e.answers(id))
+}
+
+/// Every library text of the environments served, in list order, each distinct text once
+/// (copies of a table in several environments are read once).
+pub fn library_texts() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
-    for env in builtin() {
+    for env in all() {
         for t in env.library_texts() {
             if !out.contains(&t) {
                 out.push(t);
@@ -599,17 +717,278 @@ pub fn library_kind(text: &str) -> Option<String> {
         .map(|h| h.kind.unwrap_or_else(|| "shapes".into()))
 }
 
-/// The built-in library texts of the given kinds.
-pub fn builtin_library_texts_of(kinds: &[&str]) -> Vec<&'static str> {
-    builtin_library_texts()
+/// The library texts of the given kinds, of every environment served.
+pub fn library_texts_of(kinds: &[&str]) -> Vec<&'static str> {
+    library_texts()
         .into_iter()
         .filter(|t| library_kind(t).is_some_and(|k| kinds.contains(&k.as_str())))
         .collect()
 }
 
+/// Whether a library text is one of a built-in environment's (else it comes from the user
+/// layer).
+pub fn is_builtin_text(text: &str) -> bool {
+    builtin().iter().any(|e| e.library_texts().contains(&text))
+}
+
+/// A stable fingerprint of a library text, to tell copies apart from variants.
+pub fn fingerprint(text: &str) -> u64 {
+    // FNV-1a: stable across builds and platforms, unlike the std hasher
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The slot a library of `kind` goes to, and whether the slot holds a list.
+fn slot_of(kind: &str) -> Option<(&'static str, bool)> {
+    Some(match kind {
+        "shapes" => ("profiles", true),
+        "plate_series" => ("plates", false),
+        "bolt_series" => ("bolts", false),
+        "panel_series" => ("panels", false),
+        "rebar_series" => ("rebar", false),
+        "mesh_series" => ("mesh", false),
+        "materials" => ("materials", false),
+        "detailing" => ("detailing", true),
+        _ => return None,
+    })
+}
+
+/// The series ("W", "IPE") of the shapes a library gives: the leading letters of each
+/// designation.
+fn shape_series(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let Ok(v) = toml::from_str::<toml::Table>(text) else {
+        return out;
+    };
+    let shapes = v
+        .get("shape")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for sh in shapes {
+        let Some(d) = sh.get("designation").and_then(|d| d.as_str()) else {
+            continue;
+        };
+        let series: String = d
+            .trim()
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        let series = series.to_ascii_uppercase();
+        if !series.is_empty() && !out.contains(&series) {
+            out.push(series);
+        }
+    }
+    out
+}
+
+/// Makes a new environment `id` in `parent` (RFC 0014 §3), **based on** `from`: its whole folder
+/// is copied, the manifest gets the new id, version 1 and `based_on = "<from>@<version>"` and
+/// loses the aliases (they name `from`), and from then on the two are independent. Each file of
+/// `libraries` is added to the slot its kind names: a list slot (sections, detailing) gains it,
+/// a single slot (plates, bolts, panels, rebar, mesh, materials) takes it instead of the
+/// copied one. The result is admitted as any folder is; when it is refused, nothing is left
+/// behind. Returns the new folder.
+pub fn create(
+    parent: &Path,
+    id: &str,
+    from: &Environment,
+    libraries: &[(String, String)],
+) -> Result<PathBuf, Vec<Refusal>> {
+    let refuse = |code, file: &str, m: String| Err(vec![Refusal::new(code, file, m)]);
+    if !valid_id(id) {
+        return refuse(
+            "ENV_INVALID",
+            "",
+            format!("'{id}' is not an id: lowercase letters, digits and '-'"),
+        );
+    }
+    if let Some(e) = find(id) {
+        return refuse(
+            "ENV_CONFLICT",
+            "",
+            format!("'{id}' already names the environment '{}'", e.id()),
+        );
+    }
+    let dir = parent.join(id);
+    if dir.exists() {
+        return refuse(
+            "ENV_CONFLICT",
+            "",
+            format!("{} already exists", dir.display()),
+        );
+    }
+    let mut files = from.files.clone();
+    let mut doc: toml_edit::DocumentMut = match files[MANIFEST].parse() {
+        Ok(d) => d,
+        Err(e) => return refuse("ENV_INVALID", MANIFEST, e.to_string()),
+    };
+    doc["id"] = toml_edit::value(id);
+    doc.remove("aliases");
+    doc["version"] = toml_edit::value(1);
+    doc["based_on"] = toml_edit::value(format!("{}@{}", from.spec.id, from.spec.version));
+    doc["title"] = toml_edit::value(format!("{} ({id})", from.spec.title));
+    if doc.get("libraries").is_none() {
+        doc["libraries"] = toml_edit::table();
+    }
+    for (name, text) in libraries {
+        if !contained(name) || name == MANIFEST {
+            return refuse("ENV_PATH", name, "a library is a plain file name".into());
+        }
+        let kind = library_kind(text).unwrap_or_default();
+        let Some((slot, list)) = slot_of(&kind) else {
+            return refuse(
+                "ENV_INVALID",
+                name,
+                format!("not a library (kind '{kind}')"),
+            );
+        };
+        let libs = &mut doc["libraries"];
+        // the file holding a single slot is replaced by the one given for it; any other file of
+        // the same name and other text would be lost
+        let replaces = !list && libs.get(slot).and_then(|v| v.as_str()) == Some(name.as_str());
+        if !replaces && files.get(name).is_some_and(|t| t != text) {
+            return refuse(
+                "ENV_CONFLICT",
+                name,
+                format!("{} already has a different file of that name", from.spec.id),
+            );
+        }
+        if list {
+            if libs.get(slot).is_none() {
+                libs[slot] = toml_edit::value(toml_edit::Array::new());
+            }
+            let arr = libs[slot].as_array_mut().expect("a list slot");
+            if !arr.iter().any(|v| v.as_str() == Some(name)) {
+                arr.push(name.as_str());
+            }
+            // the series of new sections are offered too, when the environment narrows them
+            if kind == "shapes"
+                && let Some(series) = libs
+                    .get_mut("profile_series")
+                    .and_then(|v| v.as_array_mut())
+            {
+                for s in shape_series(text) {
+                    if !series.iter().any(|v| v.as_str() == Some(&s)) {
+                        series.push(s);
+                    }
+                }
+            }
+        } else {
+            libs[slot] = toml_edit::value(name.as_str());
+        }
+        files.insert(name.clone(), text.clone());
+    }
+    files.insert(MANIFEST.into(), doc.to_string());
+    let bytes = files
+        .iter()
+        .map(|(n, t)| (n.clone(), t.as_bytes().to_vec()))
+        .collect();
+    Environment::admit(bytes, Origin::Folder(dir.clone()))?;
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        for (n, t) in &files {
+            std::fs::write(dir.join(n), t)?;
+        }
+        Ok(())
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return refuse("ENV_INVALID", "", format!("{}: {e}", dir.display()));
+    }
+    Ok(dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table shared by several environments is copied into each: the copies must stay
+    /// identical, so that a correction made in one is made in all (a library that differs on
+    /// purpose takes an id of its own).
+    #[test]
+    fn an_environment_is_made_from_another_with_more_libraries() {
+        let parent = std::env::temp_dir().join(format!("stcad-envnew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        std::fs::create_dir_all(&parent).unwrap();
+        let brazil = find_builtin("brazil").unwrap();
+        let europe = find_builtin("europe").unwrap();
+        let ipe = europe.file("ipe.toml").unwrap().to_string();
+        let dir = create(&parent, "acme-brazil", brazil, &[("ipe.toml".into(), ipe)]).unwrap();
+        let env = read_folder(&dir).unwrap();
+        assert_eq!(env.id(), "acme-brazil");
+        assert!(env.spec.aliases.is_empty() && env.spec.version == 1);
+        assert_eq!(env.spec.based_on.as_deref(), Some("brazil@1"));
+        assert!(
+            env.spec
+                .libraries
+                .profiles
+                .contains(&"ipe.toml".to_string())
+        );
+        assert!(
+            env.spec
+                .libraries
+                .profile_series
+                .contains(&"IPE".to_string())
+        );
+        // the comments of the manifest are kept
+        assert!(
+            env.file(MANIFEST)
+                .unwrap()
+                .contains("# Only the designations")
+        );
+        // a taken id, an existing folder or a file that is no library are refused
+        assert!(create(&parent, "brazil", brazil, &[]).is_err());
+        assert!(create(&parent, "acme-brazil", brazil, &[]).is_err());
+        // a single slot's file is replaced by one of the same name
+        let mats = brazil
+            .file("materials.toml")
+            .unwrap()
+            .replace("# Structural", "# Office");
+        let dir = create(
+            &parent,
+            "acme-two",
+            brazil,
+            &[("materials.toml".into(), mats)],
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(dir.join("materials.toml")).unwrap();
+        assert!(text.starts_with("# Office"));
+        let junk = [("x.toml".to_string(), "kind = \"novel\"\n".to_string())];
+        assert!(create(&parent, "other", brazil, &junk).is_err());
+        assert!(!parent.join("other").exists());
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    #[test]
+    fn copies_of_a_library_are_identical() {
+        let mut seen: BTreeMap<(String, String), (String, &str)> = BTreeMap::new();
+        for env in builtin() {
+            for (file, _) in env.spec.libraries.listed() {
+                let text = env.file(file).unwrap();
+                let kind = library_kind(text).unwrap();
+                let id = env.library_id(file).unwrap_or_else(|| file.to_string());
+                let place = format!("{}/{file}", env.id());
+                if let Some((first, t)) = seen.get(&(kind.clone(), id.clone())) {
+                    assert_eq!(
+                        *t, text,
+                        "{place} and {first} share kind '{kind}' and id '{id}' but differ"
+                    );
+                } else {
+                    seen.insert((kind, id), (place, text));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_builtin_environment_has_materials() {
+        for env in builtin() {
+            let m = env.spec.libraries.materials.as_deref();
+            assert!(m.is_some(), "{} lists no materials library", env.id());
+        }
+    }
 
     fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
         pairs
@@ -630,7 +1009,7 @@ mod tests {
         let (ok, bad) = admit_embedded();
         assert!(bad.is_empty(), "{bad:?}");
         let ids: Vec<&str> = ok.iter().map(|e| e.id()).collect();
-        assert_eq!(ids, ["brazil", "usa", "europe", "india"]);
+        assert_eq!(ids, ["brazil", "usa", "europe", "india", "blank"]);
     }
 
     #[test]
@@ -774,7 +1153,7 @@ mod tests {
 
     #[test]
     fn shared_tables_are_served_once() {
-        let texts = builtin_library_texts();
+        let texts = library_texts();
         let w = builtin()[0].file("w-shapes.toml").unwrap();
         assert_eq!(texts.iter().filter(|t| **t == w).count(), 1);
     }

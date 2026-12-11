@@ -25,6 +25,8 @@ check.shear_minor = Cisalhamento paralelo às mesas (eixo de menor inércia)
 check.axial = Compressão centrada
 
 ## Hipóteses (exibidas ao usuário — nunca esconder simplificações)
+note.unfactored = Combinações sem fatores: o environment não segue norma, então todo coeficiente de ponderação e de combinação vale 1,0.
+note.no_design_code = Nenhuma norma de cálculo neste environment: o modelo é analisado, mas não verificado.
 note.braced_compact = Seção compacta e contida lateralmente (FLT não verificada).
 note.web_compact = Alma compacta (Cv = 1).
 note.q_equal_one = Sem flambagem local (Q = 1,0).
@@ -1299,6 +1301,7 @@ ui.types.none_yet = O projeto ainda não tem tipos de barra: lance uma barra e e
 issue.bad_section = { $element }: { $section } não é uma seção válida.
 issue.anchor_as_bolt = { $element }: { $standard } é chumbador; use um parafuso estrutural nesta ligação.
 issue.bolt_as_anchor = { $element }: { $standard } é parafuso estrutural; use um chumbador numa chapa ancorada no concreto.
+issue.env_missing_item = { $element }: { $what } { $item } não está no environment { $environment }.
 issue.bolt_not_in_catalog = { $element }: parafuso { $standard } fora do catálogo { $series }.
 issue.nonstandard_bolt = { $element }: { $standard } de Ø{ $diameter } mm fora do catálogo { $series } (mais próximo: { $suggested }).
 issue.nonstandard_plate = { $element }: chapa de { $thickness } mm fora da série { $series } (próxima: { $suggested }).
@@ -1389,8 +1392,6 @@ ui.pick.profile_name = Nome do perfil
 ui.pick.material_title = Selecionar material
 ui.pick.material_chosen = Material selecionado:
 ui.pick.filter = Filtro
-ui.pick.show_all = Mostrar todos os perfis
-ui.pick.show_all_grades = Mostrar todos os materiais
 ui.pick.group_i = Perfis I
 ui.pick.group_rhs = Tubos retangulares
 ui.pick.group_chs = Tubos circulares

@@ -444,10 +444,8 @@ impl StructureApp {
                     ] {
                         settings::setting(ui, &t(k), None, |ui| name_choice(ui, id, v, &classes));
                     }
-                    let rebars: Vec<String> = app_api::concrete_domain::rebar::grade_names()
-                        .into_iter()
-                        .map(str::to_string)
-                        .collect();
+                    let rebars: Vec<String> =
+                        ws.rebar_grades.iter().map(|g| g.to_string()).collect();
                     settings::setting(ui, &t("building.rebar"), None, |ui| {
                         name_choice(ui, "rebar", &mut m.rebar, &rebars)
                     });

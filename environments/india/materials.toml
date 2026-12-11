@@ -1,0 +1,68 @@
+# Structural materials of the India environment (RFC 0014): steel grades and concrete classes,
+# the first of each list being the default of new members. Strengths in MPa, E in MPa, density
+# in kg/m³, unit weight in kN/m³, thermal expansion in 1/K; `fy_by_thickness` lists [thickness
+# above which it applies (mm), fy (MPa)], thinnest first. Values transcribed for illustration:
+# check them against the standards before design use.
+format = 2
+kind = "materials"
+id = "india"
+name = "Structural materials, India"
+source = "fy and fu of IS 2062 with its thickness bands; fck of the IS 456 grades"
+status = "illustrative"
+
+[[steel]]
+name = "E250"
+standard = "IS 2062"
+fy = 250.0
+fu = 410.0
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[20.0, 240.0], [40.0, 230.0]]
+
+[[steel]]
+name = "E350"
+standard = "IS 2062"
+fy = 350.0
+fu = 490.0
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[20.0, 330.0], [40.0, 320.0]]
+
+[[concrete]]
+name = "M20"
+standard = "IS 456"
+fck = 20.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "M25"
+standard = "IS 456"
+fck = 25.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "M30"
+standard = "IS 456"
+fck = 30.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "M35"
+standard = "IS 456"
+fck = 35.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "M40"
+standard = "IS 456"
+fck = 40.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5

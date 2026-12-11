@@ -188,7 +188,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] 3D space-frame solver (direct stiffness, sparse LDLᵀ), supports, releases, nodal and horizontal (wind) loads, joint displacements
 - [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
 - [x] Versioned benchmarks + `stcad bench` (`benchmarks/*.json`, run by tests and CI)
-- [x] TOML catalogs (environment libraries, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
+- [x] TOML catalogs (environment libraries; official tables in an environment of one's own, `stcad env new --libraries`), generated JSON schema for `Command` (`stcad schema`, MCP)
 - [x] IFC4 export (physical) and DXF (plan/elevation), validated in CI with IfcOpenShell and ezdxf
 
 **Phase 2 — UI and product workflows**

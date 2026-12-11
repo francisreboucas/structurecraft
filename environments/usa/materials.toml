@@ -1,0 +1,72 @@
+# Structural materials of the United States environment (RFC 0014): steel grades and concrete classes,
+# the first of each list being the default of new members. Strengths in MPa, E in MPa, density
+# in kg/m³, unit weight in kN/m³, thermal expansion in 1/K; `fy_by_thickness` lists [thickness
+# above which it applies (mm), fy (MPa)], thinnest first. Values transcribed for illustration:
+# check them against the standards before design use.
+format = 2
+kind = "materials"
+id = "usa"
+name = "Structural materials, United States"
+source = "fy and fu of ASTM A992, A572 and A36; f'c in MPa"
+status = "illustrative"
+
+[[steel]]
+name = "A992"
+standard = "ASTM A992/A992M"
+fy = 345.0
+fu = 450.0
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = []
+
+[[steel]]
+name = "A572-50"
+standard = "ASTM A572/A572M Grade 50"
+fy = 345.0
+fu = 450.0
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = []
+
+[[steel]]
+name = "A36"
+standard = "ASTM A36/A36M"
+fy = 250.0
+fu = 400.0
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[200.0, 220.0]]
+
+[[concrete]]
+name = "C21"
+standard = "ACI 318 (specified f'c in MPa)"
+fck = 21.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C28"
+standard = "ACI 318 (specified f'c in MPa)"
+fck = 28.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C35"
+standard = "ACI 318 (specified f'c in MPa)"
+fck = 35.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C42"
+standard = "ACI 318 (specified f'c in MPa)"
+fck = 42.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5

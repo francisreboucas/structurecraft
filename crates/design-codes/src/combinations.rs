@@ -74,6 +74,22 @@ pub const EN1990: Rules = Rules {
     dead_only: None,
 };
 
+/// No standard (the `blank` environment): every partial factor and every combination factor
+/// 1.0, so the combinations are sums of the characteristic loads.
+pub const UNFACTORED: Rules = Rules {
+    uls: "U",
+    sls: "S",
+    gamma_g: 1.0,
+    gamma_g_fav: 1.0,
+    gamma_q: 1.0,
+    gamma_w: 1.0,
+    psi0: 1.0,
+    psi0_wind: 1.0,
+    psi2: 1.0,
+    psi2_wind: 1.0,
+    dead_only: None,
+};
+
 /// IS 456 Table 18 / IS 875 (Part 5): 1.5(DL + LL), 1.5(DL + WL) with companions;
 /// favourable 0.9DL + 1.5WL (IS 456 Table 18, IS 800 Table 4); serviceability DL + LL.
 pub const IS875: Rules = Rules {

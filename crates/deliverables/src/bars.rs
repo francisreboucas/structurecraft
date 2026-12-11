@@ -172,7 +172,7 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn of(model: &'a Model) -> Ctx<'a> {
-        let ws = crate::workspace::workspace(&model.info.workspace);
+        let ws = environment::workspace::workspace(&model.info.workspace);
         let code = ws
             .codes
             .iter()
@@ -1694,7 +1694,7 @@ fn strip_footing(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
 
     pub(crate) fn session(cmds: serde_json::Value) -> Session {
         let mut s = Session::new_in("t", "pt-BR", "br-abnt");

@@ -14,6 +14,7 @@ pub mod detailing;
 pub mod document;
 pub mod element;
 pub mod error;
+pub mod geom;
 pub mod loads;
 pub mod model;
 pub mod parametric;
@@ -37,7 +38,7 @@ pub use element::{
     SectionRef,
 };
 pub use error::BimError;
-pub use geom_kernel::{Line3, Point3, Tolerance};
+pub use geom::{Line3, Point3, Tolerance};
 pub use loads::{
     Approach, Combination, CombinationSettings, ExceptionalCompanions, ImposedDisplacement,
     LimitState, LoadCase, LoadCategory, LoadDirection, LoadNature, MemberLoad, MemberLoadKind,

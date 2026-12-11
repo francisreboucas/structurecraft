@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use geom_kernel::Tolerance;
+use crate::geom::Tolerance;
 use serde::{Deserialize, Serialize};
 
 use crate::{

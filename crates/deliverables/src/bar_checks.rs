@@ -61,7 +61,7 @@ fn len(sym: &str, label: &str, formula: &str, v: f64) -> S {
 }
 
 /// The smallest tie diameter for column bars of diameter `d` (m), with its clause and formula.
-pub(crate) fn min_tie(code: BarCode, d: f64) -> (f64, &'static str, &'static str) {
+pub fn min_tie(code: BarCode, d: f64) -> (f64, &'static str, &'static str) {
     match code {
         BarCode::Nbr6118 => ((0.005f64).max(d / 4.0), "18.4.3", "max(5 mm; ϕ/4)"),
         BarCode::Aci318 => (
@@ -76,7 +76,7 @@ pub(crate) fn min_tie(code: BarCode, d: f64) -> (f64, &'static str, &'static str
 
 /// The smallest clear spacing between parallel bars of diameter `d` side by side (m), with its
 /// clause and formula.
-pub(crate) fn min_clear(
+pub fn min_clear(
     code: BarCode,
     d: f64,
     dmax: f64,
@@ -539,7 +539,7 @@ fn column(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
 
     fn session(cmds: serde_json::Value) -> Session {
         let mut s = Session::new_in("t", "pt-BR", "br-abnt");

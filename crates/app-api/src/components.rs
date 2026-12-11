@@ -24,8 +24,7 @@ use steel_domain::fasteners::BoltSystem;
 use crate::Command;
 use crate::workspace::Workspace;
 
-/// Extension on every part of a component: `{"id", "component", "name", "spec", "loads"}`.
-pub const EXT_KEY: &str = "component.part";
+pub use deliverables::component_parts::{EXT_KEY, Sizes, cladding_panel, part_of};
 /// Extension (`true`) on members that the frame analysis leaves out.
 pub const NON_STRUCTURAL: &str = analysis_engine::NON_STRUCTURAL_EXT;
 
@@ -780,41 +779,6 @@ impl Detailing {
                     .unwrap_or_else(|| if anchor { "F1554 Gr36" } else { "ASTM A325" }.into()),
                 d,
             ),
-        }
-    }
-}
-
-/// The section sizes a preset is drawn up from: depth, flange width, web and flange thickness.
-#[derive(Debug, Clone, Copy)]
-pub struct Sizes {
-    pub d: f64,
-    pub bf: f64,
-    pub tw: f64,
-    pub tf: f64,
-}
-
-impl Sizes {
-    pub fn of(p: &core_bim::SectionProperties) -> Self {
-        let tw = p.web_thickness.unwrap_or(p.depth / 40.0);
-        let tf = p
-            .flange_thickness
-            .unwrap_or_else(|| ((p.area - (p.depth * tw)) / (2.0 * p.width)).max(tw));
-        Sizes {
-            d: p.depth,
-            bf: p.width,
-            tw,
-            tf,
-        }
-    }
-}
-
-impl Default for Sizes {
-    fn default() -> Self {
-        Sizes {
-            d: 0.3,
-            bf: 0.15,
-            tw: 0.0065,
-            tf: 0.01,
         }
     }
 }
@@ -2335,26 +2299,6 @@ fn water_tank(
         ));
     }
     Ok(())
-}
-
-/// The component an element is a part of: (id, extension value).
-pub fn part_of(e: &core_bim::Element) -> Option<(&str, &serde_json::Value)> {
-    let v = e.ext.get(EXT_KEY)?;
-    Some((v.get("id")?.as_str()?, v))
-}
-
-/// Whether the element is a cladding panel (a plate of a cladding component): listed by area
-/// and mass of its panel, not as a steel plate.
-pub fn cladding_panel(e: &core_bim::Element) -> Option<&'static steel_domain::catalog::Panel> {
-    if !matches!(e.kind, ElementKind::Plate { .. }) {
-        return None;
-    }
-    let (_, v) = part_of(e)?;
-    let spec = v.get("spec")?;
-    (spec.get("component")?.as_str()? == "cladding")
-        .then(|| spec.get("panel")?.as_str())
-        .flatten()
-        .and_then(steel_domain::catalog::panel)
 }
 
 /// The parts of a component (by its id or name), in the model's order.

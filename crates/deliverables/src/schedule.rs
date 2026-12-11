@@ -637,7 +637,7 @@ pub fn bvbs(rows: &[ScheduleMark], project: &str, plan: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
 
     fn floor() -> Session {
         let mut s = Session::new("t", "en-US");

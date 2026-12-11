@@ -20,8 +20,8 @@ use std::fmt::Write;
 
 use core_bim::{Element, GridDirection, MaterialFamily, MemberKind, Model, SectionRef};
 
-use crate::PropertyResolver;
-use crate::resolver::DomainResolver;
+use analysis_engine::PropertyResolver;
+use environment::resolver::DomainResolver;
 
 // ---------------------------------------------------------------------------------- geometry
 
@@ -1803,13 +1803,13 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
 
     fn model() -> Model {
         let mut s = Session::new("Pórtico 'teste'", "en-US");
         let mut cmds: Vec<Command> =
             serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
-        cmds.extend(crate::grid_commands("0 5 1", "0 8").unwrap());
+        cmds.extend(app_api::grid_commands("0 5 1", "0 8").unwrap());
         s.execute(&cmds, &ExecContext::local_human(core_bim::Origin::Cli, "t"))
             .unwrap();
         s.model().clone()

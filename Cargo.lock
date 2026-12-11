@@ -258,7 +258,9 @@ dependencies = [
  "analysis-engine",
  "concrete-domain",
  "core-bim",
+ "deliverables",
  "design-codes",
+ "environment",
  "glam",
  "i18n",
  "python",
@@ -1020,7 +1022,6 @@ dependencies = [
 name = "core-bim"
 version = "0.2.0"
 dependencies = [
- "geom-kernel",
  "ron",
  "schemars",
  "serde",
@@ -1157,6 +1158,25 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "deliverables"
+version = "0.2.0"
+dependencies = [
+ "analysis-engine",
+ "app-api",
+ "concrete-domain",
+ "core-bim",
+ "design-codes",
+ "environment",
+ "glam",
+ "i18n",
+ "serde",
+ "serde_json",
+ "solids",
+ "steel-domain",
+ "uuid",
+]
 
 [[package]]
 name = "derive-where"
@@ -1550,6 +1570,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "environment"
+version = "0.2.0"
+dependencies = [
+ "analysis-engine",
+ "concrete-domain",
+ "core-bim",
+ "design-codes",
+ "i18n",
+ "serde",
+ "serde_json",
+ "steel-domain",
+]
+
+[[package]]
 name = "epaint"
 version = "0.36.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1797,13 +1831,6 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
-]
-
-[[package]]
-name = "geom-kernel"
-version = "0.2.0"
-dependencies = [
- "serde",
 ]
 
 [[package]]

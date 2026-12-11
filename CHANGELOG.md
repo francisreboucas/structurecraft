@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Crates in layers.** `app-api` held 29 000 lines, half of them deliverables computed from the model. They now live in two crates of their own: `deliverables` (reinforcing bars and their checks, bills of materials, schedules, drawings, IFC and DXF export, 3D parts and solids) and `environment` (the regional workspace and the property resolver). `geom-kernel` is merged into `core-bim` as its `geom` module. `app-api` re-exports the moved modules under their old paths, so adapters, plugins and scripts are unaffected. `docs/ARCHITECTURE.md` shows the layers.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added

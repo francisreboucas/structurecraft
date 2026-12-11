@@ -8,7 +8,6 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-geom-kernel.workspace = true
 serde.workspace = true
 schemars.workspace = true
 serde_json.workspace = true

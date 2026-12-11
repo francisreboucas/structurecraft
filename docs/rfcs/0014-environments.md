@@ -505,13 +505,20 @@ Each phase is one PR, or a short stack of them, and keeps the benchmarks identic
    country ids, holding exactly the data of `WORKSPACES` and their catalogs. `Environment` is built at runtime.
    `WORKSPACES` and the `ui.ws.*` keys are deleted. Adds `stcad env list|show|validate`.
    Unknown ids are refused.
-2. **Materials and libraries per environment.** `materials.toml`, the `blank` environment
-   (moved here from phase 1: a neutral environment needs the generic steel and concrete that only
-   environment materials can give), the libraries resolved per
-   environment, the global catalog, `catalogs/` and `STCAD_CATALOGS` removed (with the way out they need:
-   `stcad env new --from --libraries` and `stcad project env update --to`, which until phase 5
-   only changes the project's environment id), `CheckContext.env`, and the global lookups replaced (≈50 call sites). The
-   duplicated densities and unit weights are removed.
+2. **Materials and libraries per environment** (done, #58). `materials.toml` in every
+   environment and the material constants removed; the `blank` environment; the user layer
+   (`<config>/StructureCraft/environments`, `STCAD_ENVIRONMENTS`) replacing `catalogs/` and
+   `STCAD_CATALOGS`; `stcad env new --from|--blank --libraries`, `stcad env dir` and
+   `stcad project env update --to` (until phase 5 it only changes the project's environment
+   id). **Strict isolation:** an environment is complete, and a project uses what it offers and
+   nothing else (`ENV_MISSING_ITEM` on commands, proposals, templates and opening; pickers and
+   catalogs list only the environment's items). Instead of `CheckContext.env` and replacing the
+   ≈150 global lookups, **a name means one thing** across the environments served: a library
+   that gives a designation, grade or series id another environment gives with other values is
+   refused (`ENV_CONFLICT`), and the shipped copies of a shared table must be identical. Names
+   then resolve without the environment, and availability is checked at the session boundary.
+   `blank` ships parametric sections only (no invented table). Plugin sections stay offered in
+   every environment until phase 7.
 3. **Combinations and holes as data.** `CombinationEngine`, `combinations.toml` for the
    `nbr8681` and `partial_factor` engines, `holes.toml`, fastener assemblies, the detailing
    rules. `report.rs` branches on the engine instead of the id.

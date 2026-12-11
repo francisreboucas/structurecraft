@@ -125,19 +125,18 @@ pub fn parse(text: &str) -> Result<MeshSeries, String> {
     Ok(s)
 }
 
-const BUILT_IN: &[&str] = &[
-    include_str!("../../../catalogs/mesh-br.toml"),
-    include_str!("../../../catalogs/mesh-eu.toml"),
-    include_str!("../../../catalogs/mesh-us.toml"),
-];
+/// The mesh libraries of the built-in environments (RFC 0014).
+fn built_in() -> Vec<&'static str> {
+    environment_files::builtin_library_texts_of(&["mesh_series"])
+}
 
 static ALL: OnceLock<Vec<MeshSeries>> = OnceLock::new();
 
 /// Every mesh series, the user's after the built-in ones.
 pub fn series() -> &'static [MeshSeries] {
     ALL.get_or_init(|| {
-        let mut out: Vec<MeshSeries> = BUILT_IN
-            .iter()
+        let mut out: Vec<MeshSeries> = built_in()
+            .into_iter()
             .map(|t| parse(t).expect("built-in mesh series are valid"))
             .collect();
         for (path, text) in crate::rebar::user_files("mesh_series") {

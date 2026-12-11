@@ -12,6 +12,7 @@ core-bim.workspace = true
 i18n.workspace = true
 analysis-engine.workspace = true
 design-codes.workspace = true
+environment-files.workspace = true
 steel-domain.workspace = true
 concrete-domain.workspace = true
 serde.workspace = true

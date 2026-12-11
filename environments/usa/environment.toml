@@ -1,0 +1,51 @@
+# The United States environment: ASCE/AISC/ACI (RFC 0014). Every value here was a constant of
+# `app_api::workspace` before; the libraries are the shipped catalogs, transcribed for
+# illustration.
+format = 1
+id = "usa"
+aliases = ["us"]
+version = 1
+order = 20
+title = "United States — ASCE/AISC/ACI"
+description = "ASCE 7 (LRFD) combinations, US customary units, W shapes, A992 steel. ACI 318 not implemented yet."
+units = "imperial"
+locale = "en-US"
+source = "Shipped with StructureCraft"
+status = "illustrative"
+
+[translations.pt-BR]
+title = "Estados Unidos — ASCE/AISC/ACI"
+description = "Combinações ASCE 7 (LRFD), unidades imperiais, perfis W, aço A992. ACI 318 ainda não implementada."
+
+[codes]
+steel = "aisc360:2022"
+concrete = "aci318:2019"
+planned = ["ACI 318 slender columns", "ASCE 7 wind and seismic"]
+
+[combinations]
+engine = "asce7-lrfd"
+name = "ASCE 7-22 (LRFD)"
+
+[materials]
+steel = ["A992", "A572-50", "A36"]
+concrete = ["C21", "C28", "C35", "C42"]
+rebar = "Grade 60"
+
+[libraries]
+profiles = ["w-shapes.toml"]
+profile_series = ["W"]
+plates = "plates.toml"
+bolts = "bolts.toml"
+panels = "panels.toml"
+rebar = "rebar.toml"
+mesh = "mesh.toml"
+detailing = ["detailing-inch.toml", "detailing-metric.toml"]
+
+[marks]
+beam = "B"
+column = "C"
+brace = "BR"
+
+[detailing]
+bolt_system = "inch"
+holes = "aisc360"

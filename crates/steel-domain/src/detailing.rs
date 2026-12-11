@@ -1,5 +1,5 @@
 //! Detailing tables (RFC 0010 §5): the numbers a detailer uses to lay out a connection, per
-//! bolt system. They live in catalog files of `kind = "detailing"` (`catalogs/detailing-*.toml`,
+//! bolt system. They live in catalog files of `kind = "detailing"` (the environments' `detailing-*.toml`,
 //! id `inch` or `metric`), so a fabricator's own can be loaded with `STCAD_CATALOGS`.
 //!
 //! The minimum distances stay the codes' (the checks verify them); these are the defaults the

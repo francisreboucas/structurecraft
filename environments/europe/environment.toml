@@ -1,0 +1,51 @@
+# The European environment: Eurocodes (RFC 0014). Every value here was a constant of
+# `app_api::workspace` before; the libraries are the shipped catalogs, transcribed for
+# illustration.
+format = 1
+id = "europe"
+aliases = ["eu"]
+version = 1
+order = 30
+title = "Europe — Eurocodes"
+description = "EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 classes. EC2 not implemented yet."
+units = "si-kn"
+locale = "en-US"
+source = "Shipped with StructureCraft"
+status = "illustrative"
+
+[translations.pt-BR]
+title = "Europa — Eurocódigos"
+description = "Combinações EN 1990, perfis IPE/HEA, aços S235–S355, classes C30/37. EC2 ainda não implementado."
+
+[codes]
+steel = "en1993-1-1:2005"
+concrete = "en1992-1-1:2004"
+planned = ["EN 1991 actions", "EN 1997 foundations"]
+
+[combinations]
+engine = "en1990"
+name = "EN 1990 (6.10)"
+
+[materials]
+steel = ["S355", "S275", "S235"]
+concrete = ["C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60"]
+rebar = "B500"
+
+[libraries]
+profiles = ["ipe.toml", "he.toml"]
+profile_series = ["IPE", "HEA", "HEB"]
+plates = "plates.toml"
+bolts = "bolts.toml"
+panels = "panels.toml"
+rebar = "rebar.toml"
+mesh = "mesh.toml"
+detailing = ["detailing-inch.toml", "detailing-metric.toml"]
+
+[marks]
+beam = "B"
+column = "C"
+brace = "BR"
+
+[detailing]
+bolt_system = "metric"
+holes = "en1090"

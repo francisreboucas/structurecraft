@@ -1,0 +1,55 @@
+# The Brazilian environment: ABNT standards (RFC 0014). Every value here was a constant of
+# `app_api::workspace` before; the libraries are the shipped catalogs, transcribed for
+# illustration.
+format = 1
+id = "brazil"
+aliases = ["br-abnt"]
+version = 1
+order = 10
+title = "Brazil — ABNT"
+description = "NBR 8800 (steel), NBR 6118 (concrete), NBR 8681 combinations, SI/MKS units, W shapes."
+units = "si-kn"
+locale = "pt-BR"
+source = "Shipped with StructureCraft"
+status = "illustrative"
+
+[translations.pt-BR]
+title = "Brasil — ABNT"
+description = "NBR 8800 (aço), NBR 6118 (concreto), combinações NBR 8681, unidades SI/MKS, perfis W."
+
+[codes]
+steel = "nbr8800:2008"
+concrete = "nbr6118:2023"
+planned = ["NBR 14762", "NBR 7190", "NBR 6122"]
+
+[combinations]
+engine = "nbr8681"
+name = "ABNT NBR 8681"
+
+# The first of each list is the default of new members.
+[materials]
+steel = ["A572-50", "A36", "AR350"]
+concrete = ["C20", "C25", "C30", "C35", "C40", "C45", "C50"]
+rebar = "CA-50"
+
+[libraries]
+profiles = ["w-shapes.toml", "cvs-shapes.toml", "cs-shapes.toml", "ce-shapes.toml",
+            "i-shapes.toml", "vs-shapes.toml"]
+# Only the designations of these series are offered (W takes W250x25.3, not WT).
+profile_series = ["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"]
+plates = "plates.toml"
+bolts = "bolts.toml"
+panels = "panels.toml"
+rebar = "rebar.toml"
+mesh = "mesh.toml"
+detailing = ["detailing-inch.toml", "detailing-metric.toml"]
+
+[marks]
+beam = "V"
+column = "P"
+brace = "CV"
+
+[detailing]
+# Inch bolts in Brazilian civil construction (RFC 0010 §1); a project can change it.
+bolt_system = "inch"
+holes = "nbr8800"

@@ -1,6 +1,6 @@
 # HE A and HE B shapes (Euronorm 53-62 / DIN 1025-2/3) from Gerdau Acominas' "Tabela de comparacao" (2008), page 5.
 #   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-he.toml \
-#       docs/tabela-comparacao.pdf catalogs/eu-he.toml --stcad <path to stcad>
+#       docs/tabela-comparacao.pdf environments/europe/he.toml --stcad <path to stcad>
 
 [catalog]
 name = "HE A and HE B shapes (Euronorm 53-62 / DIN 1025-2/3)"

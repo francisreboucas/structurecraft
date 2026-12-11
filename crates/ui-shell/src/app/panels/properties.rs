@@ -541,7 +541,7 @@ impl StructureApp {
         for v in s.elements() {
             *element_counts.entry(v.category).or_insert(0) += 1;
         }
-        let ws_name = tr(l, s.workspace().name_key);
+        let ws_name = s.workspace().title_in(l.tag()).to_string();
         let combos = s.workspace().combinations_name;
         let path = s
             .path()

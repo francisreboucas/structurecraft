@@ -1126,7 +1126,7 @@ impl StructureApp {
             let margin = 10.0;
             // two equal columns spanning the dialog body
             let card_w = ((ui.available_width() - gap) / 2.0 - 2.0 * margin).floor();
-            let cards = app_api::workspace::WORKSPACES;
+            let cards = app_api::workspace::all();
             for pair in cards.chunks(2) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
@@ -1150,11 +1150,11 @@ impl StructureApp {
                                 ui.set_min_height(86.0);
                                 ui.vertical(|ui| {
                                     ui.label(
-                                        RichText::new(tr(l, w.name_key)).strong().color(tk.text),
+                                        RichText::new(w.title_in(l.tag())).strong().color(tk.text),
                                     );
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(tr(l, w.description_key))
+                                            RichText::new(w.description_in(l.tag()))
                                                 .small()
                                                 .color(tk.text_weak),
                                         )

@@ -982,6 +982,7 @@ dependencies = [
  "analysis-engine",
  "core-bim",
  "design-codes",
+ "environment-files",
  "i18n",
  "serde",
  "serde_json",
@@ -1577,10 +1578,19 @@ dependencies = [
  "concrete-domain",
  "core-bim",
  "design-codes",
+ "environment-files",
  "i18n",
  "serde",
  "serde_json",
  "steel-domain",
+]
+
+[[package]]
+name = "environment-files"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]
@@ -5265,6 +5275,7 @@ dependencies = [
  "analysis-engine",
  "core-bim",
  "design-codes",
+ "environment-files",
  "i18n",
  "serde",
  "serde_json",

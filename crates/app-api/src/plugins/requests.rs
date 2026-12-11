@@ -129,7 +129,8 @@ pub fn export(
         "method": "export",
         "exporter": exporter,
         "extension": extension.trim_start_matches('.').to_ascii_lowercase(),
-        "workspace": s.workspace().id,
+        "workspace": s.workspace().legacy_id,
+        "environment": s.workspace().id,
         "model": s.model(),
     });
     if needs("analysis") {

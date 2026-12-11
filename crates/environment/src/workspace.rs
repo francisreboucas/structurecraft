@@ -4,12 +4,16 @@
 //! to region: design codes, load combination rules, units, materials, section catalogs and
 //! naming conventions. The project file stores its workspace and the app loads it.
 //!
-//! Adding a region: add a `Workspace` here, register its design codes in `Session`, and add
-//! its `ui.ws.<id>.*` strings to every locale. Codes that are not implemented yet are listed in
-//! `planned`, so the app says so instead of checking against the wrong standard.
+//! Since RFC 0014 a workspace is not written in the code: it is built from an **environment**,
+//! a folder of readable TOML files (`environments/<id>/`, served by `environment_files`).
+//! Adding a region is adding a folder. What stays here is the link from the environment's
+//! names to the code that computes: the combination engines and the hole tables.
+
+use std::sync::OnceLock;
 
 use core_bim::{Combination, CombinationSettings, LoadCase};
 use design_codes::{combinations, nbr8681};
+use environment_files::Environment;
 use i18n::UnitSystem;
 use serde::Serialize;
 use steel_domain::fasteners::BoltSystem;
@@ -17,10 +21,15 @@ use steel_domain::holes::HoleCode;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Workspace {
+    /// The environment's id ("brazil").
     pub id: &'static str,
-    /// i18n keys of the name and the one-line description.
-    pub name_key: &'static str,
-    pub description_key: &'static str,
+    /// The id project files and plugins knew before RFC 0014 ("br-abnt"): the environment's
+    /// first alias, else its id.
+    pub legacy_id: &'static str,
+    /// Name and one-line description, in the environment's default language; see
+    /// [`Workspace::title_in`] for the translations.
+    pub title: &'static str,
+    pub description: &'static str,
     /// Default units of the region.
     pub units: UnitSystem,
     /// Locale suggested for new projects.
@@ -31,6 +40,8 @@ pub struct Workspace {
     pub planned: &'static [&'static str],
     /// Load combination standard, for display.
     pub combinations_name: &'static str,
+    /// The engine that builds the combinations (`nbr8681`, `asce7-lrfd`, `en1990`, `is875`).
+    pub combinations_engine: &'static str,
     /// The load combinations of the cases under the project's settings (RFC 0007).
     #[serde(skip)]
     pub combine: fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>,
@@ -43,9 +54,9 @@ pub struct Workspace {
     pub profile_prefixes: &'static [&'static str],
     /// Mark prefixes for beams, columns and braces.
     pub marks: [&'static str; 3],
-    /// Id of the series of commercial plate thicknesses (`catalogs/plates-*.toml`).
+    /// Id of the series of commercial plate thicknesses (the environment's plate library).
     pub plate_series: &'static str,
-    /// Id of the series of bolts and anchor rods (`catalogs/bolts-*.toml`).
+    /// Id of the series of bolts and anchor rods (the environment's bolt library).
     pub bolt_series: &'static str,
     /// Whose table gives the bolt holes (RFC 0010).
     pub holes: HoleCode,
@@ -57,6 +68,9 @@ pub struct Workspace {
     pub panel_series: &'static str,
     /// Reinforcing steel the region's concrete code assumes (the bars' grade in exports).
     pub rebar_grade: &'static str,
+    /// The environment the workspace is built from.
+    #[serde(skip)]
+    pub environment: &'static Environment,
 }
 
 // The settings are NBR 8681 settings: the other rule sets ignore them.
@@ -79,111 +93,145 @@ fn is875(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::IS875)
 }
 
-pub const WORKSPACES: &[Workspace] = &[
-    Workspace {
-        id: "br-abnt",
-        name_key: "ui.ws.br.name",
-        description_key: "ui.ws.br.desc",
-        units: UnitSystem::SiKn,
-        locale: "pt-BR",
-        codes: &["nbr8800:2008", "nbr6118:2023"],
-        planned: &["NBR 14762", "NBR 7190", "NBR 6122"],
-        combinations_name: "ABNT NBR 8681",
-        combine: nbr,
-        combination_notes: nbr_notes,
-        steel_grades: &["A572-50", "A36", "AR350"],
-        concrete_classes: &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-        profile_prefixes: &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
-        marks: ["V", "P", "CV"],
-        plate_series: "br",
-        bolt_series: "br",
-        bolt_system: BoltSystem::Inch,
-        holes: HoleCode::Nbr8800,
-        panel_series: "br",
-        rebar_grade: "CA-50",
-    },
-    Workspace {
-        id: "us",
-        name_key: "ui.ws.us.name",
-        description_key: "ui.ws.us.desc",
-        units: UnitSystem::Imperial,
-        locale: "en-US",
-        codes: &["aisc360:2022", "aci318:2019"],
-        planned: &["ACI 318 slender columns", "ASCE 7 wind and seismic"],
-        combinations_name: "ASCE 7-22 (LRFD)",
-        combine: asce7,
-        combination_notes: no_notes,
-        steel_grades: &["A992", "A572-50", "A36"],
-        concrete_classes: &["C21", "C28", "C35", "C42"],
-        profile_prefixes: &["W"],
-        marks: ["B", "C", "BR"],
-        plate_series: "us",
-        bolt_series: "us",
-        bolt_system: BoltSystem::Inch,
-        holes: HoleCode::Aisc360,
-        panel_series: "intl",
-        rebar_grade: "Grade 60",
-    },
-    Workspace {
-        id: "eu",
-        name_key: "ui.ws.eu.name",
-        description_key: "ui.ws.eu.desc",
-        units: UnitSystem::SiKn,
-        locale: "en-US",
-        codes: &["en1993-1-1:2005", "en1992-1-1:2004"],
-        planned: &["EN 1991 actions", "EN 1997 foundations"],
-        combinations_name: "EN 1990 (6.10)",
-        combine: en1990,
-        combination_notes: no_notes,
-        steel_grades: &["S355", "S275", "S235"],
-        concrete_classes: &[
-            "C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60",
-        ],
-        profile_prefixes: &["IPE", "HEA", "HEB"],
-        marks: ["B", "C", "BR"],
-        plate_series: "eu",
-        bolt_series: "eu",
-        bolt_system: BoltSystem::Metric,
-        holes: HoleCode::En1090,
-        panel_series: "intl",
-        rebar_grade: "B500",
-    },
-    Workspace {
-        id: "in",
-        name_key: "ui.ws.in.name",
-        description_key: "ui.ws.in.desc",
-        units: UnitSystem::SiKn,
-        locale: "en-US",
-        codes: &["is800:2007", "is456:2000"],
-        planned: &["IS 1893 seismic", "IS 875 (Part 3) wind"],
-        combinations_name: "IS 875 (Part 5) / IS 456",
-        combine: is875,
-        combination_notes: no_notes,
-        steel_grades: &["E250", "E350"],
-        concrete_classes: &["M20", "M25", "M30", "M35", "M40"],
-        profile_prefixes: &["ISMB", "W"],
-        marks: ["B", "C", "BR"],
-        plate_series: "in",
-        bolt_series: "in",
-        bolt_system: BoltSystem::Metric,
-        holes: HoleCode::En1090,
-        panel_series: "intl",
-        rebar_grade: "Fe 500",
-    },
-];
+type Combine = fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>;
+type Notes = fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>;
 
-/// The workspace with `id`, or the default (Brazil) for unknown ids so old or foreign files
-/// still open; [`find`] tells them apart.
-pub fn workspace(id: &str) -> &'static Workspace {
-    find(id).unwrap_or(&WORKSPACES[0])
+/// The combination engines this build has, by the name an environment gives them.
+fn engine(name: &str) -> Option<(Combine, Notes)> {
+    Some(match name {
+        "nbr8681" => (nbr as Combine, nbr_notes as Notes),
+        "asce7-lrfd" => (asce7, no_notes),
+        "en1990" => (en1990, no_notes),
+        "is875" => (is875, no_notes),
+        _ => return None,
+    })
 }
 
+fn hole_code(name: &str) -> Option<HoleCode> {
+    Some(match name {
+        "nbr8800" => HoleCode::Nbr8800,
+        "aisc360" => HoleCode::Aisc360,
+        "en1090" => HoleCode::En1090,
+        _ => return None,
+    })
+}
+
+fn bolt_system(name: &str) -> Option<BoltSystem> {
+    Some(match name {
+        "inch" => BoltSystem::Inch,
+        "metric" => BoltSystem::Metric,
+        _ => return None,
+    })
+}
+
+/// A workspace lives as long as the process, as the constants it replaces did.
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_owned().into_boxed_str())
+}
+
+fn leak_all<'a>(v: impl IntoIterator<Item = &'a str>) -> &'static [&'static str] {
+    v.into_iter().map(leak).collect::<Vec<_>>().leak()
+}
+
+impl Workspace {
+    /// Builds the workspace of an admitted environment: every name it gives must be one this
+    /// build knows (combination engine, hole table, bolt system, units, library ids).
+    pub fn from_environment(env: &'static Environment) -> Result<Workspace, String> {
+        let s = &env.spec;
+        let (combine, combination_notes) = engine(&s.combinations.engine)
+            .ok_or_else(|| format!("unknown combination engine '{}'", s.combinations.engine))?;
+        let units =
+            UnitSystem::parse(&s.units).ok_or_else(|| format!("unknown units '{}'", s.units))?;
+        let holes = match &s.detailing.holes {
+            Some(h) => hole_code(h).ok_or_else(|| format!("unknown hole table '{h}'"))?,
+            None => HoleCode::En1090,
+        };
+        let bolt_system = match &s.detailing.bolt_system {
+            Some(b) => bolt_system(b).ok_or_else(|| format!("unknown bolt system '{b}'"))?,
+            None => BoltSystem::Metric,
+        };
+        let series = |file: &Option<String>| -> &'static str {
+            file.as_deref()
+                .and_then(|f| env.library_id(f))
+                .map_or("", |id| leak(&id))
+        };
+        Ok(Workspace {
+            id: leak(&s.id),
+            legacy_id: leak(s.aliases.first().unwrap_or(&s.id)),
+            title: leak(&s.title),
+            description: leak(&s.description),
+            units,
+            locale: leak(&s.locale),
+            codes: leak_all(s.codes.ids()),
+            planned: leak_all(s.codes.planned.iter().map(String::as_str)),
+            combinations_name: leak(&s.combinations.name),
+            combinations_engine: leak(&s.combinations.engine),
+            combine,
+            combination_notes,
+            steel_grades: leak_all(s.materials.steel.iter().map(String::as_str)),
+            concrete_classes: leak_all(s.materials.concrete.iter().map(String::as_str)),
+            profile_prefixes: leak_all(s.libraries.profile_series.iter().map(String::as_str)),
+            marks: [
+                leak(&s.marks.beam),
+                leak(&s.marks.column),
+                leak(&s.marks.brace),
+            ],
+            plate_series: series(&s.libraries.plates),
+            bolt_series: series(&s.libraries.bolts),
+            holes,
+            bolt_system,
+            panel_series: series(&s.libraries.panels),
+            rebar_grade: leak(s.materials.rebar.as_deref().unwrap_or("")),
+            environment: env,
+        })
+    }
+
+    /// The name in `locale` ("pt-BR"), else the default.
+    pub fn title_in(&self, locale: &str) -> &'static str {
+        self.environment.title(locale)
+    }
+
+    /// The description in `locale`, else the default.
+    pub fn description_in(&self, locale: &str) -> &'static str {
+        self.environment.description(locale)
+    }
+
+    /// Whether `id` names this workspace: its id or one of its environment's aliases.
+    pub fn answers(&self, id: &str) -> bool {
+        self.environment.answers(id)
+    }
+}
+
+/// Every workspace, in list order: one per built-in environment that this build can serve. An
+/// environment naming something this build lacks is left out and reported on standard error.
+pub fn all() -> &'static [Workspace] {
+    static ALL: OnceLock<Vec<Workspace>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        environment_files::builtin()
+            .iter()
+            .filter_map(|env| match Workspace::from_environment(env) {
+                Ok(w) => Some(w),
+                Err(e) => {
+                    eprintln!("environment {}: {e}", env.id());
+                    None
+                }
+            })
+            .collect()
+    })
+}
+
+/// The workspace `id` names (its id or an alias, case ignored).
 pub fn find(id: &str) -> Option<&'static Workspace> {
-    WORKSPACES.iter().find(|w| w.id.eq_ignore_ascii_case(id))
+    all().iter().find(|w| w.answers(id))
 }
 
-/// The parametric section families (RFC 0003) for discovery (MCP `list_catalog`, `stcad
-/// catalog`): parameters in metres, the limits checked and an example section.
+/// The workspace of a project. Projects are admitted only with a workspace this build has
+/// (`Session::create_in` and `Session::open` refuse the others), so the fallback to the first
+/// one only serves in-memory models made by code.
+pub fn workspace(id: &str) -> &'static Workspace {
+    find(id).unwrap_or(&all()[0])
+}
+
 pub fn parametric_families() -> serde_json::Value {
     serde_json::json!([
         {"family": "welded_i", "prefix": "PS", "params": ["d", "bf", "tw", "tf"],
@@ -288,7 +336,8 @@ mod tests {
 
     #[test]
     fn workspace_data_is_consistent() {
-        for w in WORKSPACES {
+        assert!(!all().is_empty());
+        for w in all() {
             for g in w.steel_grades {
                 assert!(
                     steel_domain::material::grade(g).is_some(),
@@ -311,12 +360,162 @@ mod tests {
                 .into_values()
                 .collect::<Vec<_>>();
             assert!((w.combine)(&cases, &CombinationSettings::default()).len() >= 2);
-            for k in [w.name_key, w.description_key] {
-                for l in i18n::Locale::ALL {
-                    assert_ne!(i18n::tr(l, k, &[]), k, "missing {k}");
-                }
+            for l in i18n::Locale::ALL {
+                assert!(!w.title_in(l.tag()).is_empty());
             }
         }
-        assert_eq!(workspace("nope").id, "br-abnt");
+    }
+
+    /// The workspaces built from the environments are the constants they replace (RFC 0014,
+    /// phase 1): every value of the four regions, as `WORKSPACES` held them in 0.2.0.
+    #[test]
+    fn the_environments_give_the_workspaces_of_0_2_0() {
+        type Row = (
+            &'static str,
+            UnitSystem,
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static [&'static str],
+            [&'static str; 3],
+            &'static str,
+            BoltSystem,
+            HoleCode,
+            &'static str,
+            &'static str,
+        );
+        let expected: [Row; 4] = [
+            (
+                "br-abnt",
+                UnitSystem::SiKn,
+                "pt-BR",
+                &["nbr8800:2008", "nbr6118:2023"],
+                &["NBR 14762", "NBR 7190", "NBR 6122"],
+                "ABNT NBR 8681",
+                &["A572-50", "A36", "AR350"],
+                &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
+                &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
+                ["V", "P", "CV"],
+                "br",
+                BoltSystem::Inch,
+                HoleCode::Nbr8800,
+                "br",
+                "CA-50",
+            ),
+            (
+                "us",
+                UnitSystem::Imperial,
+                "en-US",
+                &["aisc360:2022", "aci318:2019"],
+                &["ACI 318 slender columns", "ASCE 7 wind and seismic"],
+                "ASCE 7-22 (LRFD)",
+                &["A992", "A572-50", "A36"],
+                &["C21", "C28", "C35", "C42"],
+                &["W"],
+                ["B", "C", "BR"],
+                "us",
+                BoltSystem::Inch,
+                HoleCode::Aisc360,
+                "intl",
+                "Grade 60",
+            ),
+            (
+                "eu",
+                UnitSystem::SiKn,
+                "en-US",
+                &["en1993-1-1:2005", "en1992-1-1:2004"],
+                &["EN 1991 actions", "EN 1997 foundations"],
+                "EN 1990 (6.10)",
+                &["S355", "S275", "S235"],
+                &[
+                    "C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60",
+                ],
+                &["IPE", "HEA", "HEB"],
+                ["B", "C", "BR"],
+                "eu",
+                BoltSystem::Metric,
+                HoleCode::En1090,
+                "intl",
+                "B500",
+            ),
+            (
+                "in",
+                UnitSystem::SiKn,
+                "en-US",
+                &["is800:2007", "is456:2000"],
+                &["IS 1893 seismic", "IS 875 (Part 3) wind"],
+                "IS 875 (Part 5) / IS 456",
+                &["E250", "E350"],
+                &["M20", "M25", "M30", "M35", "M40"],
+                &["ISMB", "W"],
+                ["B", "C", "BR"],
+                "in",
+                BoltSystem::Metric,
+                HoleCode::En1090,
+                "intl",
+                "Fe 500",
+            ),
+        ];
+        for (
+            old,
+            units,
+            locale,
+            codes,
+            planned,
+            comb,
+            steel,
+            concrete,
+            prefixes,
+            marks,
+            series,
+            bolts,
+            holes,
+            panels,
+            rebar,
+        ) in expected
+        {
+            let w = find(old).expect(old);
+            assert_eq!(w.legacy_id, old);
+            assert_eq!(w.units, units, "{old}");
+            assert_eq!(w.locale, locale, "{old}");
+            assert_eq!(w.codes, codes, "{old}");
+            assert_eq!(w.planned, planned, "{old}");
+            assert_eq!(w.combinations_name, comb, "{old}");
+            assert_eq!(w.steel_grades, steel, "{old}");
+            assert_eq!(w.concrete_classes, concrete, "{old}");
+            assert_eq!(w.profile_prefixes, prefixes, "{old}");
+            assert_eq!(w.marks, marks, "{old}");
+            assert_eq!((w.plate_series, w.bolt_series), (series, series), "{old}");
+            assert_eq!(w.bolt_system, bolts, "{old}");
+            assert_eq!(w.holes, holes, "{old}");
+            assert_eq!(w.panel_series, panels, "{old}");
+            assert_eq!(w.rebar_grade, rebar, "{old}");
+        }
+    }
+
+    #[test]
+    fn workspaces_take_country_ids_and_answer_to_the_old_ones() {
+        let ids: Vec<&str> = all().iter().map(|w| w.id).collect();
+        assert_eq!(ids, ["brazil", "usa", "europe", "india"]);
+        assert_eq!(find("br-abnt").map(|w| w.id), Some("brazil"));
+        assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn an_environment_naming_an_unknown_engine_is_not_served() {
+        let text = "format = 1\nid = \"x\"\nversion = 1\ntitle = \"X\"\n\
+            units = \"si-kn\"\nlocale = \"en-US\"\n[combinations]\nengine = \"magic\"\n";
+        let files = [("environment.toml".to_string(), text.as_bytes().to_vec())].into();
+        let env = Box::leak(Box::new(
+            Environment::admit(files, environment_files::Origin::BuiltIn).unwrap(),
+        ));
+        assert!(
+            Workspace::from_environment(env)
+                .unwrap_err()
+                .contains("magic")
+        );
     }
 }

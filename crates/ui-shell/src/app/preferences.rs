@@ -307,13 +307,13 @@ impl StructureApp {
                 let current = app_api::workspace::workspace(&self.new_workspace);
                 egui::ComboBox::from_id_salt("pref-ws")
                     .width(220.0)
-                    .selected_text(tr(l, current.name_key))
+                    .selected_text(current.title_in(l.tag()))
                     .show_ui(ui, |ui| {
-                        for w in app_api::workspace::WORKSPACES {
+                        for w in app_api::workspace::all() {
                             ui.selectable_value(
                                 &mut self.new_workspace,
                                 w.id.to_string(),
-                                tr(l, w.name_key),
+                                w.title_in(l.tag()),
                             );
                         }
                     });

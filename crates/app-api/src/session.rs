@@ -373,6 +373,18 @@ fn default_codes() -> (CodeRegistry, Vec<(&'static str, Vec<String>)>) {
     (r, plugin_ws)
 }
 
+/// Refuses a workspace this build does not have (RFC 0014: no silent fallback).
+fn known_workspace(id: &str) -> Result<(), ApiError> {
+    if crate::workspace::find(id).is_some() {
+        return Ok(());
+    }
+    let known: Vec<&str> = crate::workspace::all().iter().map(|w| w.id).collect();
+    Err(ApiError::Other(format!(
+        "ENV_UNKNOWN: unknown workspace '{id}' (this build has {})",
+        known.join(", ")
+    )))
+}
+
 /// Pending proposals live next to the project: `project.stcad` → `project.stcad.proposals.json`.
 fn proposals_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
@@ -447,7 +459,7 @@ impl Session {
             || self
                 .plugin_ws
                 .iter()
-                .any(|(p, list)| *p == id && list.iter().any(|w| w == ws.id || w == "*"))
+                .any(|(p, list)| *p == id && list.iter().any(|w| w == "*" || ws.answers(w)))
     }
 
     pub fn from_document(doc: Document) -> Self {
@@ -470,7 +482,9 @@ impl Session {
     }
 
     pub fn open(path: &Path) -> Result<Self, ApiError> {
-        let mut s = Self::from_document(Document::load(path)?);
+        let doc = Document::load(path)?;
+        known_workspace(&doc.model.info.workspace)?;
+        let mut s = Self::from_document(doc);
         s.path = Some(path.to_path_buf());
         s.disk_mtime = mtime(path);
         s.proposals = Self::load_proposals(path)?;
@@ -504,9 +518,7 @@ impl Session {
         locale: &str,
         workspace: &str,
     ) -> Result<Self, ApiError> {
-        if crate::workspace::find(workspace).is_none() {
-            return Err(ApiError::Other(format!("unknown workspace '{workspace}'")));
-        }
+        known_workspace(workspace)?;
         let path = &project_path(path);
         if path.exists() {
             return Err(ApiError::Other(format!(
@@ -539,6 +551,7 @@ impl Session {
             )));
         }
         let t = Document::load(template)?.model;
+        known_workspace(&t.info.workspace)?;
         let mut s = Self::from_document(Document::new(template_settings(&t, name, locale)));
         s.path = Some(path.to_path_buf());
         s.save()?;

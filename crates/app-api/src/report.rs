@@ -463,7 +463,7 @@ fn combination_type(name: &str) -> &str {
 pub fn loads_html(model: &Model, f: &Formatter) -> String {
     let t = |k: &str| esc(&f.tr(k, &[]));
     let ws = crate::workspace::workspace(&model.info.workspace);
-    let nbr = ws.id == "br-abnt";
+    let nbr = ws.combinations_engine == "nbr8681";
     let cases: Vec<core_bim::LoadCase> = model.load_cases.values().cloned().collect();
     let settings = &model.combination_settings;
     let mut h = format!("<h2>{}</h2>", t("report.loads"));

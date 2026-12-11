@@ -1,5 +1,5 @@
-//! Section catalogs and plate thickness series, read from `catalogs/*.toml` (embedded at build
-//! time) plus any `*.toml` in the folder named by the `STCAD_CATALOGS` environment variable, so
+//! Section catalogs and plate thickness series, read from the libraries of the built-in
+//! environments (`environments/*/`, RFC 0014, embedded at build time) plus any `*.toml` in the folder named by the `STCAD_CATALOGS` environment variable, so
 //! official manufacturer tables can be added without rebuilding. Each file states its source
 //! and status; the built-in tables are **illustrative** and must be replaced by official data
 //! before real use.
@@ -571,29 +571,17 @@ pub fn mm_text(t: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-const BUILT_IN: &[&str] = &[
-    include_str!("../../../catalogs/w-shapes.toml"),
-    include_str!("../../../catalogs/eu-ipe.toml"),
-    include_str!("../../../catalogs/eu-he.toml"),
-    include_str!("../../../catalogs/cvs-shapes.toml"),
-    include_str!("../../../catalogs/cs-shapes.toml"),
-    include_str!("../../../catalogs/ce-shapes.toml"),
-    include_str!("../../../catalogs/i-shapes.toml"),
-    include_str!("../../../catalogs/in-shapes.toml"),
-    include_str!("../../../catalogs/vs-shapes.toml"),
-    include_str!("../../../catalogs/plates-br.toml"),
-    include_str!("../../../catalogs/plates-us.toml"),
-    include_str!("../../../catalogs/plates-eu.toml"),
-    include_str!("../../../catalogs/plates-in.toml"),
-    include_str!("../../../catalogs/bolts-br.toml"),
-    include_str!("../../../catalogs/bolts-us.toml"),
-    include_str!("../../../catalogs/bolts-eu.toml"),
-    include_str!("../../../catalogs/bolts-in.toml"),
-    include_str!("../../../catalogs/panels-br.toml"),
-    include_str!("../../../catalogs/panels-intl.toml"),
-    include_str!("../../../catalogs/detailing-inch.toml"),
-    include_str!("../../../catalogs/detailing-metric.toml"),
-];
+/// The steel libraries of the built-in environments (RFC 0014): shapes, plates, bolts, panels
+/// and detailing tables.
+fn built_in() -> Vec<&'static str> {
+    environment_files::builtin_library_texts_of(&[
+        "shapes",
+        "plate_series",
+        "bolt_series",
+        "panel_series",
+        "detailing",
+    ])
+}
 
 /// Parses a catalog file, checking every value and resolving every row.
 pub fn parse(text: &str) -> Result<CatalogFile, String> {
@@ -769,8 +757,8 @@ fn read_file(f: &Path) -> Option<CatalogFile> {
 /// earlier one).
 pub fn catalogs() -> &'static [CatalogFile] {
     ALL.get_or_init(|| {
-        let mut out: Vec<CatalogFile> = BUILT_IN
-            .iter()
+        let mut out: Vec<CatalogFile> = built_in()
+            .into_iter()
             .map(|t| parse(t).expect("built-in catalogs are valid"))
             .collect();
         if let Ok(dir) = std::env::var("STCAD_CATALOGS")

@@ -1,0 +1,51 @@
+# The Indian environment: IS codes (RFC 0014). Every value here was a constant of
+# `app_api::workspace` before; the libraries are the shipped catalogs, transcribed for
+# illustration.
+format = 1
+id = "india"
+aliases = ["in"]
+version = 1
+order = 40
+title = "India — IS codes"
+description = "IS 875/IS 456 combinations, E250/E350 steel, M20–M40 concrete. IS 800 and IS 456 not implemented yet."
+units = "si-kn"
+locale = "en-US"
+source = "Shipped with StructureCraft"
+status = "illustrative"
+
+[translations.pt-BR]
+title = "Índia — normas IS"
+description = "Combinações IS 875/IS 456, aços E250/E350, concretos M20–M40. IS 800 e IS 456 ainda não implementadas."
+
+[codes]
+steel = "is800:2007"
+concrete = "is456:2000"
+planned = ["IS 1893 seismic", "IS 875 (Part 3) wind"]
+
+[combinations]
+engine = "is875"
+name = "IS 875 (Part 5) / IS 456"
+
+[materials]
+steel = ["E250", "E350"]
+concrete = ["M20", "M25", "M30", "M35", "M40"]
+rebar = "Fe 500"
+
+[libraries]
+profiles = ["ismb.toml", "w-shapes.toml"]
+profile_series = ["ISMB", "W"]
+plates = "plates.toml"
+bolts = "bolts.toml"
+panels = "panels.toml"
+rebar = "rebar.toml"
+detailing = ["detailing-inch.toml", "detailing-metric.toml"]
+
+[marks]
+beam = "B"
+column = "C"
+brace = "BR"
+
+[detailing]
+bolt_system = "metric"
+# IS 800 follows the clearances of EN 1090-2.
+holes = "en1090"

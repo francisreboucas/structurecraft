@@ -128,7 +128,7 @@ environment, in the same file formats.
 
 | Today | After |
 |---|---|
-| `steel-domain/src/catalog.rs` `BUILT_IN`: `w-shapes`, `eu-ipe`, `eu-he`, `cvs`, `cs`, `ce`, `i`, `in`, `vs` shapes; `plates-*`; `bolts-*`; `panels-*`; `detailing-inch/metric` | each file moves to the environment(s) that use it (`environments/br-abnt/w-shapes.toml`…). The formats (`format = 2`, `kind = …`) do not change |
+| `steel-domain/src/catalog.rs` `BUILT_IN`: `w-shapes`, `eu-ipe`, `eu-he`, `cvs`, `cs`, `ce`, `i`, `in`, `vs` shapes; `plates-*`; `bolts-*`; `panels-*`; `detailing-inch/metric` | each file moves to the environment(s) that use it (`environments/brazil/w-shapes.toml`…). The formats (`format = 2`, `kind = …`) do not change |
 | `concrete-domain/src/rebar.rs` `BUILT_IN`: `rebar-br/us/eu/in` | `environments/<id>/rebar.toml` |
 | `concrete-domain/src/mesh.rs` `BUILT_IN`: `mesh-br/eu/us` | `environments/<id>/mesh.toml` |
 | One global catalog built once per process from built-ins, `STCAD_CATALOGS` and plugins (RFC 0009) | the **libraries of the environment**: its own files, then those that plugins add to it (`[[extends]]`, §3). The profile picker, `list_catalog` and `material_list` list them from the project's snapshot |
@@ -181,7 +181,7 @@ environment, in the same file formats.
 | `Durability.exposure_class: u8` 1–4 (NBR 6118 Table 6.1) and the crack limits of Table 13.4 in `crack.rs` (0.4 / 0.3 / 0.2 mm) | `durability.toml`: `[[exposure]] id, title, crack_limit, covers = {slab, beam, column, footing}`. The building stores the class **id**. The crack module reads the limit from the class |
 | `Corrosivity` (ISO 12944-2), `CorrosionProtection` enums | lists in `durability.toml` |
 | `fire_resistance` (TRRF of NBR 14432) | `[[fire]]` list of required resistances by occupancy and height, as data. The field stays a number of minutes |
-| `Occupancy` enum (9 values) | `[[occupancy]] id, title, live_load` (NBR 6120 Table 10 in `br-abnt`). This also makes the "occupancy proposes the live load" step of RFC 0013 §7 data-driven |
+| `Occupancy` enum (9 values) | `[[occupancy]] id, title, live_load` (NBR 6120 Table 10 in `brazil`). This also makes the "occupancy proposes the live load" step of RFC 0013 §7 data-driven |
 | `Wind { speed, terrain, class, s1, s3 }` (NBR 6123), `seismic_zone` (NBR 15421) | **inputs of action modules**. The environment says `[actions] wind = "nbr6123:2023"`, and the module declares the inputs it needs (V0, category, class, S1, S3). The building window draws that page from the module's schema. Until wind and seismic generators exist, the schemas are shipped as data and nothing computes from them, exactly as today |
 
 ### Design codes (stay in the system)
@@ -205,6 +205,29 @@ Constants that stay inside these modules as part of the formula: `EPS_CU` (aci31
 prints it as a constant of its formulas. If a reviewer finds that one of them is adjustable in
 some annex, it becomes a parameter. That is a non-breaking change.
 
+## Ids
+
+Environments are named after the country or region they serve (`brazil`, `usa`, `europe`,
+`india`; later `canada`, `australia`, `middle-east`…), never after a language or locale code:
+`en-US` or `pt-BR` say how the app speaks, not which standards apply, and a Portuguese-speaking
+engineer may well work under the Eurocodes. An office's own environment adds its name
+(`acme-brazil`). The 0.2.0 ids (`br-abnt`, `us`, `eu`, `in`) stay as **aliases** of the new ones
+(`aliases = [...]` in `environment.toml`), so project files, office templates, plugin manifests
+and scripts written before keep working. Plugins receive both ids (`workspace`, the old one, and
+`environment`) until phase 7.
+
+## Where the code lives
+
+The crate layout of #56 gives each part of this RFC its place:
+
+| Crate | Layer | Holds |
+|---|---|---|
+| `environment-files` | foundation (leaf) | the folders: `environment.toml` and its libraries, their admission, the shipped environments embedded from `environments/`. It knows no standard and no model |
+| `steel-domain`, `concrete-domain` | design codes | the library formats (sections, plates, bolts, panels, rebar, mesh, detailing) and the check modules |
+| `design-codes` | design codes | the contracts: `DesignCode` (+ `parameters()`, `coverage()`), `CombinationEngine`, `ParamSpec` |
+| `environment` | environment | the resolved environment (`Workspace` today): an admitted environment linked to the modules of this build |
+| `deliverables`, `app-api` | above | read the resolved environment; `app-api` keeps the project's snapshot (phase 5) |
+
 ## 1. The environment on disk
 
 ```
@@ -214,7 +237,7 @@ environments/
     materials.toml
     combinations.toml
     profiles.toml
-  br-abnt/
+  brazil/
     environment.toml
     materials.toml        # NBR 7007 / ASTM grades, NBR 6118 classes, electrodes
     combinations.toml     # NBR 8681:2025 tables 1–6, NBR 6118 table 11.1
@@ -230,7 +253,8 @@ environments/
 
 ```toml
 format = 1
-id = "br-abnt"
+id = "brazil"
+aliases = ["br-abnt"]           # the 0.2.0 id still names it
 version = 3                      # bumped by whoever edits it
 title = "Brasil (ABNT)"
 description = "NBR 8800, NBR 6118, NBR 8681; perfis W, CVS, VS; chapas e parafusos usuais"
@@ -345,13 +369,13 @@ environment says so.
 
 Environments are found in this order. **Ids are unique across all layers.** A second
 environment with an id that already exists is listed as a conflict and not offered, so that
-`br-abnt` always means one thing. An office that wants its own version of a shipped
+`brazil` always means one thing. An office that wants its own version of a shipped
 environment makes one **based on** it, under a new id.
 
 1. **Built in**: the folders of `environments/`, embedded in the binary at build time (as the
    catalogs are today), so a lone executable works. Read-only.
 2. **Plugins**: a package may ship `environments/<id>/` (RFC 0009 gains the entry). A plugin
-   may also add libraries to an existing environment (`[[extends]] environment = "br-abnt",
+   may also add libraries to an existing environment (`[[extends]] environment = "brazil",
    profiles = [...]`), as its catalogs are added today.
 3. **User / office**: `<config>/StructureCraft/environments/<id>/`, with `<config>` as in
    RFC 0009 (`STCAD_HOME` overrides it), and the folders listed in `STCAD_ENVIRONMENTS` (a
@@ -366,10 +390,11 @@ environment makes one **based on** it, under a new id.
   but no strength, and a `partial_factor` combination table with every γ and ψ at 1.0. A
   project in it can be modelled and analysed. Its checks report "no design code in this
   environment", and its combinations carry the note "unfactored".
-- **Based on another**: `stcad env new acme-br --from br-abnt` copies the whole folder into
-  the user layer, sets `id = "acme-br"`, `version = 1` and `based_on = "br-abnt@3"`. From then
-  on it is independent. **There is no live inheritance:** changing `br-abnt` in a later
-  release does not change `acme-br`, and `stcad env diff acme-br br-abnt` shows what differs.
+- **Based on another**: `stcad env new acme-brazil --from brazil` copies the whole folder into
+  the user layer, sets `id = "acme-brazil"`, `version = 1` and `based_on = "brazil@3"`. From
+  then on it is independent. **There is no live inheritance:** changing `brazil` in a later
+  release does not change `acme-brazil`, and `stcad env diff acme-brazil brazil` shows what
+  differs.
   This keeps an environment's results reproducible. Live overlays (an environment that only
   lists its differences from a parent) are left for later; see Alternatives.
 
@@ -383,7 +408,7 @@ admission the app runs at start, and lists every refusal with file, line and cod
 - The `.stcad` file stores a **snapshot** of the environment's files, exactly as admitted.
   The shipped environments total about 90 KB of text, which a project can afford.
 - An open project **always uses its snapshot**, not the installed copy. Moving it to another
-  machine, or to one where `acme-br` does not exist, changes nothing.
+  machine, or to one where `acme-brazil` does not exist, changes nothing.
 - When the installed environment with the same id has a different hash, the app says so, and
   **Update environment** (`stcad project env update FILE [--to ID]`) shows the diff of data and
   of module ids. If the user accepts, it replaces the snapshot in one journal entry (undoable)
@@ -436,7 +461,7 @@ admission the app runs at start, and lists every refusal with file, line and cod
 - `stcad env list | show ID | new ID (--blank | --from ID) [--dir PATH] | validate ID|PATH |
   diff A B`, and `stcad project env update FILE [--to ID]`.
 - `stcad new --environment ID`. `--workspace` stays an alias through 0.x, and `stcad
-  workspaces` stays an alias of `stcad env list`. The default `br-abnt` of `stcad new` goes
+  workspaces` stays an alias of `stcad env list`. The default of `stcad new` (`brazil` since phase 1) goes
   away: without `--environment` or `--template` the command asks for one. This is a CLI
   change, flagged in the changelog.
 - MCP: `list_environments`. `get_model_summary` reports the environment (id, version, origin,
@@ -452,7 +477,8 @@ admission the app runs at start, and lists every refusal with file, line and cod
 
 - `FORMAT_VERSION` goes to 15. A file of format ≤ 14 has a `workspace` id (or none, meaning
   `br-abnt`, as `default_workspace` says today). When opened, it gets the shipped environment
-  of that id at the version that reproduces 0.2.0 exactly. That version is frozen as
+  that id names (`br-abnt` is an alias of `brazil`, see "Ids") at the version that reproduces
+  0.2.0 exactly. That version is frozen as
   `<id>@1`, and the snapshot is written at the next save. Older builds cannot read format 15.
 - The building settings' typed Brazilian fields (`exposure_class: u8`, `Wind`,
   `seismic_zone`, `Occupancy`) migrate to their data-driven form: class ids such as `"II"` and
@@ -475,11 +501,13 @@ admission the app runs at start, and lists every refusal with file, line and cod
 
 Each phase is one PR, or a short stack of them, and keeps the benchmarks identical.
 
-1. **Format, loader, validator.** `environments/` with `blank` and the four regions, holding
-   exactly the data of `WORKSPACES` and their catalogs. `Environment` is built at runtime.
+1. **Format, loader, validator** (done, #57). `environments/` with the four regions under
+   country ids, holding exactly the data of `WORKSPACES` and their catalogs. `Environment` is built at runtime.
    `WORKSPACES` and the `ui.ws.*` keys are deleted. Adds `stcad env list|show|validate`.
    Unknown ids are refused.
-2. **Materials and libraries per environment.** `materials.toml`, the libraries resolved per
+2. **Materials and libraries per environment.** `materials.toml`, the `blank` environment
+   (moved here from phase 1: a neutral environment needs the generic steel and concrete that only
+   environment materials can give), the libraries resolved per
    environment, the global catalog, `catalogs/` and `STCAD_CATALOGS` removed (with the way out they need:
    `stcad env new --from --libraries` and `stcad project env update --to`, which until phase 5
    only changes the project's environment id), `CheckContext.env`, and the global lookups replaced (≈50 call sites). The
@@ -496,8 +524,16 @@ Each phase is one PR, or a short stack of them, and keeps the benchmarks identic
    schemas.
 7. **Plugins.** Packages ship environments and extend them, environments name plugin modules,
    and the manifest's `workspaces` field is retired.
+8. **More regions and tables from BeamCraft.** BeamCraft's environments (MPL-2.0) carry I, H
+   and hollow sections and structural bolts for regions we lack (Canada, Australia, China,
+   Russia, South Africa, South America, the Middle East, the Philippines) and longer tables for
+   ours (NBR 15980 W/HP, EN 10365, IS 808). A converter (`tools/env_from_beamcraft.py`)
+   writes them as our libraries, keeping each file's MPL notice and source and passing every
+   row through our area check. Their materials give grade names and editions only (no fy, fu),
+   so the strengths are entered from the standards; sloping-flange, channel, angle and
+   lipped-C sections wait for section families of their own (code, not data).
 
-After phase 7, a check confirms that no region id (`"br-abnt"`, `"us"`, …) appears in
+After phase 7, a check confirms that no region id (`"brazil"`, `"br-abnt"`, …) appears in
 `crates/` outside tests. A reviewed allowlist confirms that no standard constant remains
 outside the modules of the table above.
 
@@ -519,7 +555,7 @@ outside the modules of the table above.
   data language for nothing.
 - **One file per environment.** Profile tables are long. Separate files diff better, can be
   copied between environments, and keep the catalog formats we already have.
-- **Live inheritance (`extends = "br-abnt"`).** Smaller environments, but a release that
+- **Live inheritance (`extends = "brazil"`).** Smaller environments, but a release that
   changes the parent silently changes every child, and every project that is updated from it.
   Copy-on-create with `based_on` and `env diff` gives the same convenience without that. An
   explicit overlay may come later, if offices ask for it, with the resolved result still

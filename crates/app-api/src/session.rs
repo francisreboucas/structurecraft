@@ -4545,7 +4545,9 @@ mod tests {
             (m.info.name.as_str(), m.info.locale.as_str()),
             ("New", "pt-BR")
         );
-        assert_eq!(m.info.workspace, "us");
+        // an older id is taken as the environment it names, whose snapshot comes along
+        assert_eq!(m.info.workspace, "usa");
+        assert_eq!(m.environment.as_ref().map(|e| e.id.as_str()), Some("usa"));
         assert_eq!(m.load_cases, t.load_cases);
         assert_eq!(m.member_types, t.member_types);
         assert_eq!(m.combination_settings, t.combination_settings);

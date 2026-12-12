@@ -648,18 +648,8 @@ impl StructureApp {
         self.home.open = false;
         self.home.stale();
         // load the project's workspace: units and the catalogs offered when placing members
+        // `Session::open` refuses a workspace this build does not have (RFC 0014)
         let ws = s.workspace();
-        if app_api::workspace::find(&s.model().info.workspace).is_none() {
-            let msg = tra(
-                self.locale,
-                "ui.ws.unknown",
-                &[
-                    ("id", &s.model().info.workspace),
-                    ("fallback", &tr(self.locale, ws.name_key)),
-                ],
-            );
-            self.error(msg);
-        }
         self.units = ws.units;
         self.checks_filter = None;
         self.session = Some(s);

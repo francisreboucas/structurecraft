@@ -211,12 +211,10 @@ fn validate(s: &RebarSeries) -> Result<(), String> {
     Ok(())
 }
 
-const BUILT_IN: &[&str] = &[
-    include_str!("../../../catalogs/rebar-br.toml"),
-    include_str!("../../../catalogs/rebar-us.toml"),
-    include_str!("../../../catalogs/rebar-eu.toml"),
-    include_str!("../../../catalogs/rebar-in.toml"),
-];
+/// The rebar libraries of the built-in environments (RFC 0014).
+fn built_in() -> Vec<&'static str> {
+    environment_files::builtin_library_texts_of(&["rebar_series"])
+}
 
 /// The texts of the catalog files in `STCAD_CATALOGS` whose kind is `kind`.
 pub(crate) fn user_files(kind: &str) -> Vec<(std::path::PathBuf, String)> {
@@ -242,8 +240,8 @@ static ALL: OnceLock<Vec<RebarSeries>> = OnceLock::new();
 /// replaces the built-in one).
 pub fn series() -> &'static [RebarSeries] {
     ALL.get_or_init(|| {
-        let mut out: Vec<RebarSeries> = BUILT_IN
-            .iter()
+        let mut out: Vec<RebarSeries> = built_in()
+            .into_iter()
             .map(|t| parse(t).expect("built-in rebar series are valid"))
             .collect();
         for (path, text) in user_files("rebar_series") {
@@ -314,7 +312,7 @@ mod tests {
 
     #[test]
     fn bad_series_are_refused() {
-        let ok = include_str!("../../../catalogs/rebar-br.toml");
+        let ok = include_str!("../../../environments/brazil/rebar.toml");
         assert!(parse(ok).is_ok());
         assert!(parse(&ok.replace("fyk = 500.0", "fyk = -1.0")).is_err());
         assert!(parse(&ok.replace("[6.3, 8.0", "[8.0, 6.3")).is_err());

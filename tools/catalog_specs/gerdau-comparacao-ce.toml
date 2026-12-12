@@ -1,6 +1,6 @@
 # Electric-resistance welded CE, CVE and VE shapes (ABNT NBR 15279) from Gerdau Acominas' "Tabela de comparacao" (2008), page 4.
 #   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-ce.toml \
-#       docs/tabela-comparacao.pdf catalogs/ce-shapes.toml --stcad <path to stcad>
+#       docs/tabela-comparacao.pdf environments/brazil/ce-shapes.toml --stcad <path to stcad>
 
 [catalog]
 name = "Electric-resistance welded CE, CVE and VE shapes (ABNT NBR 15279)"

@@ -542,7 +542,7 @@ impl StructureApp {
             }
             (MaterialFamily::Concrete, true) => {
                 let mut v: Vec<String> = vec![];
-                for w in app_api::workspace::WORKSPACES {
+                for w in app_api::workspace::all() {
                     for c in w.concrete_classes {
                         if !v.iter().any(|x| x == c) {
                             v.push(c.to_string());

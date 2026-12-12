@@ -1,0 +1,108 @@
+# Detailing defaults for inch bolts (RFC 0010 §5): what the component panel proposes. The
+# minimum distances remain the codes' (NBR 8800 Table 14 and 6.3.9, AISC 360 J3.3-J3.5).
+format = 2
+kind = "detailing"
+id = "inch"
+name = "Detailing defaults, inch bolts"
+source = "Usual shop practice for inch bolts (3\" pitch, 3 1/2\" and 5 1/2\" end plate gauges, workable angle gauges), transcribed for illustration; to be reviewed by a practising detailer"
+status = "illustrative"
+
+[rules]
+first_hole = 76.2
+top_clearance = 10.0
+end_clearance = 12.0
+cope_horizontal = 12.0
+cope_vertical = 6.0
+cope_round = 5.0
+cope_radius = 13.0
+access_length_tw = 1.5
+access_length = 38.0
+access_height = 19.0
+access_radius = 10.0
+
+# d, pitch, minimum and default edge, end plate gauge, plate, clip angle (mm)
+[[size]]
+d = 12.7
+pitch = 50.0
+edge_min = 19.0
+edge = 25.0
+gauge = 76.0
+plate = 6.35
+angle_leg = 63.5
+angle_t = 6.35
+
+[[size]]
+d = 15.875
+pitch = 50.0
+edge_min = 22.0
+edge = 30.0
+gauge = 90.0
+plate = 8.0
+angle_leg = 76.2
+angle_t = 6.35
+
+[[size]]
+d = 19.05
+pitch = 75.0
+edge_min = 26.0
+edge = 35.0
+gauge = 90.0
+plate = 9.5
+angle_leg = 101.6
+angle_t = 9.5
+
+[[size]]
+d = 22.225
+pitch = 75.0
+edge_min = 29.0
+edge = 40.0
+gauge = 140.0
+plate = 12.5
+angle_leg = 101.6
+angle_t = 12.7
+
+[[size]]
+d = 25.4
+pitch = 75.0
+edge_min = 32.0
+edge = 45.0
+gauge = 140.0
+plate = 16.0
+angle_leg = 127.0
+angle_t = 12.7
+
+# leg, gauge from the heel, largest bolt (mm)
+[[angle]]
+leg = 50.8
+gauge = 28.0
+max_bolt = 12.7
+
+[[angle]]
+leg = 63.5
+gauge = 35.0
+max_bolt = 15.875
+
+[[angle]]
+leg = 76.2
+gauge = 45.0
+max_bolt = 19.05
+
+[[angle]]
+leg = 88.9
+gauge = 50.0
+max_bolt = 22.225
+
+[[angle]]
+leg = 101.6
+gauge = 64.0
+max_bolt = 25.4
+
+[[angle]]
+leg = 127.0
+gauge = 76.0
+max_bolt = 25.4
+
+[[angle]]
+leg = 152.4
+gauge = 89.0
+max_bolt = 25.4

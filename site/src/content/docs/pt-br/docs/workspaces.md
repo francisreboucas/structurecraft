@@ -9,17 +9,20 @@ carrega ao abrir o arquivo; o diálogo de novo projeto pergunta qual usar (ou um
 
 | Workspace | Combinações | Normas de dimensionamento | Unidades / catálogo |
 |---|---|---|---|
-| `br-abnt` Brasil | NBR 8681 | NBR 8800, NBR 6118 | SI (MKS disponível), perfis W, marcas V/P |
-| `us` Estados Unidos | ASCE 7 (LRFD) | AISC 360-22 (aço), ACI 318-19 (concreto) | Unidades americanas, perfis W, A992 |
-| `eu` Europa | EN 1990 (6.10) | EN 1993-1-1 (aço), EN 1992-1-1 (concreto) | SI, IPE/HEA, S235–S355, C30/37 |
-| `in` Índia | IS 875 / IS 456 | IS 800:2007 (aço), IS 456:2000 (concreto) | SI, perfis ISMB/W, E250/E350, M20–M40 |
+| `brazil` Brasil | NBR 8681 | NBR 8800, NBR 6118 | SI (MKS disponível), perfis W, marcas V/P |
+| `usa` Estados Unidos | ASCE 7 (LRFD) | AISC 360-22 (aço), ACI 318-19 (concreto) | Unidades americanas, perfis W, A992 |
+| `europe` Europa | EN 1990 (6.10) | EN 1993-1-1 (aço), EN 1992-1-1 (concreto) | SI, IPE/HEA, S235–S355, C30/37 |
+| `india` Índia | IS 875 / IS 456 | IS 800:2007 (aço), IS 456:2000 (concreto) | SI, perfis ISMB/W, E250/E350, M20–M40 |
 
 ```bash
 stcad workspaces                                    # lista os workspaces e os códigos das normas
-stcad new obra --name "X" --workspace eu
+stcad new obra --name "X" --workspace europe
 ```
 
 Verificações com a norma de outra região são recusadas em vez de misturar normas em silêncio.
+Cada workspace é montado a partir de um **environment**, uma pasta de arquivos TOML legíveis em
+`environments/` ([RFC 0014](https://github.com/francisreboucas/structurecraft/blob/main/docs/rfcs/0014-environments.md)); `stcad env list|show|validate` os lê. Os ids da
+0.2.0 (`br-abnt`, `us`, `eu`, `in`) continuam valendo, então projetos antigos abrem sem mudança.
 Contribuições das normas planejadas são bem-vindas (veja [Como contribuir](/structurecraft/pt-br/docs/ref/contributing/)).
 
 ## Regras de toda verificação

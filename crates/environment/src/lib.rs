@@ -10,3 +10,6 @@
 
 pub mod resolver;
 pub mod workspace;
+
+/// The environment folders and their admission (RFC 0014).
+pub use environment_files as files;

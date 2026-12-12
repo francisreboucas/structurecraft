@@ -19,14 +19,14 @@ cargo install --path crates/ui-shell   # installs `structurecraft` (desktop app)
 ## Your first model
 
 ```bash
-stcad new demo --name "Demo"           # creates demo.stcad in the br-abnt workspace
+stcad new demo --name "Demo"           # creates demo.stcad in the brazil workspace
 stcad apply demo.stcad examples/mixed-frame.json --intent "Example frame"
 stcad check demo.stcad --code nbr8800
 stcad --lang pt-BR --units mks check demo.stcad --code nbr6118
 stcad log demo.stcad                   # who changed what, and why
 ```
 
-`stcad new` takes `--workspace br-abnt | us | eu | in` (see [Regional workspaces](/structurecraft/docs/workspaces/)).
+`stcad new` takes `--workspace brazil | us | eu | in` (see [Regional workspaces](/structurecraft/docs/workspaces/)).
 `--intent` is recorded in the journal with the change.
 
 ## Open it in the desktop app

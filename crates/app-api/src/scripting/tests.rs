@@ -28,7 +28,7 @@ fn a_script_reads_and_changes_the_model() {
     assert_eq!(r.error, None, "{}", r.output);
     let lines: Vec<&str> = r.output.lines().collect();
     assert_eq!(lines[0], "2 B2 ['a']");
-    assert_eq!(lines[1], "2 br-abnt");
+    assert_eq!(lines[1], "2 brazil");
     assert_eq!(lines[2], "32.6");
     assert_eq!(r.commits, 2);
     // transactions of origin script, with the file as intent

@@ -584,7 +584,7 @@ pub fn apply_plate(
 }
 
 /// Ultimate tensile strength (Pa) of a bolt or anchor rod, from the bolt catalogs
-/// (`catalogs/bolts-*.toml`) by its standard or property class.
+/// (the environments' `bolts.toml`) by its standard or property class.
 pub fn bolt_fub(standard: &str) -> Option<f64> {
     crate::catalog::bolt_grade(standard).map(|g| g.fub_pa())
 }

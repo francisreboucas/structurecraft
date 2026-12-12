@@ -1,6 +1,6 @@
 # IPE shapes (Euronorm 19-57 / DIN 1025-5) from Gerdau Acominas' "Tabela de comparacao" (2008), page 5.
 #   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-ipe.toml \
-#       docs/tabela-comparacao.pdf catalogs/eu-ipe.toml --stcad <path to stcad>
+#       docs/tabela-comparacao.pdf environments/europe/ipe.toml --stcad <path to stcad>
 
 [catalog]
 name = "IPE shapes (Euronorm 19-57 / DIN 1025-5)"

@@ -51,13 +51,18 @@ that it is distributed under that license (*inbound = outbound*). Sign off your 
 ## Adding a regional workspace or code
 1. Implement the code as `impl DesignCode` (one crate or module per code) with calculation records
    (`CheckResult::with_steps`, ending with the resistance) and benchmark tests with sources.
-2. Register it in `Session` (`default_codes`) and list its id in the workspace's `codes` in
-   `crates/app-api/src/workspace.rs` (move it out of `planned`).
-3. A new region adds a `Workspace` entry (combinations, units, grades, classes, profile prefixes,
-   marks) and its `ui.ws.<id>.*` strings in every locale; the workspace test checks the data.
+2. Register it in `Session` (`default_codes`) and list its id under `[codes]` in the
+   `environment.toml` of the environments that use it (move it out of `planned`).
+3. A new region is a new environment ([RFC 0014](docs/rfcs/0014-environments.md)): a folder
+   `environments/<country>/` with its `environment.toml` (title and translations, units, codes,
+   combination engine, materials, marks, hole table) and its library files (sections, plates,
+   bolts, panels, rebar, mesh, detailing). No code changes unless it needs a combination engine
+   or a code this build lacks. `stcad env validate environments/<country>` checks it, and the
+   tests of `environment-files` and `environment` admit every shipped environment.
 
 ## Adding a manufacturer's section table
-Catalogs live in `catalogs/*.toml` (format 2: see `crates/steel-domain/src/catalog.rs`). Most
+Section tables are libraries of the environments: `environments/<country>/*.toml` (format 2: see
+`crates/steel-domain/src/catalog.rs`), listed in the environment's `[libraries]`. Most
 tables are published only as PDF; convert them with `tools/catalog_from_pdf.py` rather than by
 hand:
 
@@ -66,7 +71,7 @@ hand:
 2. Write a spec in `tools/catalog_specs/` (the Gerdau one is the example): page, mode, the
    designation pattern, the table's columns in order, derived values (e.g. `r = (h - dp) / 2`),
    which columns go to the catalog, and the check tolerances.
-3. `python tools/catalog_from_pdf.py SPEC PDF catalogs/<name>.toml --stcad <stcad>`. Nothing is
+3. `python tools/catalog_from_pdf.py SPEC PDF environments/<country>/<name>.toml --stcad <stcad>`. Nothing is
    written until every row passes the cross-checks (nominal mass, area, h = d − 2tf,
    slenderness, W, r); the result is then loaded with `stcad catalog --check`, which checks the
    properties against the dimensions.

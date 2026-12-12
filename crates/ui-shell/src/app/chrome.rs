@@ -111,7 +111,7 @@ impl StructureApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let Some(s) = &self.session else { return };
-                ui.label(RichText::new(tr(l, s.workspace().name_key)).color(t.text_weak));
+                ui.label(RichText::new(s.workspace().title_in(l.tag())).color(t.text_weak));
                 let units = match self.units {
                     UnitSystem::SiKn => "SI",
                     UnitSystem::MksTf => "MKS",

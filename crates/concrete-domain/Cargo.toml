@@ -10,6 +10,7 @@ authors.workspace = true
 [dependencies]
 core-bim.workspace = true
 design-codes.workspace = true
+environment-files.workspace = true
 i18n.workspace = true
 analysis-engine.workspace = true
 serde.workspace = true

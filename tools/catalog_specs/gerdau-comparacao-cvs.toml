@@ -1,5 +1,5 @@
 # Welded CVS shapes (ABNT NBR 5884) from Gerdau Acominas' "Tabela de comparacao" (2008), page 2.
-#   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-cvs.toml #       docs/tabela-comparacao.pdf catalogs/cvs-shapes.toml --stcad <path to stcad>
+#   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-cvs.toml #       docs/tabela-comparacao.pdf environments/brazil/cvs-shapes.toml --stcad <path to stcad>
 
 [catalog]
 name = "Welded CVS shapes (ABNT NBR 5884)"

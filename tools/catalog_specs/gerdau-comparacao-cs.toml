@@ -1,5 +1,5 @@
 # Welded CS shapes (ABNT NBR 5884) from Gerdau Acominas' "Tabela de comparacao" (2008), page 2.
-#   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-cs.toml #       docs/tabela-comparacao.pdf catalogs/cs-shapes.toml --stcad <path to stcad>
+#   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-cs.toml #       docs/tabela-comparacao.pdf environments/brazil/cs-shapes.toml --stcad <path to stcad>
 
 [catalog]
 name = "Welded CS shapes (ABNT NBR 5884)"

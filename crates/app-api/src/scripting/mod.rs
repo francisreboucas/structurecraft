@@ -96,6 +96,7 @@ impl<'a> ScriptHost<'a> {
                 let w = s.workspace();
                 Ok(json!({
                     "id": w.id,
+                    "legacy_id": w.legacy_id,
                     "units": w.units,
                     "codes": s.active_codes(),
                     "steel_grades": w.steel_grades,

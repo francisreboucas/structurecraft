@@ -101,7 +101,7 @@ const en: Strings = {
     "A project lives in a workspace that bundles its region's codes, combinations, units, materials, sections and mark conventions. A check against another region's code is refused instead of silently mixing standards.",
   codesHead: ["Workspace", "Combinations", "Steel", "Concrete", "Units and catalog"],
   codesRows: [
-    ["<code>br-abnt</code> Brazil", "NBR 8681:2025", "NBR 8800", "NBR 6118", "SI (MKS available), W shapes, marks V/P"],
+    ["<code>brazil</code> Brazil", "NBR 8681:2025", "NBR 8800", "NBR 6118", "SI (MKS available), W shapes, marks V/P"],
     ["<code>us</code> United States", "ASCE 7 (LRFD)", "AISC 360-22", "ACI 318-19", "US customary, W shapes, A992"],
     ["<code>eu</code> Europe", "EN 1990 (6.10)", "EN 1993-1-1", "EN 1992-1-1", "SI, IPE/HEA, S235–S355, C30/37"],
     ["<code>in</code> India", "IS 875 / IS 456", "IS 800:2007", "IS 456:2000", "SI, ISMB/W shapes, E250/E350, M20–M40"],
@@ -193,7 +193,7 @@ const pt: Strings = {
     "Cada projeto vive num workspace que reúne as normas, combinações, unidades, materiais, perfis e convenções de marcação da região. Uma verificação com a norma de outra região é recusada em vez de misturar normas em silêncio.",
   codesHead: ["Workspace", "Combinações", "Aço", "Concreto", "Unidades e catálogo"],
   codesRows: [
-    ["<code>br-abnt</code> Brasil", "NBR 8681:2025", "NBR 8800", "NBR 6118", "SI (MKS disponível), perfis W, marcas V/P"],
+    ["<code>brazil</code> Brasil", "NBR 8681:2025", "NBR 8800", "NBR 6118", "SI (MKS disponível), perfis W, marcas V/P"],
     ["<code>us</code> Estados Unidos", "ASCE 7 (LRFD)", "AISC 360-22", "ACI 318-19", "Unidades americanas, perfis W, A992"],
     ["<code>eu</code> Europa", "EN 1990 (6.10)", "EN 1993-1-1", "EN 1992-1-1", "SI, IPE/HEA, S235–S355, C30/37"],
     ["<code>in</code> Índia", "IS 875 / IS 456", "IS 800:2007", "IS 456:2000", "SI, perfis ISMB/W, E250/E350, M20–M40"],

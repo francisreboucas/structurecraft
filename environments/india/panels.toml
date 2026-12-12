@@ -1,0 +1,65 @@
+# Cladding panels for the US, European and Indian workspaces: insulated roof and wall panels with
+# steel faces and single-skin profiled sheets. The manufacturer is a field of each row. Values are
+# typical of the products of these lines, transcribed for illustration: check the manufacturer's
+# current technical sheet before real use, or replace this file through STCAD_CATALOGS.
+# Units: t and width in mm, mass in kg/m², u in W/(m²·K).
+format = 2
+kind = "panel_series"
+id = "intl"
+name = "Insulated panels and profiled sheets"
+source = "Typical values of insulated roof and wall panels (Kingspan KS1000 lines and generic) and trapezoidal sheets, steel faces 0.4–0.5 mm; illustrative, not verified against the manufacturers' current sheets"
+status = "illustrative"
+
+[[panel]]
+designation = "TRAPEZOIDAL 35 0.5"
+manufacturer = "Generic"
+product = "Trapezoidal sheet, 35 mm deep, 0.5 mm steel"
+use = "roof"
+core = "none"
+t = 35.0
+mass = 4.9
+width = 1035.0
+
+[[panel]]
+designation = "KS1000 RW 80"
+manufacturer = "Kingspan"
+product = "KS1000 RW trapezoidal insulated roof panel, PIR core"
+use = "roof"
+core = "pir"
+t = 80.0
+mass = 11.0
+width = 1000.0
+u = 0.25
+
+[[panel]]
+designation = "KS1000 RW 115"
+manufacturer = "Kingspan"
+product = "KS1000 RW trapezoidal insulated roof panel, PIR core"
+use = "roof"
+core = "pir"
+t = 115.0
+mass = 12.3
+width = 1000.0
+u = 0.18
+
+[[panel]]
+designation = "KS1000 AWP 80"
+manufacturer = "Kingspan"
+product = "KS1000 AWP architectural wall panel, PIR core"
+use = "wall"
+core = "pir"
+t = 80.0
+mass = 11.6
+width = 1000.0
+u = 0.26
+
+[[panel]]
+designation = "KS1000 FL 100"
+manufacturer = "Kingspan"
+product = "KS1000 FireSafe wall panel, mineral fibre core"
+use = "wall"
+core = "rock_wool"
+t = 100.0
+mass = 20.5
+width = 1000.0
+u = 0.40

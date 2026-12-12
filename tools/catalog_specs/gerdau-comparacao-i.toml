@@ -1,6 +1,6 @@
 # American standard I shapes with tapered flanges from Gerdau Acominas' "Tabela de comparacao" (2008), page 1.
 #   python tools/catalog_from_pdf.py tools/catalog_specs/gerdau-comparacao-i.toml \
-#       docs/tabela-comparacao.pdf catalogs/i-shapes.toml --stcad <path to stcad>
+#       docs/tabela-comparacao.pdf environments/brazil/i-shapes.toml --stcad <path to stcad>
 
 [catalog]
 name = "American standard I shapes (tapered flanges)"

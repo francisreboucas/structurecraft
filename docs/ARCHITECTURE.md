@@ -18,8 +18,9 @@
                                    │
    engines             analysis-engine · solids
                                    │
-   foundation              core-bim · i18n                  entities, reversible Op,
-                                                            journal, file, geometry
+   foundation      core-bim · i18n · environment-files      entities, reversible Op,
+                                                            journal, file, geometry;
+                                                            environment folders
 ```
 
 Each layer depends only on the layers below it. `app-api` re-exports the modules of
@@ -30,13 +31,14 @@ so adapters keep a single entry point. The tests of `deliverables` build their m
 | Layer | Crate | Responsibility | Contract stability |
 |---|---|---|---|
 | foundation | `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file; `geom`: Point3/Line3 and tolerances | **high** (RFC to change) |
+| foundation | `environment-files` | the environment folders (RFC 0014): `environment.toml` and its library files, their admission, and the built-in ones embedded from `environments/` | medium |
 | foundation | `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
 | engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
 | engines | `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
 | design codes | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
 | design codes | `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |
 | design codes | `concrete-domain` | concrete classes, typed reinforcement, NBR 6118 | low |
-| environment | `environment` | the regional workspace (codes, combination rules, units, materials, catalogs, marks) and `DomainResolver`, the model's section and material properties for the analysis | medium |
+| environment | `environment` | the regional workspace built from an environment (codes, combination rules, units, materials, catalogs, marks) and `DomainResolver`, the model's section and material properties for the analysis | medium |
 | deliverables | `deliverables` | reinforcing bars and their checks, bills of materials, schedules, shop and general drawings, IFC and DXF export, 3D parts and solids; reads the model, changes nothing | low |
 | application | `app-api` | `Session`, `Command`, `Policy`, proposals, events, components, plugins, building, reports, IFC import | **high** (it is the public API) |
 | application | `python` | the embedded interpreter (RustPython) behind `app_api::scripting` | low |
@@ -88,7 +90,7 @@ cargo run -p ui-shell --release            structurecraft demo.stcad
 
 ### CLI `stcad`
 ```
-stcad new <f> --name N [--locale en-US] [--workspace br-abnt | --template office.stcad]   stcad info|ls|validate|analyze <f>
+stcad new <f> --name N [--locale en-US] [--workspace brazil | --template office.stcad]   stcad info|ls|validate|analyze <f>
 stcad member move <f> B101 --from 0,0,3 --to 6,0,3   stcad grid add <f> --x "0 3*6" --y "0 2*5"   stcad grid ls|rm <f> [name]
 stcad level add <f> --name --elevation       stcad member add <f> --kind beam --from x,y,z --to x,y,z --material A572-50 --section W250x25.3 [--dry-run]
 stcad level set <f> L1 [--name N] [--elevation 3.5] [--height 3.2]   stcad level rm <f> L1   (members on a level move with it)
@@ -167,7 +169,7 @@ renderer for the viewport (picking by ray against the solids) and the components
   uses an i18n key (`check.*`) and declares its assumptions (`note.*`), which appear in the report. No hidden assumptions.
 - **Benchmarks**: each design code ships cases with reference values (worked examples, textbooks, standards). Phase 1:
   `benchmarks/<code>/*.toml` + `stcad bench run` in CI, with tolerance and cited source.
-- **Catalogs**: versioned `catalogs/*.toml` with source and status (format 2: dimensions, welded and hollow tables, plate thickness series); parametric sections (RFC 0003) need no table.
+- **Catalogs**: versioned library files of the environments (`environments/<country>/*.toml`, RFC 0014) with source and status (format 2: dimensions, welded and hollow tables, plate thickness series); parametric sections (RFC 0003) need no table.
 - **Familiar by design**: command palette with regional synonyms ("beam", "column", "viga", "pilar"); TQS/CYPE vocabulary
   (level, layout, process) and Tekla vocabulary (profile, component, connection); unit presets `si`, `mks` (tf, kgf/cm²),
   `imperial`; configurable shortcuts; every result is clickable and leads to the element; no modal blocks the viewport.
@@ -186,7 +188,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] 3D space-frame solver (direct stiffness, sparse LDLᵀ), supports, releases, nodal and horizontal (wind) loads, joint displacements
 - [x] CI (fmt, clippy, test on Linux/Windows/macOS, MSRV, i18n check, CLI smoke test)
 - [x] Versioned benchmarks + `stcad bench` (`benchmarks/*.json`, run by tests and CI)
-- [x] TOML catalogs (`catalogs/*.toml`, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
+- [x] TOML catalogs (environment libraries, `STCAD_CATALOGS` for official tables), generated JSON schema for `Command` (`stcad schema`, MCP)
 - [x] IFC4 export (physical) and DXF (plan/elevation), validated in CI with IfcOpenShell and ezdxf
 
 **Phase 2 — UI and product workflows**
@@ -198,7 +200,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Direct editing in 2D views: grips at member ends (nodal by default, Alt for the member alone), drag to translate, editable coordinates; one `set_axis` transaction per gesture
 - [x] N/V/M diagrams and legend in plan and elevation views
 - [x] Calculation records for every check (steps with symbols, formulas, values), HTML report, `explain_check`
-- [x] Regional workspaces (`br-abnt`, `us`, `eu`, `in`) stored in the project: codes, combinations, units, catalogs
+- [x] Regional workspaces (`brazil`, `usa`, `europe`, `india`) stored in the project: codes, combinations, units, catalogs, built from environments (RFC 0014)
 - [x] Linear 3D frame solver (direct stiffness, sparse LDLᵀ in minimum-degree order, member splitting, mechanism detection), stations for diagrams
 - [x] Section rotation (column orientation), member end releases, combined axial + bending checks (NBR 8800 5.5.1.2, NBR 6118 17.2.5.2 simplified)
 - [x] AISC 360-22 (United States) and EN 1993-1-1 (Europe) for steel

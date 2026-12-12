@@ -1,6 +1,6 @@
 # Gerdau "Perfis Estruturais Gerdau - Tabela de Bitolas", revision 11/2018 (page 2).
 #   python -I tools/catalog_from_pdf.py tools/catalog_specs/gerdau-tabela-bitolas.toml \
-#       "docs/Tabela de Bitolas_1.pdf" catalogs/w-shapes.toml --stcad <path to stcad>
+#       "docs/Tabela de Bitolas_1.pdf" environments/brazil/w-shapes.toml (and its copies in usa/ and india/) --stcad <path to stcad>
 
 [catalog]
 name = "Gerdau W and HP shapes (Tabela de Bitolas, rev. 11/2018)"

@@ -11,6 +11,7 @@ authors.workspace = true
 analysis-engine.workspace = true
 core-bim.workspace = true
 design-codes.workspace = true
+environment-files.workspace = true
 i18n.workspace = true
 serde.workspace = true
 serde_json.workspace = true

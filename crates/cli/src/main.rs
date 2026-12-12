@@ -13,6 +13,7 @@ use app_api::i18n::{self, Formatter, Locale, UnitSystem};
 use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, report};
 use clap::{Parser, Subcommand, ValueEnum};
 
+mod env;
 mod plugin;
 mod script;
 
@@ -48,16 +49,21 @@ enum Cmd {
         name: String,
         #[arg(long, default_value = "en-US")]
         locale: String,
-        /// Regional workspace: br-abnt, us, eu, in (see `stcad workspaces`).
-        #[arg(long, default_value = "br-abnt", conflicts_with = "template")]
+        /// Regional workspace: brazil, usa, europe, india (see `stcad workspaces`); the ids of
+        /// 0.2.0 (br-abnt, us, eu, in) are accepted too.
+        #[arg(long, default_value = "brazil", conflicts_with = "template")]
         workspace: String,
         /// Office template: start from this project's settings (workspace, member types, load
         /// cases, combinations) without its geometry.
         #[arg(long)]
         template: Option<PathBuf>,
     },
-    /// Lists the regional workspaces (design codes, combinations, units, catalogs).
+    /// Lists the regional workspaces (design codes, combinations, units, catalogs); the same
+    /// as `stcad env list`.
     Workspaces,
+    /// The environments the workspaces are built from (RFC 0014): list, show, validate.
+    #[command(subcommand)]
+    Env(env::EnvCmd),
     /// Exports IFC4 (physical model), DXF (a plan or an elevation) or a plugin's format
     /// (chosen by the extension, or with --exporter).
     Export {
@@ -1037,6 +1043,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         }
         Cmd::Script(c) => return script::run(c),
         Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
+        Cmd::Env(c) => return env::run(c, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Export {
             file,
             out: dest,
@@ -1170,7 +1177,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         }
         Cmd::Workspaces => {
             let f = formatter(cli, None);
-            for w in app_api::workspace::WORKSPACES {
+            for w in app_api::workspace::all() {
                 let codes = if w.codes.is_empty() {
                     "—".to_string()
                 } else {
@@ -1179,8 +1186,8 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 println!(
                     "{:<8} {}\n         {}\n         codes: {codes} · planned: {} · combinations: {} · units: {:?}\n",
                     w.id,
-                    f.tr(w.name_key, &[]),
-                    f.tr(w.description_key, &[]),
+                    w.title_in(f.locale.tag()),
+                    w.description_in(f.locale.tag()),
                     w.planned.join(", "),
                     w.combinations_name,
                     w.units

@@ -411,7 +411,7 @@ impl StructureApp {
                 }
                 settings::group(ui, &t("ui.building.group.codes"));
                 settings::setting(ui, &t("ui.building.workspace"), None, |ui| {
-                    ui.label(t(ws.name_key));
+                    ui.label(ws.title_in(l.tag()));
                 });
                 settings::setting(ui, &t("ui.building.codes"), None, |ui| {
                     ui.label(ws.codes.join(" · "));

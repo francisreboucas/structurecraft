@@ -1,0 +1,116 @@
+# Detailing defaults for metric bolts (RFC 0010 §5): what the component panel proposes. The
+# minimum distances remain the codes' (EN 1993-1-8 Table 3.3, NBR 8800 Table 14, IS 800 10.2).
+format = 2
+kind = "detailing"
+id = "metric"
+name = "Detailing defaults, metric bolts"
+source = "Usual shop practice for metric bolts (pitches of 50-80 mm, end plate gauges of 90-140 mm, workable angle gauges), transcribed for illustration; to be reviewed by a practising detailer"
+status = "illustrative"
+
+[rules]
+first_hole = 75.0
+top_clearance = 10.0
+end_clearance = 12.0
+cope_horizontal = 12.0
+cope_vertical = 6.0
+cope_round = 5.0
+cope_radius = 13.0
+access_length_tw = 1.5
+access_length = 38.0
+access_height = 19.0
+access_radius = 10.0
+
+[[size]]
+d = 12.0
+pitch = 40.0
+edge_min = 18.0
+edge = 25.0
+gauge = 70.0
+plate = 6.3
+angle_leg = 60.0
+angle_t = 6.0
+
+[[size]]
+d = 16.0
+pitch = 50.0
+edge_min = 22.0
+edge = 30.0
+gauge = 90.0
+plate = 8.0
+angle_leg = 75.0
+angle_t = 8.0
+
+[[size]]
+d = 20.0
+pitch = 70.0
+edge_min = 27.0
+edge = 35.0
+gauge = 100.0
+plate = 10.0
+angle_leg = 100.0
+angle_t = 10.0
+
+[[size]]
+d = 22.0
+pitch = 70.0
+edge_min = 29.0
+edge = 40.0
+gauge = 120.0
+plate = 12.5
+angle_leg = 100.0
+angle_t = 10.0
+
+[[size]]
+d = 24.0
+pitch = 80.0
+edge_min = 31.0
+edge = 45.0
+gauge = 140.0
+plate = 16.0
+angle_leg = 120.0
+angle_t = 12.0
+
+[[size]]
+d = 27.0
+pitch = 90.0
+edge_min = 35.0
+edge = 50.0
+gauge = 140.0
+plate = 19.0
+angle_leg = 150.0
+angle_t = 15.0
+
+[[angle]]
+leg = 50.0
+gauge = 28.0
+max_bolt = 12.0
+
+[[angle]]
+leg = 60.0
+gauge = 35.0
+max_bolt = 16.0
+
+[[angle]]
+leg = 75.0
+gauge = 45.0
+max_bolt = 20.0
+
+[[angle]]
+leg = 90.0
+gauge = 50.0
+max_bolt = 22.0
+
+[[angle]]
+leg = 100.0
+gauge = 64.0
+max_bolt = 24.0
+
+[[angle]]
+leg = 120.0
+gauge = 76.0
+max_bolt = 24.0
+
+[[angle]]
+leg = 150.0
+gauge = 89.0
+max_bolt = 27.0

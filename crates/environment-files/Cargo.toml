@@ -1,0 +1,15 @@
+[package]
+name = "environment-files"
+description = "Environments (RFC 0014): the standards' data as readable TOML folders, their admission and the built-in ones"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

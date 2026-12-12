@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Environments ([RFC 0014](docs/rfcs/0014-environments.md), phase 1).** The regional workspaces are no longer constants in the code: each is built from an environment, a folder of readable TOML files in `environments/` (`environment.toml` with title and translations, units, design codes, combination engine, materials, marks and hole table, plus its section, plate, bolt, panel, rebar, mesh and detailing libraries). The `catalogs/` folder is gone: its tables are the environments' libraries. Environments are admitted strictly (unknown keys, binary or oversized files, references outside the folder, missing libraries or libraries of the wrong kind are refused). `stcad env list|show|validate` reads them. The workspaces get country ids, `brazil`, `usa`, `europe` and `india`; the ids of 0.2.0 (`br-abnt`, `us`, `eu`, `in`) still name them, so older projects, office templates, plugin manifests and scripts keep working (plugins receive both `workspace`, the old id, and `environment`). A project naming a workspace this build lacks is refused when it is opened or used as a template, instead of being opened as Brazilian. Every value of the four regions is unchanged (a test compares them with 0.2.0's) and the 53 reference benchmarks give the same results.
+
 ### Changed
 
 - **Crates in layers.** `app-api` held 29 000 lines, half of them deliverables computed from the model. They now live in two crates of their own: `deliverables` (reinforcing bars and their checks, bills of materials, schedules, drawings, IFC and DXF export, 3D parts and solids) and `environment` (the regional workspace and the property resolver). `geom-kernel` is merged into `core-bim` as its `geom` module. `app-api` re-exports the moved modules under their old paths, so adapters, plugins and scripts are unaffected. `docs/ARCHITECTURE.md` shows the layers.

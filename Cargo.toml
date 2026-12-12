@@ -37,6 +37,7 @@ analysis-engine = { path = "crates/analysis-engine" }
 design-codes = { path = "crates/design-codes" }
 steel-domain = { path = "crates/steel-domain" }
 concrete-domain = { path = "crates/concrete-domain" }
+environment-files = { path = "crates/environment-files" }
 environment = { path = "crates/environment" }
 deliverables = { path = "crates/deliverables" }
 app-api = { path = "crates/app-api" }

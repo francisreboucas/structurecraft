@@ -501,7 +501,7 @@ impl StructureApp {
             rot_buf: (None, 0.0),
             new_workspace: get("workspace")
                 .filter(|w| app_api::workspace::find(w).is_some())
-                .unwrap_or_else(|| app_api::core_bim::DEFAULT_WORKSPACE.to_string()),
+                .unwrap_or_else(|| app_api::workspace::default_id().to_string()),
             report_check: None,
             ratio_filter: 0,
             axis_buf: (None, [0.0; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),

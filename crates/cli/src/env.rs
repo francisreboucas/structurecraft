@@ -162,6 +162,7 @@ fn origin(env: &Environment) -> String {
     match &env.origin {
         Origin::BuiltIn => "built in".into(),
         Origin::Folder(p) => p.display().to_string(),
+        Origin::Plugin(pkg, _) => format!("plugin {pkg}"),
         Origin::Snapshot => "carried by a project".into(),
     }
 }
@@ -269,9 +270,17 @@ pub fn run(cmd: &EnvCmd, locale: &str, json: bool) -> Result<ExitCode, ApiError>
             });
             match result {
                 Ok(w) => {
+                    // a module no plugin provides is a warning here, and refused when checking
+                    let missing = app_api::session::missing_modules(&w);
                     if json {
-                        println!("{}", serde_json::json!({"ok": true, "id": w.id}));
+                        println!(
+                            "{}",
+                            serde_json::json!({"ok": true, "id": w.id, "warnings": missing})
+                        );
                     } else {
+                        for m in &missing {
+                            eprintln!("warning: {m}");
+                        }
                         println!("{}: ok", w.id);
                     }
                 }

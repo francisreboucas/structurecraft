@@ -68,6 +68,8 @@ pub enum Origin {
     BuiltIn,
     /// Read from a folder.
     Folder(PathBuf),
+    /// Shipped by a plugin package (RFC 0009): its id and the folder.
+    Plugin(String, PathBuf),
     /// Carried by a project (its snapshot, RFC 0014 §4), served while the project is open.
     Snapshot,
 }
@@ -292,6 +294,92 @@ pub struct BuildingLists {
 }
 
 impl Environment {
+    /// Where it comes from, as a refusal lists it: its folder, else its id.
+    pub fn place(&self) -> String {
+        match &self.origin {
+            Origin::Folder(p) | Origin::Plugin(_, p) => p.display().to_string(),
+            Origin::BuiltIn | Origin::Snapshot => self.spec.id.clone(),
+        }
+    }
+
+    /// This environment with the libraries of a plugin's extension added (named
+    /// `<package>-<file>`): sections and detailing rules only, since a plugin that changes a
+    /// single table (plates, bolts, materials…) would change what the environment's name
+    /// means; such a plugin ships an environment of its own.
+    fn extended(&self, x: &Extension) -> Result<Environment, Vec<Refusal>> {
+        let refuse = |file: &str, code, m: String| Err(vec![Refusal::new(code, file, m)]);
+        let mut files = self.files.clone();
+        let mut doc: toml_edit::DocumentMut = match files[MANIFEST].parse() {
+            Ok(d) => d,
+            Err(e) => return refuse(MANIFEST, "ENV_INVALID", e.to_string()),
+        };
+        if doc.get("libraries").is_none() {
+            doc["libraries"] = toml_edit::table();
+        }
+        for (file, text) in &x.libraries {
+            let base = Path::new(file)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let name = format!("{}-{base}", x.package);
+            if !contained(&name) || name == MANIFEST {
+                return refuse(file, "ENV_PATH", "not a plain file name".into());
+            }
+            if files.contains_key(&name) {
+                return refuse(
+                    &name,
+                    "ENV_CONFLICT",
+                    "the environment already has a file of that name".into(),
+                );
+            }
+            let kind = library_kind(text).unwrap_or_default();
+            let slot = match slot_of(&kind) {
+                Some((slot, true)) => slot,
+                Some(_) => {
+                    return refuse(
+                        file,
+                        "ENV_INVALID",
+                        format!(
+                            "an extension adds sections or detailing rules; a '{kind}' table replaces the environment's: ship an environment instead"
+                        ),
+                    );
+                }
+                None => {
+                    return refuse(
+                        file,
+                        "ENV_INVALID",
+                        format!("not a library (kind '{kind}')"),
+                    );
+                }
+            };
+            let libs = &mut doc["libraries"];
+            if libs.get(slot).is_none() {
+                libs[slot] = toml_edit::value(toml_edit::Array::new());
+            }
+            if let Some(arr) = libs[slot].as_array_mut() {
+                arr.push(name.as_str());
+            }
+            if kind == "shapes"
+                && let Some(series) = libs
+                    .get_mut("profile_series")
+                    .and_then(|v| v.as_array_mut())
+            {
+                for s in shape_series(text) {
+                    if !series.iter().any(|v| v.as_str() == Some(&s)) {
+                        series.push(s);
+                    }
+                }
+            }
+            files.insert(name, text.clone());
+        }
+        files.insert(MANIFEST.into(), doc.to_string());
+        let bytes = files
+            .into_iter()
+            .map(|(n, t)| (n, t.into_bytes()))
+            .collect();
+        Environment::admit(bytes, self.origin.clone())
+    }
+
     /// SHA-256 of its files in name order (name and text of each), hex: what a project records
     /// to tell its snapshot from the installed copy (RFC 0014 §4).
     pub fn hash(&self) -> String {
@@ -712,27 +800,74 @@ struct Layers {
 fn layers() -> &'static Layers {
     static LAYERS: OnceLock<Layers> = OnceLock::new();
     LAYERS.get_or_init(|| {
-        let mut all: Vec<Environment> = builtin().to_vec();
-        let mut refused = vec![];
-        let mut user = vec![];
-        for dir in user_folders() {
-            match read_folder(&dir) {
-                Ok(env) => user.push(env),
-                Err(r) => refused.push((dir.display().to_string(), r)),
-            }
-        }
-        user.sort_by(|a, b| (a.spec.order, &a.spec.id).cmp(&(b.spec.order, &b.spec.id)));
-        // ids are unique across all layers: a second environment with a taken name is not served
-        for env in user {
+        let none = Plugins::default();
+        let plugins = PLUGINS.get().unwrap_or(&none);
+        let folders = user_folders().into_iter().map(|d| (None, d));
+        let from_plugins = plugins
+            .environments
+            .iter()
+            .map(|(pkg, d)| (Some(pkg.clone()), d.clone()));
+        build_layers(
+            builtin().to_vec(),
+            from_plugins.chain(folders).collect(),
+            &plugins.extensions,
+        )
+    })
+}
+
+/// What plugin packages bring (RFC 0014 §3): the environment folders they ship, then the
+/// libraries they add to environments of any layer.
+#[derive(Debug, Clone, Default)]
+pub struct Plugins {
+    /// The package id and an environment folder it ships.
+    pub environments: Vec<(String, PathBuf)>,
+    pub extensions: Vec<Extension>,
+}
+
+/// Libraries a plugin package adds to an environment (`[[extends]]` of its manifest): sections
+/// and detailing rules, the slots that hold lists. The environment's version is unchanged, and
+/// a project made in it carries the added files in its snapshot.
+#[derive(Debug, Clone)]
+pub struct Extension {
+    pub package: String,
+    /// The environment's id (or an older id of it).
+    pub environment: String,
+    /// File name → text.
+    pub libraries: Vec<(String, String)>,
+}
+
+static PLUGINS: OnceLock<Plugins> = OnceLock::new();
+
+/// Hands over what the plugin packages bring. It must come before the environments are first
+/// read: it returns false (and they are left out) once they are, or when handed over before.
+pub fn set_plugins(p: Plugins) -> bool {
+    !LAYERS_READ.load(std::sync::atomic::Ordering::SeqCst) && PLUGINS.set(p).is_ok()
+}
+
+static LAYERS_READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The layers from the built-in environments, the folders of the plugin and user layers (each
+/// with its package, for the plugins'), in that order, and the plugins' extensions. Ids are
+/// unique across all layers: a second environment with a taken name is not served.
+fn build_layers(
+    builtin: Vec<Environment>,
+    folders: Vec<(Option<String>, PathBuf)>,
+    extensions: &[Extension],
+) -> Layers {
+    let mut all = builtin;
+    let mut refused = vec![];
+    let mut group: Vec<Environment> = vec![];
+    let flush = |group: &mut Vec<Environment>,
+                 all: &mut Vec<Environment>,
+                 refused: &mut Vec<(String, Vec<Refusal>)>| {
+        group.sort_by(|a, b| (a.spec.order, &a.spec.id).cmp(&(b.spec.order, &b.spec.id)));
+        for env in group.drain(..) {
             let taken = std::iter::once(&env.spec.id)
                 .chain(&env.spec.aliases)
                 .find(|n| all.iter().any(|e| e.answers(n)));
             match taken {
                 Some(n) => refused.push((
-                    match &env.origin {
-                        Origin::Folder(p) => p.display().to_string(),
-                        Origin::BuiltIn | Origin::Snapshot => env.spec.id.clone(),
-                    },
+                    env.place(),
                     vec![Refusal::new(
                         "ENV_CONFLICT",
                         MANIFEST,
@@ -744,18 +879,66 @@ fn layers() -> &'static Layers {
                 None => all.push(env),
             }
         }
-        Layers { all, refused }
-    })
+    };
+    let mut plugin_layer = true;
+    for (pkg, dir) in folders {
+        if pkg.is_none() && plugin_layer {
+            // the plugins' environments come before the user's
+            flush(&mut group, &mut all, &mut refused);
+            plugin_layer = false;
+        }
+        match read_folder(&dir) {
+            Ok(mut env) => {
+                if let Some(pkg) = pkg {
+                    env.origin = Origin::Plugin(pkg, dir);
+                }
+                group.push(env)
+            }
+            Err(r) => refused.push((dir.display().to_string(), r)),
+        }
+    }
+    flush(&mut group, &mut all, &mut refused);
+    for x in extensions {
+        let place = format!("plugin {}: [[extends]] {}", x.package, x.environment);
+        let Some(i) = all.iter().position(|e| e.answers(&x.environment)) else {
+            refused.push((
+                place,
+                vec![Refusal::new(
+                    "ENV_UNKNOWN",
+                    "",
+                    format!("no environment '{}' to extend", x.environment),
+                )],
+            ));
+            continue;
+        };
+        match all[i].extended(x) {
+            Ok(env) => all[i] = env,
+            Err(r) => refused.push((place, r)),
+        }
+    }
+    Layers { all, refused }
 }
 
-/// Every environment served: the built-in ones, then the user layer's, in list order.
+/// Every environment served: the built-in ones, then the plugins', then the user layer's, in
+/// list order. The first is the one new projects are made in unless another is chosen.
 pub fn all() -> &'static [Environment] {
+    LAYERS_READ.store(true, std::sync::atomic::Ordering::SeqCst);
     &layers().all
+}
+
+/// The id of the environment new projects are made in when none is named: the first of the
+/// list (the lowest `order`).
+pub fn default_id() -> &'static str {
+    all()
+        .first()
+        .map(|e| e.spec.id.as_str())
+        .unwrap_or_default()
 }
 
 /// The user-layer folders that were not admitted, with their refusals (listed by
 /// `stcad env list` and the start screen instead of being offered).
 pub fn refused() -> &'static [(String, Vec<Refusal>)] {
+    LAYERS_READ.store(true, std::sync::atomic::Ordering::SeqCst);
     &layers().refused
 }
 
@@ -1178,6 +1361,74 @@ mod tests {
 
     fn codes(r: Result<Environment, Vec<Refusal>>) -> Vec<&'static str> {
         r.err().unwrap_or_default().iter().map(|r| r.code).collect()
+    }
+
+    /// Plugins ship environments (served after the built-in ones, before the user's, under
+    /// unique ids) and add sections to an environment of any layer; an extension that names no
+    /// environment, or that would replace a single table, is listed as refused.
+    #[test]
+    fn plugins_ship_and_extend_environments() {
+        let dir = std::env::temp_dir().join(format!("stcad-env-plugins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |sub: &str, id: &str| {
+            let d = dir.join(sub).join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join(MANIFEST),
+                MINIMAL.replace("\"x\"", &format!("\"{id}\"")),
+            )
+            .unwrap();
+            d
+        };
+        let from_plugin = write("pkg", "acme");
+        let clash = write("pkg", "brazil");
+        let user = write("user", "office");
+        let shapes = "format = 2\nname = \"S\"\nsource = \"s\"\n[[shape]]\ndesignation = \"ZZ100\"\nd = 100.0\nbf = 50.0\ntw = 5.0\ntf = 8.0\n";
+        let plates = "format = 2\nkind = \"plate_series\"\nid = \"zz\"\nname = \"P\"\nsource = \"s\"\nthicknesses = [6.0]\n";
+        let ext = |env: &str, file: &str, text: &str| Extension {
+            package: "zed".into(),
+            environment: env.into(),
+            libraries: vec![(file.into(), text.into())],
+        };
+        let l = build_layers(
+            builtin().to_vec(),
+            vec![
+                (Some("acme-pkg".into()), from_plugin.clone()),
+                (Some("acme-pkg".into()), clash),
+                (None, user),
+            ],
+            &[
+                ext("office", "catalogs/zz.toml", shapes),
+                ext("brazil", "zz.toml", shapes),
+                ext("nowhere", "zz.toml", shapes),
+                ext("usa", "p.toml", plates),
+            ],
+        );
+        let ids: Vec<&str> = l.all.iter().map(|e| e.id()).collect();
+        assert_eq!(&ids[ids.len() - 2..], ["acme", "office"]);
+        let acme = l.all.iter().find(|e| e.id() == "acme").unwrap();
+        assert_eq!(acme.origin, Origin::Plugin("acme-pkg".into(), from_plugin));
+        let office = l.all.iter().find(|e| e.id() == "office").unwrap();
+        assert_eq!(office.spec.libraries.profiles, ["zed-zz.toml"]);
+        assert!(office.files.contains_key("zed-zz.toml"));
+        let brazil = l.all.iter().find(|e| e.id() == "brazil").unwrap();
+        assert!(
+            brazil
+                .spec
+                .libraries
+                .profiles
+                .iter()
+                .any(|p| p == "zed-zz.toml")
+        );
+        assert_ne!(brazil.hash(), find_builtin("brazil").unwrap().hash());
+        let codes: Vec<&str> = l.refused.iter().map(|(_, r)| r[0].code).collect();
+        assert_eq!(
+            codes,
+            ["ENV_CONFLICT", "ENV_UNKNOWN", "ENV_INVALID"],
+            "{:?}",
+            l.refused
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

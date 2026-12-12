@@ -21,10 +21,10 @@ use steel_domain::holes::HoleCode;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Workspace {
-    /// The environment's id ("brazil").
+    /// The environment's id, as its manifest gives it.
     pub id: &'static str,
-    /// The id project files and plugins knew before RFC 0014 ("br-abnt"): the environment's
-    /// first alias, else its id.
+    /// The id project files and plugins knew before RFC 0014: the environment's first alias,
+    /// else its id.
     pub legacy_id: &'static str,
     /// Name and one-line description, in the environment's default language; see
     /// [`Workspace::title_in`] for the translations.
@@ -327,15 +327,13 @@ impl Workspace {
         self.environment.answers(id)
     }
 
-    /// Whether the environment offers a section designation (case, spaces and "×" ignored).
-    /// Until plugins extend named environments (RFC 0014, phase 7), an enabled plugin's
-    /// sections are offered in every environment, as RFC 0009 has them.
+    /// Whether the environment offers a section designation (case, spaces and "×" ignored):
+    /// one of its libraries, those plugins add to it included (`[[extends]]`).
     pub fn offers_profile(&self, designation: &str) -> bool {
         let k = steel_domain::catalog::designation_key(designation);
         self.profile_designations
             .iter()
             .any(|d| steel_domain::catalog::designation_key(d) == k)
-            || steel_domain::catalog::entry(designation).is_some_and(|(c, _)| c.plugin.is_some())
     }
 
     /// Whether the environment offers a steel grade ("A572 Gr 50" = "A572-50").
@@ -385,6 +383,12 @@ pub fn find(id: &str) -> Option<&'static Workspace> {
 /// one only serves in-memory models made by code.
 pub fn workspace(id: &str) -> &'static Workspace {
     find(id).unwrap_or(&all()[0])
+}
+
+/// The id of the environment new projects are made in when none is chosen: the first of the
+/// list (the lowest `order` in the environments' manifests), never a region written in code.
+pub fn default_id() -> &'static str {
+    all()[0].id
 }
 
 /// The choices of the building window an environment gives (`[building]`), read into the
@@ -701,21 +705,9 @@ pub fn bolt_series_info(id: &str) -> Option<serde_json::Value> {
 }
 
 impl Workspace {
-    /// The designations offered, in library order, then the enabled plugins' (see
-    /// [`Workspace::offers_profile`]).
+    /// The designations offered, in library order (see [`Workspace::offers_profile`]).
     pub fn profiles(&self) -> Vec<&'static str> {
-        let mut v = self.profile_designations.to_vec();
-        for c in steel_domain::catalog::catalogs()
-            .iter()
-            .filter(|c| c.plugin.is_some())
-        {
-            for s in &c.shapes {
-                if !v.contains(&s.designation.as_str()) {
-                    v.push(s.designation.as_str());
-                }
-            }
-        }
-        v
+        self.profile_designations.to_vec()
     }
 
     /// The workspace's series of commercial plate thicknesses.

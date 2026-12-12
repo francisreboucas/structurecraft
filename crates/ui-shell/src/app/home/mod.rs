@@ -516,6 +516,7 @@ impl StructureApp {
             let origin = match &w.environment.origin {
                 Origin::BuiltIn => tr(l, "ui.home.env_builtin"),
                 Origin::Folder(_) => tr(l, "ui.home.env_folder"),
+                Origin::Plugin(pkg, _) => tra(l, "ui.home.env_plugin", &[("id", pkg)]),
                 Origin::Snapshot => tr(l, "ui.home.env_snapshot"),
             };
             let on = self.new_workspace == w.id;
@@ -771,11 +772,7 @@ impl StructureApp {
             if let Some(s) = &p.summary {
                 let ws = app_api::workspace::workspace(&s.workspace);
                 chips.push((
-                    format!(
-                        "{} · {}",
-                        tr(l, ws_short(ws.id)),
-                        tr(l, units_key(&s.units))
-                    ),
+                    format!("{} · {}", ws.title_in(l.tag()), tr(l, units_key(&s.units))),
                     Tone::Plain,
                 ));
                 if p.changed_outside() {
@@ -1121,7 +1118,7 @@ pub(crate) fn example_session(i: usize, workspace: &str, locale: Locale) -> Opti
     }
     let name = tr(locale, key);
     let ctx = ExecContext::local_human(Origin::Gui, tr(locale, "ui.example.intent"));
-    for ws in [workspace, app_api::core_bim::DEFAULT_WORKSPACE] {
+    for ws in [workspace, app_api::workspace::default_id()] {
         let mut s = Session::new_in(&name, locale.tag(), ws);
         if s.execute(&cmds, &ctx).is_ok() {
             return Some(s);
@@ -1144,15 +1141,6 @@ fn units_key(tag: &str) -> &'static str {
         "mks" => "ui.home.units.mks",
         "imperial" => "ui.home.units.imperial",
         _ => "ui.home.units.si",
-    }
-}
-
-fn ws_short(id: &str) -> &'static str {
-    match id {
-        "us" => "ui.home.ws.us",
-        "eu" => "ui.home.ws.eu",
-        "in" => "ui.home.ws.in",
-        _ => "ui.home.ws.br",
     }
 }
 

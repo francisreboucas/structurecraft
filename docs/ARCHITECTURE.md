@@ -219,7 +219,7 @@ renderer for the viewport (picking by ray against the solids) and the components
 - [x] Applications and components (RFC 0005): a visual panel of steel details; clip and seat angles, gussets, rod ends, bolted and welded splices, stiffened bases with J anchors; X bracing, tension rods, stairs, guardrails and cladding (panel catalogs with manufacturers) built of tagged parts; connections drawn as their pieces
 - [x] IFC import (storeys, beams, columns, members, slabs; units; round trip and a file from another tool in CI)
 - [x] External design codes as plugins (JSON lines over stdio, manifest in `STCAD_PLUGINS`; example in `examples/plugins`)
-- [x] Plugin packages (RFC 0009): `plugin.toml`, plugins folder, codes and catalogs from packages, `stcad plugin`, File → Plugins, MCP `list_plugins`
+- [x] Plugin packages (RFC 0009): `plugin.toml`, plugins folder, codes from packages, environments shipped by packages and sections added to environments (`[[extends]]`, RFC 0014), `stcad plugin`, File → Plugins, MCP `list_plugins`
 - [x] Plugin components and generators (`create_component` with a plugin spec, the `generate` command, `stcad plugin run`, the panel's Plugins groups)
 - [x] Plugin exporters (`stcad export` by extension or `--exporter`, File → Export entries)
 - [x] Python scripting with an embedded interpreter (crate `python` on RustPython, `app_api::scripting` and the `structurecraft` module, `stcad script`, the Script panel, `script` plugin packages)

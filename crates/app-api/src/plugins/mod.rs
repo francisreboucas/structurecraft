@@ -80,11 +80,67 @@ impl Package {
 
     /// The catalog files of its `catalogs` entries (folders give their `*.toml`, sorted).
     pub fn catalog_files(&self) -> Vec<PathBuf> {
+        match &self.manifest {
+            Some(m) => self.files_of(&m.catalogs),
+            None => vec![],
+        }
+    }
+
+    /// The environment folders it ships: each entry of `environments` that is an environment
+    /// (it has an `environment.toml`), and the environments inside the others.
+    pub fn environment_dirs(&self) -> Vec<PathBuf> {
         let Some(m) = &self.manifest else {
             return vec![];
         };
         let mut out = vec![];
-        for c in &m.catalogs {
+        for e in &m.environments {
+            let p = self.dir.join(e);
+            if p.join("environment.toml").is_file() {
+                out.push(p);
+                continue;
+            }
+            let mut dirs: Vec<PathBuf> = std::fs::read_dir(&p)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|d| d.join("environment.toml").is_file())
+                .collect();
+            dirs.sort();
+            out.extend(dirs);
+        }
+        out
+    }
+
+    /// Its `[[extends]]`, with the text of each library (an unreadable file is reported on
+    /// standard error and left out).
+    pub fn extensions(&self) -> Vec<environment::files::Extension> {
+        let Some(m) = &self.manifest else {
+            return vec![];
+        };
+        m.extends
+            .iter()
+            .map(|x| environment::files::Extension {
+                package: self.id.clone(),
+                environment: x.environment.clone(),
+                libraries: self
+                    .files_of(&x.libraries)
+                    .into_iter()
+                    .filter_map(|f| match std::fs::read_to_string(&f) {
+                        Ok(t) => Some((f.to_string_lossy().to_string(), t)),
+                        Err(e) => {
+                            eprintln!("plugin {}: {}: {e}", self.id, f.display());
+                            None
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The files of package paths (folders give their `*.toml`, sorted).
+    fn files_of(&self, paths: &[String]) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for c in paths {
             let p = self.dir.join(c);
             if p.is_dir() {
                 let mut files: Vec<PathBuf> = std::fs::read_dir(&p)
@@ -139,14 +195,22 @@ impl Package {
         v["codes"] = m
             .codes
             .iter()
-            .map(
-                |c| serde_json::json!({"id": c.id, "family": c.family, "workspaces": c.workspaces}),
-            )
+            .map(|c| serde_json::json!({"id": c.id, "family": c.family}))
             .collect();
         v["catalogs"] = self
             .catalog_files()
             .iter()
             .map(|f| f.display().to_string())
+            .collect();
+        v["environments"] = self
+            .environment_dirs()
+            .iter()
+            .map(|f| f.display().to_string())
+            .collect();
+        v["extends"] = m
+            .extends
+            .iter()
+            .map(|x| serde_json::json!({"environment": x.environment, "libraries": x.libraries}))
             .collect();
         v["components"] = m
             .components
@@ -375,16 +439,19 @@ impl Registry {
         &self.codes
     }
 
-    /// The catalog files of the active packages, each with its package's name (en-US).
-    pub fn catalog_files(&self) -> Vec<(String, PathBuf)> {
-        self.active()
-            .flat_map(|p| {
-                let name = p.name("en-US");
-                p.catalog_files()
+    /// What the active packages bring to the environments: the folders they ship and their
+    /// `[[extends]]` (RFC 0014, phase 7).
+    pub fn environment_plugins(&self) -> environment::files::Plugins {
+        let mut p = environment::files::Plugins::default();
+        for pkg in self.active() {
+            p.environments.extend(
+                pkg.environment_dirs()
                     .into_iter()
-                    .map(move |f| (name.clone(), f))
-            })
-            .collect()
+                    .map(|d| (pkg.id.clone(), d)),
+            );
+            p.extensions.extend(pkg.extensions());
+        }
+        p
     }
 
     /// Every package as JSON (`stcad plugin list --json`, MCP `list_plugins`).
@@ -409,9 +476,9 @@ fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
 /// The packages of this process: read once, from `STCAD_PLUGINS` and the plugins folder. The
-/// first call also hands the packages' catalogs to `steel_domain::catalog`, so it must come
-/// before the first catalog lookup: the CLI, the app and the MCP server call it at start, and
-/// every [`crate::Session`] does.
+/// first call also hands what the packages bring to the environments (the environments they
+/// ship and the libraries they add), so it must come before the environments are first read:
+/// the CLI, the app and the MCP server call it at start, and every [`crate::Session`] does.
 pub fn registry() -> &'static Registry {
     REGISTRY.get_or_init(|| {
         let env: Vec<PathBuf> = std::env::var_os("STCAD_PLUGINS")
@@ -433,8 +500,10 @@ pub fn init_registry(r: Registry) -> Result<(), String> {
 }
 
 fn adopt(r: Registry) -> Registry {
-    if !steel_domain::catalog::set_plugin_catalogs(r.catalog_files()) {
-        eprintln!("plugins: catalogs were read before the plugins; their tables are missing");
+    let p = r.environment_plugins();
+    let brings = !p.environments.is_empty() || !p.extensions.is_empty();
+    if !environment::files::set_plugins(p) && brings {
+        eprintln!("plugins: the environments were read before the plugins; theirs are missing");
     }
     r
 }
@@ -600,7 +669,6 @@ pub struct ExternalCode {
     id: &'static str,
     aliases: &'static [&'static str],
     family: MaterialFamily,
-    pub workspaces: Vec<String>,
     process: Arc<PluginProcess>,
 }
 
@@ -622,14 +690,8 @@ impl ExternalCode {
             } else {
                 MaterialFamily::Steel
             },
-            workspaces: c.workspaces.clone(),
             process,
         }
-    }
-
-    /// Whether the code may be used in a workspace.
-    pub fn serves(&self, workspace: &str) -> bool {
-        self.workspaces.iter().any(|w| w == workspace || w == "*")
     }
 }
 

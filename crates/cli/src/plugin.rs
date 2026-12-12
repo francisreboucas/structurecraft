@@ -233,14 +233,23 @@ fn print_info(v: &serde_json::Value) {
     }
     for c in v["codes"].as_array().into_iter().flatten() {
         println!(
-            "  code      {} ({}, workspaces {})",
+            "  code      {} ({}; used where an environment names it)",
             c["id"].as_str().unwrap_or(""),
             c["family"].as_str().unwrap_or(""),
-            c["workspaces"]
         );
     }
     for c in v["catalogs"].as_array().into_iter().flatten() {
         println!("  catalog   {}", c.as_str().unwrap_or(""));
+    }
+    for e in v["environments"].as_array().into_iter().flatten() {
+        println!("  environment {}", e.as_str().unwrap_or(""));
+    }
+    for x in v["extends"].as_array().into_iter().flatten() {
+        println!(
+            "  extends   {}: {}",
+            x["environment"].as_str().unwrap_or(""),
+            x["libraries"]
+        );
     }
     for (kind, key) in [
         ("component", "components"),

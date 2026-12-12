@@ -176,26 +176,43 @@ fi
 "$STCAD" log "$f" --limit 50 > "$OUT/log.txt"
 grep -q "Example frame" "$OUT/log.txt"
 
-# An external design code (plugin) checks the US frame when Python is available.
+# An external design code (plugin) is used where an environment names it (RFC 0014, phase 7):
+# an office environment based on usa that names demo-asd. Without the plugin it is still
+# served, with ENV_MODULE_MISSING; with it, it checks the US frame when Python is available.
+ENVS="$OUT/envs"
+"$STCAD" env new usa-asd --from usa --dir "$ENVS"
+sed -i.bak 's/^steel = .*/steel = "demo-asd:2024"/' "$ENVS/usa-asd/environment.toml"
+rm -f "$ENVS/usa-asd/environment.toml.bak"
+STCAD_ENVIRONMENTS="$ENVS" "$STCAD" env validate usa-asd 2> "$OUT/module.txt"
+grep -q "ENV_MODULE_MISSING" "$OUT/module.txt"
+if "$STCAD" check "$OUT/us.stcad" --code demo-asd 2>/dev/null; then
+  echo "a code no environment of the project names was used" >&2; exit 1
+fi
 if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
-  STCAD_PLUGINS="$(cd "$(dirname "$0")/../examples/plugins/demo-asd" && pwd)"     "$STCAD" check "$OUT/us.stcad" --code demo-asd | tee "$OUT/plugin.txt"
+  export STCAD_ENVIRONMENTS="$ENVS"
+  cp "$OUT/us.stcad" "$OUT/us-asd.stcad"
+  "$STCAD" project env update "$OUT/us-asd.stcad" --to usa-asd
+  STCAD_PLUGINS="$(cd "$(dirname "$0")/../examples/plugins/demo-asd" && pwd)" \
+    "$STCAD" check "$OUT/us-asd.stcad" --code demo-asd | tee "$OUT/plugin.txt"
   grep -q "SB1" "$OUT/plugin.txt"
+  unset STCAD_ENVIRONMENTS
 fi
 
 # Plugin packages (RFC 0009) in a throwaway home: install, list, switch off, and a package's
-# catalog reaching the section lookups.
+# sections offered by the environment it extends, and by no other.
 export STCAD_HOME="$OUT/home"
 PKG="$OUT/pkg-shapes"
 mkdir -p "$PKG/catalogs"
-printf 'format = 2\nid = "smoke-shapes"\nversion = "1.0.0"\nname = "Smoke shapes"\ncatalogs = ["catalogs"]\n' > "$PKG/plugin.toml"
+printf 'format = 2\nid = "smoke-shapes"\nversion = "1.0.0"\nname = "Smoke shapes"\ncatalogs = ["catalogs"]\n[[extends]]\nenvironment = "usa"\nlibraries = ["catalogs"]\n' > "$PKG/plugin.toml"
 printf 'format = 2\nname = "Smoke"\nsource = "smoke"\nstatus = "illustrative"\n[[shape]]\ndesignation = "SMK100"\nd = 100.0\nbf = 50.0\ntw = 5.0\ntf = 8.0\n' > "$PKG/catalogs/smoke.toml"
 "$STCAD" plugin check "$PKG"
 "$STCAD" plugin install "$PKG"
 "$STCAD" plugin list | grep -q "smoke-shapes.*enabled"
-"$STCAD" catalog | grep -q "SMK100"
+"$STCAD" catalog --env usa | grep -q "SMK100"
+if "$STCAD" catalog --env europe | grep -q "SMK100"; then echo "a plugin's sections are offered by an environment it does not extend" >&2; exit 1; fi
 "$STCAD" plugin disable smoke-shapes
 "$STCAD" plugin list | grep -q "smoke-shapes.*disabled"
-if "$STCAD" catalog | grep -q "SMK100"; then echo "a disabled plugin's catalog is loaded" >&2; exit 1; fi
+if "$STCAD" catalog --env usa | grep -q "SMK100"; then echo "a disabled plugin's catalog is loaded" >&2; exit 1; fi
 "$STCAD" plugin remove smoke-shapes
 "$STCAD" plugin list --json | grep -q '"packages": \[\]'
 

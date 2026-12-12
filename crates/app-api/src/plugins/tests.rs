@@ -134,7 +134,46 @@ fn format_1_manifests_still_load() {
     assert_eq!(r.packages[0].id, "old-code");
     assert!(r.packages[0].active());
     assert_eq!(r.codes()[0].id(), "old:1");
-    assert!(r.codes()[0].serves("us") && !r.codes()[0].serves("eu"));
+    // `workspaces` is retired (RFC 0014): read, and ignored
+    assert_eq!(
+        r.packages[0].manifest.as_ref().unwrap().codes[0].workspaces,
+        ["us"]
+    );
+}
+
+/// A package ships environment folders and adds libraries to environments (RFC 0014,
+/// phase 7): the registry hands both over with each library's text.
+#[test]
+fn packages_bring_environments_and_extensions() {
+    let d = temp("envs");
+    write(
+        &d.join(MANIFEST),
+        "format = 2\nid = \"acme\"\nenvironments = [\"environments\"]\n\n[[extends]]\nenvironment = \"usa\"\nlibraries = [\"catalogs\"]\n",
+    );
+    write(
+        &d.join("environments/acme-us/environment.toml"),
+        "format = 1\n",
+    );
+    write(
+        &d.join("environments/notes/readme.txt"),
+        "not an environment",
+    );
+    write(&d.join("catalogs/a.toml"), CATALOG);
+    let r = Registry::load(None, std::slice::from_ref(&d));
+    assert!(r.packages[0].active(), "{:?}", r.packages[0].error);
+    let p = r.environment_plugins();
+    assert_eq!(p.environments.len(), 1);
+    assert!(p.environments[0].1.ends_with("acme-us"));
+    assert_eq!(p.extensions.len(), 1);
+    assert_eq!(p.extensions[0].environment, "usa");
+    assert_eq!(p.extensions[0].libraries[0].1, CATALOG);
+    // an [[extends]] without libraries, or with a path out of the package, is refused
+    for bad in [
+        "format = 2\nid = \"b\"\n[[extends]]\nenvironment = \"usa\"\nlibraries = []\n",
+        "format = 2\nid = \"b\"\n[[extends]]\nenvironment = \"usa\"\nlibraries = [\"../x.toml\"]\n",
+    ] {
+        assert!(Manifest::parse(bad, "b").is_err(), "{bad}");
+    }
 }
 
 /// Install, list, disable, enable and remove in a temporary home; a broken package, a
@@ -165,15 +204,14 @@ fn packages_are_installed_switched_and_removed() {
     let r = Registry::load(Some(&home), &[]);
     let p = r.package("shapes").unwrap();
     assert!(p.active() && p.source == Source::Installed);
-    assert_eq!(r.catalog_files().len(), 1);
-    assert_eq!(r.catalog_files()[0].0, "Shapes");
+    assert_eq!(p.catalog_files().len(), 1);
     let json = r.to_json("en-US");
     assert_eq!(json["packages"][0]["status"], "enabled");
 
     set_enabled(&home, "shapes", false).unwrap();
     let r = Registry::load(Some(&home), &[]);
     assert!(!r.package("shapes").unwrap().active());
-    assert!(r.catalog_files().is_empty());
+    assert!(r.active().next().is_none());
     assert_eq!(r.to_json("en-US")["packages"][0]["status"], "disabled");
     set_enabled(&home, "shapes", true).unwrap();
     assert!(State::read(&home).disabled.is_empty());

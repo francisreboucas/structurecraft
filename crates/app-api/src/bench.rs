@@ -2,7 +2,7 @@
 //! `stcad bench` and CI. A benchmark file is JSON:
 //!
 //! ```json
-//! { "version": 1, "name": "…", "source": "…", "workspace": "br-abnt",
+//! { "version": 1, "name": "…", "source": "…", "workspace": "<environment id>",
 //!   "solver": "frame", "self_weight": false,
 //!   "commands": [ …the same commands as `stcad apply`… ],
 //!   "expect": [
@@ -40,7 +40,7 @@ pub struct Benchmark {
 }
 
 fn default_ws() -> String {
-    core_bim::DEFAULT_WORKSPACE.to_string()
+    crate::workspace::default_id().to_string()
 }
 fn default_solver() -> String {
     "frame".into()

@@ -1,4 +1,4 @@
-//! `geom-kernel`: geometric primitives and tolerances.
+//! Geometric primitives and tolerances (formerly the `geom-kernel` crate).
 //!
 //! Global convention: SI units internally (m), Z up. Unit conversions happen only
 //! at the edges (UI/CLI/MCP via the `i18n` crate).

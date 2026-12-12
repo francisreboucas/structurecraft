@@ -18,7 +18,7 @@ use steel_domain::fasteners::{self, BoltSide};
 use steel_domain::holes::{self, HoleCode, HoleType, SlotDirection};
 use steel_domain::welds::Weld;
 
-use crate::components::Sizes;
+use crate::component_parts::Sizes;
 
 pub type P = [f64; 3];
 
@@ -198,7 +198,7 @@ pub fn member_frame(e: &Element, end: MemberEnd) -> Option<Frame> {
 /// Section sizes of a member (its I shape when it has one).
 pub fn sizes(e: &Element) -> Sizes {
     use analysis_engine::PropertyResolver;
-    let Ok(p) = crate::resolver::DomainResolver.resolve(e) else {
+    let Ok(p) = environment::resolver::DomainResolver.resolve(e) else {
         return Sizes::default();
     };
     match steel_domain::shape::IShape::from(&p.section) {
@@ -1016,7 +1016,7 @@ pub fn connection_pieces(model: &Model, conn: &Element) -> Vec<Piece> {
 
 /// Whose table gives the holes of the model's bolts: its workspace's.
 pub fn hole_code(model: &Model) -> HoleCode {
-    crate::workspace::workspace(&model.info.workspace).holes
+    environment::workspace::workspace(&model.info.workspace).holes
 }
 
 /// The pieces of one connection element and the holes through them.
@@ -1596,7 +1596,7 @@ pub fn parts(template: &T, f: &Frame, s: Sizes, s0: f64, ply: f64, code: HoleCod
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
     use core_bim::Origin;
 
     fn group(standard: &str, hole: Option<HoleType>) -> BoltGroup {

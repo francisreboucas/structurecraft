@@ -408,10 +408,10 @@ pub struct MergeConflict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geom::{Line3, Point3};
     use crate::{
         Element, ElementKind, Entity, Level, MaterialFamily, MaterialRef, MemberKind, SectionRef,
     };
-    use geom_kernel::{Line3, Point3};
 
     fn human() -> Author {
         Author::Human {

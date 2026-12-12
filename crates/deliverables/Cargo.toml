@@ -1,0 +1,29 @@
+[package]
+name = "deliverables"
+description = "What a project delivers, computed from the model: reinforcing bars, bills of materials, schedules, drawings, IFC and DXF exports, and the 3D parts and solids of the fabrication model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+core-bim.workspace = true
+i18n.workspace = true
+analysis-engine.workspace = true
+design-codes.workspace = true
+steel-domain.workspace = true
+concrete-domain.workspace = true
+environment.workspace = true
+solids.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+
+# The tests build their models through a session, which sits above this crate.
+[dev-dependencies]
+app-api.workspace = true
+
+[lints]
+workspace = true

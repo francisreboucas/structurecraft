@@ -82,7 +82,7 @@ pub fn category(e: &Element) -> Category {
         | ElementKind::StripFooting { .. }
         | ElementKind::PileCap { .. } => Category::Footing,
         ElementKind::Pile { .. } => Category::Pile,
-        ElementKind::Plate { .. } if crate::components::cladding_panel(e).is_some() => {
+        ElementKind::Plate { .. } if crate::component_parts::cladding_panel(e).is_some() => {
             Category::Panel
         }
         ElementKind::Plate { .. } => Category::Plate,
@@ -372,15 +372,6 @@ fn plate_prism(s: &mut Solid, outline: &[DVec3], thickness: f64) {
 
 /// The six faces of a hexahedron given by two quadrilaterals (corners 0–3, then 4–7 in the
 /// same order), wound outward.
-/// The faces of a hexahedron piece, as arrays (for tests of the pieces' volumes).
-#[cfg(test)]
-pub(crate) fn hexahedron_faces(c: &[[f64; 3]; 8]) -> Vec<Vec<[f64; 3]>> {
-    hexahedron(c)
-        .into_iter()
-        .map(|q| q.into_iter().map(|p| p.to_array()).collect())
-        .collect()
-}
-
 fn hexahedron(c: &[[f64; 3]; 8]) -> Vec<Vec<DVec3>> {
     let p: Vec<DVec3> = c.iter().map(|q| v3(*q)).collect();
     let center = p.iter().copied().sum::<DVec3>() / 8.0;
@@ -546,7 +537,7 @@ pub fn element_solids(model: &Model, e: &Element) -> Vec<Solid> {
         ElementKind::Member { .. } => member_solid(model, e).into_iter().collect(),
         ElementKind::Connection { .. } => connection_solids(model, e),
         ElementKind::Plate { outline, thickness } => {
-            let color = if crate::components::cladding_panel(e).is_some() {
+            let color = if crate::component_parts::cladding_panel(e).is_some() {
                 colors::PANEL
             } else {
                 colors::STEEL
@@ -812,10 +803,19 @@ pub fn elements(g: &ModelGeometry) -> std::collections::BTreeSet<ElementId> {
     g.solids.iter().map(|s| s.element).collect()
 }
 
+/// The faces of a hexahedron piece, as arrays (for tests of the pieces' volumes).
+#[cfg(test)]
+pub(crate) fn hexahedron_faces(c: &[[f64; 3]; 8]) -> Vec<Vec<[f64; 3]>> {
+    hexahedron(c)
+        .into_iter()
+        .map(|q| q.into_iter().map(|p| p.to_array()).collect())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
     use core_bim::Origin;
 
     fn example() -> Session {
@@ -992,7 +992,7 @@ mod tests {
 #[cfg(test)]
 mod cuts {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
     use core_bim::Origin;
 
     /// A W310 framing into a W530 girder's web with a shear tab (RFC 0010 §6): `cope` given,
@@ -1105,7 +1105,7 @@ mod cuts {
 #[cfg(test)]
 mod perf {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
     use core_bim::Origin;
 
     /// RFC 0010's budget: a frame of 12 × 12 columns with 264 beams, each with an 8-bolt shear

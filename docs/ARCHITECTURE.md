@@ -6,46 +6,44 @@
 ## 1. Workspace and command flow
 
 ```
-                ┌──────────┐  ┌──────────┐  ┌──────────────┐
-                │ ui-shell │  │   cli    │  │  mcp-server  │   thin adapters (no business rules)
-                └────┬─────┘  └────┬─────┘  └──────┬───────┘
-                     └─────────────┼───────────────┘
-                                   ▼
-                            ┌─────────────┐   Command (JSON) → plan → validate → preview/proposal
-                            │   app-api   │   → policy → commit → journal → Event
-                            └──────┬──────┘
-          ┌──────────────┬─────────┼──────────────┬────────────────┐
-          ▼              ▼         ▼              ▼                ▼
-   ┌──────────────┐ ┌─────────┐ ┌─────────────┐ ┌──────────────┐ ┌──────┐
-   │ steel-domain │ │concrete-│ │analysis-    │ │ design-codes │ │ i18n │
-   │ (NBR 8800…)  │ │domain   │ │engine       │ │ (traits)     │ │      │
-   └──────┬───────┘ └────┬────┘ └──────┬──────┘ └──────┬───────┘ └──────┘
-          └──────────────┴─────────────┼───────────────┘
-                                       ▼
-                               ┌──────────────┐
-                               │   core-bim   │  entities, reversible Op, journal, file
-                               └──────┬───────┘
-                                      ▼
-                               ┌──────────────┐
-                               │ geom-kernel  │
-                               └──────────────┘
+   adapters        ui-shell · cli · mcp-server · render3d      thin: no business rules
+                                   │
+   application                  app-api  · python           Session, Command, policy,
+                                   │                         components, plugins, report
+   deliverables              deliverables                   bars, BOM, schedules, drawings,
+                                   │                         IFC/DXF, 3D parts and solids
+   environment               environment                    regional workspace, property
+                                   │                         resolver (RFC 0014)
+   design codes   design-codes ← steel-domain · concrete-domain
+                                   │
+   engines             analysis-engine · solids
+                                   │
+   foundation              core-bim · i18n                  entities, reversible Op,
+                                                            journal, file, geometry
 ```
 
-| Crate | Responsibility | Contract stability |
-|---|---|---|
-| `geom-kernel` | Point3/Line3, tolerances; Phase 2: solids, cuts, snaps | medium |
-| `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
-| `render3d` | offscreen wgpu renderer of solids: tessellation, scene meshes, selection, sun and shadows (from ConstructCraft's `cc_render`) | low |
-| `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file | **high** (RFC to change) |
-| `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
-| `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
-| `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |
-| `concrete-domain` | concrete classes, typed reinforcement, NBR 6118 | low |
-| `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
-| `app-api` | `Session`, `Command`, `Policy`, proposals, events, reports | **high** (it is the public API) |
-| `cli` | `stcad` binary | high (user scripts) |
-| `mcp-server` | JSON-RPC/stdio; tools, resources, prompts | high (agents) |
-| `ui-shell` | `structurecraft` desktop app (egui/eframe 0.36): 3D viewport, model tree, properties, command palette, checks/analysis/issues/history panels, agent proposal review with ghost preview | low |
+Each layer depends only on the layers below it. `app-api` re-exports the modules of
+`deliverables` and `environment` under their old paths (`app_api::bom`, `app_api::workspace`…),
+so adapters keep a single entry point. The tests of `deliverables` build their models through a
+`Session`, so that crate has `app-api` as a dev-dependency only.
+
+| Layer | Crate | Responsibility | Contract stability |
+|---|---|---|---|
+| foundation | `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file; `geom`: Point3/Line3 and tolerances | **high** (RFC to change) |
+| foundation | `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
+| engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
+| engines | `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
+| design codes | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
+| design codes | `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |
+| design codes | `concrete-domain` | concrete classes, typed reinforcement, NBR 6118 | low |
+| environment | `environment` | the regional workspace (codes, combination rules, units, materials, catalogs, marks) and `DomainResolver`, the model's section and material properties for the analysis | medium |
+| deliverables | `deliverables` | reinforcing bars and their checks, bills of materials, schedules, shop and general drawings, IFC and DXF export, 3D parts and solids; reads the model, changes nothing | low |
+| application | `app-api` | `Session`, `Command`, `Policy`, proposals, events, components, plugins, building, reports, IFC import | **high** (it is the public API) |
+| application | `python` | the embedded interpreter (RustPython) behind `app_api::scripting` | low |
+| adapters | `cli` | `stcad` binary | high (user scripts) |
+| adapters | `mcp-server` | JSON-RPC/stdio; tools, resources, prompts | high (agents) |
+| adapters | `ui-shell` | `structurecraft` desktop app (egui/eframe 0.36): 3D viewport, model tree, properties, command palette, checks/analysis/issues/history panels, agent proposal review with ghost preview | low |
+| adapters | `render3d` | offscreen wgpu renderer of solids: tessellation, scene meshes, selection, sun and shadows (from ConstructCraft's `cc_render`) | low |
 
 **Pipeline of a mutation** (`app-api::Session`):
 

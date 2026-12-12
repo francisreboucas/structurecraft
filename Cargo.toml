@@ -31,13 +31,14 @@ wgpu = "30.0.1"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 
 # internal crates
-geom-kernel = { path = "crates/geom-kernel" }
 core-bim = { path = "crates/core-bim" }
 i18n = { path = "crates/i18n" }
 analysis-engine = { path = "crates/analysis-engine" }
 design-codes = { path = "crates/design-codes" }
 steel-domain = { path = "crates/steel-domain" }
 concrete-domain = { path = "crates/concrete-domain" }
+environment = { path = "crates/environment" }
+deliverables = { path = "crates/deliverables" }
 app-api = { path = "crates/app-api" }
 mcp-server = { path = "crates/mcp-server" }
 solids = { path = "crates/solids" }

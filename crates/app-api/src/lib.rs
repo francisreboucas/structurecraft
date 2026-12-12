@@ -5,28 +5,24 @@
 //! need the same thing, it belongs here. This guarantees feature parity
 //! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
-pub mod bar_checks;
-pub mod bars;
 pub mod bench;
-pub mod bom;
 pub mod building;
 pub mod command;
 pub mod components;
 pub mod detailing;
-pub mod drawings;
 pub mod error;
-pub mod export;
 pub mod ifc_import;
-pub mod model_solids;
-pub mod parts3d;
 pub mod plugins;
 pub mod report;
-pub mod resolver;
-pub mod schedule;
 pub mod scripting;
-pub mod section_outline;
 pub mod session;
-pub mod workspace;
+
+// The deliverables and the environment live in their own crates (below this one); their
+// modules keep the paths they had here.
+pub use deliverables::{
+    bar_checks, bars, bom, drawings, export, model_solids, parts3d, schedule, section_outline,
+};
+pub use environment::{resolver, workspace};
 
 pub use command::{
     COMMANDS, Command, CommandSpec, DetailingPatch, LoadCaseField, Nbr8681Patch, command_schema,
@@ -48,6 +44,8 @@ pub use analysis_engine::{
 };
 pub use concrete_domain;
 pub use core_bim;
+pub use deliverables;
 pub use design_codes::{CheckResult, CheckStatus, CheckStep, StepUnit};
+pub use environment;
 pub use i18n;
 pub use steel_domain;

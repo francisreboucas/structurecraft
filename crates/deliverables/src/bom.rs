@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use core_bim::{ElementKind, MaterialFamily, MemberKind, Model, SectionRef};
 use serde::Serialize;
 
-use crate::resolver::DomainResolver;
 use analysis_engine::PropertyResolver;
+use environment::resolver::DomainResolver;
 
 /// Density of steel (kg/m³), for members, plates and bars.
 const STEEL_DENSITY: f64 = 7850.0;
@@ -227,11 +227,11 @@ pub fn mesh_text(l: &MeshLine, t: &dyn Fn(&str) -> String) -> String {
 /// The name of a plate by its thickness in the model's workspace: "CH 12.5" in Brazil,
 /// `PL 1/2"` in the US, "PL 12" elsewhere.
 pub fn plate_name(model: &Model, t: f64) -> String {
-    plate_name_in(crate::workspace::workspace(&model.info.workspace), t)
+    plate_name_in(environment::workspace::workspace(&model.info.workspace), t)
 }
 
 /// [`plate_name`] in a given workspace: the catalog plate's designation.
-pub fn plate_name_in(ws: &crate::workspace::Workspace, t: f64) -> String {
+pub fn plate_name_in(ws: &environment::workspace::Workspace, t: f64) -> String {
     match ws.plates() {
         Some(s) => s.name_of(t),
         None => format!("PL {}", steel_domain::catalog::mm_text(t)),
@@ -240,7 +240,7 @@ pub fn plate_name_in(ws: &crate::workspace::Workspace, t: f64) -> String {
 
 /// Mass per area (kg/m²) of a plate of thickness `t` (m): the catalog plate's, else steel's.
 fn plate_kg_per_m2(model: &Model, t: f64) -> f64 {
-    crate::workspace::workspace(&model.info.workspace)
+    environment::workspace::workspace(&model.info.workspace)
         .plates()
         .and_then(|s| s.plate(t))
         .map_or(t * STEEL_DENSITY, |p| p.mass_per_m2())
@@ -437,7 +437,7 @@ pub fn material_list(model: &Model) -> MaterialList {
                 }
             }
             ElementKind::Plate { outline, thickness } => {
-                if let Some(p) = crate::components::cladding_panel(e) {
+                if let Some(p) = crate::component_parts::cladding_panel(e) {
                     let (area, _, _) = plate_geometry(outline);
                     let line = match cladding
                         .iter_mut()
@@ -709,7 +709,7 @@ pub fn material_text(m: &MaterialList, f: &i18n::Formatter) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, Session};
+    use app_api::{Command, Session};
     use core_bim::{Author, Origin};
 
     #[test]
@@ -717,7 +717,7 @@ mod tests {
         let mut s = Session::new("t", "en-US");
         let cmds: Vec<Command> =
             serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
-        let ctx = crate::ExecContext {
+        let ctx = app_api::ExecContext {
             author: Author::Human { user: "t".into() },
             origin: Origin::Cli,
             intent: "bom".into(),
@@ -754,7 +754,7 @@ mod tests {
             include_str!("../../../examples/components.json"),
         ] {
             let cmds: Vec<Command> = serde_json::from_str(text).unwrap();
-            s.execute(&cmds, &crate::ExecContext::local_human(Origin::Cli, "t"))
+            s.execute(&cmds, &app_api::ExecContext::local_human(Origin::Cli, "t"))
                 .unwrap();
         }
         let m = material_list(s.model());

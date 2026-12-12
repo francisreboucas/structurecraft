@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use geom_kernel::{Line3, Point3};
+use crate::geom::{Line3, Point3};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

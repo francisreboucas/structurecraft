@@ -806,8 +806,8 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
     match &e.kind {
         ElementKind::Member { axis, section, .. } => {
             let props =
-                <crate::resolver::DomainResolver as analysis_engine::PropertyResolver>::resolve(
-                    &crate::resolver::DomainResolver,
+                <environment::resolver::DomainResolver as analysis_engine::PropertyResolver>::resolve(
+                    &environment::resolver::DomainResolver,
                     e,
                 )?;
             let Some(s) = steel_domain::shape::IShape::from(&props.section) else {
@@ -1215,7 +1215,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, ExecContext, Session};
+    use app_api::{Command, ExecContext, Session};
     use core_bim::Origin;
 
     #[test]

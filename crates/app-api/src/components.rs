@@ -747,7 +747,7 @@ impl Detailing {
 
     /// The detailing of a model.
     pub fn of_model(m: &core_bim::Model) -> Detailing {
-        Detailing::of(crate::workspace::workspace(&m.info.workspace), &m.detailing)
+        Detailing::of(crate::workspace::of(m), &m.detailing)
     }
 
     /// The default bolt (or anchor rod) close to `d` (m): the project's standard when it sets

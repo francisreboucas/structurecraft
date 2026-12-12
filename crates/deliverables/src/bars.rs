@@ -172,7 +172,7 @@ pub struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub fn of(model: &'a Model) -> Ctx<'a> {
-        let ws = environment::workspace::workspace(&model.info.workspace);
+        let ws = environment::workspace::of(model);
         let code = ws
             .codes
             .iter()

@@ -699,7 +699,7 @@ enum WeldConvention {
 
 impl WeldConvention {
     fn of(model: &Model) -> WeldConvention {
-        match environment::workspace::workspace(&model.info.workspace).weld_symbols {
+        match environment::workspace::of(model).weld_symbols {
             "iso" => WeldConvention::Iso,
             _ => WeldConvention::Aws,
         }

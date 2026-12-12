@@ -3,8 +3,6 @@
 //! the lower yield strengths of thicker products. This module reads the libraries of every
 //! environment served; which grades a project may use is its environment's business.
 
-use std::sync::OnceLock;
-
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,8 +163,8 @@ struct Registry {
 }
 
 fn registry() -> &'static Registry {
-    static R: OnceLock<Registry> = OnceLock::new();
-    R.get_or_init(|| {
+    static R: environment_files::Served<Registry> = environment_files::Served::new();
+    R.get(|| {
         let mut grades: Vec<SteelGrade> = vec![];
         let mut conflicts = vec![];
         for text in environment_files::library_texts_of(&["materials"]) {

@@ -50,27 +50,64 @@ pub enum ProjectCmd {
 
 #[derive(Subcommand)]
 pub enum ProjectEnvCmd {
-    /// Moves a project to another environment (one transaction). Refused, with the list, when
-    /// the project uses a section, material or bar the new environment lacks.
+    /// Updates the environment a project carries to the installed version of it, or moves the
+    /// project to another environment with `--to` (one undoable transaction). Shows what
+    /// changes; refused, with the list, when the project uses a section, material or bar the
+    /// new environment lacks.
     Update {
         file: PathBuf,
         #[arg(long, value_name = "ID")]
-        to: String,
+        to: Option<String>,
+        /// Only show what would change.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
 pub fn run_project(cmd: &ProjectCmd, json: bool) -> Result<ExitCode, ApiError> {
-    let ProjectCmd::Env(ProjectEnvCmd::Update { file, to }) = cmd;
+    let ProjectCmd::Env(ProjectEnvCmd::Update { file, to, dry_run }) = cmd;
     let ctx = ExecContext::local_human(TxOrigin::Cli, "change environment");
-    let (from, to) = Session::change_environment(file, to, &ctx)?;
+    let c = Session::change_environment(file, to.as_deref(), *dry_run, &ctx)?;
     if json {
-        println!("{}", serde_json::json!({"from": from, "to": to}));
-    } else if from == to {
-        println!("{} is already in {to}", file.display());
+        println!("{}", serde_json::to_string_pretty(&c).unwrap_or_default());
+        return Ok(ExitCode::SUCCESS);
+    }
+    print_diff(&c.diff);
+    if c.applied {
+        println!("{}: {} → {}", file.display(), c.from, c.to);
+    } else if *dry_run {
+        println!(
+            "{}: would go {} → {} (dry run)",
+            file.display(),
+            c.from,
+            c.to
+        );
     } else {
-        println!("{}: {from} → {to}", file.display());
+        println!("{} already carries the installed {}", file.display(), c.to);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Prints a difference between two environments, one line per item.
+pub(crate) fn print_diff(d: &workspace::Diff) {
+    let list = |label: &str, v: &[String]| {
+        for x in v {
+            println!("  {label} {x}");
+        }
+    };
+    list("+ file", &d.files_added);
+    list("- file", &d.files_removed);
+    list("~ file", &d.files_changed);
+    list("+", &d.added);
+    list("-", &d.removed);
+    list("+ code", &d.codes_added);
+    list("- code", &d.codes_removed);
+    if let Some((a, b)) = &d.combinations {
+        println!("  ~ combinations {a} → {b}");
+    }
+    if d.parameters_changed {
+        println!("  ~ code parameters");
+    }
 }
 
 /// The `*.toml` files of a folder, by name, sorted.
@@ -122,6 +159,7 @@ fn origin(env: &Environment) -> String {
     match &env.origin {
         Origin::BuiltIn => "built in".into(),
         Origin::Folder(p) => p.display().to_string(),
+        Origin::Snapshot => "carried by a project".into(),
     }
 }
 

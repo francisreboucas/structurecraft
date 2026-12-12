@@ -68,6 +68,8 @@ pub enum Origin {
     BuiltIn,
     /// Read from a folder.
     Folder(PathBuf),
+    /// Carried by a project (its snapshot, RFC 0014 §4), served while the project is open.
+    Snapshot,
 }
 
 /// Title and description in another language.
@@ -259,6 +261,22 @@ pub struct Spec {
     pub marks: Marks,
     #[serde(default)]
     pub detailing: Detailing,
+}
+
+impl Environment {
+    /// SHA-256 of its files in name order (name and text of each), hex: what a project records
+    /// to tell its snapshot from the installed copy (RFC 0014 §4).
+    pub fn hash(&self) -> String {
+        use sha2::Digest;
+        let mut h = sha2::Sha256::new();
+        for (name, text) in &self.files {
+            h.update(name.as_bytes());
+            h.update([0]);
+            h.update(text.as_bytes());
+            h.update([0]);
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
 }
 
 impl Spec {
@@ -685,7 +703,7 @@ fn layers() -> &'static Layers {
                 Some(n) => refused.push((
                     match &env.origin {
                         Origin::Folder(p) => p.display().to_string(),
-                        Origin::BuiltIn => env.spec.id.clone(),
+                        Origin::BuiltIn | Origin::Snapshot => env.spec.id.clone(),
                     },
                     vec![Refusal::new(
                         "ENV_CONFLICT",
@@ -718,11 +736,12 @@ pub fn find(id: &str) -> Option<&'static Environment> {
     all().iter().find(|e| e.answers(id))
 }
 
-/// Every library text of the environments served, in list order, each distinct text once
-/// (copies of a table in several environments are read once).
+/// Every library text of the environments served, in list order, then those of the
+/// environments adopted from projects, each distinct text once (copies of a table in several
+/// environments are read once).
 pub fn library_texts() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = vec![];
-    for env in all() {
+    for env in all().iter().chain(adopted()) {
         for t in env.library_texts() {
             if !out.contains(&t) {
                 out.push(t);
@@ -746,6 +765,83 @@ pub fn library_texts_of(kinds: &[&str]) -> Vec<&'static str> {
         .into_iter()
         .filter(|t| library_kind(t).is_some_and(|k| kinds.contains(&k.as_str())))
         .collect()
+}
+
+static ADOPTED: std::sync::Mutex<Vec<&'static Environment>> = std::sync::Mutex::new(Vec::new());
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Serves an environment a project carries (its snapshot) along with the installed ones, so
+/// that the names its libraries give resolve: the registries built from [`library_texts`] are
+/// rebuilt. The same snapshot is adopted once. The caller checks first that it agrees with the
+/// environments served on every name they share (`Workspace::from_environment`).
+pub fn adopt(env: Environment) -> &'static Environment {
+    let mut list = ADOPTED.lock().unwrap_or_else(|e| e.into_inner());
+    let hash = env.hash();
+    if let Some(e) = list.iter().find(|e| e.hash() == hash) {
+        return e;
+    }
+    let e: &'static Environment = Box::leak(Box::new(env));
+    list.push(e);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    e
+}
+
+/// The environments adopted from projects, in the order they were.
+pub fn adopted() -> Vec<&'static Environment> {
+    ADOPTED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Changes each time an environment is adopted: registries built from the library texts
+/// rebuild when it moves ([`Served`]).
+pub fn generation() -> u64 {
+    GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// A registry built from the library texts served, rebuilt when an environment is adopted.
+/// Every version stays alive, so the references it handed out stay valid.
+pub struct Served<T: 'static> {
+    slot: std::sync::RwLock<Option<(u64, &'static T)>>,
+}
+
+impl<T: 'static> Default for Served<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: 'static> Served<T> {
+    pub const fn new() -> Self {
+        Served {
+            slot: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// The registry of the current generation, built by `build` when there is none.
+    pub fn get(&self, build: impl FnOnce() -> T) -> &'static T {
+        let g = generation();
+        if let Some((at, v)) = *self.slot.read().unwrap_or_else(|e| e.into_inner())
+            && at == g
+        {
+            return v;
+        }
+        let mut slot = self.slot.write().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = *slot
+            && at == g
+        {
+            return v;
+        }
+        let v: &'static T = Box::leak(Box::new(build()));
+        *slot = Some((g, v));
+        v
+    }
+
+    /// Whether it was ever built.
+    pub fn is_built(&self) -> bool {
+        self.slot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
 }
 
 /// Whether a library text is one of a built-in environment's (else it comes from the user

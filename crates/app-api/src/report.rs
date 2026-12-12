@@ -462,7 +462,7 @@ fn combination_type(name: &str) -> &str {
 /// grouped by type with their expressions, and the notes behind them.
 pub fn loads_html(model: &Model, f: &Formatter) -> String {
     let t = |k: &str| esc(&f.tr(k, &[]));
-    let ws = crate::workspace::workspace(&model.info.workspace);
+    let ws = crate::workspace::of(model);
     let nbr = ws.combinations_engine == "nbr8681";
     let cases: Vec<core_bim::LoadCase> = model.load_cases.values().cloned().collect();
     let settings = &model.combination_settings;

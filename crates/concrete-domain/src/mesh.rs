@@ -1,8 +1,6 @@
 //! Welded wire mesh (RFC 0011 §7): the mesh series of each region, from catalog files of
 //! `kind = "mesh_series"`: the environments' libraries (RFC 0014), each series id once.
 
-use std::sync::OnceLock;
-
 use serde::{Deserialize, Serialize};
 
 /// The wires one way of a mesh (mm).
@@ -129,10 +127,11 @@ fn built_in() -> Vec<&'static str> {
     environment_files::library_texts_of(&["mesh_series"])
 }
 
-static ALL: OnceLock<(Vec<MeshSeries>, Vec<u64>)> = OnceLock::new();
+static ALL: environment_files::Served<(Vec<MeshSeries>, Vec<u64>)> =
+    environment_files::Served::new();
 
 fn loaded() -> &'static (Vec<MeshSeries>, Vec<u64>) {
-    ALL.get_or_init(|| {
+    ALL.get(|| {
         crate::rebar::load(
             built_in(),
             parse,

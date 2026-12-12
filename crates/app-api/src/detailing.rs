@@ -67,7 +67,7 @@ fn mesh_series_for(
     if !model.detailing.concrete.mesh_for_slabs() {
         return None;
     }
-    let ws = crate::workspace::workspace(&model.info.workspace);
+    let ws = crate::workspace::of(model);
     let region = concrete_domain::rebar::series()
         .iter()
         .rev()

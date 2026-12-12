@@ -227,7 +227,7 @@ pub fn mesh_text(l: &MeshLine, t: &dyn Fn(&str) -> String) -> String {
 /// The name of a plate by its thickness in the model's workspace: "CH 12.5" in Brazil,
 /// `PL 1/2"` in the US, "PL 12" elsewhere.
 pub fn plate_name(model: &Model, t: f64) -> String {
-    plate_name_in(environment::workspace::workspace(&model.info.workspace), t)
+    plate_name_in(environment::workspace::of(model), t)
 }
 
 /// [`plate_name`] in a given workspace: the catalog plate's designation.
@@ -240,7 +240,7 @@ pub fn plate_name_in(ws: &environment::workspace::Workspace, t: f64) -> String {
 
 /// Mass per area (kg/m²) of a plate of thickness `t` (m): the catalog plate's, else steel's.
 fn plate_kg_per_m2(model: &Model, t: f64) -> f64 {
-    environment::workspace::workspace(&model.info.workspace)
+    environment::workspace::of(model)
         .plates()
         .and_then(|s| s.plate(t))
         .map_or(t * STEEL_DENSITY, |p| p.mass_per_m2())

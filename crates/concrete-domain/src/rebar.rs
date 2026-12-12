@@ -3,8 +3,6 @@
 //! `kind = "rebar_series"` (RFC 0014). A series id means one thing: a library giving one that
 //! another environment gives with other values is not served ([`conflicts`]).
 
-use std::sync::OnceLock;
-
 use serde::{Deserialize, Serialize};
 
 /// Steel density (kg/m³) for the mass of a bar, as the rebar standards take it (NBR 7480,
@@ -217,7 +215,8 @@ fn built_in() -> Vec<&'static str> {
     environment_files::library_texts_of(&["rebar_series"])
 }
 
-static ALL: OnceLock<(Vec<RebarSeries>, Vec<u64>)> = OnceLock::new();
+static ALL: environment_files::Served<(Vec<RebarSeries>, Vec<u64>)> =
+    environment_files::Served::new();
 
 /// Loads the series of `texts`, each id once; the texts that cannot be served are returned by
 /// fingerprint.
@@ -252,7 +251,7 @@ pub(crate) fn load<T>(
 }
 
 fn loaded() -> &'static (Vec<RebarSeries>, Vec<u64>) {
-    ALL.get_or_init(|| {
+    ALL.get(|| {
         load(
             built_in(),
             parse,

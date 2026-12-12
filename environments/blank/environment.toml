@@ -30,3 +30,8 @@ holes = "holes.toml"
 [detailing]
 bolt_system = "metric"
 weld_symbols = "iso"
+
+# The building window's choices: a list left out hides its field.
+[building]
+occupancies = ["residential", "office", "commercial", "industrial", "warehouse", "parking", "school", "hospital", "assembly"]
+fire_resistance = [0, 30, 60, 90, 120, 180]

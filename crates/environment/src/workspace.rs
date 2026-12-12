@@ -70,6 +70,9 @@ pub struct Workspace {
     pub holes: HoleCode,
     /// How weld symbols are drawn: `aws` or `iso`.
     pub weld_symbols: &'static str,
+    /// The building window's choices; `None` hides a field.
+    #[serde(skip)]
+    pub building: &'static BuildingChoices,
     /// The bolt system new connections default to (RFC 0010 §1): inch in Brazil (civil
     /// construction) and the United States, metric in Europe and India. A project can change
     /// it (`set_detailing_settings`).
@@ -287,6 +290,7 @@ impl Workspace {
             bolt_series: series(&s.libraries.bolts),
             holes,
             weld_symbols,
+            building: Box::leak(Box::new(building_choices(&s.building)?)),
             bolt_system,
             panel_series: series(&s.libraries.panels),
             rebar_grade: leak(s.materials.rebar.as_deref().unwrap_or("")),
@@ -381,6 +385,54 @@ pub fn find(id: &str) -> Option<&'static Workspace> {
 /// one only serves in-memory models made by code.
 pub fn workspace(id: &str) -> &'static Workspace {
     find(id).unwrap_or(&all()[0])
+}
+
+/// The choices of the building window an environment gives (`[building]`), read into the
+/// model's types; `None` hides the field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BuildingChoices {
+    pub occupancies: Option<Vec<core_bim::Occupancy>>,
+    pub exposure_classes: Option<Vec<u8>>,
+    pub corrosivity: Option<Vec<core_bim::Corrosivity>>,
+    pub protection: Option<Vec<core_bim::CorrosionProtection>>,
+    pub fire_resistance: Option<Vec<u32>>,
+    pub wind_terrain: Option<Vec<u8>>,
+    pub wind_classes: Option<Vec<core_bim::WindClass>>,
+    pub seismic_zones: Option<Vec<u8>>,
+}
+
+fn building_choices(b: &environment_files::BuildingLists) -> Result<BuildingChoices, String> {
+    fn ids<T: serde::de::DeserializeOwned>(
+        key: &str,
+        v: &Option<Vec<String>>,
+    ) -> Result<Option<Vec<T>>, String> {
+        v.as_ref()
+            .map(|v| {
+                v.iter()
+                    .map(|s| {
+                        serde_json::from_value(serde_json::Value::String(s.clone()))
+                            .map_err(|_| format!("[building] {key}: unknown '{s}'"))
+                    })
+                    .collect()
+            })
+            .transpose()
+    }
+    let within = |key: &str, v: &Option<Vec<u8>>, lo: u8, hi: u8| match v {
+        Some(v) if v.iter().any(|x| *x < lo || *x > hi) => {
+            Err(format!("[building] {key}: values from {lo} to {hi}"))
+        }
+        _ => Ok(v.clone()),
+    };
+    Ok(BuildingChoices {
+        occupancies: ids("occupancies", &b.occupancies)?,
+        exposure_classes: within("exposure_classes", &b.exposure_classes, 1, 4)?,
+        corrosivity: ids("corrosivity", &b.corrosivity)?,
+        protection: ids("protection", &b.protection)?,
+        fire_resistance: b.fire_resistance.clone(),
+        wind_terrain: within("wind_terrain", &b.wind_terrain, 1, 5)?,
+        wind_classes: ids("wind_classes", &b.wind_classes)?,
+        seismic_zones: within("seismic_zones", &b.seismic_zones, 0, 4)?,
+    })
 }
 
 /// The snapshot a project records of environment `env` (RFC 0014 §4).

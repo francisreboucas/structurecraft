@@ -69,6 +69,7 @@ pub fn patched(
         serde_json::from_value(v).map_err(|e| format!("building settings: {e}"))?;
     out.validate()?;
     check_materials(&out, ws)?;
+    check_choices(&out, ws)?;
     Ok(out)
 }
 
@@ -87,6 +88,69 @@ pub fn set_building(m: &Model, name: &str, after: &BuildingSettings) -> Option<C
         _ => None,
     };
     Some(Command::SetBuilding { name, settings })
+}
+
+/// Refuses a value the environment's building choices do not offer, and a value for a field
+/// the environment does not have (RFC 0014 §7).
+fn check_choices(b: &BuildingSettings, ws: &crate::workspace::Workspace) -> Result<(), String> {
+    fn one<T: PartialEq + std::fmt::Debug>(
+        field: &str,
+        v: Option<T>,
+        list: &Option<Vec<T>>,
+        env: &str,
+    ) -> Result<(), String> {
+        match (v, list) {
+            (None, _) => Ok(()),
+            (Some(v), Some(l)) if l.contains(&v) => Ok(()),
+            (Some(v), Some(l)) => Err(format!(
+                "{field}: {v:?} is not one of the environment '{env}' ({l:?})"
+            )),
+            (Some(_), None) => Err(format!(
+                "{field}: the environment '{env}' has no such setting"
+            )),
+        }
+    }
+    let c = ws.building;
+    let (d, a) = (&b.durability, &b.actions);
+    one(
+        "system.occupancy",
+        b.system.occupancy,
+        &c.occupancies,
+        ws.id,
+    )?;
+    one(
+        "durability.exposure_class",
+        d.exposure_class,
+        &c.exposure_classes,
+        ws.id,
+    )?;
+    one(
+        "durability.corrosivity",
+        d.corrosivity,
+        &c.corrosivity,
+        ws.id,
+    )?;
+    one("durability.protection", d.protection, &c.protection, ws.id)?;
+    one(
+        "durability.fire_resistance",
+        d.fire_resistance,
+        &c.fire_resistance,
+        ws.id,
+    )?;
+    one(
+        "actions.wind.terrain",
+        a.wind.terrain,
+        &c.wind_terrain,
+        ws.id,
+    )?;
+    one("actions.wind.class", a.wind.class, &c.wind_classes, ws.id)?;
+    one(
+        "actions.seismic_zone",
+        a.seismic_zone,
+        &c.seismic_zones,
+        ws.id,
+    )?;
+    Ok(())
 }
 
 /// Refuses material names the environment does not offer (RFC 0014).
@@ -163,9 +227,15 @@ pub fn suggested(ws: &crate::workspace::Workspace) -> BuildingSettings {
         .map(|g| g.to_string());
     m.electrode = Some("E70XX".into());
     b.system.material = Some(core_bim::SystemMaterial::Concrete);
-    if ws.id == "br-abnt" {
+    // class II, the moderate aggressiveness NBR 6118 takes when none is given, where the
+    // environment has the classes
+    if ws
+        .building
+        .exposure_classes
+        .as_ref()
+        .is_some_and(|c| c.contains(&2))
+    {
         b.durability.exposure_class = Some(2);
-        b.identification.country = "Brasil".into();
     }
     b.criteria.floor_deflection = Some(350.0);
     b.criteria.roof_deflection = Some(250.0);

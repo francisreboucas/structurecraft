@@ -261,6 +261,34 @@ pub struct Spec {
     pub marks: Marks,
     #[serde(default)]
     pub detailing: Detailing,
+    #[serde(default)]
+    pub building: BuildingLists,
+}
+
+/// The choices the building window offers (`[building]`, RFC 0014 §7): a list the
+/// environment does not give hides its field (the aggressiveness classes of NBR 6118, the
+/// terrain categories of NBR 6123…).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildingLists {
+    #[serde(default)]
+    pub occupancies: Option<Vec<String>>,
+    #[serde(default)]
+    pub exposure_classes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub corrosivity: Option<Vec<String>>,
+    #[serde(default)]
+    pub protection: Option<Vec<String>>,
+    /// Required fire resistance, minutes.
+    #[serde(default)]
+    pub fire_resistance: Option<Vec<u32>>,
+    /// Wind by terrain category and size class (NBR 6123): speed, S1 and S3 come with them.
+    #[serde(default)]
+    pub wind_terrain: Option<Vec<u8>>,
+    #[serde(default)]
+    pub wind_classes: Option<Vec<String>>,
+    #[serde(default)]
+    pub seismic_zones: Option<Vec<u8>>,
 }
 
 impl Environment {

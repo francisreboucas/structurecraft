@@ -5,10 +5,7 @@
 use super::*;
 use crate::app::settings::{self, Pane};
 use app_api::building::{self, Storeys};
-use app_api::core_bim::{
-    BuildingSettings, CorrosionProtection, Corrosivity, DefaultJoint, Joining, Occupancy,
-    Stability, SystemMaterial, WindClass,
-};
+use app_api::core_bim::{BuildingSettings, DefaultJoint, Joining, Stability, SystemMaterial};
 
 /// A page of the building window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,21 +380,19 @@ impl StructureApp {
                         sy.material = m;
                     },
                 );
-                settings::setting(
-                    ui,
-                    &t("building.occupancy"),
-                    Some(&t("ui.building.occupancy_hint")),
-                    |ui| {
-                        choice(
-                            ui,
-                            "occupancy",
-                            &mut sy.occupancy,
-                            &Occupancy::ALL,
-                            true,
-                            |v| t(&format!("building.occupancy.{}", building::id_of(&v))),
-                        )
-                    },
-                );
+                // the choices are the environment's (RFC 0014 §7); a list it lacks hides the field
+                if let Some(occ) = &ws.building.occupancies {
+                    settings::setting(
+                        ui,
+                        &t("building.occupancy"),
+                        Some(&t("ui.building.occupancy_hint")),
+                        |ui| {
+                            choice(ui, "occupancy", &mut sy.occupancy, occ, true, |v| {
+                                t(&format!("building.occupancy.{}", building::id_of(&v)))
+                            })
+                        },
+                    );
+                }
                 settings::group(ui, &t("ui.building.group.stability"));
                 for (k, id, v) in [
                     ("building.stability_x", "stab-x", &mut sy.stability_x),
@@ -470,137 +465,122 @@ impl StructureApp {
             }
             Page::Durability => {
                 let du = &mut b.durability;
-                if material.has_concrete() {
+                if material.has_concrete()
+                    && let Some(classes) = &ws.building.exposure_classes
+                {
                     settings::setting(
                         ui,
                         &t("building.exposure_class"),
                         Some(&t("ui.building.exposure_hint")),
                         |ui| {
-                            choice(
-                                ui,
-                                "caa",
-                                &mut du.exposure_class,
-                                &[1, 2, 3, 4],
-                                true,
-                                |v| tr(l, &format!("ui.building.caa{v}")),
-                            )
+                            choice(ui, "caa", &mut du.exposure_class, classes, true, |v| {
+                                tr(l, &format!("ui.building.caa{v}"))
+                            })
                         },
                     );
                 }
-                if material.has_steel() {
+                if material.has_steel()
+                    && let Some(corr) = &ws.building.corrosivity
+                {
                     settings::setting(
                         ui,
                         &t("building.corrosivity"),
                         Some(&t("ui.building.corrosivity_hint")),
                         |ui| {
-                            choice(
-                                ui,
-                                "corr",
-                                &mut du.corrosivity,
-                                &Corrosivity::ALL,
-                                true,
-                                |v| {
-                                    tr(
-                                        l,
-                                        &format!(
-                                            "ui.building.corrosivity.{}",
-                                            format!("{v:?}").to_lowercase()
-                                        ),
-                                    )
-                                },
-                            )
+                            choice(ui, "corr", &mut du.corrosivity, corr, true, |v| {
+                                tr(
+                                    l,
+                                    &format!(
+                                        "ui.building.corrosivity.{}",
+                                        format!("{v:?}").to_lowercase()
+                                    ),
+                                )
+                            })
                         },
                     );
+                }
+                if material.has_steel()
+                    && let Some(prot) = &ws.building.protection
+                {
                     settings::setting(ui, &t("building.protection"), None, |ui| {
-                        choice(
-                            ui,
-                            "prot",
-                            &mut du.protection,
-                            &CorrosionProtection::ALL,
-                            true,
-                            |v| t(&format!("building.protection.{}", building::id_of(&v))),
-                        )
+                        choice(ui, "prot", &mut du.protection, prot, true, |v| {
+                            t(&format!("building.protection.{}", building::id_of(&v)))
+                        })
                     });
                 }
-                settings::setting(
-                    ui,
-                    &t("building.fire_resistance"),
-                    Some(&t("ui.building.fire_hint")),
-                    |ui| {
-                        choice(
-                            ui,
-                            "trrf",
-                            &mut du.fire_resistance,
-                            &[0, 30, 60, 90, 120, 180],
-                            true,
-                            |v| format!("{v} min"),
-                        )
-                    },
-                );
+                if let Some(fire) = &ws.building.fire_resistance {
+                    settings::setting(
+                        ui,
+                        &t("building.fire_resistance"),
+                        Some(&t("ui.building.fire_hint")),
+                        |ui| {
+                            choice(ui, "trrf", &mut du.fire_resistance, fire, true, |v| {
+                                format!("{v} min")
+                            })
+                        },
+                    );
+                }
             }
             Page::Actions => {
                 let a = &mut b.actions;
-                settings::group(ui, &t("ui.building.group.wind"));
                 let w = &mut a.wind;
-                settings::setting(
-                    ui,
-                    &t("building.wind_speed"),
-                    Some(&t("ui.building.wind_speed_hint")),
-                    |ui| opt_number(ui, "v0", &mut w.speed, "m/s", 1.0, l),
-                );
-                settings::setting(
-                    ui,
-                    &t("building.wind_terrain"),
-                    Some(&t("ui.building.terrain_hint")),
-                    |ui| {
-                        choice(ui, "terrain", &mut w.terrain, &[1, 2, 3, 4, 5], true, |v| {
-                            ["I", "II", "III", "IV", "V"][v as usize - 1].to_string()
-                        })
-                    },
-                );
-                settings::setting(
-                    ui,
-                    &t("building.wind_class"),
-                    Some(&t("ui.building.wind_class_hint")),
-                    |ui| {
-                        choice(
+                // wind by terrain category and size class (NBR 6123), when the environment has it
+                if let Some(terrain) = &ws.building.wind_terrain {
+                    settings::group(ui, &t("ui.building.group.wind"));
+                    settings::setting(
+                        ui,
+                        &t("building.wind_speed"),
+                        Some(&t("ui.building.wind_speed_hint")),
+                        |ui| opt_number(ui, "v0", &mut w.speed, "m/s", 1.0, l),
+                    );
+                    settings::setting(
+                        ui,
+                        &t("building.wind_terrain"),
+                        Some(&t("ui.building.terrain_hint")),
+                        |ui| {
+                            choice(ui, "terrain", &mut w.terrain, terrain, true, |v| {
+                                ["I", "II", "III", "IV", "V"][v as usize - 1].to_string()
+                            })
+                        },
+                    );
+                    if let Some(classes) = &ws.building.wind_classes {
+                        settings::setting(
                             ui,
-                            "wclass",
-                            &mut w.class,
-                            &[WindClass::A, WindClass::B, WindClass::C],
-                            true,
-                            |v| format!("{v:?}"),
-                        )
-                    },
-                );
-                settings::setting(
-                    ui,
-                    &t("building.wind_s1"),
-                    Some(&t("ui.building.s1_hint")),
-                    |ui| opt_number(ui, "s1", &mut w.s1, "", 1.0, l),
-                );
-                settings::setting(
-                    ui,
-                    &t("building.wind_s3"),
-                    Some(&t("ui.building.s3_hint")),
-                    |ui| opt_number(ui, "s3", &mut w.s3, "", 1.0, l),
-                );
+                            &t("building.wind_class"),
+                            Some(&t("ui.building.wind_class_hint")),
+                            |ui| {
+                                choice(ui, "wclass", &mut w.class, classes, true, |v| {
+                                    format!("{v:?}")
+                                })
+                            },
+                        );
+                    }
+                    settings::setting(
+                        ui,
+                        &t("building.wind_s1"),
+                        Some(&t("ui.building.s1_hint")),
+                        |ui| opt_number(ui, "s1", &mut w.s1, "", 1.0, l),
+                    );
+                    settings::setting(
+                        ui,
+                        &t("building.wind_s3"),
+                        Some(&t("ui.building.s3_hint")),
+                        |ui| opt_number(ui, "s3", &mut w.s3, "", 1.0, l),
+                    );
+                }
                 settings::group(ui, &t("ui.building.group.other_actions"));
-                settings::setting(
-                    ui,
-                    &t("building.seismic_zone"),
-                    Some(&t("ui.building.seismic_hint")),
-                    |ui| {
-                        choice(
-                            ui,
-                            "seismic",
-                            &mut a.seismic_zone,
-                            &[0, 1, 2, 3, 4],
-                            true,
-                            |v| v.to_string(),
-                        )
-                    },
-                );
+                if let Some(zones) = &ws.building.seismic_zones {
+                    settings::setting(
+                        ui,
+                        &t("building.seismic_zone"),
+                        Some(&t("ui.building.seismic_hint")),
+                        |ui| {
+                            choice(ui, "seismic", &mut a.seismic_zone, zones, true, |v| {
+                                v.to_string()
+                            })
+                        },
+                    );
+                }
                 settings::setting(
                     ui,
                     &t("building.temperature"),

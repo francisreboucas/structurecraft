@@ -18,6 +18,9 @@ pub enum EnvCmd {
     /// Admits an environment folder (or an id) as the app would and lists every refusal with its
     /// file and code. Exit code 2 when it is refused.
     Validate { target: String },
+    /// What differs from environment A to B: files, sections, materials and bars offered,
+    /// codes, combinations and parameters (the same diff `project env update` shows).
+    Diff { a: String, b: String },
     /// Makes a new environment, blank or based on another (a copy that is independent from then
     /// on), in your environments folder or `--dir`. `--libraries` adds the tables of a folder
     /// (official manufacturer tables, an office's materials): each goes to the slot its kind
@@ -276,6 +279,20 @@ pub fn run(cmd: &EnvCmd, locale: &str, json: bool) -> Result<ExitCode, ApiError>
                     print_refusals(&refusals, json);
                     return Ok(ExitCode::from(2));
                 }
+            }
+        }
+        EnvCmd::Diff { a, b } => {
+            let get = |id: &str| {
+                workspace::find(id).ok_or_else(|| ApiError::Other(format!("ENV_UNKNOWN: '{id}'")))
+            };
+            let d = workspace::diff(get(a)?, get(b)?);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&d).unwrap_or_default());
+            } else if d.is_empty() {
+                println!("{a} and {b} are the same");
+            } else {
+                println!("{a} → {b}");
+                print_diff(&d);
             }
         }
         EnvCmd::Dir => {

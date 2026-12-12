@@ -125,6 +125,8 @@ pub(crate) struct HomeState {
     templates_at: Option<(Instant, Option<PathBuf>)>,
     /// Example thumbnails, rendered once each.
     example_thumbs: HashMap<usize, Option<egui::TextureHandle>>,
+    /// What the last environment action did (a folder made, or why not).
+    env_note: Option<(String, bool)>,
 }
 
 impl HomeState {
@@ -170,6 +172,10 @@ enum Do {
     PickTemplates,
     HideSteps,
     List(bool),
+    /// The environment new projects are made in.
+    Environment(String),
+    /// Makes an environment of one's own based on this one (RFC 0014 §3).
+    BasedOn(String),
 }
 
 impl StructureApp {
@@ -393,6 +399,24 @@ impl StructureApp {
                 }
             }
             Do::HideSteps => self.home.prefs.steps_hidden = true,
+            Do::Environment(id) => self.new_workspace = id,
+            Do::BasedOn(from) => {
+                let l = self.locale;
+                self.home.env_note = Some(match based_on(&from) {
+                    Ok(dir) => {
+                        reveal(&dir);
+                        (
+                            tra(
+                                l,
+                                "ui.home.env_made",
+                                &[("dir", &dir.display().to_string())],
+                            ),
+                            false,
+                        )
+                    }
+                    Err(e) => (e, true),
+                });
+            }
             Do::List(on) => self.home.prefs.list = on,
         }
     }
@@ -430,6 +454,10 @@ impl StructureApp {
         .clicked()
         {
             todo = Some(Do::Run(Action::Open));
+        }
+        ui.add_space(18.0);
+        if let Some(d) = self.home_environments(ui) {
+            todo = Some(d);
         }
         if !self.home.prefs.steps_hidden {
             ui.add_space(18.0);
@@ -473,6 +501,55 @@ impl StructureApp {
                 }
             }
         });
+        todo
+    }
+
+    /// The environments new projects can be made in (RFC 0014 §7): each with its origin, the
+    /// folders that were refused with why, and the *Blank* and *Based on…* actions.
+    fn home_environments(&mut self, ui: &mut Ui) -> Option<Do> {
+        use app_api::environment::files::{self, Origin};
+        let l = self.locale;
+        let t = crate::theme::of(ui);
+        let mut todo = None;
+        caption(ui, &tr(l, "ui.home.environments"));
+        for w in app_api::workspace::all() {
+            let origin = match &w.environment.origin {
+                Origin::BuiltIn => tr(l, "ui.home.env_builtin"),
+                Origin::Folder(_) => tr(l, "ui.home.env_folder"),
+                Origin::Snapshot => tr(l, "ui.home.env_snapshot"),
+            };
+            let on = self.new_workspace == w.id;
+            let r = ui
+                .selectable_label(on, w.title_in(l.tag()))
+                .on_hover_text(format!(
+                    "{} · {} · {}",
+                    w.id, origin, w.environment.spec.status
+                ));
+            if r.clicked() {
+                todo = Some(Do::Environment(w.id.to_string()));
+            }
+        }
+        for (dir, refusals) in files::refused() {
+            let why: Vec<String> = refusals.iter().map(|r| r.to_string()).collect();
+            ui.label(
+                RichText::new(tra(l, "ui.home.env_refused", &[("dir", dir)]))
+                    .small()
+                    .color(t.warn),
+            )
+            .on_hover_text(why.join("\n"));
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button(tr(l, "ui.home.env_blank")).clicked() {
+                todo = Some(Do::Environment("blank".into()));
+            }
+            if ui.small_button(tr(l, "ui.home.env_based_on")).clicked() {
+                todo = Some(Do::BasedOn(self.new_workspace.clone()));
+            }
+        });
+        if let Some((note, bad)) = &self.home.env_note {
+            let c = if *bad { t.warn } else { t.text_faint };
+            ui.label(RichText::new(note).small().color(c));
+        }
         todo
     }
 
@@ -1010,6 +1087,32 @@ impl StructureApp {
 
 /// An example as an unsaved project: in `workspace` when it builds there, else in the
 /// workspace it was written for.
+/// Makes an environment of one's own based on `from` in the user's environments folder, under
+/// the first free id `<from>-office`, `<from>-office-2`…: an independent copy to edit as text
+/// (served from the next start).
+fn based_on(from: &str) -> Result<PathBuf, String> {
+    use app_api::environment::files;
+    let src = files::find(from).ok_or_else(|| format!("unknown environment '{from}'"))?;
+    let dir = files::user_dir().ok_or("no configuration folder found: set STCAD_HOME")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let id = (1..)
+        .map(|n| {
+            if n == 1 {
+                format!("{}-office", src.spec.id)
+            } else {
+                format!("{}-office-{n}", src.spec.id)
+            }
+        })
+        .find(|id| files::find(id).is_none() && !dir.join(id).exists())
+        .expect("a free id");
+    files::create(&dir, &id, src, &[]).map_err(|r| {
+        r.iter()
+            .map(|r| r.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
 pub(crate) fn example_session(i: usize, workspace: &str, locale: Locale) -> Option<Session> {
     let (_, key, files) = EXAMPLES.get(i)?;
     let mut cmds: Vec<Command> = vec![];

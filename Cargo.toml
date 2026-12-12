@@ -44,6 +44,7 @@ deliverables = { path = "crates/deliverables" }
 app-api = { path = "crates/app-api" }
 mcp-server = { path = "crates/mcp-server" }
 solids = { path = "crates/solids" }
+nonlinear-truss = { path = "crates/nonlinear-truss" }
 python = { path = "crates/python" }
 render3d = { path = "crates/render3d" }
 

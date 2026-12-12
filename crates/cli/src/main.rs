@@ -14,8 +14,10 @@ use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, r
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod env;
+mod modal;
 mod plugin;
 mod script;
+mod truss;
 
 #[derive(Parser)]
 #[command(
@@ -33,7 +35,8 @@ struct Cli {
     /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
-    /// Solver: frame (3D frame, fixed bases; default), frame-pinned, simple (didactic).
+    /// Solver: frame (3D frame, fixed bases; default), frame-pinned, frame-pdelta and
+    /// frame-pinned-pdelta (second order), simple (didactic).
     #[arg(long, global = true, default_value = "frame")]
     solver: String,
     #[command(subcommand)]
@@ -277,6 +280,10 @@ enum Cmd {
     Analyze {
         file: PathBuf,
     },
+    /// Modal analysis of the 3D frame (periods, frequencies, mass participation); with
+    /// --spectrum, a response spectrum analysis (NBR 15421, Eurocode 8, ASCE 7 or a table)
+    /// combined with CQC or SRSS. Exit status 1 when no mode is found.
+    Modal(modal::ModalArgs),
     /// Design code checks.
     Check {
         file: PathBuf,
@@ -344,6 +351,10 @@ enum Cmd {
     /// Python scripts on a project, with the embedded interpreter (`import structurecraft`).
     #[command(subcommand)]
     Script(script::ScriptCmd),
+    /// Nonlinear truss analysis with path following (large displacements, plasticity) on a
+    /// standalone JSON model.
+    #[command(subcommand)]
+    Truss(truss::TrussCmd),
 }
 
 #[derive(Subcommand)]
@@ -1049,6 +1060,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             )?;
         }
         Cmd::Script(c) => return script::run(c),
+        Cmd::Truss(c) => return truss::run(c, cli.json),
         Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Env(c) => return env::run(c, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Project(c) => return env::run_project(c, cli.json),
@@ -2538,6 +2550,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, out) = open(cli, file)?;
             let issues = s.validate();
             out.print(&issues, || report::issues_text(&issues, &out.fmt));
+        }
+        Cmd::Modal(a) => {
+            let (s, out) = open(cli, &a.file)?;
+            return modal::run(&s, a, out.json);
         }
         Cmd::Analyze { file } => {
             let (mut s, out) = open(cli, file)?;

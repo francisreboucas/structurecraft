@@ -1,0 +1,18 @@
+[package]
+name = "nonlinear-truss"
+description = "Geometrically and materially nonlinear truss solver with path following: a port of TrussPy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

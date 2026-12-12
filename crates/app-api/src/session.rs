@@ -251,13 +251,20 @@ impl AnalysisJob {
         let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
         let combos = &self.combinations;
         let results = match self.solver {
-            SolverKind::Frame => FrameSolver {
-                pinned_bases: false,
+            SolverKind::Frame
+            | SolverKind::FramePinned
+            | SolverKind::FramePDelta
+            | SolverKind::FramePinnedPDelta => FrameSolver {
+                pinned_bases: matches!(
+                    self.solver,
+                    SolverKind::FramePinned | SolverKind::FramePinnedPDelta
+                ),
+                second_order: matches!(
+                    self.solver,
+                    SolverKind::FramePDelta | SolverKind::FramePinnedPDelta
+                ),
             }
             .solve(&am, &loads, combos),
-            SolverKind::FramePinned => {
-                FrameSolver { pinned_bases: true }.solve(&am, &loads, combos)
-            }
             SolverKind::SimpleSpan => SimpleSpanSolver.solve(&am, &loads, combos),
         };
         FinishedAnalysis {
@@ -282,6 +289,12 @@ pub enum SolverKind {
     Frame,
     /// Linear 3D frame, pinned column bases.
     FramePinned,
+    /// 3D frame with second-order effects (P-Delta), fixed column bases.
+    #[serde(rename = "frame-pdelta")]
+    FramePDelta,
+    /// 3D frame with second-order effects (P-Delta), pinned column bases.
+    #[serde(rename = "frame-pinned-pdelta")]
+    FramePinnedPDelta,
     /// Simply supported beams and load take-down (didactic comparison).
     SimpleSpan,
 }
@@ -292,9 +305,11 @@ impl std::str::FromStr for SolverKind {
         match s.to_ascii_lowercase().as_str() {
             "frame" | "frame3d" | "fixed" => Ok(Self::Frame),
             "frame-pinned" | "pinned" => Ok(Self::FramePinned),
+            "frame-pdelta" | "pdelta" | "p-delta" => Ok(Self::FramePDelta),
+            "frame-pinned-pdelta" => Ok(Self::FramePinnedPDelta),
             "simple" | "simple-span" => Ok(Self::SimpleSpan),
             other => Err(format!(
-                "unknown solver '{other}' (frame, frame-pinned, simple)"
+                "unknown solver '{other}' (frame, frame-pinned, frame-pdelta, frame-pinned-pdelta, simple)"
             )),
         }
     }
@@ -3685,6 +3700,54 @@ impl Session {
         self.analysis.as_deref().expect("just computed")
     }
 
+    /// Modal analysis of the current model (3D frame; the bases follow the solver setting):
+    /// the `modes` lowest modes, with the gravity loads of `mass_source` (case, factor) over g
+    /// as the mass. An empty source takes every permanent case at 1.0, and the self weight
+    /// when it is on.
+    pub fn modal(
+        &self,
+        modes: usize,
+        mass_source: Vec<(String, f64)>,
+    ) -> analysis_engine::dynamics::ModalResults {
+        let m = &self.doc.model;
+        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
+        let mass_source = if mass_source.is_empty() {
+            self.default_mass_source()
+        } else {
+            mass_source
+        };
+        analysis_engine::dynamics::modal(
+            &am,
+            &loads,
+            &analysis_engine::dynamics::ModalOptions {
+                modes,
+                pinned_bases: matches!(
+                    self.solver,
+                    SolverKind::FramePinned | SolverKind::FramePinnedPDelta
+                ),
+                mass_source,
+            },
+        )
+    }
+
+    /// The mass source [`Session::modal`] takes by default: the permanent cases at 1.0, and
+    /// the self-weight case `G` when the self weight is on.
+    pub fn default_mass_source(&self) -> Vec<(String, f64)> {
+        let mut source: Vec<(String, f64)> = self
+            .doc
+            .model
+            .load_cases
+            .values()
+            .filter(|c| c.nature == core_bim::LoadNature::Permanent)
+            .map(|c| (c.id.clone(), 1.0))
+            .collect();
+        if self.self_weight && !source.iter().any(|(c, _)| c == "G") {
+            source.push(("G".into(), 1.0));
+        }
+        source
+    }
+
     fn invalidate_analysis(&mut self) {
         self.analysis = None;
         self.analysis_epoch = next_epoch();
@@ -4928,6 +4991,46 @@ mod tests {
         s.set_solver(SolverKind::SimpleSpan);
         let checks = s.check("nbr8800").unwrap();
         assert!(checks.iter().any(|c| c.check == "check.bending"));
+    }
+
+    /// Modal analysis and P-Delta run on a project: the default mass source is the
+    /// permanent cases with the self weight, more mass lowers the frequencies, and the
+    /// second-order analysis moves the frame further than the first-order one.
+    #[test]
+    fn modal_and_p_delta_run_on_a_project() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let source = s.default_mass_source();
+        assert!(
+            source.iter().any(|(c, f)| c == "G" && *f == 1.0),
+            "{source:?}"
+        );
+        assert!(!source.iter().any(|(c, _)| c == "Q"));
+        let m = s.modal(4, vec![]);
+        assert_eq!(m.modes.len(), 4, "{:?}", m.warnings);
+        assert!(m.modes.windows(2).all(|w| w[0].frequency <= w[1].frequency));
+        let heavier = s.modal(4, vec![("G".into(), 1.0), ("Q".into(), 0.3)]);
+        assert!(heavier.modes[0].frequency < m.modes[0].frequency);
+
+        let sway = |s: &mut Session| -> f64 {
+            s.analyze()
+                .nodes
+                .iter()
+                .map(|n| n.u[0].abs().max(n.u[1].abs()))
+                .fold(0.0, f64::max)
+        };
+        let first = sway(&mut s);
+        s.set_solver(SolverKind::FramePDelta);
+        let second = sway(&mut s);
+        assert!(s.analyze().solver.contains("P-Delta"));
+        assert!(
+            second >= first && second < 1.5 * first,
+            "{first} → {second}"
+        );
+        assert_eq!("p-delta".parse::<SolverKind>(), Ok(SolverKind::FramePDelta));
     }
 
     #[test]

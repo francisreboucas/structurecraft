@@ -792,7 +792,11 @@ mod tests {
             limit_state: LimitState::Uls,
             factors: vec![("Q".into(), 1.0)],
         };
-        let r = FrameSolver { pinned_bases: true }.solve(&am, &loads, &[combo]);
+        let r = FrameSolver {
+            pinned_bases: true,
+            ..Default::default()
+        }
+        .solve(&am, &loads, &[combo]);
         let x = r
             .members
             .iter()

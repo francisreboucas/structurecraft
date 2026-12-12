@@ -959,6 +959,16 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 "ui.rb.solver_pinned_short",
             ),
             (
+                K::FramePDelta,
+                "ui.rb.solver_pdelta",
+                "ui.rb.solver_pdelta_short",
+            ),
+            (
+                K::FramePinnedPDelta,
+                "ui.rb.solver_pinned_pdelta",
+                "ui.rb.solver_pinned_pdelta_short",
+            ),
+            (
                 K::SimpleSpan,
                 "ui.rb.solver_simple",
                 "ui.rb.solver_simple_short",

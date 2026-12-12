@@ -62,12 +62,23 @@ impl StructureApp {
             self.selected = self.multi.iter().next().copied();
         }
         let has = !self.multi.is_empty();
-        if has && self.ribbon_tab != ribbon::Tab::Selection && self.tab_before_selection.is_none() {
+        // in a stage the stage's task tab stays in front (its tools act on the selection);
+        // the contextual Selection tab is one click away
+        let follow = self.stage.is_none();
+        if has
+            && follow
+            && self.ribbon_tab != ribbon::Tab::Selection
+            && self.tab_before_selection.is_none()
+        {
             self.tab_before_selection = Some(self.ribbon_tab);
             self.ribbon_tab = ribbon::Tab::Selection;
         } else if !has {
             if self.ribbon_tab == ribbon::Tab::Selection {
-                self.ribbon_tab = self.tab_before_selection.unwrap_or_default();
+                self.ribbon_tab = self.tab_before_selection.unwrap_or(if follow {
+                    ribbon::Tab::Model
+                } else {
+                    ribbon::Tab::Stage
+                });
             }
             self.tab_before_selection = None;
         }
@@ -595,6 +606,11 @@ impl StructureApp {
             placing: matches!(self.tool, Tool::Place(_)),
             title: &self.title,
             logo: Some(logo),
+            stage: self.stage,
+            stage_status: &self.stage_status,
+            disciplines: &self.disciplines,
+            code_disciplines: &self.code_disciplines,
+            components_open: self.panel_open(Panel::Components),
         };
         if let Some(action) = ribbon::show(ui, &mut self.ribbon_tab, &state) {
             let ctx = ui.ctx().clone();
@@ -744,6 +760,13 @@ impl StructureApp {
             Action::ShowPanel(p) => self.request_panel(PanelOp::Show(p)),
             Action::TogglePanel(p) => self.request_panel(PanelOp::Toggle(p)),
             Action::Layout(l) => self.request_panel(PanelOp::Layout(l)),
+            Action::Stage(s) => self.request_stage(s, ctx),
+            Action::NextStage => self.step_stage(true, ctx),
+            Action::PrevStage => self.step_stage(false, ctx),
+            Action::ResetStage => self.reset_stage(),
+            Action::DesignReinforcement => self.design_reinforcement(),
+            Action::ExportBarSchedule => self.export_bar_schedule(),
+            Action::ExportMaterialList => self.export_material_list(),
             Action::ConnectAgent => self.connect_open = true,
             Action::View(v) => self.cam.set_view(v),
             Action::Fit => {

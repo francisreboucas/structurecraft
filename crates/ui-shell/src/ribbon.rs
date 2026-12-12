@@ -17,8 +17,10 @@
 
 use std::path::PathBuf;
 
+use app_api::components::Discipline;
 use app_api::core_bim::{Id, MaterialFamily, MemberKind};
 use app_api::i18n::{Locale, UnitSystem};
+use app_api::stages::{StageId, StageStatus};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, Ui, vec2};
 
 use crate::app::{Layout as DockLayout, Panel};
@@ -27,8 +29,13 @@ use crate::icons::{self, Badge, Icon, IconSize, Tones};
 use crate::view2d::ViewKind;
 use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
 
+mod stage_tabs;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
+    /// The task tab of the current stage (RFC 0015): the stage's common groups, then each
+    /// domain's. Shown instead of Model, Steel, Concrete and Analyze outside Free mode.
+    Stage,
     #[default]
     Model,
     /// Steel members (like the Steel tab of Tekla or ProStructures).
@@ -93,6 +100,17 @@ pub struct State<'a> {
     pub title: &'a str,
     /// The app icon at the start of the title row.
     pub logo: Option<egui::TextureId>,
+    /// The current stage of the workflow (RFC 0015); `None` is Free mode (every tab).
+    pub stage: Option<StageId>,
+    /// The status of each stage, for the stage bar.
+    pub stage_status: &'a [StageStatus],
+    /// The domains the project uses, in `Discipline::ALL` order: each adds its groups to the
+    /// stage's tab.
+    pub disciplines: &'a [Discipline],
+    /// The domain of each design code ("nbr8800" → steel).
+    pub code_disciplines: &'a [(&'static str, Discipline)],
+    /// Connections are offered in the components panel (it is open).
+    pub components_open: bool,
 }
 
 const BIG_H: f32 = 68.0;
@@ -665,23 +683,55 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
         }
     });
 
+    // ---- the stages of the workflow (RFC 0015), with their status
+    if st.has_session && !st.backstage {
+        let bar = crate::stage_bar::State {
+            locale: l,
+            stage: st.stage,
+            status: st.stage_status,
+        };
+        if let Some(a) = crate::stage_bar::show(ui, &bar) {
+            out = Some(a);
+        }
+        ui.add_space(2.0);
+    }
+
     // ---- File · tabs · search, help, collapse
+    // In a stage, its task tab replaces the tabs by material and by step (Model, Steel,
+    // Concrete, Analyze); View and Collaborate stay in every stage.
+    let stage_title = st.stage.map(|s| t(s.label()));
+    let tabs: Vec<(Tab, String, usize)> = match &stage_title {
+        Some(title) => vec![
+            (Tab::Stage, title.clone(), 0),
+            (Tab::View, t("ui.ribbon.tab.view"), 0),
+            (
+                Tab::Collaborate,
+                t("ui.ribbon.tab.collaborate"),
+                st.proposals,
+            ),
+        ],
+        None => vec![
+            (Tab::Model, t("ui.ribbon.tab.model"), 0),
+            (Tab::Steel, t("ui.ribbon.tab.steel"), 0),
+            (Tab::Concrete, t("ui.ribbon.tab.concrete"), 0),
+            (Tab::Analyze, t("ui.ribbon.tab.analyze"), 0),
+            (Tab::View, t("ui.ribbon.tab.view"), 0),
+            (
+                Tab::Collaborate,
+                t("ui.ribbon.tab.collaborate"),
+                st.proposals,
+            ),
+        ],
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
         ui.add_space(4.0);
         file_button(ui, st, &mut out);
         ui.add_space(6.0);
-        for (tb, key, count) in [
-            (Tab::Model, "ui.ribbon.tab.model", 0),
-            (Tab::Steel, "ui.ribbon.tab.steel", 0),
-            (Tab::Concrete, "ui.ribbon.tab.concrete", 0),
-            (Tab::Analyze, "ui.ribbon.tab.analyze", 0),
-            (Tab::View, "ui.ribbon.tab.view", 0),
-            (Tab::Collaborate, "ui.ribbon.tab.collaborate", st.proposals),
-        ] {
+        for (tb, label, count) in tabs {
             let r = tab_title(
                 ui,
-                &t(key),
+                &label,
                 count,
                 *tab == tb && !st.collapsed && !st.backstage,
             );
@@ -732,6 +782,10 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 ui.set_min_height(BIG_H + 18.0);
                 ui.add_space(4.0);
                 match tab {
+                    Tab::Stage => match st.stage {
+                        Some(stage) => stage_tabs::show(ui, st, stage, &mut out),
+                        None => model_tab(ui, st, &mut out),
+                    },
                     Tab::Model => model_tab(ui, st, &mut out),
                     Tab::Steel => material_tab(ui, st, MaterialFamily::Steel, &mut out),
                     Tab::Concrete => material_tab(ui, st, MaterialFamily::Concrete, &mut out),
@@ -784,6 +838,13 @@ fn search_box(ui: &mut Ui, hint: &str) -> Response {
 }
 
 fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    building_group(ui, st, out);
+    levels_group(ui, st, out);
+    loads_group(ui, st, out);
+    edit_group(ui, st, out);
+}
+
+fn building_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
@@ -799,6 +860,12 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
+}
+
+fn levels_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
     let launched = group(
         ui,
         &t("ui.ribbon.group.levels"),
@@ -826,6 +893,12 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     if launched.is_some() {
         *out = launched;
     }
+}
+
+fn loads_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
     group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
         fire(
             big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
@@ -850,6 +923,11 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         }
         stack(ui, entries, out);
     });
+}
+
+fn edit_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
     group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
         fire(
             big(
@@ -950,6 +1028,37 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
     group(ui, &t("ui.ribbon.group.analysis"), None, |ui| {
+        solver_button(ui, st, out);
+        fire(
+            big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false),
+            Action::ShowAnalysis,
+            out,
+        );
+    });
+    let launched = group(
+        ui,
+        &t("ui.ribbon.group.design"),
+        Some(Action::ShowChecks(None)),
+        |ui| {
+            for id in st.codes.iter().copied() {
+                code_button(ui, st, id, out);
+            }
+            all_checks_button(ui, st, out);
+        },
+    );
+    if launched.is_some() {
+        *out = launched;
+    }
+    diagrams_group(ui, st, out);
+    results_group(ui, st, out);
+}
+
+/// The solver menu: which analysis the model gets.
+fn solver_button(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
+    {
         use app_api::SolverKind as K;
         let solvers = [
             (K::Frame, "ui.rb.solver_frame", "ui.rb.solver_frame_short"),
@@ -997,47 +1106,52 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 }
             }
         });
-        fire(
-            big(ui, Icon::Analyze, None, &t("ui.rb.results"), s, false),
-            Action::ShowAnalysis,
-            out,
-        );
-    });
-    let launched = group(
-        ui,
-        &t("ui.ribbon.group.design"),
-        Some(Action::ShowChecks(None)),
-        |ui| {
-            for id in &st.codes {
-                let alias = id.split(':').next().unwrap_or(id);
-                let (icon, label) = match alias {
-                    "nbr8800" => (Icon::CheckSteel, t("ui.rb.check_steel")),
-                    "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
-                    other => (Icon::Utilization, other.to_uppercase()),
-                };
-                fire(
-                    big(ui, icon, None, &label, s, st.checks_filter == Some(alias)),
-                    Action::ShowChecks(Some(alias)),
-                    out,
-                );
-            }
-            fire(
-                big(
-                    ui,
-                    Icon::Utilization,
-                    None,
-                    &t("ui.rb.all_checks"),
-                    s,
-                    st.checks_filter.is_none() && st.open_panels.contains(&Panel::Checks),
-                ),
-                Action::ShowChecks(None),
-                out,
-            );
-        },
-    );
-    if launched.is_some() {
-        *out = launched;
     }
+}
+
+/// The check button of one design code ("Verificar aço").
+fn code_button(ui: &mut Ui, st: &State, id: &'static str, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let alias: &'static str = id.split(':').next().unwrap_or(id);
+    let (icon, label) = match alias {
+        "nbr8800" => (Icon::CheckSteel, t("ui.rb.check_steel")),
+        "nbr6118" => (Icon::CheckConcrete, t("ui.rb.check_concrete")),
+        other => (Icon::Utilization, other.to_uppercase()),
+    };
+    fire(
+        big(
+            ui,
+            icon,
+            None,
+            &label,
+            st.has_session,
+            st.checks_filter == Some(alias),
+        ),
+        Action::ShowChecks(Some(alias)),
+        out,
+    );
+}
+
+fn all_checks_button(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    fire(
+        big(
+            ui,
+            Icon::Utilization,
+            None,
+            &tr(st.locale, "ui.rb.all_checks"),
+            st.has_session,
+            st.checks_filter.is_none() && st.open_panels.contains(&Panel::Checks),
+        ),
+        Action::ShowChecks(None),
+        out,
+    );
+}
+
+fn diagrams_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
     let launched = group(
         ui,
         &t("ui.ribbon.group.diagrams"),
@@ -1066,20 +1180,36 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     if launched.is_some() {
         *out = launched;
     }
+}
+
+fn issues_button(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let t = |k: &str| tr(st.locale, k);
+    let issues = if st.issues > 0 {
+        format!("{}|({})", t("ui.rb.issues"), st.issues)
+    } else {
+        t("ui.rb.issues")
+    };
+    fire(
+        big(ui, Icon::Validate, None, &issues, st.has_session, false),
+        Action::ShowIssues,
+        out,
+    );
+}
+
+fn results_group(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let t = |k: &str| tr(st.locale, k);
     group(ui, &t("ui.ribbon.group.results"), None, |ui| {
         color_menu(ui, st, out);
-        let issues = if st.issues > 0 {
-            format!("{}|({})", t("ui.rb.issues"), st.issues)
-        } else {
-            t("ui.rb.issues")
-        };
+        issues_button(ui, st, out);
         fire(
-            big(ui, Icon::Validate, None, &issues, s, false),
-            Action::ShowIssues,
-            out,
-        );
-        fire(
-            big(ui, Icon::Report, None, &t("ui.rb.report"), s, false),
+            big(
+                ui,
+                Icon::Report,
+                None,
+                &t("ui.rb.report"),
+                st.has_session,
+                false,
+            ),
             Action::ExportReport,
             out,
         );

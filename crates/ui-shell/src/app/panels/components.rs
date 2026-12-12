@@ -792,8 +792,13 @@ impl StructureApp {
                 // disciplines, then their groups; empty ones (concrete, for now) are not shown
                 let mut shown_any = false;
                 for disc in Discipline::ALL {
+                    // in a stage, only the domains the project uses (RFC 0015)
+                    if !self.stage_shows_discipline(disc) {
+                        continue;
+                    }
                     let groups: Vec<(Category, Vec<&'static Item>)> = disc
                         .categories()
+                        .filter(|cat| self.stage_shows_category(*cat))
                         .map(|cat| {
                             let items = components::items()
                                 .iter()

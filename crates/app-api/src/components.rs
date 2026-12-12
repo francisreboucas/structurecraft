@@ -35,7 +35,7 @@ pub const NON_STRUCTURAL: &str = analysis_engine::NON_STRUCTURAL_EXT;
 /// Every item lives in one discipline (its groups all belong to it), and the catalog numbers
 /// are reserved by discipline so that new items keep their neighbours' numbers:
 /// steel 1000–1999, concrete 2000–2999, general 3000–3999.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Discipline {
     /// Details of the steel structure: connections, bases, bracing.
@@ -54,6 +54,14 @@ impl Discipline {
             Discipline::Steel => "comp.disc.steel",
             Discipline::Concrete => "comp.disc.concrete",
             Discipline::General => "comp.disc.general",
+        }
+    }
+    /// i18n key of the short name, for a domain's group inside a stage ("Aço").
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Discipline::Steel => "disc.steel",
+            Discipline::Concrete => "disc.concrete",
+            Discipline::General => "disc.general",
         }
     }
     /// Its groups, in panel order.
@@ -121,6 +129,16 @@ impl Category {
             Category::SteelPlugins | Category::ConcretePlugins | Category::GeneralPlugins => {
                 "comp.cat.plugins"
             }
+        }
+    }
+    /// Items that join elements (connections, splices, bases): the Detailing stage shows
+    /// them; the others are assemblies, shown in the Structure stage (RFC 0015 §3). Plugin
+    /// groups show in both.
+    pub fn joins(self) -> Option<bool> {
+        match self {
+            Category::Splices | Category::Connections | Category::Bases => Some(true),
+            Category::SteelPlugins | Category::ConcretePlugins | Category::GeneralPlugins => None,
+            _ => Some(false),
         }
     }
     pub fn discipline(self) -> Discipline {

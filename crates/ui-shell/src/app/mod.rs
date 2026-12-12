@@ -36,6 +36,7 @@ mod placing;
 mod preferences;
 mod section_preview;
 mod settings;
+mod stages;
 mod table;
 mod windows;
 pub mod workspace;
@@ -345,6 +346,22 @@ pub struct StructureApp {
     grip3d: Option<viewport::GripDrag>,
     /// The app hosting MCP for the open project (agents relay through `stcad mcp`).
     mcp_host: Option<mcp_server::host::Host>,
+    /// The stage of the workflow (RFC 0015); `None` is Free mode.
+    stage: Option<app_api::stages::StageId>,
+    /// A stage change asked for, applied at the start of the next frame.
+    stage_request: Option<Option<app_api::stages::StageId>>,
+    /// Go to the first unfinished stage once the project just opened is analysed.
+    stage_open_pending: bool,
+    /// The status of each stage, and what it was computed from (revision, checks, running,
+    /// issues).
+    stage_status: Vec<app_api::stages::StageStatus>,
+    stage_status_key: Option<(u64, u64, bool, Option<u64>)>,
+    /// Each stage's panels and display as the user left them.
+    stage_docks: HashMap<&'static str, egui_dock::DockState<Panel>>,
+    stage_views: HashMap<&'static str, ViewOptions>,
+    /// The domains the project uses, and the domain of each design code.
+    disciplines: Vec<app_api::components::Discipline>,
+    code_disciplines: Vec<(&'static str, app_api::components::Discipline)>,
 }
 
 /// Command-line options: `structurecraft [project.stcad] [--lang pt-BR|en-US]`.
@@ -520,8 +537,18 @@ impl StructureApp {
             about_open: false,
             connect_open: false,
             mcp_host: None,
+            stage: Some(app_api::stages::StageId::Structure),
+            stage_request: None,
+            stage_open_pending: false,
+            stage_status: Vec::new(),
+            stage_status_key: None,
+            stage_docks: HashMap::new(),
+            stage_views: HashMap::new(),
+            disciplines: Vec::new(),
+            code_disciplines: Vec::new(),
             grip3d: None,
         };
+        app.load_stage_settings(&get);
         if let Some(f) = args.file {
             app.open_path(&f);
         } else if app.home.prefs.reopen_last
@@ -669,6 +696,9 @@ impl StructureApp {
         self.ghost_model = None;
         self.fit_pending = true;
         self.building_applied();
+        // the workflow opens at the project's first unfinished stage, once it is analysed
+        self.stage_status_key = None;
+        self.stage_open_pending = true;
     }
 
     /// Whether the analysis of the current revision is still running (results and checks on
@@ -1001,6 +1031,7 @@ impl eframe::App for StructureApp {
         {
             storage.set_string(workspace::STORAGE_KEY, json);
         }
+        self.save_stage_settings(storage);
         storage.set_string(COMPONENTS_SEEN_KEY, "1".into());
         storage.set_string("workspace", self.new_workspace.clone());
         storage.set_string(placing::STORAGE_KEY, self.placing.to_json());
@@ -1040,6 +1071,8 @@ impl eframe::App for StructureApp {
         self.poll_agents(&ctx);
         self.shortcuts(&ctx);
         self.sync_checks(&ctx);
+        self.sync_stages();
+        self.apply_stage_request();
         self.sync_ghost();
         self.follow_selection();
         self.follow_selection_in_navigator();

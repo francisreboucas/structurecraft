@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use app_api::core_bim::{Id, MaterialFamily, MemberKind};
 use app_api::i18n::{Locale, UnitSystem};
+use app_api::stages::StageId;
 use egui::{Key, KeyboardShortcut, Modifiers, ThemePreference};
 
 use crate::app::{Layout, Panel};
@@ -124,6 +125,19 @@ pub enum Action {
     /// The level above / below the current plan (or the 3D view's active level).
     LevelUp,
     LevelDown,
+    /// Go to a stage of the workflow (RFC 0015), or to Free mode (`None`). View state only.
+    Stage(Option<StageId>),
+    /// The next / previous stage (Ctrl+] / Ctrl+[).
+    NextStage,
+    PrevStage,
+    /// Put the current stage's panels and display back as the stage presets them.
+    ResetStage,
+    /// Design the reinforcement of the concrete elements, as a proposal to review (RFC 0011).
+    DesignReinforcement,
+    /// Save the bending schedule of the reinforcement (CSV).
+    ExportBarSchedule,
+    /// Save the bill of materials (text).
+    ExportMaterialList,
 }
 
 /// What a command needs before it can run.
@@ -288,6 +302,11 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ExportReport, "ui.cmd.export_report").icon(Icon::Report),
         cmd(A::ExportIfc, "ui.action.export_ifc").icon(Icon::Export),
         cmd(A::ExportDxf, "ui.action.export_dxf").icon(Icon::Export),
+        cmd(A::ExportBarSchedule, "ui.cmd.export_bar_schedule").icon(Icon::Report),
+        cmd(A::ExportMaterialList, "ui.cmd.export_material_list").icon(Icon::Export),
+        cmd(A::DesignReinforcement, "ui.cmd.design_reinforcement")
+            .icon(Icon::CheckConcrete)
+            .model("set_extension"),
         // edit
         cmd(A::Undo, "ui.action.undo")
             .icon(Icon::Undo)
@@ -468,6 +487,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     ]
     .into_iter()
     .chain(panel_commands())
+    .chain(stage_commands())
     .map(|b| b.0)
     .collect()
 });
@@ -503,6 +523,51 @@ fn panel_commands() -> Vec<B> {
             .map(|l| cmd(Action::Layout(l), l.label()).icon(Icon::Panels)),
     );
     v
+}
+
+/// The stages of the workflow (Alt+1…6), Free mode, next and previous (RFC 0015 §1).
+fn stage_commands() -> Vec<B> {
+    let alt = |k| KeyboardShortcut::new(Modifiers::ALT, k);
+    let mut v: Vec<B> = StageId::ALL
+        .into_iter()
+        .zip(PANEL_KEYS)
+        .map(|(s, k)| {
+            cmd(Action::Stage(Some(s)), stage_label(s))
+                .icon(Icon::Panels)
+                .keys(&[alt(k)])
+                .global()
+        })
+        .collect();
+    v.push(
+        cmd(Action::Stage(None), "ui.cmd.stage.free")
+            .icon(Icon::Panels)
+            .keys(&[alt(Key::Num0)])
+            .global(),
+    );
+    v.push(
+        cmd(Action::NextStage, "ui.cmd.stage.next")
+            .keys(&[ctrl(Key::CloseBracket)])
+            .global(),
+    );
+    v.push(
+        cmd(Action::PrevStage, "ui.cmd.stage.previous")
+            .keys(&[ctrl(Key::OpenBracket)])
+            .global(),
+    );
+    v.push(cmd(Action::ResetStage, "ui.cmd.stage.reset").icon(Icon::Panels));
+    v
+}
+
+/// Palette name of "go to stage …".
+fn stage_label(s: StageId) -> &'static str {
+    match s {
+        StageId::Structure => "ui.cmd.stage.structure",
+        StageId::Loads => "ui.cmd.stage.loads",
+        StageId::Analytical => "ui.cmd.stage.analytical",
+        StageId::Analysis => "ui.cmd.stage.analysis",
+        StageId::Detailing => "ui.cmd.stage.detailing",
+        StageId::Documents => "ui.cmd.stage.documents",
+    }
 }
 
 fn toggle_label(p: Panel) -> &'static str {

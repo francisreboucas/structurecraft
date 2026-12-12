@@ -16,6 +16,7 @@ pub mod plugins;
 pub mod report;
 pub mod scripting;
 pub mod session;
+pub mod stages;
 
 // The deliverables and the environment live in their own crates (below this one); their
 // modules keep the paths they had here.

@@ -13,6 +13,7 @@ pub mod app;
 pub mod commands;
 pub mod icons;
 pub mod ribbon;
+pub mod stage_bar;
 pub mod theme;
 pub mod title_bar;
 pub mod view2d;

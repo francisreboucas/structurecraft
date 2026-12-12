@@ -1,8 +1,13 @@
-//! Section catalogs and plate thickness series, read from the libraries of the built-in
-//! environments (`environments/*/`, RFC 0014, embedded at build time) plus any `*.toml` in the folder named by the `STCAD_CATALOGS` environment variable, so
-//! official manufacturer tables can be added without rebuilding. Each file states its source
-//! and status; the built-in tables are **illustrative** and must be replaced by official data
-//! before real use.
+//! Section catalogs and plate thickness series: the libraries of the environments served
+//! (RFC 0014), the built-in ones embedded at build time and the user's read from their folders,
+//! so official manufacturer tables are added as an environment, without rebuilding. Each file
+//! states its source and status; the built-in tables are **illustrative** and must be replaced
+//! by official data before real use.
+//!
+//! A designation (or a series id) means one thing: a library giving one that another
+//! environment already gives with other values cannot be served ([`conflicts`]), and the
+//! environment listing it is refused. Which designations a project may use is its
+//! environment's business, not this module's.
 //!
 //! Format 1 rows give d, bf, tw and the properties. Format 2 (RFC 0003) adds the optional
 //! columns `tf`, `r`, `t`, `j` and `iw`, the file-level `fabrication` and `shape_class`, and
@@ -102,7 +107,7 @@ pub struct CatalogFile {
     /// Detailing table: clearances and placement rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<crate::detailing::DetailRules>,
-    /// Loaded from the user's folder (`STCAD_CATALOGS`), not built in.
+    /// From an environment of the user layer, not a built-in one.
     #[serde(skip)]
     pub user: bool,
     /// Name of the plugin package it comes from (RFC 0009).
@@ -571,10 +576,10 @@ pub fn mm_text(t: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-/// The steel libraries of the built-in environments (RFC 0014): shapes, plates, bolts, panels
+/// The steel libraries of the environments served (RFC 0014): shapes, plates, bolts, panels
 /// and detailing tables.
 fn built_in() -> Vec<&'static str> {
-    environment_files::builtin_library_texts_of(&[
+    environment_files::library_texts_of(&[
         "shapes",
         "plate_series",
         "bolt_series",
@@ -729,7 +734,7 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
     Ok(c)
 }
 
-static ALL: OnceLock<Vec<CatalogFile>> = OnceLock::new();
+static ALL: OnceLock<(Vec<CatalogFile>, Vec<u64>)> = OnceLock::new();
 static PLUGIN_FILES: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
 
 /// Hands over the catalog files of the plugin packages (RFC 0009), each with its package's
@@ -752,28 +757,54 @@ fn read_file(f: &Path) -> Option<CatalogFile> {
     }
 }
 
-/// Every loaded catalog: the built-in ones, then those in `STCAD_CATALOGS`, then the plugins'
-/// (a later shape with the same designation, or a later series with the same id, replaces an
-/// earlier one).
+/// Every loaded catalog: the environments' libraries, then the plugins' (a later plugin shape
+/// with the same designation, or a later series with the same id, replaces an earlier one).
 pub fn catalogs() -> &'static [CatalogFile] {
+    &loaded().0
+}
+
+/// Fingerprints ([`environment_files::fingerprint`]) of the libraries that cannot be served:
+/// unreadable, or giving a designation or series id that another environment's library already
+/// gives with other values. An environment listing one is refused (`ENV_CONFLICT`).
+pub fn conflicts() -> &'static [u64] {
+    &loaded().1
+}
+
+/// Whether two files disagree on a shape or a series they both give.
+fn disagree(a: &CatalogFile, b: &CatalogFile) -> bool {
+    fn json<T: Serialize>(v: &T) -> serde_json::Value {
+        serde_json::to_value(v).unwrap_or_default()
+    }
+    if a.kind != CatalogKind::Shapes || b.kind != CatalogKind::Shapes {
+        return a.kind == b.kind && a.id == b.id && json(a) != json(b);
+    }
+    a.shapes.iter().any(|x| {
+        b.shapes
+            .iter()
+            .any(|y| normalize(&x.designation) == normalize(&y.designation) && json(x) != json(y))
+    })
+}
+
+fn loaded() -> &'static (Vec<CatalogFile>, Vec<u64>) {
     ALL.get_or_init(|| {
-        let mut out: Vec<CatalogFile> = built_in()
-            .into_iter()
-            .map(|t| parse(t).expect("built-in catalogs are valid"))
-            .collect();
-        if let Ok(dir) = std::env::var("STCAD_CATALOGS")
-            && let Ok(entries) = std::fs::read_dir(&dir)
-        {
-            let mut files: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-            files.sort();
-            for f in files
-                .into_iter()
-                .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-            {
-                if let Some(mut c) = read_file(&f) {
-                    c.user = true;
-                    out.push(c)
+        let mut out: Vec<CatalogFile> = vec![];
+        let mut conflicts = vec![];
+        for text in built_in() {
+            let c = match parse(text) {
+                Ok(mut c) => {
+                    c.user = !environment_files::is_builtin_text(text);
+                    c
                 }
+                Err(e) => {
+                    eprintln!("catalog '{}': {e}", environment_files::fingerprint(text));
+                    conflicts.push(environment_files::fingerprint(text));
+                    continue;
+                }
+            };
+            if out.iter().any(|o| disagree(o, &c)) {
+                conflicts.push(environment_files::fingerprint(text));
+            } else {
+                out.push(c);
             }
         }
         for (plugin, f) in PLUGIN_FILES.get().into_iter().flatten() {
@@ -782,8 +813,13 @@ pub fn catalogs() -> &'static [CatalogFile] {
                 out.push(c)
             }
         }
-        out
+        (out, conflicts)
     })
+}
+
+/// The comparison key of a designation: "W 310 × 38,7" and "w310x38.7" are one.
+pub fn designation_key(s: &str) -> String {
+    normalize(s)
 }
 
 fn normalize(s: &str) -> String {
@@ -1026,7 +1062,7 @@ pub fn bolt_series_ids() -> Vec<&'static str> {
 
 /// The catalog entry of a bolt standard, from any series: the exact name first ("ASTM A325"),
 /// then the longest alias found inside it ("A325 bolts" → A325, "F1554 Gr55" → Gr55, not Gr36).
-/// The last loaded series wins, so a folder in `STCAD_CATALOGS` can correct a strength.
+/// The last loaded series wins, so a plugin's can correct a strength.
 pub fn bolt_grade(standard: &str) -> Option<&'static BoltGrade> {
     let key = normalize(standard);
     let all = || {

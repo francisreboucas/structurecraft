@@ -313,7 +313,7 @@ impl Weld {
 }
 
 /// Density of steel weld metal (kg/m³).
-pub const WELD_DENSITY: f64 = 7850.0;
+pub const WELD_DENSITY: f64 = crate::material::DENSITY;
 
 #[cfg(test)]
 mod tests {

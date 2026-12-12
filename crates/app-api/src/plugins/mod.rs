@@ -217,22 +217,7 @@ impl State {
 /// StructureCraft's folder for user data: `STCAD_HOME`, else `StructureCraft` in the system's
 /// configuration folder. `None` when neither can be found.
 pub fn home() -> Option<PathBuf> {
-    if let Some(h) = std::env::var_os("STCAD_HOME").filter(|h| !h.is_empty()) {
-        return Some(PathBuf::from(h));
-    }
-    let var = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    let config = if cfg!(windows) {
-        var("APPDATA")
-    } else if cfg!(target_os = "macos") {
-        var("HOME").map(|h| h.join("Library/Application Support"))
-    } else {
-        var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|h| h.join(".config")))
-    }?;
-    Some(config.join("StructureCraft"))
+    environment::files::home()
 }
 
 /// The plugins folder of a home.

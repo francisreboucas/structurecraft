@@ -61,9 +61,12 @@ enum Cmd {
     /// Lists the regional workspaces (design codes, combinations, units, catalogs); the same
     /// as `stcad env list`.
     Workspaces,
-    /// The environments the workspaces are built from (RFC 0014): list, show, validate.
+    /// The environments the workspaces are built from (RFC 0014): list, show, validate, new.
     #[command(subcommand)]
     Env(env::EnvCmd),
+    /// A project's environment (`stcad project env update FILE --to ID`).
+    #[command(subcommand)]
+    Project(env::ProjectCmd),
     /// Exports IFC4 (physical model), DXF (a plan or an elevation) or a plugin's format
     /// (chosen by the extension, or with --exporter).
     Export {
@@ -312,8 +315,12 @@ enum Cmd {
     /// Pending proposals (usually created by agents via MCP).
     #[command(subcommand)]
     Proposal(ProposalCmd),
-    /// Available sections, steel grades and concrete classes.
+    /// The sections, steel grades, concrete classes, rebar, plates and bolts an environment
+    /// offers.
     Catalog {
+        /// The environment (or a project's workspace id); the first one when not given.
+        #[arg(long = "env", value_name = "ID")]
+        env: Option<String>,
         /// Loads a catalog file (shapes or plate series) with the same parser and checks the
         /// application uses (format, positive values, properties against dimensions) and
         /// prints a summary; fails on the first bad row.
@@ -1044,6 +1051,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         Cmd::Script(c) => return script::run(c),
         Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Env(c) => return env::run(c, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
+        Cmd::Project(c) => return env::run_project(c, cli.json),
         Cmd::Export {
             file,
             out: dest,
@@ -2697,7 +2705,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 println!("rejected {token}");
             }
         },
-        Cmd::Catalog { check: Some(path) } => {
+        Cmd::Catalog {
+            check: Some(path), ..
+        } => {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| ApiError::Other(format!("{}: {e}", path.display())))?;
             let c = app_api::steel_domain::catalog::parse(&text)
@@ -2749,22 +2759,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 c.source
             );
         }
-        Cmd::Catalog { check: None } => {
-            let series: Vec<_> = app_api::steel_domain::catalog::plate_series_ids()
-                .into_iter()
-                .filter_map(app_api::workspace::plate_series_info)
-                .collect();
-            let v = serde_json::json!({
-                "steel_profiles": app_api::steel_domain::catalog::designations(),
-                "parametric_families": app_api::workspace::parametric_families(),
-                "plate_series": series,
-                "bolt_series": app_api::steel_domain::catalog::bolt_series_ids()
-                    .into_iter()
-                    .filter_map(app_api::workspace::bolt_series_info)
-                    .collect::<Vec<_>>(),
-                "steel_grades": ["A36", "A572-50", "AR350"],
-                "concrete_classes": ["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-            });
+        Cmd::Catalog { check: None, env } => {
+            let ws = match env {
+                Some(id) => app_api::workspace::find(id).ok_or_else(|| {
+                    ApiError::Other(format!("ENV_UNKNOWN: no environment '{id}'"))
+                })?,
+                None => &app_api::workspace::all()[0],
+            };
+            let v = app_api::workspace::catalog_json(ws);
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
         }
         Cmd::Mcp { file, mode } => {

@@ -1,6 +1,5 @@
 //! Welded wire mesh (RFC 0011 §7): the mesh series of each region, from catalog files of
-//! `kind = "mesh_series"` (built in, and in `STCAD_CATALOGS`, where a series with the same id
-//! replaces the built-in one).
+//! `kind = "mesh_series"`: the environments' libraries (RFC 0014), each series id once.
 
 use std::sync::OnceLock;
 
@@ -125,32 +124,33 @@ pub fn parse(text: &str) -> Result<MeshSeries, String> {
     Ok(s)
 }
 
-/// The mesh libraries of the built-in environments (RFC 0014).
+/// The mesh libraries of the environments served (RFC 0014).
 fn built_in() -> Vec<&'static str> {
-    environment_files::builtin_library_texts_of(&["mesh_series"])
+    environment_files::library_texts_of(&["mesh_series"])
 }
 
-static ALL: OnceLock<Vec<MeshSeries>> = OnceLock::new();
+static ALL: OnceLock<(Vec<MeshSeries>, Vec<u64>)> = OnceLock::new();
 
-/// Every mesh series, the user's after the built-in ones.
-pub fn series() -> &'static [MeshSeries] {
+fn loaded() -> &'static (Vec<MeshSeries>, Vec<u64>) {
     ALL.get_or_init(|| {
-        let mut out: Vec<MeshSeries> = built_in()
-            .into_iter()
-            .map(|t| parse(t).expect("built-in mesh series are valid"))
-            .collect();
-        for (path, text) in crate::rebar::user_files("mesh_series") {
-            match parse(&text) {
-                Ok(mut s) => {
-                    s.user = true;
-                    out.retain(|o| o.id != s.id);
-                    out.push(s);
-                }
-                Err(e) => eprintln!("catalog {}: {e}", path.display()),
-            }
-        }
-        out
+        crate::rebar::load(
+            built_in(),
+            parse,
+            |s| s.id.as_str(),
+            |a, b| serde_json::to_value(a).ok() == serde_json::to_value(b).ok(),
+            |s| s.user = true,
+        )
     })
+}
+
+/// Every mesh series of the environments served.
+pub fn series() -> &'static [MeshSeries] {
+    &loaded().0
+}
+
+/// Fingerprints of the mesh libraries that cannot be served.
+pub fn conflicts() -> &'static [u64] {
+    &loaded().1
 }
 
 /// A mesh by name in any series, the latest loaded first, with its series.

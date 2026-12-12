@@ -23,6 +23,15 @@ Verificações com a norma de outra região são recusadas em vez de misturar no
 Cada workspace é montado a partir de um **environment**, uma pasta de arquivos TOML legíveis em
 `environments/` ([RFC 0014](https://github.com/francisreboucas/structurecraft/blob/main/docs/rfcs/0014-environments.md)); `stcad env list|show|validate` os lê. Os ids da
 0.2.0 (`br-abnt`, `us`, `eu`, `in`) continuam valendo, então projetos antigos abrem sem mudança.
+Um projeto usa os perfis, materiais e barras do seu environment e nenhum outro. Um escritório
+com tabelas próprias cria um environment seu, baseado em um dos distribuídos ou no `blank` (sem
+norma: materiais genéricos, combinações sem fatores, nada verificado), e move seus projetos para
+ele:
+
+```bash
+stcad env new acme-brazil --from brazil --libraries ./nossas-tabelas
+stcad project env update obra.stcad --to acme-brazil
+```
 Contribuições das normas planejadas são bem-vindas (veja [Como contribuir](/structurecraft/pt-br/docs/ref/contributing/)).
 
 ## Regras de toda verificação

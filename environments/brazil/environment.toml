@@ -26,13 +26,13 @@ planned = ["NBR 14762", "NBR 7190", "NBR 6122"]
 engine = "nbr8681"
 name = "ABNT NBR 8681"
 
-# The first of each list is the default of new members.
+# The grades and classes, the first of each list the default, are the materials library;
+# here only the reinforcing steel of the region's concrete code.
 [materials]
-steel = ["A572-50", "A36", "AR350"]
-concrete = ["C20", "C25", "C30", "C35", "C40", "C45", "C50"]
 rebar = "CA-50"
 
 [libraries]
+materials = "materials.toml"
 profiles = ["w-shapes.toml", "cvs-shapes.toml", "cs-shapes.toml", "ce-shapes.toml",
             "i-shapes.toml", "vs-shapes.toml"]
 # Only the designations of these series are offered (W takes W250x25.3, not WT).

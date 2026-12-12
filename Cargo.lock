@@ -1591,6 +1591,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]
@@ -5572,6 +5573,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

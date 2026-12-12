@@ -1,7 +1,7 @@
 # Cladding panels for the US, European and Indian workspaces: insulated roof and wall panels with
 # steel faces and single-skin profiled sheets. The manufacturer is a field of each row. Values are
 # typical of the products of these lines, transcribed for illustration: check the manufacturer's
-# current technical sheet before real use, or replace this file through STCAD_CATALOGS.
+# current technical sheet before real use, or bring your own in an environment of your own (`stcad env new --libraries`).
 # Units: t and width in mm, mass in kg/m², u in W/(m²·K).
 format = 2
 kind = "panel_series"

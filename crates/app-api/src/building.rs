@@ -1,5 +1,5 @@
 //! The building's settings (RFC 0013) on the application side: the merge patches of
-//! `set_building`, the check of the material names against the catalogs, the values a new
+//! `set_building`, the check of the material names against the environment, the values a new
 //! building is offered in each workspace, and the levels the *New building* assistant makes.
 
 use core_bim::{BuildingSettings, MemberKind, Model};
@@ -56,17 +56,19 @@ pub fn diff_patch(before: &Value, after: &Value) -> Option<Value> {
     }
 }
 
-/// `current` with `patch` applied, checked (values and material names).
+/// `current` with `patch` applied, checked (values, and material names the workspace's
+/// environment offers).
 pub fn patched(
     current: &BuildingSettings,
     patch: &Map<String, Value>,
+    ws: &crate::workspace::Workspace,
 ) -> Result<BuildingSettings, String> {
     let mut v = serde_json::to_value(current).map_err(|e| e.to_string())?;
     merge_patch(&mut v, &Value::Object(patch.clone()));
     let out: BuildingSettings =
         serde_json::from_value(v).map_err(|e| format!("building settings: {e}"))?;
     out.validate()?;
-    check_materials(&out)?;
+    check_materials(&out, ws)?;
     Ok(out)
 }
 
@@ -87,8 +89,8 @@ pub fn set_building(m: &Model, name: &str, after: &BuildingSettings) -> Option<C
     Some(Command::SetBuilding { name, settings })
 }
 
-/// Refuses material names the catalogs do not know.
-fn check_materials(b: &BuildingSettings) -> Result<(), String> {
+/// Refuses material names the environment does not offer (RFC 0014).
+fn check_materials(b: &BuildingSettings, ws: &crate::workspace::Workspace) -> Result<(), String> {
     let m = &b.materials;
     for (field, name) in [
         ("concrete_columns", &m.concrete_columns),
@@ -98,10 +100,12 @@ fn check_materials(b: &BuildingSettings) -> Result<(), String> {
         ("concrete_foundations", &m.concrete_foundations),
     ] {
         if let Some(n) = name
-            && concrete_domain::material::grade(n).is_none()
+            && !ws.offers_concrete(n)
         {
             return Err(format!(
-                "materials.{field}: '{n}' is not a known concrete class"
+                "materials.{field}: '{n}' is not a concrete class of the environment '{}' ({})",
+                ws.id,
+                ws.concrete_classes.join(", ")
             ));
         }
     }
@@ -110,20 +114,22 @@ fn check_materials(b: &BuildingSettings) -> Result<(), String> {
         ("steel_plates", &m.steel_plates),
     ] {
         if let Some(n) = name
-            && steel_domain::material::grade(n).is_none()
+            && !ws.offers_steel(n)
         {
             return Err(format!(
-                "materials.{field}: '{n}' is not a known steel grade ({})",
-                steel_domain::material::grade_names().join(", ")
+                "materials.{field}: '{n}' is not a steel grade of the environment '{}' ({})",
+                ws.id,
+                ws.steel_grades.join(", ")
             ));
         }
     }
     if let Some(n) = &m.rebar
-        && concrete_domain::rebar::grade(n).is_none()
+        && !ws.offers_rebar(n)
     {
         return Err(format!(
-            "materials.rebar: '{n}' is not a known reinforcing steel ({})",
-            concrete_domain::rebar::grade_names().join(", ")
+            "materials.rebar: '{n}' is not a reinforcing steel of the environment '{}' ({})",
+            ws.id,
+            ws.rebar_grades.join(", ")
         ));
     }
     Ok(())
@@ -147,8 +153,7 @@ pub fn suggested(ws: &crate::workspace::Workspace) -> BuildingSettings {
     m.concrete_slabs = concrete.clone();
     m.concrete_walls = concrete.clone();
     m.concrete_foundations = concrete;
-    m.rebar =
-        Some(ws.rebar_grade.to_string()).filter(|r| concrete_domain::rebar::grade(r).is_some());
+    m.rebar = Some(ws.rebar_grade.to_string()).filter(|r| ws.offers_rebar(r));
     m.steel_shapes = ws.steel_grades.first().map(|g| g.to_string());
     m.steel_plates = ws
         .steel_grades
@@ -481,14 +486,19 @@ mod tests {
     }
 
     #[test]
-    fn unknown_materials_are_refused() {
+    fn materials_outside_the_environment_are_refused() {
         let b = BuildingSettings::default();
+        let br = crate::workspace::workspace("brazil");
         let p = json!({"materials": {"concrete_beams": "C99x"}});
-        let err = patched(&b, p.as_object().unwrap()).unwrap_err();
+        let err = patched(&b, p.as_object().unwrap(), br).unwrap_err();
         assert!(err.contains("concrete_beams"), "{err}");
         let p = json!({"materials": {"concrete_beams": "C30", "steel_shapes": "A572-50"}});
-        assert!(patched(&b, p.as_object().unwrap()).is_ok());
+        assert!(patched(&b, p.as_object().unwrap(), br).is_ok());
         let p = json!({"materials": {"steel_shapes": "S999"}});
-        assert!(patched(&b, p.as_object().unwrap()).is_err());
+        assert!(patched(&b, p.as_object().unwrap(), br).is_err());
+        // another environment's steel is not this one's
+        let p = json!({"materials": {"steel_shapes": "S355"}});
+        let err = patched(&b, p.as_object().unwrap(), br).unwrap_err();
+        assert!(err.contains("'brazil'"), "{err}");
     }
 }

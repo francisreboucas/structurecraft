@@ -26,12 +26,13 @@ planned = ["EN 1991 actions", "EN 1997 foundations"]
 engine = "en1990"
 name = "EN 1990 (6.10)"
 
+# The grades and classes, the first of each list the default, are the materials library;
+# here only the reinforcing steel of the region's concrete code.
 [materials]
-steel = ["S355", "S275", "S235"]
-concrete = ["C20/25", "C25/30", "C30/37", "C35/45", "C40/50", "C45/55", "C50/60"]
 rebar = "B500"
 
 [libraries]
+materials = "materials.toml"
 profiles = ["ipe.toml", "he.toml"]
 profile_series = ["IPE", "HEA", "HEB"]
 plates = "plates.toml"

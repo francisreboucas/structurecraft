@@ -1,13 +1,14 @@
 //! Reinforcing steel (RFC 0011 §1.1): the rebar series of each region, their grades with fyk,
-//! surface, stock lengths and diameters, from catalog files of `kind = "rebar_series"` (built
-//! in, and in the folder `STCAD_CATALOGS` names, where a series with the same id replaces the
-//! built-in one).
+//! surface, stock lengths and diameters, from the environments' libraries of
+//! `kind = "rebar_series"` (RFC 0014). A series id means one thing: a library giving one that
+//! another environment gives with other values is not served ([`conflicts`]).
 
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-/// Steel density (kg/m³) for the mass of a bar.
+/// Steel density (kg/m³) for the mass of a bar, as the rebar standards take it (NBR 7480,
+/// ASTM A615): a property of the product tables, which give their nominal masses from it.
 pub const STEEL_DENSITY: f64 = 7850.0;
 
 /// The surface of a bar, which sets its bond (η1 of NBR 6118 9.3.2.1).
@@ -211,51 +212,66 @@ fn validate(s: &RebarSeries) -> Result<(), String> {
     Ok(())
 }
 
-/// The rebar libraries of the built-in environments (RFC 0014).
+/// The rebar libraries of the environments served (RFC 0014).
 fn built_in() -> Vec<&'static str> {
-    environment_files::builtin_library_texts_of(&["rebar_series"])
+    environment_files::library_texts_of(&["rebar_series"])
 }
 
-/// The texts of the catalog files in `STCAD_CATALOGS` whose kind is `kind`.
-pub(crate) fn user_files(kind: &str) -> Vec<(std::path::PathBuf, String)> {
-    let Ok(dir) = std::env::var("STCAD_CATALOGS") else {
-        return vec![];
-    };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return vec![];
-    };
-    let mut files: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-    files.sort();
-    files
-        .into_iter()
-        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-        .filter_map(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)))
-        .filter(|(_, t)| toml::from_str::<Header>(t).is_ok_and(|h| h.kind == kind))
-        .collect()
-}
+static ALL: OnceLock<(Vec<RebarSeries>, Vec<u64>)> = OnceLock::new();
 
-static ALL: OnceLock<Vec<RebarSeries>> = OnceLock::new();
-
-/// Every rebar series: the built-in ones, then the user's (a user series with the same id
-/// replaces the built-in one).
-pub fn series() -> &'static [RebarSeries] {
-    ALL.get_or_init(|| {
-        let mut out: Vec<RebarSeries> = built_in()
-            .into_iter()
-            .map(|t| parse(t).expect("built-in rebar series are valid"))
-            .collect();
-        for (path, text) in user_files("rebar_series") {
-            match parse(&text) {
-                Ok(mut s) => {
-                    s.user = true;
-                    out.retain(|o| o.id != s.id);
-                    out.push(s);
+/// Loads the series of `texts`, each id once; the texts that cannot be served are returned by
+/// fingerprint.
+pub(crate) fn load<T>(
+    texts: Vec<&'static str>,
+    parse: impl Fn(&str) -> Result<T, String>,
+    id: impl Fn(&T) -> &str,
+    same: impl Fn(&T, &T) -> bool,
+    mark_user: impl Fn(&mut T),
+) -> (Vec<T>, Vec<u64>) {
+    let mut out: Vec<T> = vec![];
+    let mut conflicts = vec![];
+    for text in texts {
+        match parse(text) {
+            Ok(mut s) => match out.iter().find(|o| id(o) == id(&s)) {
+                None => {
+                    if !environment_files::is_builtin_text(text) {
+                        mark_user(&mut s);
+                    }
+                    out.push(s)
                 }
-                Err(e) => eprintln!("catalog {}: {e}", path.display()),
+                Some(o) if same(o, &s) => {}
+                Some(_) => conflicts.push(environment_files::fingerprint(text)),
+            },
+            Err(e) => {
+                eprintln!("library: {e}");
+                conflicts.push(environment_files::fingerprint(text));
             }
         }
-        out
+    }
+    (out, conflicts)
+}
+
+fn loaded() -> &'static (Vec<RebarSeries>, Vec<u64>) {
+    ALL.get_or_init(|| {
+        load(
+            built_in(),
+            parse,
+            |s| s.id.as_str(),
+            |a, b| serde_json::to_value(a).ok() == serde_json::to_value(b).ok(),
+            |s| s.user = true,
+        )
     })
+}
+
+/// Every rebar series of the environments served.
+pub fn series() -> &'static [RebarSeries] {
+    &loaded().0
+}
+
+/// Fingerprints of the rebar libraries that cannot be served (see `steel_domain::catalog::
+/// conflicts`).
+pub fn conflicts() -> &'static [u64] {
+    &loaded().1
 }
 
 /// The series with this id.

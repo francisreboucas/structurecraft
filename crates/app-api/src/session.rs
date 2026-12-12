@@ -385,6 +385,93 @@ fn known_workspace(id: &str) -> Result<(), ApiError> {
     )))
 }
 
+/// The items a model uses that its environment does not offer (RFC 0014: an environment is
+/// complete, and a project uses what its environment gives and nothing else): catalog
+/// sections, steel grades, concrete classes and reinforcing steel, of elements and of member
+/// types. Each is an error issue `issue.env_missing_item`.
+pub fn env_missing_items(model: &Model) -> Vec<Issue> {
+    let ws = crate::workspace::workspace(&model.info.workspace);
+    let issue = |entity: Option<Id>, owner: String, item: &str, what: &str| {
+        let args = [
+            ("element", owner),
+            ("item", item.to_string()),
+            ("what", what.to_string()),
+            ("environment", ws.id.to_string()),
+        ];
+        Issue {
+            severity: core_bim::Severity::Error,
+            code: "issue.env_missing_item".into(),
+            entity,
+            args: args.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+        }
+    };
+    // a material and a section, of a member type (no entity) or of an element
+    let used: Vec<(
+        Option<Id>,
+        String,
+        &core_bim::MaterialRef,
+        Option<&SectionRef>,
+    )> = model
+        .member_types
+        .values()
+        .map(|t| (None, t.name.clone(), &t.material, Some(&t.section)))
+        .chain(
+            model
+                .elements
+                .values()
+                .filter(|e| !matches!(e.kind, ElementKind::Connection { .. }))
+                .map(|e| (Some(e.id), e.label(), &e.material, e.section())),
+        )
+        .collect();
+    let mut out = vec![];
+    for (entity, owner, material, section) in used {
+        let offered = match material.family {
+            MaterialFamily::Steel => ws.offers_steel(&material.grade),
+            MaterialFamily::Concrete => ws.offers_concrete(&material.grade),
+        };
+        if !offered {
+            out.push(issue(entity, owner.clone(), &material.grade, "material"));
+        }
+        if let Some(SectionRef::Catalog { designation }) = section
+            && !ws.offers_profile(designation)
+        {
+            out.push(issue(entity, owner, designation, "section"));
+        }
+    }
+    // the reinforcing steel named by any concrete extension (RFC 0011 §1.1)
+    for e in model.elements.values() {
+        let named = e
+            .ext
+            .iter()
+            .filter(|(k, _)| k.starts_with("concrete."))
+            .flat_map(|(_, v)| ["grade", "stirrup_grade", "tie_grade"].map(|k| v.get(k)))
+            .filter_map(|g| g.and_then(|g| g.as_str()));
+        for g in named {
+            if !ws.offers_rebar(g) {
+                out.push(issue(Some(e.id), e.label(), g, "rebar"));
+            }
+        }
+    }
+    out
+}
+
+/// The refusal of a model using items its environment lacks, with the way out.
+fn missing_items_error(ws: &str, issues: &[Issue]) -> ApiError {
+    let mut items: Vec<String> = issues
+        .iter()
+        .filter(|i| i.code == "issue.env_missing_item")
+        .map(|i| format!("{} '{}'", i.args["what"], i.args["item"]))
+        .collect();
+    items.sort();
+    items.dedup();
+    ApiError::Other(format!(
+        "ENV_MISSING_ITEM: the environment '{ws}' does not offer {}. Make an environment that \
+         does (`stcad env new <id> --from {ws} --libraries <folder>`) and move the project to it \
+         (`stcad project env update <file> --to <id>`)",
+        items.join(", ")
+    ))
+}
+
 /// Pending proposals live next to the project: `project.stcad` → `project.stcad.proposals.json`.
 fn proposals_path(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
@@ -484,11 +571,65 @@ impl Session {
     pub fn open(path: &Path) -> Result<Self, ApiError> {
         let doc = Document::load(path)?;
         known_workspace(&doc.model.info.workspace)?;
+        let missing = env_missing_items(&doc.model);
+        if !missing.is_empty() {
+            return Err(missing_items_error(
+                crate::workspace::workspace(&doc.model.info.workspace).id,
+                &missing,
+            ));
+        }
         let mut s = Self::from_document(doc);
         s.path = Some(path.to_path_buf());
         s.disk_mtime = mtime(path);
         s.proposals = Self::load_proposals(path)?;
         Ok(s)
+    }
+
+    /// Moves the project file at `path` to the environment `to` (RFC 0014), as one transaction
+    /// of the journal. The file need not open in its current environment (that is what this is
+    /// for), but it must in the new one: every section, material and bar it uses must be
+    /// offered there, or nothing changes. Returns the environments before and after.
+    pub fn change_environment(
+        path: &Path,
+        to: &str,
+        ctx: &ExecContext,
+    ) -> Result<(String, &'static str), ApiError> {
+        known_workspace(to)?;
+        let target = crate::workspace::workspace(to);
+        let mut doc = Document::load(path)?;
+        let before = doc.model.info.clone();
+        let mut after = before.clone();
+        after.workspace = target.id.to_string();
+        let mut moved = doc.model.clone();
+        moved.info = after.clone();
+        let missing = env_missing_items(&moved);
+        if !missing.is_empty() {
+            return Err(missing_items_error(target.id, &missing));
+        }
+        if before.workspace == target.id {
+            return Ok((before.workspace, target.id));
+        }
+        let meta = TxMeta {
+            id: Id::new(),
+            author: ctx.author.clone(),
+            proposed_by: None,
+            origin: ctx.origin,
+            intent: format!("Move the project to the environment {}", target.id),
+            timestamp_ms: now_ms(),
+            base_revision: doc.model.revision,
+            kind: TxKind::Normal,
+            merged_by: None,
+        };
+        let from = before.workspace.clone();
+        doc.commit(
+            meta,
+            vec![Op::Update {
+                before: Entity::ProjectInfo(before),
+                after: Entity::ProjectInfo(after),
+            }],
+        )?;
+        doc.save(path)?;
+        Ok((from, target.id))
     }
 
     fn load_proposals(path: &Path) -> Result<BTreeMap<String, Proposal>, ApiError> {
@@ -552,6 +693,13 @@ impl Session {
         }
         let t = Document::load(template)?.model;
         known_workspace(&t.info.workspace)?;
+        let missing = env_missing_items(&template_settings(&t, name, locale));
+        if !missing.is_empty() {
+            return Err(missing_items_error(
+                crate::workspace::workspace(&t.info.workspace).id,
+                &missing,
+            ));
+        }
         let mut s = Self::from_document(Document::new(template_settings(&t, name, locale)));
         s.path = Some(path.to_path_buf());
         s.save()?;
@@ -2354,7 +2502,11 @@ impl Session {
                 }
                 let current = m.building.clone().unwrap_or_default();
                 let after = match settings {
-                    Some(p) => crate::building::patched(&current, p)?,
+                    Some(p) => crate::building::patched(
+                        &current,
+                        p,
+                        crate::workspace::workspace(&m.info.workspace),
+                    )?,
                     None => current,
                 };
                 match &m.building {
@@ -2490,10 +2642,13 @@ impl Session {
                             continue;
                         };
                         let name = v.as_str().unwrap_or_default();
-                        if concrete_domain::rebar::grade(name).is_none() {
+                        let ws = crate::workspace::workspace(&m.info.workspace);
+                        if !ws.offers_rebar(name) {
                             return Err(format!(
-                                "{key}.{field}: '{name}' is not a bar grade of the rebar series ({})",
-                                concrete_domain::rebar::grade_names().join(", ")
+                                "{key}.{field}: '{name}' is not a bar grade of the environment \
+                                 '{}' ({})",
+                                ws.id,
+                                ws.rebar_grades.join(", ")
                             ));
                         }
                     }
@@ -2871,8 +3026,10 @@ impl Session {
                 self.policy.max_ops_per_proposal
             )));
         }
-        let before_issues = self.doc.model.validate(&self.tol);
-        let after_issues = scratch.validate(&self.tol);
+        let mut before_issues = self.doc.model.validate(&self.tol);
+        before_issues.extend(env_missing_items(&self.doc.model));
+        let mut after_issues = scratch.validate(&self.tol);
+        after_issues.extend(env_missing_items(&scratch));
         Ok(Proposal {
             token: Id::new().short(),
             base_revision: self.doc.model.revision,
@@ -2902,6 +3059,7 @@ impl Session {
             ));
         }
         let p = self.build_proposal(cmds, ctx)?;
+        self.refuse_missing_items(&p.new_errors)?;
         let warnings = p.new_errors.clone();
         let mut out = self.commit_ops(p.ops, ctx, None, p.base_revision, &p.intent, p.diff)?;
         out.warnings = warnings;
@@ -2996,6 +3154,7 @@ impl Session {
                 current: self.doc.model.revision,
             });
         }
+        self.refuse_missing_items(&p.new_errors)?;
         let proposed_by = (p.proposed_by != ctx.author).then(|| p.proposed_by.clone());
         self.proposals.remove(token);
         let out = self.commit_ops(p.ops, ctx, proposed_by, p.base_revision, &p.intent, p.diff)?;
@@ -3003,6 +3162,17 @@ impl Session {
             token: token.into(),
         });
         Ok(out)
+    }
+
+    /// A change that would use an item the environment lacks is refused, whoever makes it.
+    fn refuse_missing_items(&self, new_errors: &[Issue]) -> Result<(), ApiError> {
+        if new_errors
+            .iter()
+            .any(|i| i.code == "issue.env_missing_item")
+        {
+            return Err(missing_items_error(self.workspace().id, new_errors));
+        }
+        Ok(())
     }
 
     fn commit_ops(
@@ -3088,6 +3258,7 @@ impl Session {
     /// or anchor rods that are not in the workspace's bolt catalog.
     pub fn validate(&self) -> Vec<Issue> {
         let mut out = self.doc.model.validate(&self.tol);
+        out.extend(env_missing_items(&self.doc.model));
         out.extend(self.bolt_issues());
         let Some(series) = self.workspace().plates() else {
             return out;
@@ -4095,6 +4266,73 @@ mod tests {
             rotation: 0.0,
             releases: None,
         }
+    }
+
+    /// RFC 0014: a project uses what its environment offers and nothing else. A change that
+    /// brings in another environment's section or steel is refused, and so is opening a file
+    /// that uses one, with the way out in the message.
+    #[test]
+    fn a_project_uses_only_its_environment() {
+        let me = ExecContext::local_human(Origin::Cli, "test");
+        let mut s = Session::new_in("t", "en-US", "brazil");
+        s.execute(&[beam_cmd("B1")], &me).unwrap();
+        let mut ipe = beam_cmd("B2");
+        if let Command::CreateMember { section, .. } = &mut ipe {
+            *section = SectionRef::Catalog {
+                designation: "IPE200".into(),
+            };
+        }
+        let err = s.execute(&[ipe], &me).unwrap_err().to_string();
+        assert!(
+            err.contains("ENV_MISSING_ITEM") && err.contains("IPE200"),
+            "{err}"
+        );
+        let mut s355 = beam_cmd("B3");
+        if let Command::CreateMember { material, .. } = &mut s355 {
+            *material = "S355".into();
+        }
+        let err = s.execute(&[s355], &me).unwrap_err().to_string();
+        assert!(
+            err.contains("S355") && err.contains("--from brazil"),
+            "{err}"
+        );
+        assert_eq!(s.model().elements.len(), 1);
+        assert!(env_missing_items(s.model()).is_empty());
+
+        // the same model filed under Europe is refused when opened
+        let dir = std::env::temp_dir().join(format!("stcad-envmiss-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("p.stcad");
+        let mut doc = Document::new(s.model().clone());
+        doc.model.info.workspace = "europe".into();
+        doc.save(&path).unwrap();
+        let err = Session::open(&path).err().unwrap().to_string();
+        assert!(
+            err.contains("ENV_MISSING_ITEM") && err.contains("W250x25.3"),
+            "{err}"
+        );
+        assert!(err.contains("A572-50"), "{err}");
+        // moving it back is the way out; moving it to an environment that lacks its items is
+        // refused and changes nothing
+        let err = Session::change_environment(&path, "india", &me)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("ENV_MISSING_ITEM"), "{err}");
+        let (from, to) = Session::change_environment(&path, "br-abnt", &me).unwrap();
+        assert_eq!((from.as_str(), to), ("europe", "brazil"));
+        let s = Session::open(&path).unwrap();
+        assert_eq!(s.model().info.workspace, "brazil");
+        assert!(
+            s.document()
+                .journal
+                .last()
+                .unwrap()
+                .meta
+                .intent
+                .contains("brazil")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -5278,20 +5516,27 @@ mod tests {
         let cmds = |v: serde_json::Value| -> Vec<Command> { serde_json::from_value(v).unwrap() };
         let ctx = ExecContext::local_human(Origin::Script, "test");
         let mut s = Session::new_in("t", "en-US", ws);
+        // a class of each environment's materials, 30 MPa where it has one
+        let c = match ws {
+            "us" => "C28",
+            "eu" => "C30/37",
+            "in" => "M30",
+            _ => "C30",
+        };
         s.set_self_weight(false);
         s.execute(
             &cmds(serde_json::json!([
                 {"op": "create_level", "name": "L0", "elevation": 0.0},
                 {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
-                 "material": "C30", "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
+                 "material": c, "section": {"type": "rectangular", "b": 0.3, "h": 0.3},
                  "name": "P1", "level": "L0"},
                 {"op": "create_pile_cap", "column": "P1", "b": 1.6, "l": 0.6, "h": 0.7,
-                 "material": "C30", "piles": [[-0.5, 0], [0.5, 0]], "pile_diameter": 0.4,
+                 "material": c, "piles": [[-0.5, 0], [0.5, 0]], "pile_diameter": 0.4,
                  "pile_length": 12, "pile_capacity": 600000, "name": "B1"},
                 {"op": "create_wall", "start": [3, 0], "end": [7, 0], "base": 0, "top": 3,
-                 "thickness": 0.2, "material": "C30", "name": "PAR1", "level": "L0"},
+                 "thickness": 0.2, "material": c, "name": "PAR1", "level": "L0"},
                 {"op": "create_strip_footing", "start": [2.5, 0], "end": [7.5, 0], "z": 0,
-                 "b": 0.8, "h": 0.4, "material": "C30", "soil_pressure": 200000, "name": "SC1"},
+                 "b": 0.8, "h": 0.4, "material": c, "soil_pressure": 200000, "name": "SC1"},
                 {"op": "add_nodal_load", "position": [0, 0, 3], "case": "G",
                  "force": [0, 0, -400000]},
                 {"op": "add_nodal_load", "position": [5, 0, 3], "case": "G",
@@ -5323,9 +5568,9 @@ mod tests {
         // bad input is refused
         for bad in [
             serde_json::json!({"op": "create_wall", "start": [0, 0], "end": [0.1, 0], "base": 0,
-                "top": 3, "thickness": 0.2, "material": "C30"}),
+                "top": 3, "thickness": 0.2, "material": c}),
             serde_json::json!({"op": "create_pile_cap", "column": "P1", "b": 1, "l": 1, "h": 0.5,
-                "material": "C30", "piles": [[0, 0]], "pile_diameter": 0.3, "pile_length": 5,
+                "material": c, "piles": [[0, 0]], "pile_diameter": 0.3, "pile_length": 5,
                 "pile_capacity": 1}),
             serde_json::json!({"op": "create_member", "kind": "wall", "start": [9, 0, 0],
                 "end": [9, 0, 3], "material": "A36", "section": {"type": "rectangular", "b": 0.2, "h": 2}}),

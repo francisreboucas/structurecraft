@@ -14,7 +14,7 @@ use analysis_engine::PropertyResolver;
 use environment::resolver::DomainResolver;
 
 /// Density of steel (kg/m³), for members, plates and bars.
-const STEEL_DENSITY: f64 = 7850.0;
+use steel_domain::material::DENSITY as STEEL_DENSITY;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SteelLine {
@@ -791,7 +791,7 @@ mod tests {
             assert!(w.length > 0.0 && w.mass > 0.0, "{w:?}");
             // a fillet of leg a over L holds a²/2·L·ρ
             if w.kind == "fillet" {
-                let per_m = w.size * w.size / 2.0 * 7850.0;
+                let per_m = w.size * w.size / 2.0 * STEEL_DENSITY;
                 assert!((w.mass / w.length / per_m - 1.0).abs() < 1e-3, "{w:?}");
             }
         }

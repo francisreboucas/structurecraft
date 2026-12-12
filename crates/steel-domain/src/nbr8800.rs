@@ -593,9 +593,9 @@ mod tests {
             .insert(DESIGN_EXT.into(), serde_json::json!({ "lb": 0.5 }));
         let props = MemberProperties {
             section: crate::catalog::lookup("W250x25.3").unwrap(),
-            e_modulus: material::E_STEEL,
-            unit_weight: crate::UNIT_WEIGHT,
-            thermal_expansion: crate::THERMAL_EXPANSION,
+            e_modulus: 200e9,
+            unit_weight: 77_000.0,
+            thermal_expansion: 1.2e-5,
         };
         let r = MemberResult {
             element: e.id,
@@ -631,9 +631,9 @@ mod tests {
         let e = beam();
         let props = MemberProperties {
             section: crate::catalog::lookup("W250x25.3").unwrap(),
-            e_modulus: material::E_STEEL,
-            unit_weight: crate::UNIT_WEIGHT,
-            thermal_expansion: crate::THERMAL_EXPANSION,
+            e_modulus: 200e9,
+            unit_weight: 77_000.0,
+            thermal_expansion: 1.2e-5,
         };
         let r = MemberResult {
             element: e.id,
@@ -824,9 +824,9 @@ mod tests {
         let e = beam();
         let props = MemberProperties {
             section: crate::catalog::lookup("W250x25.3").unwrap(),
-            e_modulus: material::E_STEEL,
-            unit_weight: crate::UNIT_WEIGHT,
-            thermal_expansion: crate::THERMAL_EXPANSION,
+            e_modulus: 200e9,
+            unit_weight: 77_000.0,
+            thermal_expansion: 1.2e-5,
         };
         let r = MemberResult {
             element: e.id,

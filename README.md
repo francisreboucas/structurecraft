@@ -101,6 +101,15 @@ Checks against another region's code are refused instead of silently mixing stan
 Each workspace is built from an **environment**, a folder of readable TOML files in
 `environments/` ([RFC 0014](https://github.com/francisreboucas/structurecraft/blob/main/docs/rfcs/0014-environments.md)); `stcad env list|show|validate` reads them. The ids of
 0.2.0 (`br-abnt`, `us`, `eu`, `in`) still name them, so older projects open unchanged.
+A project uses the sections, materials and bars of its environment and no others. An office
+with its own tables makes an environment of its own, based on a shipped one or on `blank` (no
+standard: generic materials, unfactored combinations, nothing checked), and moves its projects
+to it:
+
+```bash
+stcad env new acme-brazil --from brazil --libraries ./our-tables
+stcad project env update obra.stcad --to acme-brazil
+```
 Contributions of the planned codes are welcome (see CONTRIBUTING).
 
 ## AI agent via MCP (Claude Code, for example)

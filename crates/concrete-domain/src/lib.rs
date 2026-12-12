@@ -36,12 +36,6 @@ pub mod wall;
 
 use core_bim::SectionProperties;
 
-/// Unit weight of reinforced concrete (N/m³).
-pub const UNIT_WEIGHT: f64 = 25_000.0;
-
-/// Coefficient of thermal expansion of concrete (1/K): NBR 6118 8.2.3, EN 1992-1-1 3.1.3.
-pub const THERMAL_EXPANSION: f64 = 1.0e-5;
-
 /// Properties of a rectangular b×h section (m).
 pub fn rect_props(b: f64, h: f64) -> SectionProperties {
     SectionProperties {

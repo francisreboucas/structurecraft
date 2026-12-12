@@ -1,0 +1,30 @@
+# The blank environment (RFC 0014): neutral and invented. It follows no standard and names no
+# design code, so a project in it can be modelled and analysed but not checked. Start your own
+# from it with `stcad env new <id> --blank`, then add your libraries and codes.
+format = 1
+id = "blank"
+version = 1
+order = 1000
+title = "Blank"
+description = "No standard: SI units, parametric sections, a generic steel and concrete, unfactored combinations"
+units = "si-kn"
+locale = "en-US"
+source = "Shipped with StructureCraft; invented values for modelling, not for design"
+status = "illustrative"
+
+[translations.pt-BR]
+title = "Em branco"
+description = "Sem norma: unidades SI, seções paramétricas, um aço e um concreto genéricos, combinações sem fatores"
+
+[codes]
+
+[combinations]
+engine = "unfactored"
+name = "Unfactored (every factor 1.0)"
+
+[libraries]
+materials = "materials.toml"
+
+[detailing]
+bolt_system = "metric"
+holes = "en1090"

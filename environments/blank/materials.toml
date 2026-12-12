@@ -1,0 +1,24 @@
+# Generic materials of the blank environment: what analysis needs (modulus, density, unit
+# weight, thermal expansion) and no strength, so that no check can use them. Units as in the
+# other environments' materials libraries.
+format = 2
+kind = "materials"
+id = "blank"
+name = "Generic materials (no standard)"
+source = "Rounded typical values for modelling only"
+status = "illustrative"
+
+[[steel]]
+name = "Steel"
+standard = "generic"
+e = 200000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+
+[[concrete]]
+name = "Concrete"
+standard = "generic"
+e = 30000.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5

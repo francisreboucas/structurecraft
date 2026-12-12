@@ -48,8 +48,16 @@ pub struct Workspace {
     /// i18n keys (`note.*`) of the simplifications behind those combinations.
     #[serde(skip)]
     pub combination_notes: fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>,
+    /// Steel grades and concrete classes of the environment's materials library, the first of
+    /// each the default of new members. A project uses these and no others.
     pub steel_grades: &'static [&'static str],
     pub concrete_classes: &'static [&'static str],
+    /// Reinforcing steel grades of the environment's rebar library.
+    pub rebar_grades: &'static [&'static str],
+    /// The designations offered: those of the profile libraries in `profile_prefixes`'s series.
+    /// A project uses these (and parametric sections) and no others.
+    #[serde(skip)]
+    pub profile_designations: &'static [&'static str],
     /// Prefixes of the section catalog shown ("W", "IPE", "HE").
     pub profile_prefixes: &'static [&'static str],
     /// Mark prefixes for beams, columns and braces.
@@ -92,6 +100,12 @@ fn en1990(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
 fn is875(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
     combinations::combinations(c, &combinations::IS875)
 }
+fn unfactored(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
+    combinations::combinations(c, &combinations::UNFACTORED)
+}
+fn unfactored_notes(_: &[LoadCase], _: &CombinationSettings) -> Vec<&'static str> {
+    vec!["note.unfactored"]
+}
 
 type Combine = fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>;
 type Notes = fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>;
@@ -103,6 +117,8 @@ fn engine(name: &str) -> Option<(Combine, Notes)> {
         "asce7-lrfd" => (asce7, no_notes),
         "en1990" => (en1990, no_notes),
         "is875" => (is875, no_notes),
+        // no standard: every factor 1.0 (the blank environment)
+        "unfactored" => (unfactored, unfactored_notes),
         _ => return None,
     })
 }
@@ -133,11 +149,120 @@ fn leak_all<'a>(v: impl IntoIterator<Item = &'a str>) -> &'static [&'static str]
     v.into_iter().map(leak).collect::<Vec<_>>().leak()
 }
 
+/// What the libraries of an environment give, each read by its own crate's parser: an
+/// unreadable library, or one that disagrees with another environment's on a name they both
+/// give, is an error.
+struct Contents {
+    steel: Vec<&'static str>,
+    concrete: Vec<&'static str>,
+    rebar: Vec<&'static str>,
+    designations: Vec<&'static str>,
+}
+
+fn contents(env: &'static Environment) -> Result<Contents, String> {
+    let s = &env.spec;
+    let mut c = Contents {
+        steel: vec![],
+        concrete: vec![],
+        rebar: vec![],
+        designations: vec![],
+    };
+    fn json<T: Serialize>(v: &T) -> serde_json::Value {
+        serde_json::to_value(v).unwrap_or_default()
+    }
+    for (file, kind) in s.libraries.listed() {
+        let text = env.file(file).ok_or_else(|| format!("{file}: missing"))?;
+        let bad = |e: String| format!("{file}: {e}");
+        // a name means one thing in every environment served
+        let conflict = |name: &str| {
+            format!(
+                "ENV_CONFLICT: {file}: '{name}' is given by another environment with other \
+                 values (rename it, or use theirs)"
+            )
+        };
+        match kind {
+            "materials" => {
+                let st = steel_domain::material::parse(text).map_err(bad)?;
+                let co = concrete_domain::material::parse(text).map_err(bad)?;
+                for g in &st {
+                    if steel_domain::material::any_grade(g.name).is_some_and(|x| x != *g) {
+                        return Err(conflict(g.name));
+                    }
+                }
+                for g in &co {
+                    if concrete_domain::material::any_grade(g.name).is_some_and(|x| x != *g) {
+                        return Err(conflict(g.name));
+                    }
+                }
+                c.steel.extend(st.iter().map(|g| g.name));
+                c.concrete.extend(co.iter().map(|g| g.name));
+            }
+            "rebar_series" => {
+                let r = concrete_domain::rebar::parse(text).map_err(bad)?;
+                let served = concrete_domain::rebar::series_by_id(&r.id);
+                if served.is_some_and(|x| json(x) != json(&r)) {
+                    return Err(conflict(&r.id));
+                }
+                c.rebar.extend(r.grades.iter().map(|g| leak(&g.name)));
+            }
+            "mesh_series" => {
+                let m = concrete_domain::mesh::parse(text).map_err(bad)?;
+                let served = concrete_domain::mesh::series()
+                    .iter()
+                    .find(|x| x.id == m.id);
+                if served.is_some_and(|x| json(x) != json(&m)) {
+                    return Err(conflict(&m.id));
+                }
+            }
+            _ => {
+                let cat = steel_domain::catalog::parse(text).map_err(bad)?;
+                for sh in &cat.shapes {
+                    let served = steel_domain::catalog::entry(&sh.designation);
+                    if served.is_some_and(|(_, x)| json(x) != json(sh)) {
+                        return Err(conflict(&sh.designation));
+                    }
+                }
+                if cat.kind != steel_domain::catalog::CatalogKind::Shapes {
+                    let served = steel_domain::catalog::catalogs()
+                        .iter()
+                        .find(|x| x.kind == cat.kind && x.id == cat.id && x.plugin.is_none());
+                    let mut mine = json(&cat);
+                    let theirs = served.map(json);
+                    if let Some(mut t) = theirs {
+                        // the flags of where it was read from are not data
+                        for v in [&mut mine, &mut t] {
+                            if let Some(o) = v.as_object_mut() {
+                                o.remove("user");
+                                o.remove("plugin");
+                            }
+                        }
+                        if t != mine {
+                            return Err(conflict(&cat.id));
+                        }
+                    }
+                }
+                c.designations.extend(cat.shapes.iter().filter_map(|sh| {
+                    let offered = s.libraries.profile_series.is_empty()
+                        || s.libraries.profile_series.iter().any(|p| {
+                            sh.designation
+                                .strip_prefix(p.as_str())
+                                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                        });
+                    offered.then(|| leak(&sh.designation))
+                }));
+            }
+        }
+    }
+    Ok(c)
+}
+
 impl Workspace {
     /// Builds the workspace of an admitted environment: every name it gives must be one this
-    /// build knows (combination engine, hole table, bolt system, units, library ids).
+    /// build knows (combination engine, hole table, bolt system, units, library ids), and every
+    /// library must read and agree with the other environments' on the names they share.
     pub fn from_environment(env: &'static Environment) -> Result<Workspace, String> {
         let s = &env.spec;
+        let c = contents(env)?;
         let (combine, combination_notes) = engine(&s.combinations.engine)
             .ok_or_else(|| format!("unknown combination engine '{}'", s.combinations.engine))?;
         let units =
@@ -168,8 +293,10 @@ impl Workspace {
             combinations_engine: leak(&s.combinations.engine),
             combine,
             combination_notes,
-            steel_grades: leak_all(s.materials.steel.iter().map(String::as_str)),
-            concrete_classes: leak_all(s.materials.concrete.iter().map(String::as_str)),
+            steel_grades: c.steel.leak(),
+            concrete_classes: c.concrete.leak(),
+            rebar_grades: c.rebar.leak(),
+            profile_designations: c.designations.leak(),
             profile_prefixes: leak_all(s.libraries.profile_series.iter().map(String::as_str)),
             marks: [
                 leak(&s.marks.beam),
@@ -200,6 +327,35 @@ impl Workspace {
     pub fn answers(&self, id: &str) -> bool {
         self.environment.answers(id)
     }
+
+    /// Whether the environment offers a section designation (case, spaces and "×" ignored).
+    /// Until plugins extend named environments (RFC 0014, phase 7), an enabled plugin's
+    /// sections are offered in every environment, as RFC 0009 has them.
+    pub fn offers_profile(&self, designation: &str) -> bool {
+        let k = steel_domain::catalog::designation_key(designation);
+        self.profile_designations
+            .iter()
+            .any(|d| steel_domain::catalog::designation_key(d) == k)
+            || steel_domain::catalog::entry(designation).is_some_and(|(c, _)| c.plugin.is_some())
+    }
+
+    /// Whether the environment offers a steel grade ("A572 Gr 50" = "A572-50").
+    pub fn offers_steel(&self, name: &str) -> bool {
+        let found = steel_domain::material::any_grade(name).map(|g| g.name);
+        found.is_some_and(|n| self.steel_grades.contains(&n))
+    }
+
+    /// Whether the environment offers a concrete class (case ignored).
+    pub fn offers_concrete(&self, name: &str) -> bool {
+        let found = concrete_domain::material::any_grade(name).map(|g| g.name);
+        found.is_some_and(|n| self.concrete_classes.contains(&n))
+    }
+
+    /// Whether the environment offers a reinforcing steel grade ("ca 60" = "CA-60").
+    pub fn offers_rebar(&self, name: &str) -> bool {
+        let found = concrete_domain::rebar::grade(name).map(|g| g.name.as_str());
+        found.is_some_and(|n| self.rebar_grades.contains(&n))
+    }
 }
 
 /// Every workspace, in list order: one per built-in environment that this build can serve. An
@@ -207,7 +363,7 @@ impl Workspace {
 pub fn all() -> &'static [Workspace] {
     static ALL: OnceLock<Vec<Workspace>> = OnceLock::new();
     ALL.get_or_init(|| {
-        environment_files::builtin()
+        environment_files::all()
             .iter()
             .filter_map(|env| match Workspace::from_environment(env) {
                 Ok(w) => Some(w),
@@ -255,6 +411,25 @@ pub fn parametric_families() -> serde_json::Value {
          "limits": "positive", "checked": false,
          "example": {"type": "parametric", "family": "round_bar", "d": 0.025}}
     ])
+}
+
+/// What a workspace offers, for discovery (`stcad catalog`, MCP `list_catalog`): its sections,
+/// materials, rebar and its plate, bolt and panel series. A project uses these and no others.
+pub fn catalog_json(ws: &Workspace) -> serde_json::Value {
+    serde_json::json!({
+        "environment": ws.id,
+        "steel_profiles": ws.profiles(),
+        "parametric_families": parametric_families(),
+        "steel_grades": ws.steel_grades,
+        "concrete_classes": ws.concrete_classes,
+        "rebar_grades": ws.rebar_grades,
+        "plate_series": plate_series_info(ws.plate_series),
+        "bolt_series": bolt_series_info(ws.bolt_series),
+        "panel_series": ws.panels().map(|s| serde_json::json!({
+            "id": s.id(), "name": s.name(), "source": s.source(), "status": s.status(),
+            "panels": s.panels(),
+        })),
+    })
 }
 
 /// A plate catalog for discovery: each structural plate with its physical parameters.
@@ -310,8 +485,21 @@ pub fn bolt_series_info(id: &str) -> Option<serde_json::Value> {
 }
 
 impl Workspace {
+    /// The designations offered, in library order, then the enabled plugins' (see
+    /// [`Workspace::offers_profile`]).
     pub fn profiles(&self) -> Vec<&'static str> {
-        steel_domain::catalog::designations_with(self.profile_prefixes)
+        let mut v = self.profile_designations.to_vec();
+        for c in steel_domain::catalog::catalogs()
+            .iter()
+            .filter(|c| c.plugin.is_some())
+        {
+            for s in &c.shapes {
+                if !v.contains(&s.designation.as_str()) {
+                    v.push(s.designation.as_str());
+                }
+            }
+        }
+        v
     }
 
     /// The workspace's series of commercial plate thicknesses.
@@ -338,23 +526,32 @@ mod tests {
     fn workspace_data_is_consistent() {
         assert!(!all().is_empty());
         for w in all() {
+            // an environment with design codes gives strengths and the tables connections need;
+            // one without (blank) gives what analysis needs
+            let designs = !w.codes.is_empty();
+            assert!(!w.steel_grades.is_empty() && !w.concrete_classes.is_empty());
             for g in w.steel_grades {
+                let found = steel_domain::material::any_grade(g);
                 assert!(
-                    steel_domain::material::grade(g).is_some(),
-                    "{} grade {g}",
+                    found.is_some_and(|x| x.has_strength() || !designs),
+                    "{} {g}",
                     w.id
                 );
             }
             for c in w.concrete_classes {
+                let found = concrete_domain::material::any_grade(c);
                 assert!(
-                    concrete_domain::material::grade(c).is_some(),
-                    "{} class {c}",
+                    found.is_some_and(|x| x.fck > 0.0 || !designs),
+                    "{} {c}",
                     w.id
                 );
             }
-            assert!(!w.profiles().is_empty(), "{} has no profiles", w.id);
-            assert!(w.plates().is_some(), "{} has no plate series", w.id);
-            assert!(w.bolts().is_some(), "{} has no bolt series", w.id);
+            if designs {
+                assert!(!w.profiles().is_empty(), "{} has no profiles", w.id);
+                assert!(w.plates().is_some(), "{} has no plate series", w.id);
+                assert!(w.bolts().is_some(), "{} has no bolt series", w.id);
+                assert!(!w.rebar_grades.is_empty(), "{} has no rebar", w.id);
+            }
             let cases = core_bim::Model::new("t", "en-US")
                 .load_cases
                 .into_values()
@@ -498,10 +695,94 @@ mod tests {
 
     #[test]
     fn workspaces_take_country_ids_and_answer_to_the_old_ones() {
-        let ids: Vec<&str> = all().iter().map(|w| w.id).collect();
-        assert_eq!(ids, ["brazil", "usa", "europe", "india"]);
+        let ids: Vec<&str> = all()
+            .iter()
+            .filter(|w| w.environment.origin == environment_files::Origin::BuiltIn)
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(ids, ["brazil", "usa", "europe", "india", "blank"]);
         assert_eq!(find("br-abnt").map(|w| w.id), Some("brazil"));
         assert!(find("nope").is_none());
+    }
+
+    /// The blank environment follows no standard: no codes, unfactored combinations, generic
+    /// materials enough for analysis and no strengths.
+    #[test]
+    fn the_blank_environment_is_neutral() {
+        let w = find("blank").unwrap();
+        assert!(w.codes.is_empty());
+        assert_eq!(w.combinations_engine, "unfactored");
+        assert_eq!(
+            (w.steel_grades, w.concrete_classes),
+            (&["Steel"][..], &["Concrete"][..])
+        );
+        assert!(steel_domain::material::grade("Steel").is_none());
+        assert_eq!(steel_domain::material::any_grade("Steel").unwrap().e, 200e9);
+        assert!(w.profiles().is_empty());
+        let cases = core_bim::Model::new("t", "en-US")
+            .load_cases
+            .into_values()
+            .collect::<Vec<_>>();
+        let combos = (w.combine)(&cases, &CombinationSettings::default());
+        assert!(
+            combos
+                .iter()
+                .all(|c| c.factors.iter().all(|(_, f)| *f == 1.0))
+        );
+        assert_eq!(
+            (w.combination_notes)(&cases, &CombinationSettings::default()),
+            ["note.unfactored"]
+        );
+    }
+
+    /// A project offers its environment's items and no others.
+    #[test]
+    fn a_workspace_offers_only_its_environment() {
+        let br = find("brazil").unwrap();
+        let eu = find("europe").unwrap();
+        assert!(br.offers_profile("W310x38.7") && br.offers_profile("w 310 x 38,7"));
+        assert!(!br.offers_profile("IPE200") && eu.offers_profile("IPE200"));
+        assert!(br.offers_steel("A572 Gr 50") && !br.offers_steel("S355"));
+        assert!(br.offers_concrete("c30") && !br.offers_concrete("C30/37"));
+        assert!(eu.offers_concrete("C30/37") && !eu.offers_concrete("C30"));
+        assert!(br.offers_rebar("CA-50") && br.offers_rebar("ca 60") && !br.offers_rebar("B500B"));
+    }
+
+    fn admitted(pairs: &[(&str, String)]) -> &'static Environment {
+        let files = pairs
+            .iter()
+            .map(|(n, t)| ((*n).to_string(), t.as_bytes().to_vec()))
+            .collect();
+        Box::leak(Box::new(
+            Environment::admit(files, environment_files::Origin::BuiltIn).unwrap(),
+        ))
+    }
+
+    /// A name means one thing: an environment giving a grade, a designation or a series that
+    /// another environment gives with other values is refused; an exact copy is admitted.
+    #[test]
+    fn an_environment_redefining_a_shared_name_is_refused() {
+        let manifest = "format = 1\nid = \"acme\"\nversion = 1\ntitle = \"A\"\n\
+            units = \"si-kn\"\nlocale = \"en-US\"\n[combinations]\nengine = \"en1990\"\n\
+            [libraries]\nmaterials = \"m.toml\"\n";
+        let europe = environment_files::find_builtin("europe").unwrap();
+        let ours = europe.file("materials.toml").unwrap().to_string();
+        let env = admitted(&[
+            ("environment.toml", manifest.into()),
+            ("m.toml", ours.clone()),
+        ]);
+        assert!(Workspace::from_environment(env).is_ok());
+        let changed = ours.replacen("fy = 355.0", "fy = 360.0", 1);
+        let env = admitted(&[("environment.toml", manifest.into()), ("m.toml", changed)]);
+        let err = Workspace::from_environment(env).unwrap_err();
+        assert!(
+            err.starts_with("ENV_CONFLICT") && err.contains("S355"),
+            "{err}"
+        );
+        let renamed = ours.replacen("name = \"S355\"", "name = \"S355-ACME\"", 1);
+        let renamed = renamed.replacen("fy = 355.0", "fy = 360.0", 1);
+        let env = admitted(&[("environment.toml", manifest.into()), ("m.toml", renamed)]);
+        assert!(Workspace::from_environment(env).is_ok());
     }
 
     #[test]

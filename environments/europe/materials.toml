@@ -1,0 +1,93 @@
+# Structural materials of the Europe environment (RFC 0014): steel grades and concrete classes,
+# the first of each list being the default of new members. Strengths in MPa, E in MPa, density
+# in kg/m³, unit weight in kN/m³, thermal expansion in 1/K; `fy_by_thickness` lists [thickness
+# above which it applies (mm), fy (MPa)], thinnest first. Values transcribed for illustration:
+# check them against the standards before design use.
+format = 2
+kind = "materials"
+id = "europe"
+name = "Structural materials, Europe"
+source = "fy and fu of EN 10025-2 with the thickness bands of its Table 7; fck of the EN 206 classes"
+status = "illustrative"
+
+[[steel]]
+name = "S355"
+standard = "EN 10025-2"
+fy = 355.0
+fu = 490.0
+e = 210000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[16.0, 345.0], [40.0, 335.0], [63.0, 325.0], [80.0, 315.0], [100.0, 295.0]]
+
+[[steel]]
+name = "S275"
+standard = "EN 10025-2"
+fy = 275.0
+fu = 430.0
+e = 210000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[16.0, 265.0], [40.0, 255.0], [63.0, 245.0], [80.0, 235.0], [100.0, 225.0]]
+
+[[steel]]
+name = "S235"
+standard = "EN 10025-2"
+fy = 235.0
+fu = 360.0
+e = 210000.0
+density = 7850.0
+unit_weight = 77.0
+thermal_expansion = 1.2e-5
+fy_by_thickness = [[16.0, 225.0], [40.0, 215.0], [100.0, 195.0]]
+
+[[concrete]]
+name = "C20/25"
+standard = "EN 206 / EN 1992-1-1"
+fck = 20.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C25/30"
+standard = "EN 206 / EN 1992-1-1"
+fck = 25.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C30/37"
+standard = "EN 206 / EN 1992-1-1"
+fck = 30.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C35/45"
+standard = "EN 206 / EN 1992-1-1"
+fck = 35.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C40/50"
+standard = "EN 206 / EN 1992-1-1"
+fck = 40.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C45/55"
+standard = "EN 206 / EN 1992-1-1"
+fck = 45.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5
+
+[[concrete]]
+name = "C50/60"
+standard = "EN 206 / EN 1992-1-1"
+fck = 50.0
+unit_weight = 25.0
+thermal_expansion = 1.0e-5

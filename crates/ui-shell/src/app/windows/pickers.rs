@@ -38,8 +38,6 @@ pub(crate) struct ProfilePicker {
     /// The profile picked (a designation, catalog or parametric).
     pub chosen: String,
     pub filter: String,
-    /// Every catalog, not only the workspace's series.
-    pub show_all: bool,
     /// New parametric profile: family index and dimensions (mm).
     pub family: usize,
     pub dims: [f64; 4],
@@ -53,7 +51,6 @@ impl ProfilePicker {
             target,
             chosen: chosen.to_string(),
             filter: String::new(),
-            show_all: false,
             family: 0,
             dims: [500.0, 250.0, 8.0, 16.0],
             reveal: true,
@@ -81,8 +78,6 @@ pub(crate) struct MaterialPicker {
     pub family: MaterialFamily,
     pub chosen: String,
     pub filter: String,
-    /// Every grade, not only the workspace's.
-    pub show_all: bool,
 }
 
 /// Where a catalog's values come from, for its badge.
@@ -153,7 +148,6 @@ impl StructureApp {
             family,
             chosen: current.to_string(),
             filter: String::new(),
-            show_all: false,
         });
     }
 
@@ -196,13 +190,8 @@ impl StructureApp {
         let f_len = self.fmt();
         let tk = crate::theme::of_ctx(ctx);
         let all = catalog::shapes();
-        let wanted = |d: &str| {
-            pk.show_all
-                || ws
-                    .profile_prefixes
-                    .iter()
-                    .any(|p| catalog::series_of(d) == *p)
-        };
+        // a project uses its environment's sections (RFC 0014)
+        let wanted = |d: &str| ws.offers_profile(d);
         let q = pk.filter.trim().to_lowercase();
         // shape → series → profiles, in catalog order
         let mut tree: Vec<(ShapeClass, Vec<Series>)> = vec![];
@@ -380,7 +369,6 @@ impl StructureApp {
                                     }
                                 });
                             });
-                        ui.checkbox(&mut pk.show_all, t("ui.pick.show_all"));
                     });
                     ui.separator();
                     // ---- the chosen profile: kind, origin, drawing and properties
@@ -529,28 +517,10 @@ impl StructureApp {
         let l = self.locale;
         let t = |k: &str| tr(l, k);
         let q = mp.filter.trim().to_lowercase();
-        let names: Vec<String> = match (mp.family, mp.show_all) {
-            (MaterialFamily::Steel, false) => {
-                ws.steel_grades.iter().map(|g| g.to_string()).collect()
-            }
-            (MaterialFamily::Steel, true) => app_api::steel_domain::material::grade_names()
-                .iter()
-                .map(|g| g.to_string())
-                .collect(),
-            (MaterialFamily::Concrete, false) => {
-                ws.concrete_classes.iter().map(|g| g.to_string()).collect()
-            }
-            (MaterialFamily::Concrete, true) => {
-                let mut v: Vec<String> = vec![];
-                for w in app_api::workspace::all() {
-                    for c in w.concrete_classes {
-                        if !v.iter().any(|x| x == c) {
-                            v.push(c.to_string());
-                        }
-                    }
-                }
-                v
-            }
+        // a project uses its environment's materials (RFC 0014)
+        let names: Vec<String> = match mp.family {
+            MaterialFamily::Steel => ws.steel_grades.iter().map(|g| g.to_string()).collect(),
+            MaterialFamily::Concrete => ws.concrete_classes.iter().map(|g| g.to_string()).collect(),
         };
         let names: Vec<String> = names
             .into_iter()
@@ -610,7 +580,6 @@ impl StructureApp {
                                     }
                                 }
                             });
-                        ui.checkbox(&mut mp.show_all, t("ui.pick.show_all_grades"));
                     });
                     ui.separator();
                     ui.vertical(|ui| {

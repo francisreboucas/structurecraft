@@ -26,6 +26,8 @@ check.shear_minor = Shear parallel to the flanges (weak axis)
 check.axial = Centered compression
 
 ## Assumptions (shown to the user — never hide simplifications)
+note.unfactored = Unfactored combinations: the environment follows no standard, so every partial and combination factor is 1.0.
+note.no_design_code = No design code in this environment: the model is analysed but not checked.
 note.braced_compact = Compact section, laterally braced (LTB not checked).
 note.web_compact = Compact web (Cv = 1).
 note.q_equal_one = No local buckling (Q = 1.0).
@@ -1300,6 +1302,7 @@ ui.types.none_yet = The project has no member types yet: place a member and it g
 issue.bad_section = { $element }: { $section } is not a valid section.
 issue.anchor_as_bolt = { $element }: { $standard } is an anchor rod; use a structural bolt in this connection.
 issue.bolt_as_anchor = { $element }: { $standard } is a structural bolt; use an anchor rod in a plate anchored to concrete.
+issue.env_missing_item = { $element }: { $what } { $item } is not in the environment { $environment }.
 issue.bolt_not_in_catalog = { $element }: bolt { $standard } is not in the catalog { $series }.
 issue.nonstandard_bolt = { $element }: { $standard } Ø{ $diameter } mm is not in the catalog { $series } (nearest: { $suggested }).
 issue.nonstandard_plate = { $element }: plate { $thickness } mm is not in the series { $series } (next: { $suggested }).
@@ -1390,8 +1393,6 @@ ui.pick.profile_name = Profile name
 ui.pick.material_title = Select material
 ui.pick.material_chosen = Selected material:
 ui.pick.filter = Filter
-ui.pick.show_all = Show all profiles
-ui.pick.show_all_grades = Show all materials
 ui.pick.group_i = I profiles
 ui.pick.group_rhs = Rectangular hollow
 ui.pick.group_chs = Circular hollow

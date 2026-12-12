@@ -7,7 +7,35 @@ use core_bim::{
     Nbr8681Settings, SpecialCompanions, TwinRule,
 };
 
-use super::{combinations, normal_combinations, notes};
+use std::sync::OnceLock;
+
+use core_bim::Combination;
+
+use super::Tables;
+
+/// The tables of the shipped Brazilian environment (RFC 0014: the numbers are data).
+fn tables() -> &'static Tables {
+    static T: OnceLock<Tables> = OnceLock::new();
+    T.get_or_init(|| {
+        let text = include_str!("../../../../environments/brazil/combinations.toml");
+        match crate::combinations::parse(text).unwrap().engine {
+            crate::combinations::Engine::Nbr8681(t) => *t,
+            crate::combinations::Engine::PartialFactor(_) => panic!("not the nbr8681 engine"),
+        }
+    })
+}
+
+fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination> {
+    super::combinations(cases, s, tables())
+}
+
+fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
+    super::normal_combinations(cases, tables())
+}
+
+fn notes(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<&'static str> {
+    super::notes(cases, s, tables())
+}
 
 fn case(id: &str, nature: LoadNature) -> LoadCase {
     LoadCase::new(id, nature, "")

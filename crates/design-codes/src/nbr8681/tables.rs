@@ -7,13 +7,18 @@
 //! - ψ0, ψ1, ψ2: Table 6.
 //!
 //! Load cases without a category keep the factors of the MVP, which are those of NBR 6118
-//! Table 11.1 (NBR 8681 5.1.4 lets the material standards set their own): γ = 1.4
-//! unfavourable and 1.0 favourable in normal combinations, 1.3 / 1.2 (permanent) and 1.2 / 1.0
-//! (variable) in special and exceptional ones; ψ0/ψ1/ψ2 = 0.7/0.4/0.3, wind 0.6/0.3/0. With
-//! the default settings (actions considered separately, wind at 1.4 from Table 4) a model
-//! without categories gives the combinations it always had.
+//! Table 11.1 (NBR 8681 5.1.4 lets the material standards set their own). With the default
+//! settings (actions considered separately, wind from Table 4) a model without categories
+//! gives the combinations it always had.
+//!
+//! The numbers are data of the environment (RFC 0014): [`Tables`], read from its
+//! `combinations.toml`. What stays here is the choice of a row by nature, category, override
+//! and setting.
+
+use std::collections::BTreeMap;
 
 use core_bim::{Approach, LoadCase, LoadCategory, LoadNature, Nbr8681Settings};
+use serde::Deserialize;
 
 /// Type of an ultimate combination (NBR 8681 5.1.3): normal, special or construction,
 /// exceptional. Indexes the columns of the tables below.
@@ -27,126 +32,198 @@ pub enum Kind {
 /// A factor and whether it comes from a per-case override (marked `*` in the name).
 pub type Factor = (f64, bool);
 
-/// The factors of cases without a category: NBR 6118 Table 11.1.
-const UNCATEGORIZED_G: [f64; 3] = [1.4, 1.3, 1.2];
-const UNCATEGORIZED_Q: [f64; 3] = [1.4, 1.2, 1.0];
-const UNCATEGORIZED_FAV: f64 = 1.0;
-const UNCATEGORIZED_PSI: [f64; 3] = [0.7, 0.4, 0.3];
+/// Three factors, one per combination type: [normal, special or construction, exceptional].
+pub type Row = [f64; 3];
 
-/// Table 1, unfavourable γg per row, [normal, special or construction, exceptional]. The
-/// favourable value is 1.0 for every row.
-const STEEL_AND_EQUIPMENT: [f64; 3] = [1.25, 1.15, 1.10];
-const PRECAST_TIMBER_INDUSTRIALIZED: [f64; 3] = [1.30, 1.20, 1.15];
-const CAST: [f64; 3] = [1.35, 1.25, 1.15];
-const INDUSTRIALIZED_IN_SITU: [f64; 3] = [1.40, 1.30, 1.20];
-const GENERAL: [f64; 3] = [1.50, 1.40, 1.30];
-/// Table 2, grouped permanent actions (favourable 1.0).
-const GROUPED_G: [f64; 3] = [1.35, 1.25, 1.15];
-/// Table 3: indirect actions (settlements, shrinkage) and prestressing, unfavourable and
-/// favourable.
-const INDIRECT: [f64; 3] = [1.2, 1.2, 0.0];
-const INDIRECT_FAV: [f64; 3] = [0.0, 0.0, 0.0];
-const PRESTRESS: [f64; 3] = [1.2, 1.2, 1.2];
-const PRESTRESS_FAV: [f64; 3] = [0.9, 0.9, 0.9];
-const FAVOURABLE: f64 = 1.0;
-
-/// Table 4, variable actions considered separately.
-const TRUNCATED: [f64; 3] = [1.2, 1.1, 1.0];
-const TEMPERATURE: [f64; 3] = [1.2, 1.0, 1.0];
-const WIND: [f64; 3] = [1.4, 1.2, 1.0];
-const VARIABLE_GENERAL: [f64; 3] = [1.5, 1.3, 1.0];
-/// Table 5, grouped variable actions.
-const GROUPED_Q: [f64; 3] = [1.5, 1.3, 1.0];
-
-/// Table 6: ψ0, ψ1, ψ2 of a variable category (None: no row in the table).
-fn psi_row(c: LoadCategory) -> Option<[f64; 3]> {
-    use LoadCategory::*;
-    Some(match c {
-        Residential => [0.5, 0.4, 0.3],
-        Commercial => [0.7, 0.6, 0.4],
-        Storage => [0.8, 0.7, 0.6],
-        Temperature => [0.6, 0.5, 0.3],
-        // note d: silos and reservoirs
-        SiloReservoir => [1.0, 1.0, 1.0],
-        Footbridge => [0.6, 0.4, 0.3],
-        RoadBridge => [0.7, 0.5, 0.3],
-        RailBridge => [1.0, 1.0, 0.6],
-        CraneRunway => [1.0, 0.8, 0.5],
-        _ => return None,
-    })
+/// The tables of NBR 8681 as an environment gives them (`combinations.toml`, `[nbr8681]`).
+/// Which row a load case takes stays in this module; the numbers are data.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tables {
+    /// Cases without a category: NBR 6118 Table 11.1 (NBR 8681 5.1.4).
+    pub uncategorized: Uncategorized,
+    /// Tables 1 to 3.
+    pub permanent: Permanent,
+    /// Tables 4 and 5.
+    pub variable: Variable,
+    /// Table 6: ψ0, ψ1, ψ2 of each variable category that has a row (keyed by the category's
+    /// id, `residential`, `commercial`…), and of wind.
+    pub psi: BTreeMap<String, Row>,
 }
 
-/// Table 6, wind.
-const WIND_PSI: [f64; 3] = [0.6, 0.3, 0.0];
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Uncategorized {
+    pub permanent: Row,
+    pub variable: Row,
+    pub favourable: f64,
+    pub psi: Row,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permanent {
+    /// Table 1, unfavourable γg per row.
+    pub steel_and_equipment: Row,
+    pub precast_timber_industrialized: Row,
+    pub cast: Row,
+    pub industrialized_in_situ: Row,
+    pub general: Row,
+    /// Table 2, grouped permanent actions.
+    pub grouped: Row,
+    /// Favourable γg of Tables 1 and 2.
+    pub favourable: f64,
+    /// Table 3: indirect actions and prestressing, unfavourable and favourable.
+    pub indirect: Row,
+    pub indirect_favourable: Row,
+    pub prestress: Row,
+    pub prestress_favourable: Row,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Variable {
+    /// Table 4, considered separately.
+    pub truncated: Row,
+    pub temperature: Row,
+    pub wind: Row,
+    pub general: Row,
+    /// Table 5, grouped.
+    pub grouped: Row,
+}
+
+impl Tables {
+    /// Table 6 row of a variable category (None: no row in the table).
+    fn psi_row(&self, c: LoadCategory) -> Option<Row> {
+        let id = serde_json::to_value(c).ok()?;
+        self.psi.get(id.as_str()?).copied()
+    }
+
+    fn wind_psi(&self) -> Row {
+        self.psi
+            .get("wind")
+            .copied()
+            .unwrap_or(self.uncategorized.psi)
+    }
+
+    /// Checks the tables: every factor finite and not negative, ψ rows known.
+    pub fn check(&self) -> Result<(), String> {
+        let rows = [
+            self.uncategorized.permanent,
+            self.uncategorized.variable,
+            self.uncategorized.psi,
+            self.permanent.steel_and_equipment,
+            self.permanent.precast_timber_industrialized,
+            self.permanent.cast,
+            self.permanent.industrialized_in_situ,
+            self.permanent.general,
+            self.permanent.grouped,
+            self.permanent.indirect,
+            self.permanent.indirect_favourable,
+            self.permanent.prestress,
+            self.permanent.prestress_favourable,
+            self.variable.truncated,
+            self.variable.temperature,
+            self.variable.wind,
+            self.variable.general,
+            self.variable.grouped,
+        ];
+        let bad = |v: f64| !(v.is_finite() && v >= 0.0);
+        if rows.iter().flatten().any(|v| bad(*v))
+            || bad(self.uncategorized.favourable)
+            || bad(self.permanent.favourable)
+        {
+            return Err("every factor must be a number ≥ 0".into());
+        }
+        for (k, row) in &self.psi {
+            let known = k == "wind"
+                || serde_json::from_value::<LoadCategory>(serde_json::Value::String(k.clone()))
+                    .is_ok();
+            if !known {
+                return Err(format!("psi.{k}: not a load category"));
+            }
+            if row.iter().any(|v| bad(*v) || *v > 1.0) {
+                return Err(format!("psi.{k}: ψ must be between 0 and 1"));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Unfavourable γ of a permanent case. A `gamma` override applies to every combination type.
-pub fn gamma_g(c: &LoadCase, k: Kind, s: &Nbr8681Settings) -> Factor {
+pub fn gamma_g(t: &Tables, c: &LoadCase, k: Kind, s: &Nbr8681Settings) -> Factor {
     if let Some(g) = c.gamma {
         return (g, true);
     }
     use LoadCategory::*;
     let row = match c.category {
-        None => UNCATEGORIZED_G,
+        None => t.uncategorized.permanent,
         // Table 5 note: indirect actions and prestressing keep Table 3 with grouped actions
-        Some(Indirect) => INDIRECT,
-        Some(Prestress) => PRESTRESS,
-        Some(_) if s.approach == Approach::Grouped => GROUPED_G,
-        Some(SelfWeightSteel | Equipment) => STEEL_AND_EQUIPMENT,
+        Some(Indirect) => t.permanent.indirect,
+        Some(Prestress) => t.permanent.prestress,
+        Some(_) if s.approach == Approach::Grouped => t.permanent.grouped,
+        Some(SelfWeightSteel | Equipment) => t.permanent.steel_and_equipment,
         Some(SelfWeightPrecast | SelfWeightTimber | Industrialized) => {
-            PRECAST_TIMBER_INDUSTRIALIZED
+            t.permanent.precast_timber_industrialized
         }
-        Some(SelfWeightCast) => CAST,
-        Some(IndustrializedInSitu) => INDUSTRIALIZED_IN_SITU,
-        Some(_) => GENERAL,
+        Some(SelfWeightCast) => t.permanent.cast,
+        Some(IndustrializedInSitu) => t.permanent.industrialized_in_situ,
+        Some(_) => t.permanent.general,
     };
     (row[k as usize], false)
 }
 
 /// Favourable γ of a permanent case: 1.0 (Tables 1 and 2); 0 for indirect actions and 0.9 for
 /// prestressing (Table 3).
-pub fn gamma_g_fav(c: &LoadCase, k: Kind) -> Factor {
+pub fn gamma_g_fav(t: &Tables, c: &LoadCase, k: Kind) -> Factor {
     if let Some(g) = c.gamma_fav {
         return (g, true);
     }
     match c.category {
-        None => (UNCATEGORIZED_FAV, false),
-        Some(LoadCategory::Indirect) => (INDIRECT_FAV[k as usize], false),
-        Some(LoadCategory::Prestress) => (PRESTRESS_FAV[k as usize], false),
-        Some(_) => (FAVOURABLE, false),
+        None => (t.uncategorized.favourable, false),
+        Some(LoadCategory::Indirect) => (t.permanent.indirect_favourable[k as usize], false),
+        Some(LoadCategory::Prestress) => (t.permanent.prestress_favourable[k as usize], false),
+        Some(_) => (t.permanent.favourable, false),
     }
 }
 
 /// γ of a variable (or wind) case. A `gamma` override applies to every combination type.
-pub fn gamma_q(c: &LoadCase, k: Kind, s: &Nbr8681Settings) -> Factor {
+pub fn gamma_q(t: &Tables, c: &LoadCase, k: Kind, s: &Nbr8681Settings) -> Factor {
     if let Some(g) = c.gamma {
         return (g, true);
     }
     use LoadCategory::*;
     let grouped = s.approach == Approach::Grouped;
     let row = if c.nature == LoadNature::Wind {
-        if grouped { GROUPED_Q } else { WIND }
+        if grouped {
+            t.variable.grouped
+        } else {
+            t.variable.wind
+        }
     } else {
         match c.category {
-            None => UNCATEGORIZED_Q,
+            None => t.uncategorized.variable,
             // Table 5 note: temperature keeps Table 4 with grouped actions too
-            Some(Temperature) => TEMPERATURE,
-            Some(_) if grouped => GROUPED_Q,
-            Some(Truncated | SiloReservoir) => TRUNCATED,
-            Some(_) => VARIABLE_GENERAL,
+            Some(Temperature) => t.variable.temperature,
+            Some(_) if grouped => t.variable.grouped,
+            Some(Truncated | SiloReservoir) => t.variable.truncated,
+            Some(_) => t.variable.general,
         }
     };
     (row[k as usize], false)
 }
 
 /// ψ0 (`i` = 0), ψ1 (1) or ψ2 (2) of a variable or wind case.
-pub fn psi(c: &LoadCase, i: usize) -> Factor {
+pub fn psi(t: &Tables, c: &LoadCase, i: usize) -> Factor {
     if let Some(v) = [c.psi0, c.psi1, c.psi2][i] {
         return (v, true);
     }
     let row = if c.nature == LoadNature::Wind {
-        WIND_PSI
+        t.wind_psi()
     } else {
-        c.category.and_then(psi_row).unwrap_or(UNCATEGORIZED_PSI)
+        c.category
+            .and_then(|k| t.psi_row(k))
+            .unwrap_or(t.uncategorized.psi)
     };
     (row[i], false)
 }
@@ -167,8 +244,8 @@ pub fn uses_mvp_factors(c: &LoadCase) -> bool {
 
 /// A categorized variable case whose category has no row in Table 6 (truncated, construction)
 /// and that takes at least one ψ of the MVP.
-pub fn psi_not_tabulated(c: &LoadCase) -> bool {
+pub fn psi_not_tabulated(t: &Tables, c: &LoadCase) -> bool {
     c.nature == LoadNature::Variable
-        && c.category.is_some_and(|k| psi_row(k).is_none())
+        && c.category.is_some_and(|k| t.psi_row(k).is_none())
         && (c.psi0.is_none() || c.psi1.is_none() || c.psi2.is_none())
 }

@@ -23,8 +23,9 @@ concrete = "is456:2000"
 planned = ["IS 1893 seismic", "IS 875 (Part 3) wind"]
 
 [combinations]
-engine = "is875"
+engine = "partial_factor"
 name = "IS 875 (Part 5) / IS 456"
+file = "combinations.toml"
 
 # The grades and classes, the first of each list the default, are the materials library;
 # here only the reinforcing steel of the region's concrete code.
@@ -33,6 +34,7 @@ rebar = "Fe 500"
 
 [libraries]
 materials = "materials.toml"
+holes = "holes.toml"
 profiles = ["ismb.toml", "w-shapes.toml"]
 profile_series = ["ISMB", "W"]
 plates = "plates.toml"
@@ -48,5 +50,5 @@ brace = "BR"
 
 [detailing]
 bolt_system = "metric"
+weld_symbols = "iso"
 # IS 800 follows the clearances of EN 1090-2.
-holes = "en1090"

@@ -55,9 +55,11 @@ that it is distributed under that license (*inbound = outbound*). Sign off your 
    `environment.toml` of the environments that use it (move it out of `planned`).
 3. A new region is a new environment ([RFC 0014](docs/rfcs/0014-environments.md)): a folder
    `environments/<country>/` with its `environment.toml` (title and translations, units, codes,
-   combination engine, materials, marks, hole table) and its library files (sections, plates,
-   bolts, panels, rebar, mesh, detailing, and `materials.toml` with its steel grades and concrete
-   classes). An environment is complete: a project uses what its environment offers and nothing
+   combination engine, materials, marks, weld symbols) and its library files (sections, plates,
+   bolts with their `[[assembly]]` sizes, panels, rebar, mesh, detailing with its `[rules]`,
+   `materials.toml` with its steel grades and concrete classes, `combinations.toml` with the
+   engine's factors and `holes.toml` with the hole sizes). A combination engine or a check is
+   code; its numbers are the environment's. An environment is complete: a project uses what its environment offers and nothing
    else, so list every section, grade and bar the region's practice uses. A table shared with
    another region is copied into each folder and the copies must stay identical (a test checks
    it); a name (designation, grade, series id) means one thing in every environment. No code

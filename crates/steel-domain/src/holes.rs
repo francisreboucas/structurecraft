@@ -1,10 +1,11 @@
 //! Bolt holes (RFC 0010): the hole types and their sizes by design code. One function,
 //! [`size`], gives the hole the checks, the 3D geometry and the shop drawings all use.
 //!
-//! The values are the nominal hole sizes of the codes' tables, transcribed for illustration:
-//! ABNT NBR 8800:2008 Table 12, AISC 360 Tables J3.3 and J3.3M, EN 1090-2 Table 11 (IS 800
-//! follows the same clearances). They must be checked against the code texts before the
-//! geometry is used for fabrication.
+//! The sizes are data of the environments (RFC 0014): `holes` libraries giving each code's
+//! table (ABNT NBR 8800:2008 Table 12, AISC 360 Tables J3.3 and J3.3M, EN 1090-2 Table 11) as
+//! clearances by diameter range. This module reads them and computes the hole.
+
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -48,16 +49,162 @@ impl HoleType {
     }
 }
 
-/// Whose hole table applies.
+/// Whose hole table applies: a handle to a `holes` library of the environments, by its id
+/// (`nbr8800`, `aisc360`, `en1090`). A check names the table its clauses refer to; a project
+/// drills by its environment's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoleCode {
-    /// ABNT NBR 8800 (Brazil).
-    Nbr8800,
-    /// AISC 360 (inch bolts by Table J3.3, metric by J3.3M).
-    Aisc360,
-    /// EN 1090-2, also used with EN 1993-1-8 and IS 800.
-    En1090,
+#[serde(transparent)]
+pub struct HoleCode(&'static str);
+
+impl HoleCode {
+    /// The table `id` names, when an environment served gives it.
+    pub fn of(id: &str) -> Option<HoleCode> {
+        tables()
+            .into_iter()
+            .find(|t| t.id == id)
+            .map(|t| HoleCode(t.id.as_str()))
+    }
+
+    /// The handle of a table read from an environment's library: the served one when it is
+    /// the same, a new one otherwise (an environment being validated). A table whose id is
+    /// served with other values is refused: an id means one thing.
+    pub fn intern(table: HoleTable) -> Result<HoleCode, String> {
+        let mut all = registry().lock().unwrap_or_else(|e| e.into_inner());
+        match all.iter().find(|t| t.id == table.id) {
+            Some(t) if **t == table => Ok(HoleCode(t.id.as_str())),
+            Some(t) => Err(format!(
+                "ENV_CONFLICT: hole table '{}' is given by another environment with other values",
+                t.id
+            )),
+            None => {
+                let t: &'static HoleTable = Box::leak(Box::new(table));
+                all.push(t);
+                Ok(HoleCode(t.id.as_str()))
+            }
+        }
+    }
+
+    /// The table a design code's clauses refer to. It ships with the built-in environments,
+    /// so its absence is a build defect.
+    pub fn named(id: &str) -> HoleCode {
+        HoleCode::of(id).unwrap_or_else(|| panic!("hole table '{id}' is not served"))
+    }
+
+    pub fn id(&self) -> &'static str {
+        self.0
+    }
+
+    fn table(&self) -> &'static HoleTable {
+        tables()
+            .into_iter()
+            .find(|t| t.id == self.0)
+            .expect("a HoleCode names a known table")
+    }
+}
+
+/// Clearances of one diameter range: added to the bolt's diameter (mm for metric rows, inches
+/// for inch rows), for d up to `up_to` (the last row: any larger).
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoleRow {
+    #[serde(default)]
+    pub up_to: Option<f64>,
+    pub standard: f64,
+    pub oversized: f64,
+    pub short_slot: f64,
+}
+
+/// A `holes` library: the nominal hole sizes of one code's table.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoleTable {
+    pub format: u32,
+    pub kind: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub status: String,
+    /// Long slot length as a multiple of the diameter.
+    pub long_slot: f64,
+    /// Metric rows compare the diameter rounded to the millimetre (else exactly).
+    #[serde(default)]
+    pub round_mm: bool,
+    pub metric: Vec<HoleRow>,
+    /// Inch bolts; absent: inch bolts take the metric rows.
+    #[serde(default)]
+    pub inch: Vec<HoleRow>,
+}
+
+impl HoleTable {
+    fn row(rows: &[HoleRow], d: f64) -> Option<&HoleRow> {
+        rows.iter()
+            .find(|r| r.up_to.is_none_or(|u| d <= u + 1e-6))
+            .or(rows.last())
+    }
+}
+
+/// Parses a `holes` library, checking its rows.
+pub fn parse(text: &str) -> Result<HoleTable, String> {
+    let t: HoleTable = toml::from_str(text).map_err(|e| e.to_string())?;
+    if t.format != 2 || t.kind != "holes" {
+        return Err(format!("'{}' is not a holes library of format 2", t.id));
+    }
+    if t.metric.is_empty() {
+        return Err(format!("'{}' has no metric rows", t.id));
+    }
+    for rows in [&t.metric, &t.inch] {
+        let mut last = 0.0;
+        for (i, r) in rows.iter().enumerate() {
+            let tail = i + 1 == rows.len();
+            match r.up_to {
+                Some(u) if u > last => last = u,
+                None if tail => {}
+                _ => {
+                    return Err(format!(
+                        "'{}': rows must rise in up_to, the last may omit it",
+                        t.id
+                    ));
+                }
+            }
+            if !(r.standard > 0.0 && r.oversized >= r.standard && r.short_slot >= r.standard) {
+                return Err(format!(
+                    "'{}': clearances need 0 < standard ≤ oversized, short_slot",
+                    t.id
+                ));
+            }
+        }
+    }
+    if t.long_slot < 1.0 {
+        return Err(format!(
+            "'{}': long_slot is a multiple of d, at least 1",
+            t.id
+        ));
+    }
+    Ok(t)
+}
+
+/// The hole tables known: those of every environment served, each id once, and those of
+/// environments interned since.
+fn registry() -> &'static Mutex<Vec<&'static HoleTable>> {
+    static R: OnceLock<Mutex<Vec<&'static HoleTable>>> = OnceLock::new();
+    R.get_or_init(|| {
+        let mut out: Vec<&'static HoleTable> = vec![];
+        for text in environment_files::library_texts_of(&["holes"]) {
+            match parse(text) {
+                Ok(t) if !out.iter().any(|o| o.id == t.id) => out.push(Box::leak(Box::new(t))),
+                Ok(_) => {}
+                Err(e) => eprintln!("holes library: {e}"),
+            }
+        }
+        Mutex::new(out)
+    })
+}
+
+fn tables() -> Vec<&'static HoleTable> {
+    registry().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// A hole's size (m): `width` across it and `length` along its slot (equal for round holes).
@@ -83,40 +230,29 @@ pub fn is_inch(d: f64) -> bool {
 
 /// The hole for a bolt of nominal diameter `d` (m) of the given type, by `code`'s table.
 pub fn size(code: HoleCode, d: f64, hole: &HoleType) -> HoleSize {
-    let mm = d * 1000.0;
+    let t = code.table();
     // (standard, oversized, short slot length, long slot length) in mm
-    let (std, over, short, long) = match code {
-        HoleCode::Nbr8800 if is_inch(d) => inch(d),
-        HoleCode::Nbr8800 => {
-            let std = mm + 1.5;
-            if mm <= 24.0 + 1e-6 {
-                (std, mm + 5.0, mm + 6.0, 2.5 * mm)
-            } else if mm <= 27.0 + 1e-6 {
-                (std, mm + 6.0, mm + 8.0, 2.5 * mm)
-            } else {
-                (std, mm + 8.0, mm + 9.5, 2.5 * mm)
-            }
+    let (std, over, short, long) = match HoleTable::row(&t.inch, d / INCH) {
+        Some(r) if is_inch(d) => {
+            let din = d / INCH;
+            let i = |x: f64| x * 25.4;
+            (
+                i(din + r.standard),
+                i(din + r.oversized),
+                i(din + r.short_slot),
+                i(t.long_slot * din),
+            )
         }
-        HoleCode::Aisc360 if is_inch(d) => inch(d),
-        HoleCode::Aisc360 => {
-            // Table J3.3M
-            let (s, o, sl) = match mm.round() as i64 {
-                ..=20 => (mm + 2.0, mm + 4.0, mm + 6.0),
-                21..=22 => (mm + 2.0, mm + 6.0, mm + 8.0),
-                23..=24 => (mm + 3.0, mm + 6.0, mm + 8.0),
-                25..=27 => (mm + 3.0, mm + 8.0, mm + 10.0),
-                _ => (mm + 3.0, mm + 8.0, mm + 10.0),
-            };
-            (s, o, sl, 2.5 * mm)
-        }
-        HoleCode::En1090 => {
-            let (s, o, sl) = match mm.round() as i64 {
-                ..=14 => (mm + 1.0, mm + 3.0, mm + 4.0),
-                15..=22 => (mm + 2.0, mm + 4.0, mm + 6.0),
-                23..=24 => (mm + 2.0, mm + 6.0, mm + 8.0),
-                _ => (mm + 3.0, mm + 8.0, mm + 10.0),
-            };
-            (s, o, sl, 2.5 * mm)
+        _ => {
+            let mm = d * 1000.0;
+            let key = if t.round_mm { mm.round() } else { mm };
+            let r = HoleTable::row(&t.metric, key).expect("a table has metric rows");
+            (
+                mm + r.standard,
+                mm + r.oversized,
+                mm + r.short_slot,
+                t.long_slot * mm,
+            )
         }
     };
     let (width, length) = match hole {
@@ -129,20 +265,6 @@ pub fn size(code: HoleCode, d: f64, hole: &HoleType) -> HoleSize {
         width: width / 1000.0,
         length: length / 1000.0,
     }
-}
-
-/// Inch bolts (AISC 360 Table J3.3, which NBR 8800 Table 12 repeats for inch bolts), mm.
-fn inch(d: f64) -> (f64, f64, f64, f64) {
-    let i = |x: f64| x * 25.4;
-    let din = d / INCH;
-    let (std, over, short) = if din <= 0.875 + 1e-6 {
-        (din + 1.0 / 16.0, din + 3.0 / 16.0, din + 1.0 / 4.0)
-    } else if din <= 1.0 + 1e-6 {
-        (din + 1.0 / 8.0, din + 1.0 / 4.0, din + 5.0 / 16.0)
-    } else {
-        (din + 1.0 / 8.0, din + 5.0 / 16.0, din + 3.0 / 8.0)
-    };
-    (i(std), i(over), i(short), i(2.5 * din))
 }
 
 #[cfg(test)]
@@ -169,27 +291,31 @@ mod tests {
     #[test]
     fn standard_holes_by_code() {
         let s = |c, d| mm(size(c, d, &HoleType::Standard)).0;
-        assert_eq!(s(HoleCode::Nbr8800, 0.020), 21.5);
-        assert_eq!(s(HoleCode::Nbr8800, 0.01905), 20.6); // 3/4" + 1/16"
-        assert_eq!(s(HoleCode::Aisc360, 0.01905), 20.6);
-        assert_eq!(s(HoleCode::Aisc360, 0.0254), 28.6); // 1" + 1/8"
-        assert_eq!(s(HoleCode::Aisc360, 0.020), 22.0);
-        assert_eq!(s(HoleCode::Aisc360, 0.024), 27.0);
-        assert_eq!(s(HoleCode::En1090, 0.012), 13.0);
-        assert_eq!(s(HoleCode::En1090, 0.020), 22.0);
-        assert_eq!(s(HoleCode::En1090, 0.030), 33.0);
+        assert_eq!(s(HoleCode::named("nbr8800"), 0.020), 21.5);
+        assert_eq!(s(HoleCode::named("nbr8800"), 0.01905), 20.6); // 3/4" + 1/16"
+        assert_eq!(s(HoleCode::named("aisc360"), 0.01905), 20.6);
+        assert_eq!(s(HoleCode::named("aisc360"), 0.0254), 28.6); // 1" + 1/8"
+        assert_eq!(s(HoleCode::named("aisc360"), 0.020), 22.0);
+        assert_eq!(s(HoleCode::named("aisc360"), 0.024), 27.0);
+        assert_eq!(s(HoleCode::named("en1090"), 0.012), 13.0);
+        assert_eq!(s(HoleCode::named("en1090"), 0.020), 22.0);
+        assert_eq!(s(HoleCode::named("en1090"), 0.030), 33.0);
     }
 
     #[test]
     fn oversized_and_slotted_holes() {
         let along = SlotDirection::Along;
         assert_eq!(
-            mm(size(HoleCode::Nbr8800, 0.020, &HoleType::Oversized)),
+            mm(size(
+                HoleCode::named("nbr8800"),
+                0.020,
+                &HoleType::Oversized
+            )),
             (25.0, 25.0)
         );
         assert_eq!(
             mm(size(
-                HoleCode::Nbr8800,
+                HoleCode::named("nbr8800"),
                 0.020,
                 &HoleType::ShortSlot { direction: along }
             )),
@@ -197,7 +323,7 @@ mod tests {
         );
         assert_eq!(
             mm(size(
-                HoleCode::Nbr8800,
+                HoleCode::named("nbr8800"),
                 0.020,
                 &HoleType::LongSlot { direction: along }
             )),
@@ -206,13 +332,13 @@ mod tests {
         // 3/4": 13/16" × 1"
         assert_eq!(
             mm(size(
-                HoleCode::Aisc360,
+                HoleCode::named("aisc360"),
                 0.01905,
                 &HoleType::ShortSlot { direction: along }
             )),
             (20.6, 25.4)
         );
-        assert!(size(HoleCode::En1090, 0.016, &HoleType::Standard).is_round());
+        assert!(size(HoleCode::named("en1090"), 0.016, &HoleType::Standard).is_round());
     }
 
     #[test]

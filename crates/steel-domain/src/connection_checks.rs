@@ -10,8 +10,8 @@ use design_codes::{CheckContext, CheckResult, CheckStep as S};
 use i18n::Quantity;
 
 use crate::connection::{
-    AnchorShape, BoltGroup, ConnectionSpec, ConnectionTemplate, EMBEDMENT_DIAMETERS, MemberEnd,
-    Weld, bolt_fub,
+    AnchorShape, BoltGroup, ConnectionSpec, ConnectionTemplate, MemberEnd, Weld, bolt_fub,
+    default_lever, embedment as embedment_of, end_clearance,
 };
 use crate::cuts::CopeSize;
 use crate::fasteners::BoltCondition;
@@ -28,8 +28,6 @@ pub enum Family {
     Is800,
 }
 
-/// Default distance from the support face to the bolt line of a shear tab (m).
-const DEFAULT_LEVER: f64 = 0.05;
 /// Default concrete strength under base plates (Pa).
 const DEFAULT_FC: f64 = 25e6;
 
@@ -48,9 +46,9 @@ impl Family {
     pub fn hole_code(self) -> crate::holes::HoleCode {
         use crate::holes::HoleCode;
         match self {
-            Family::Nbr8800 => HoleCode::Nbr8800,
-            Family::Aisc360 => HoleCode::Aisc360,
-            Family::Ec3 | Family::Is800 => HoleCode::En1090,
+            Family::Nbr8800 => HoleCode::named("nbr8800"),
+            Family::Aisc360 => HoleCode::named("aisc360"),
+            Family::Ec3 | Family::Is800 => HoleCode::named("en1090"),
         }
     }
 
@@ -747,9 +745,10 @@ pub fn coped_beam(
     );
     // block shear of the web, the bolts' shear path up to the cope
     let (bolts, lever) = match &spec.template {
-        ConnectionTemplate::ShearTab { bolts, lever, .. } => {
-            (bolts, lever.unwrap_or(DEFAULT_LEVER))
-        }
+        ConnectionTemplate::ShearTab { bolts, lever, .. } => (
+            bolts,
+            lever.unwrap_or_else(|| default_lever(bolts.bolt.diameter)),
+        ),
         ConnectionTemplate::ClipAngle {
             bolts,
             lever,
@@ -764,7 +763,8 @@ pub fn coped_beam(
     // from the top (or bottom) bolt to the cut edge, and from the bolt line to the beam's end
     let dc = if dct > 0.0 { dct } else { dcb };
     let lev = s.d / 2.0 - dc - span / 2.0;
-    let leh = lever - BEAM_END_CLEARANCE + (bolts.cols.max(1) - 1) as f64 * bolts.gauge;
+    let leh =
+        lever - end_clearance(bolts.bolt.diameter) + (bolts.cols.max(1) - 1) as f64 * bolts.gauge;
     if lev <= 0.0 || leh <= 0.0 {
         return out;
     }
@@ -824,9 +824,6 @@ pub fn coped_beam(
     );
     out
 }
-
-/// Clearance between a beam's end and the web it frames into (m), as drawn.
-const BEAM_END_CLEARANCE: f64 = 0.012;
 
 trait ClampResistance {
     fn clamp_resistance(self) -> Self;
@@ -955,7 +952,7 @@ pub fn check(
             let holes = family.holes(bolts, false);
             let d0 = holes.along;
             let fub = bolt_fub(&bolts.bolt.standard).unwrap_or(400e6);
-            let e = lever.unwrap_or(DEFAULT_LEVER);
+            let e = lever.unwrap_or_else(|| default_lever(d));
             let nb = bolts.rows * bolts.cols;
             let e1 = (hp - (bolts.rows - 1) as f64 * bolts.pitch) / 2.0;
             let e2 = edge.unwrap_or(1.5 * d0);
@@ -1234,7 +1231,7 @@ pub fn check(
                 let fub = bolt_fub(&anchors.bolt.standard).unwrap_or(400e6);
                 let fcv = fc.unwrap_or(DEFAULT_FC);
                 let ft = -nu / na;
-                let hef = embedment.unwrap_or(EMBEDMENT_DIAMETERS * d);
+                let hef = embedment.unwrap_or_else(|| embedment_of(d));
                 let comb_u = ru.combination.as_str();
                 let mut res = |key: &str, cl: &str, demand: f64, cap: f64, n: &[&str], st| {
                     extra.push(
@@ -2248,7 +2245,7 @@ fn splice_checks(
             let dw = wbg.bolt.diameter;
             let d0w = family.hole(dw);
             let fubw = bolt_fub(&wbg.bolt.standard).unwrap_or(400e6);
-            let e = gap.unwrap_or(crate::connection::SPLICE_GAP) / 2.0
+            let e = gap.unwrap_or_else(|| crate::connection::splice_gap(fbg.bolt.diameter)) / 2.0
                 + 1.5 * d0w
                 + (wbg.cols - 1) as f64 * wbg.gauge / 2.0;
             let fbw = critical_bolt(wbg, v, e);

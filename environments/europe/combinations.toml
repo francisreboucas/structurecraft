@@ -1,0 +1,23 @@
+# Load combinations of EN 1990 expression 6.10 (buildings, Annex A1 recommended values), for the
+# partial-factor engine: 1.35G + 1.5Q1 + 1.5ψ0Qi (ψ0 = 0.7 imposed, 0.6 wind); favourable
+# 1.0G + 1.5W (Table A1.2(B), γG,inf = 1.00); quasi-permanent G + ψ2Q (ψ2 = 0.3, wind 0).
+# A National Annex that sets other values is an environment of its own.
+format = 2
+kind = "combinations"
+id = "en1990-6.10"
+name = "EN 1990 (6.10)"
+source = "EN 1990:2002 Annex A1, recommended values, transcribed for illustration"
+status = "illustrative"
+engine = "partial_factor"
+
+[partial_factor]
+uls = "ULS"
+sls = "SLS-QP"
+gamma_g = 1.35
+gamma_g_fav = 1.0
+gamma_q = 1.5
+gamma_w = 1.5
+psi0 = 0.7
+psi0_wind = 0.6
+psi2 = 0.3
+psi2_wind = 0.0

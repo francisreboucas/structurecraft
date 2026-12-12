@@ -1,0 +1,25 @@
+# Load combinations of ASCE 7-22 LRFD (2.3.1), for the partial-factor engine: 1.4D (Eq. 2.3-1);
+# 1.2D + 1.6L + 0.5 companions (Eq. 2.3-2/2.3-3, wind companion 0.5W); 1.2D + 1.0W + companions
+# (Eq. 2.3-4); 0.9D + 1.0W (Eq. 2.3-5); serviceability D + L. Simplification: a live load
+# companion of wind takes 1.6 · 0.5 = 0.8L (Eq. 2.3-4 has 1.0L, and 0.5 for roof live, snow and
+# rain, which are not told apart yet).
+format = 2
+kind = "combinations"
+id = "asce7-22-lrfd"
+name = "ASCE 7-22 (LRFD)"
+source = "ASCE 7-22 2.3.1, transcribed for illustration"
+status = "illustrative"
+engine = "partial_factor"
+
+[partial_factor]
+uls = "LC"
+sls = "SLS"
+gamma_g = 1.2
+gamma_g_fav = 0.9
+gamma_q = 1.6
+gamma_w = 1.0
+psi0 = 0.5
+psi0_wind = 0.5
+psi2 = 1.0
+psi2_wind = 0.0
+dead_only = 1.4

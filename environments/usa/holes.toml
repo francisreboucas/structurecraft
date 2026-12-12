@@ -1,0 +1,59 @@
+# Bolt hole sizes of AISC 360 Table J3.3 (inch bolts) and J3.3M (metric bolts).
+format = 2
+kind = "holes"
+id = "aisc360"
+name = "AISC 360-22 Tables J3.3 and J3.3M"
+source = "AISC 360-22 Tables J3.3 and J3.3M, transcribed for illustration; check them against the specification before fabrication"
+status = "illustrative"
+# A long slot is 2.5 d.
+long_slot = 2.5
+round_mm = true
+
+# Metric bolts (Table J3.3M), clearances in mm, by diameter rounded to the mm.
+
+[[metric]]
+up_to = 20.0
+standard = 2.0
+oversized = 4.0
+short_slot = 6.0
+
+[[metric]]
+up_to = 22.0
+standard = 2.0
+oversized = 6.0
+short_slot = 8.0
+
+[[metric]]
+up_to = 24.0
+standard = 3.0
+oversized = 6.0
+short_slot = 8.0
+
+[[metric]]
+up_to = 27.0
+standard = 3.0
+oversized = 8.0
+short_slot = 10.0
+
+[[metric]]
+standard = 3.0
+oversized = 8.0
+short_slot = 10.0
+
+# Inch bolts (AISC 360 Table J3.3, which NBR 8800 Table 12 repeats), clearances in inches.
+[[inch]]
+up_to = 0.875
+standard = 0.0625
+oversized = 0.1875
+short_slot = 0.25
+
+[[inch]]
+up_to = 1.0
+standard = 0.125
+oversized = 0.25
+short_slot = 0.3125
+
+[[inch]]
+standard = 0.125
+oversized = 0.3125
+short_slot = 0.375

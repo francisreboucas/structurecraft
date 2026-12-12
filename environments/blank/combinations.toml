@@ -1,0 +1,22 @@
+# No standard: every partial factor and every combination factor 1.0, so the combinations are
+# sums of the characteristic loads. They carry the note that says so.
+format = 2
+kind = "combinations"
+id = "unfactored"
+name = "Unfactored (every factor 1.0)"
+source = "Invented: no standard"
+status = "illustrative"
+engine = "partial_factor"
+
+[partial_factor]
+uls = "U"
+sls = "S"
+gamma_g = 1.0
+gamma_g_fav = 1.0
+gamma_q = 1.0
+gamma_w = 1.0
+psi0 = 1.0
+psi0_wind = 1.0
+psi2 = 1.0
+psi2_wind = 1.0
+notes = ["note.unfactored"]

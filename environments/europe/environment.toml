@@ -23,8 +23,9 @@ concrete = "en1992-1-1:2004"
 planned = ["EN 1991 actions", "EN 1997 foundations"]
 
 [combinations]
-engine = "en1990"
+engine = "partial_factor"
 name = "EN 1990 (6.10)"
+file = "combinations.toml"
 
 # The grades and classes, the first of each list the default, are the materials library;
 # here only the reinforcing steel of the region's concrete code.
@@ -33,6 +34,7 @@ rebar = "B500"
 
 [libraries]
 materials = "materials.toml"
+holes = "holes.toml"
 profiles = ["ipe.toml", "he.toml"]
 profile_series = ["IPE", "HEA", "HEB"]
 plates = "plates.toml"
@@ -49,4 +51,4 @@ brace = "BR"
 
 [detailing]
 bolt_system = "metric"
-holes = "en1090"
+weld_symbols = "iso"

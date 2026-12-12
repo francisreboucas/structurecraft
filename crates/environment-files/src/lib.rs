@@ -108,11 +108,15 @@ impl Codes {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Combinations {
-    /// The engine that builds the combinations: `nbr8681`, `asce7-lrfd`, `en1990`, `is875`.
+    /// The engine that builds the combinations (`nbr8681`, `partial_factor`); it must be the
+    /// one the file names.
     pub engine: String,
     /// Name of the rule, for display ("ABNT NBR 8681").
     #[serde(default)]
     pub name: String,
+    /// The engine's tables (`kind = "combinations"`).
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// Regional material choices that are not a library: the steel grades and concrete classes
@@ -151,6 +155,9 @@ pub struct Libraries {
     /// the default of new members.
     #[serde(default)]
     pub materials: Option<String>,
+    /// Bolt hole sizes (`kind = "holes"`).
+    #[serde(default)]
+    pub holes: Option<String>,
 }
 
 impl Libraries {
@@ -165,6 +172,7 @@ impl Libraries {
             (&self.rebar, "rebar_series"),
             (&self.mesh, "mesh_series"),
             (&self.materials, "materials"),
+            (&self.holes, "holes"),
         ] {
             if let Some(f) = f {
                 v.push((f.as_str(), kind));
@@ -201,9 +209,9 @@ pub struct Detailing {
     /// `inch` or `metric`: the bolts new connections default to.
     #[serde(default)]
     pub bolt_system: Option<String>,
-    /// Whose hole table applies: `nbr8800`, `aisc360`, `en1090`.
+    /// How weld symbols are drawn: `aws` (AWS A2.4) or `iso` (ISO 2553).
     #[serde(default)]
-    pub holes: Option<String>,
+    pub weld_symbols: Option<String>,
 }
 
 /// `environment.toml`.
@@ -247,6 +255,18 @@ pub struct Spec {
     pub marks: Marks,
     #[serde(default)]
     pub detailing: Detailing,
+}
+
+impl Spec {
+    /// Every file the manifest refers to with the kind it must hold: the libraries, then the
+    /// combination tables.
+    pub fn files(&self) -> Vec<(&str, &'static str)> {
+        let mut v = self.libraries.listed();
+        if let Some(f) = &self.combinations.file {
+            v.push((f.as_str(), "combinations"));
+        }
+        v
+    }
 }
 
 /// An admitted environment: its manifest and the text of every file of its folder.
@@ -332,8 +352,7 @@ impl Environment {
     /// detailing).
     pub fn library_texts(&self) -> Vec<&str> {
         self.spec
-            .libraries
-            .listed()
+            .files()
             .into_iter()
             .filter_map(|(f, _)| self.file(f))
             .collect()
@@ -415,7 +434,7 @@ impl Environment {
                 "[combinations] needs an engine",
             ));
         }
-        let listed = spec.libraries.listed();
+        let listed = spec.files();
         if listed.len() > MAX_LIBRARIES {
             refusals.push(Refusal::new(
                 "ENV_INVALID",
@@ -749,6 +768,7 @@ fn slot_of(kind: &str) -> Option<(&'static str, bool)> {
         "rebar_series" => ("rebar", false),
         "mesh_series" => ("mesh", false),
         "materials" => ("materials", false),
+        "holes" => ("holes", false),
         "detailing" => ("detailing", true),
         _ => return None,
     })
@@ -837,6 +857,28 @@ pub fn create(
             return refuse("ENV_PATH", name, "a library is a plain file name".into());
         }
         let kind = library_kind(text).unwrap_or_default();
+        if kind == "combinations" {
+            // the combination tables replace the environment's, with their engine
+            let head: toml::Table = toml::from_str(text).unwrap_or_default();
+            let field = |k: &str| head.get(k).and_then(|v| v.as_str()).unwrap_or_default();
+            let c = &mut doc["combinations"];
+            let old = c.get("file").and_then(|v| v.as_str()).map(String::from);
+            if old.as_deref() != Some(name) && files.get(name).is_some_and(|t| t != text) {
+                return refuse(
+                    "ENV_CONFLICT",
+                    name,
+                    format!("{} already has a different file of that name", from.spec.id),
+                );
+            }
+            c["engine"] = toml_edit::value(field("engine"));
+            c["name"] = toml_edit::value(field("name"));
+            c["file"] = toml_edit::value(name.as_str());
+            if let Some(old) = old.filter(|o| o != name) {
+                files.remove(&old);
+            }
+            files.insert(name.clone(), text.clone());
+            continue;
+        }
         let Some((slot, list)) = slot_of(&kind) else {
             return refuse(
                 "ENV_INVALID",
@@ -955,6 +997,12 @@ mod tests {
         .unwrap();
         let text = std::fs::read_to_string(dir.join("materials.toml")).unwrap();
         assert!(text.starts_with("# Office"));
+        // combination tables bring their engine: Brazilian data under EN 1990 combinations
+        let eu = europe.file("combinations.toml").unwrap().to_string();
+        let dir = create(&parent, "acme-en", brazil, &[("en1990.toml".into(), eu)]).unwrap();
+        let m = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+        assert!(m.contains("engine = \"partial_factor\"") && m.contains("file = \"en1990.toml\""));
+        assert!(!dir.join("combinations.toml").exists());
         let junk = [("x.toml".to_string(), "kind = \"novel\"\n".to_string())];
         assert!(create(&parent, "other", brazil, &junk).is_err());
         assert!(!parent.join("other").exists());
@@ -965,7 +1013,7 @@ mod tests {
     fn copies_of_a_library_are_identical() {
         let mut seen: BTreeMap<(String, String), (String, &str)> = BTreeMap::new();
         for env in builtin() {
-            for (file, _) in env.spec.libraries.listed() {
+            for (file, _) in env.spec.files() {
                 let text = env.file(file).unwrap();
                 let kind = library_kind(text).unwrap();
                 let id = env.library_id(file).unwrap_or_else(|| file.to_string());

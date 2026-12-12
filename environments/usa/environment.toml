@@ -23,8 +23,9 @@ concrete = "aci318:2019"
 planned = ["ACI 318 slender columns", "ASCE 7 wind and seismic"]
 
 [combinations]
-engine = "asce7-lrfd"
+engine = "partial_factor"
 name = "ASCE 7-22 (LRFD)"
+file = "combinations.toml"
 
 # The grades and classes, the first of each list the default, are the materials library;
 # here only the reinforcing steel of the region's concrete code.
@@ -33,6 +34,7 @@ rebar = "Grade 60"
 
 [libraries]
 materials = "materials.toml"
+holes = "holes.toml"
 profiles = ["w-shapes.toml"]
 profile_series = ["W"]
 plates = "plates.toml"
@@ -49,4 +51,4 @@ brace = "BR"
 
 [detailing]
 bolt_system = "inch"
-holes = "aisc360"
+weld_symbols = "aws"

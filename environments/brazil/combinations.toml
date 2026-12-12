@@ -1,0 +1,55 @@
+# Load combinations of ABNT NBR 8681:2025 (RFC 0007), for the nbr8681 engine. The engine chooses
+# the row of each load case from its nature, category, overrides and the project's settings;
+# these are the numbers. Every row gives [normal, special or construction, exceptional].
+format = 2
+kind = "combinations"
+id = "nbr8681-2025"
+name = "ABNT NBR 8681:2025"
+source = "ABNT NBR 8681:2025 Tables 1 to 6 and ABNT NBR 6118:2023 Table 11.1, transcribed for illustration"
+status = "illustrative"
+engine = "nbr8681"
+
+# Cases without a category: NBR 6118 Table 11.1 (NBR 8681 5.1.4 lets the material standards
+# set their own). ψ0, ψ1, ψ2 of their variable actions.
+[nbr8681.uncategorized]
+permanent = [1.4, 1.3, 1.2]
+variable = [1.4, 1.2, 1.0]
+favourable = 1.0
+psi = [0.7, 0.4, 0.3]
+
+# Table 1 (permanent actions considered separately, unfavourable; favourable 1.0), Table 2
+# (grouped) and Table 3 (indirect actions and prestressing, unfavourable and favourable).
+[nbr8681.permanent]
+steel_and_equipment = [1.25, 1.15, 1.10]
+precast_timber_industrialized = [1.30, 1.20, 1.15]
+cast = [1.35, 1.25, 1.15]
+industrialized_in_situ = [1.40, 1.30, 1.20]
+general = [1.50, 1.40, 1.30]
+grouped = [1.35, 1.25, 1.15]
+favourable = 1.0
+indirect = [1.2, 1.2, 0.0]
+indirect_favourable = [0.0, 0.0, 0.0]
+prestress = [1.2, 1.2, 1.2]
+prestress_favourable = [0.9, 0.9, 0.9]
+
+# Table 4 (variable actions considered separately) and Table 5 (grouped).
+[nbr8681.variable]
+truncated = [1.2, 1.1, 1.0]
+temperature = [1.2, 1.0, 1.0]
+wind = [1.4, 1.2, 1.0]
+general = [1.5, 1.3, 1.0]
+grouped = [1.5, 1.3, 1.0]
+
+# Table 6: ψ0, ψ1, ψ2 of the categories that have a row (note d: silos and reservoirs), and of
+# wind. A category without a row takes the uncategorized ψ (and a note says so).
+[nbr8681.psi]
+residential = [0.5, 0.4, 0.3]
+commercial = [0.7, 0.6, 0.4]
+storage = [0.8, 0.7, 0.6]
+temperature = [0.6, 0.5, 0.3]
+silo_reservoir = [1.0, 1.0, 1.0]
+footbridge = [0.6, 0.4, 0.3]
+road_bridge = [0.7, 0.5, 0.3]
+rail_bridge = [1.0, 1.0, 0.6]
+crane_runway = [1.0, 0.8, 0.5]
+wind = [0.6, 0.3, 0.0]

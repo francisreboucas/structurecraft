@@ -429,7 +429,7 @@ impl StructureApp {
             let settings = app_api::core_bim::CombinationSettings {
                 nbr8681: f.settings,
             };
-            let notes = (ws.combination_notes)(&cases, &settings);
+            let notes = ws.combination_notes(&cases, &settings);
             settings_ui(ui, &mut f.settings, &notes, l);
             Footer {
                 primary: t("ui.ok"),

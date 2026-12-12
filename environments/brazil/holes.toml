@@ -1,0 +1,48 @@
+# Bolt hole sizes of ABNT NBR 8800:2008 Table 12: the clearance added to the bolt diameter for a
+# standard hole, an oversized one and the length of a short slot, by diameter range.
+format = 2
+kind = "holes"
+id = "nbr8800"
+name = "ABNT NBR 8800:2008 Table 12"
+source = "ABNT NBR 8800:2008 Table 12, transcribed for illustration; check it against the standard before fabrication"
+status = "illustrative"
+# A long slot is 2.5 d.
+long_slot = 2.5
+round_mm = false
+
+# Metric bolts, clearances in mm, by diameter (mm).
+
+[[metric]]
+up_to = 24.0
+standard = 1.5
+oversized = 5.0
+short_slot = 6.0
+
+[[metric]]
+up_to = 27.0
+standard = 1.5
+oversized = 6.0
+short_slot = 8.0
+
+[[metric]]
+standard = 1.5
+oversized = 8.0
+short_slot = 9.5
+
+# Inch bolts (AISC 360 Table J3.3, which NBR 8800 Table 12 repeats), clearances in inches.
+[[inch]]
+up_to = 0.875
+standard = 0.0625
+oversized = 0.1875
+short_slot = 0.25
+
+[[inch]]
+up_to = 1.0
+standard = 0.125
+oversized = 0.25
+short_slot = 0.3125
+
+[[inch]]
+standard = 0.125
+oversized = 0.3125
+short_slot = 0.375

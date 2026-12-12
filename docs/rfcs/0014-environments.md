@@ -9,6 +9,7 @@
   `concrete_domain::{material, rebar, mesh, crack, slab, aci318, ec2, is456, nbr6118}`, the CLI
   (`stcad env`, `stcad new`; `STCAD_CATALOGS` removed), the MCP server, the desktop app's start screen and building
   window, `i18n`, a new top-level `environments/` folder that replaces `catalogs/`
+- Implemented in: #56, #57, #58, #59, #60, #61, #62, #63 (phases 1 to 7); phase 8 is open
 
 ## Summary
 
@@ -519,18 +520,35 @@ Each phase is one PR, or a short stack of them, and keeps the benchmarks identic
    then resolve without the environment, and availability is checked at the session boundary.
    `blank` ships parametric sections only (no invented table). Plugin sections stay offered in
    every environment until phase 7.
-3. **Combinations and holes as data.** `CombinationEngine`, `combinations.toml` for the
-   `nbr8681` and `partial_factor` engines, `holes.toml`, fastener assemblies, the detailing
-   rules. `report.rs` branches on the engine instead of the id.
-4. **Module parameters and coverage.** `DesignCode::parameters()` and `coverage()`, the
-   parameters of the table above, and parameter values recorded in check steps.
-5. **Project snapshot.** Format 15, migration, update and change environment, the template
-   carrying the snapshot, `stcad project env`.
-6. **Creation and the building window.** `stcad env new --blank|--from`, `env diff`, the start
-   screen, durability, occupancy and actions data, and the building pages drawn from data and
-   schemas.
-7. **Plugins.** Packages ship environments and extend them, environments name plugin modules,
-   and the manifest's `workspaces` field is retired.
+3. **Combinations and holes as data** (done, #59). `combinations.toml` (kind `combinations`)
+   for the `nbr8681` engine (its tables as data, `[nbr8681]`) and the `partial_factor` engine
+   (`Rules`, with optional `notes`); `holes.toml` (kind `holes`, behind the `HoleCode` handle);
+   fastener assemblies in `bolts.toml`; the detailing rules (`splice_gap`, `embedment_diameters`,
+   `lever`, `hole_clearance`) in the detailing libraries; `[detailing] weld_symbols`.
+   `DesignCode::combinations` is gone: the workspace holds the table and its engine.
+4. **Module parameters and coverage** (done, #60). `DesignCode::parameters()` and
+   `coverage()`, `[codes.parameters."<code>"]` in the manifests, `CheckContext.params`; γa1,
+   γM0, γM1 of the steel codes and the connection checks' γ from them, `max_fck` of NBR 6118
+   (`note.fck_not_covered`), modified values recorded in the steps (`note.env_parameter`),
+   `ENV_PARAMETER` refusals in `stcad env validate` and on checking.
+5. **Project snapshot** (done, #61). Format 15: `Model.environment` holds the snapshot (id,
+   version, `based_on`, SHA-256 hash, files); format-14 files take one in memory on opening; an
+   open project is served from its snapshot (`workspace::of(model)`, registries rebuilt per
+   adopted generation); templates carry theirs; `stcad project env update FILE [--to ID]
+   [--dry-run]` shows the diff and applies it as one undoable change.
+6. **Creation and the building window** (done, #62). `stcad env diff A B`; the start screen
+   lists the environments with their origin, the refused folders, and *Blank* / *Based on…*;
+   `[building]` in the manifests lists the building window's choices (occupancies,
+   aggressiveness classes, corrosivity, protection, fire resistance, wind terrain and classes,
+   seismic zones): a list left out hides its field, and `set_building` refuses values outside
+   the lists. The typed fields stay in the model (no migration).
+7. **Plugins** (done, #63). `environments = [...]` in `plugin.toml` ships environment folders
+   (the plugin layer, `Origin::Plugin`); `[[extends]] environment, libraries` adds sections or
+   detailing rules to an environment (single tables are refused: such a plugin ships an
+   environment). A package's `catalogs` are no longer offered everywhere, and `workspaces` is
+   read and ignored: a plugin code is used where an environment names it, and when it is
+   missing `ENV_MODULE_MISSING` is a warning in `stcad env validate` and a refusal on checking.
+   New projects default to the first environment of the list.
 8. **More regions and tables from BeamCraft.** BeamCraft's environments (MPL-2.0) carry I, H
    and hollow sections and structural bolts for regions we lack (Canada, Australia, China,
    Russia, South Africa, South America, the Middle East, the Philippines) and longer tables for
@@ -541,7 +559,8 @@ Each phase is one PR, or a short stack of them, and keeps the benchmarks identic
    lipped-C sections wait for section families of their own (code, not data).
 
 After phase 7, a check confirms that no region id (`"brazil"`, `"br-abnt"`, …) appears in
-`crates/` outside tests. A reviewed allowlist confirms that no standard constant remains
+`crates/` outside tests: `scripts/check_region_ids.py`, run by CI. It leaves out the old ids
+`"us"`, `"eu"` and `"in"`, which are also plate and bolt series ids and a unit. A reviewed allowlist confirms that no standard constant remains
 outside the modules of the table above.
 
 ## Out of scope

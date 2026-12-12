@@ -20,8 +20,10 @@
 //! - End releases (hinges) by static condensation of the element; braces are pinned by
 //!   default. The section rotation turns the local axes about the member axis.
 //! - The stiffness matrix is sparse: the nodes are put in minimum-degree order and it is
-//!   factored as a sparse LDLᵀ, so slabs (a grillage of strips each) cost what their own
-//!   entries cost, not a band as wide as a floor. Rotations with no stiffness (e.g. a beam spinning about
+//!   factored as a supernodal LDLᵀ (`sparse.rs`), so slabs (a grillage of strips each)
+//!   cost what their own entries cost, not a band as wide as a floor; models whose
+//!   factorization would cost too much are solved by block-Jacobi conjugate gradients.
+//! - Rotations with no stiffness (e.g. a beam spinning about
 //!   its own axis on pins) are restrained with a warning; a translation with no stiffness is a
 //!   mechanism and stops the analysis.
 //!
@@ -32,10 +34,11 @@
 // Matrix code indexes several arrays with the same counters; ranges read clearer here.
 #![allow(clippy::needless_range_loop)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use core_bim::{Combination, Id, LimitState, MemberKind};
 
+use crate::sparse::{Factor, Sparse, min_degree};
 use crate::{
     AT, ActionKind, AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, NodeResult,
     Solver, Station,
@@ -537,178 +540,6 @@ fn recover_released(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize], u: &mut [
     }
 }
 
-// ---------------------------------------------------------------------------- sparse matrix
-
-/// Symmetric sparse matrix being assembled: the entries of its upper triangle, by column.
-struct Sparse {
-    cols: Vec<Vec<(usize, f64)>>,
-}
-
-impl Sparse {
-    fn new(n: usize) -> Self {
-        Self {
-            cols: vec![vec![]; n],
-        }
-    }
-
-    fn add(&mut self, i: usize, j: usize, v: f64) {
-        let (i, j) = if i <= j { (i, j) } else { (j, i) };
-        self.cols[j].push((i, v));
-    }
-
-    /// Each column sorted by row, the entries of one position summed (in the order they were
-    /// added, so the same model always gives the same matrix).
-    fn compress(mut self) -> Self {
-        for col in &mut self.cols {
-            col.sort_by_key(|e| e.0);
-            let mut out: Vec<(usize, f64)> = Vec::with_capacity(col.len());
-            for &(i, v) in col.iter() {
-                match out.last_mut() {
-                    Some(last) if last.0 == i => last.1 += v,
-                    _ => out.push((i, v)),
-                }
-            }
-            *col = out;
-        }
-        self
-    }
-
-    fn diagonal(&self, j: usize) -> f64 {
-        self.cols[j].iter().filter(|e| e.0 == j).map(|e| e.1).sum()
-    }
-}
-
-/// Sparse LDLᵀ factors: L by column (unit diagonal not stored) and D.
-struct Ldl {
-    /// Where each column of L starts in `rows` and `values`.
-    start: Vec<usize>,
-    rows: Vec<usize>,
-    values: Vec<f64>,
-    d: Vec<f64>,
-}
-
-const NONE: usize = usize::MAX;
-
-impl Ldl {
-    /// Factors a compressed matrix (up-looking LDLᵀ over its elimination tree, after Davis's
-    /// LDL: row k of L is found by a triangular solve whose pattern the tree gives, so the work
-    /// follows the entries of L rather than a band). Also returns the equations with a zero
-    /// pivot, which the caller restrains (`penalty` replaces their pivot).
-    fn factor(a: &Sparse, penalty: f64) -> (Self, Vec<usize>) {
-        let n = a.cols.len();
-        // the elimination tree and the entries of each column of L
-        let mut parent = vec![NONE; n];
-        let mut flag = vec![NONE; n];
-        let mut count = vec![0usize; n];
-        for k in 0..n {
-            flag[k] = k;
-            for &(row, _) in &a.cols[k] {
-                let mut i = row;
-                while flag[i] != k {
-                    if parent[i] == NONE {
-                        parent[i] = k;
-                    }
-                    count[i] += 1;
-                    flag[i] = k;
-                    i = parent[i];
-                }
-            }
-        }
-        let mut start = Vec::with_capacity(n + 1);
-        let mut at = 0;
-        for c in &count {
-            start.push(at);
-            at += c;
-        }
-        start.push(at);
-        let mut rows = vec![0usize; at];
-        let mut values = vec![0.0; at];
-        let mut d = vec![0.0; n];
-        let mut weak = vec![];
-        // numeric: one row of L at a time
-        let mut y = vec![0.0; n];
-        let mut pattern = vec![0usize; n];
-        let mut filled = vec![0usize; n];
-        flag.fill(NONE);
-        for k in 0..n {
-            // the pattern of row k in topological order, at the end of `pattern`
-            let mut top = n;
-            flag[k] = k;
-            for &(row, v) in &a.cols[k] {
-                y[row] += v;
-                let mut len = 0;
-                let mut i = row;
-                while flag[i] != k {
-                    pattern[len] = i;
-                    len += 1;
-                    flag[i] = k;
-                    i = parent[i];
-                }
-                while len > 0 {
-                    top -= 1;
-                    len -= 1;
-                    pattern[top] = pattern[len];
-                }
-            }
-            let scale = y[k].abs().max(1.0);
-            let mut dk = y[k];
-            y[k] = 0.0;
-            for t in top..n {
-                let i = pattern[t];
-                let yi = y[i];
-                y[i] = 0.0;
-                let end = start[i] + filled[i];
-                for (&row, &l) in rows[start[i]..end].iter().zip(&values[start[i]..end]) {
-                    y[row] -= l * yi;
-                }
-                let l = yi / d[i];
-                dk -= l * yi;
-                rows[end] = k;
-                values[end] = l;
-                filled[i] += 1;
-            }
-            if dk.abs() <= 1e-9 * scale {
-                weak.push(k);
-                dk = penalty;
-            }
-            d[k] = dk;
-        }
-        (
-            Self {
-                start,
-                rows,
-                values,
-                d,
-            },
-            weak,
-        )
-    }
-
-    fn solve(&self, b: &mut [f64]) {
-        let n = self.d.len();
-        for j in 0..n {
-            let x = b[j];
-            if x != 0.0 {
-                let column = self.start[j]..self.start[j + 1];
-                for (&row, &l) in self.rows[column.clone()].iter().zip(&self.values[column]) {
-                    b[row] -= l * x;
-                }
-            }
-        }
-        for j in 0..n {
-            b[j] /= self.d[j];
-        }
-        for j in (0..n).rev() {
-            let column = self.start[j]..self.start[j + 1];
-            let mut s = b[j];
-            for (&row, &l) in self.rows[column.clone()].iter().zip(&self.values[column]) {
-                s -= l * b[row];
-            }
-            b[j] = s;
-        }
-    }
-}
-
 /// The nodes in the cells of a coarse grid, for finding those that lie on a member without
 /// going through all of them for every member.
 struct NodeCells {
@@ -761,67 +592,6 @@ impl NodeCells {
         out.sort_unstable();
         out
     }
-}
-
-/// Minimum-degree ordering of the nodes: the position of each in the elimination, which keeps
-/// the factors of the stiffness matrix sparse (the node that couples the fewest others goes
-/// first, and its neighbours become coupled to one another). Ties go to the lower node, so
-/// the order is the same on every run.
-fn min_degree(n: usize, edges: &[(usize, usize)]) -> Vec<usize> {
-    let mut adj = vec![vec![]; n];
-    for &(a, b) in edges {
-        if a != b {
-            adj[a].push(b);
-            adj[b].push(a);
-        }
-    }
-    for a in adj.iter_mut() {
-        a.sort_unstable();
-        a.dedup();
-    }
-    let mut queue: BTreeSet<(usize, usize)> = (0..n).map(|v| (adj[v].len(), v)).collect();
-    let mut pos = vec![0; n];
-    let mut merged = vec![];
-    for step in 0..n {
-        let (_, v) = queue.pop_first().expect("one entry per node left");
-        pos[v] = step;
-        let around = std::mem::take(&mut adj[v]);
-        for &u in &around {
-            queue.remove(&(adj[u].len(), u));
-            // adj[u] ∪ around, without u and v (both lists are sorted)
-            merged.clear();
-            let (mut i, mut j) = (0, 0);
-            let (own, other) = (&adj[u], &around);
-            while i < own.len() || j < other.len() {
-                let next = match (own.get(i), other.get(j)) {
-                    (Some(&x), Some(&y)) if x == y => {
-                        i += 1;
-                        j += 1;
-                        x
-                    }
-                    (Some(&x), Some(&y)) if x < y => {
-                        i += 1;
-                        x
-                    }
-                    (Some(&x), None) => {
-                        i += 1;
-                        x
-                    }
-                    (_, Some(&y)) => {
-                        j += 1;
-                        y
-                    }
-                    (None, None) => break,
-                };
-                if next != u && next != v {
-                    merged.push(next);
-                }
-            }
-            adj[u].clone_from(&merged);
-            queue.insert((adj[u].len(), u));
-        }
-    }
-    pos
 }
 
 // ---------------------------------------------------------------------------------- solver
@@ -998,7 +768,6 @@ impl Solver for FrameSolver {
         }
         let k = k.compress();
         let diag_max = (0..neq).map(|j| k.diagonal(j).abs()).fold(1.0, f64::max);
-        let (k, weak) = Ldl::factor(&k, diag_max * 1e6);
         // which node/dof each equation is
         let mut who = vec![(0usize, 0usize); neq];
         for (n, row) in eq.iter().enumerate() {
@@ -1008,29 +777,12 @@ impl Solver for FrameSolver {
                 }
             }
         }
-        let mut mechanism = false;
-        let mut restrained_rot = 0;
-        for w in &weak {
-            let (n, d) = who[*w];
-            if d < 3 {
-                mechanism = true;
-                let p = am.nodes[n].position;
-                warnings.push(format!(
-                    "mechanism: node at ({:.3}, {:.3}, {:.3}) is free to move along {}; check supports and connections",
-                    p.x,
-                    p.y,
-                    p.z,
-                    ["x", "y", "z"][d]
-                ));
-            } else {
-                restrained_rot += 1;
-            }
-        }
-        if restrained_rot > 0 {
-            warnings.push(format!(
-                "{restrained_rot} rotation(s) with no stiffness were restrained"
-            ));
-        }
+        // the equations of each joint, for the preconditioner of the iterative solver
+        let blocks: Vec<usize> = (0..neq)
+            .filter(|&e| e == 0 || who[e].0 != who[e - 1].0)
+            .collect();
+        let (k, weak) = Factor::new(k, diag_max * 1e6, &blocks);
+        let mechanism = report_weak(am, &who, &weak, &mut warnings);
         if mechanism {
             return AnalysisResults {
                 model_revision: am.model_revision,
@@ -1349,6 +1101,17 @@ impl Solver for FrameSolver {
                 });
             }
         }
+        // the iterative solver gave up and a direct factorization took over: what it restrained
+        if report_weak(am, &who, k.late_weak(), &mut warnings) {
+            return AnalysisResults {
+                model_revision: am.model_revision,
+                solver: self.name().into(),
+                combinations: combos.to_vec(),
+                members: vec![],
+                warnings,
+                nodes: vec![],
+            };
+        }
         let mut results = AnalysisResults {
             model_revision: am.model_revision,
             solver: self.name().into(),
@@ -1360,6 +1123,40 @@ impl Solver for FrameSolver {
         crate::grillage::aggregate(&mut results);
         results
     }
+}
+
+/// Warns about the equations a solver restrained: a translation is a mechanism (returns
+/// `true`), a rotation with no stiffness is only counted.
+fn report_weak(
+    am: &AnalyticalModel,
+    who: &[(usize, usize)],
+    weak: &[usize],
+    warnings: &mut Vec<String>,
+) -> bool {
+    let mut mechanism = false;
+    let mut restrained_rot = 0;
+    for w in weak {
+        let (n, d) = who[*w];
+        if d < 3 {
+            mechanism = true;
+            let p = am.nodes[n].position;
+            warnings.push(format!(
+                "mechanism: node at ({:.3}, {:.3}, {:.3}) is free to move along {}; check supports and connections",
+                p.x,
+                p.y,
+                p.z,
+                ["x", "y", "z"][d]
+            ));
+        } else {
+            restrained_rot += 1;
+        }
+    }
+    if restrained_rot > 0 {
+        warnings.push(format!(
+            "{restrained_rot} rotation(s) with no stiffness were restrained"
+        ));
+    }
+    mechanism
 }
 
 /// Internal forces and local displacement at `x` of an element with end forces `f` (applied by
@@ -2741,108 +2538,5 @@ mod tests {
             r.warnings
         );
         assert_eq!(warned("not at a supported joint"), 1, "{:?}", r.warnings);
-    }
-
-    #[test]
-    fn sparse_ldl_solves_a_small_system() {
-        // [4 1 0; 1 3 1; 0 1 2] x = [1 2 3]
-        let mut k = Sparse::new(3);
-        for (i, j, v) in [
-            (0, 0, 4.0),
-            (0, 1, 1.0),
-            (1, 1, 2.0),
-            (1, 1, 1.0),
-            (2, 1, 1.0),
-            (2, 2, 2.0),
-        ] {
-            k.add(i, j, v);
-        }
-        let (k, weak) = Ldl::factor(&k.compress(), 1e12);
-        assert!(weak.is_empty());
-        let mut b = [1.0, 2.0, 3.0];
-        k.solve(&mut b);
-        let x = [b[0], b[1], b[2]];
-        let r = [
-            4.0 * x[0] + x[1],
-            x[0] + 3.0 * x[1] + x[2],
-            x[1] + 2.0 * x[2],
-        ];
-        for (a, e) in r.iter().zip([1.0, 2.0, 3.0]) {
-            assert!((a - e).abs() < 1e-12);
-        }
-    }
-
-    /// A grid of springs with a few long-range ties, solved in minimum-degree order: the
-    /// residual of the original system vanishes and the order is a permutation.
-    #[test]
-    fn sparse_ldl_matches_the_system_on_a_grid() {
-        let (nx, ny) = (7, 5);
-        let n = nx * ny;
-        let at = |i: usize, j: usize| j * nx + i;
-        let mut edges = vec![];
-        for j in 0..ny {
-            for i in 0..nx {
-                if i + 1 < nx {
-                    edges.push((at(i, j), at(i + 1, j)));
-                }
-                if j + 1 < ny {
-                    edges.push((at(i, j), at(i, j + 1)));
-                }
-            }
-        }
-        edges.extend([
-            (at(0, 0), at(6, 4)),
-            (at(3, 0), at(3, 4)),
-            (at(1, 1), at(5, 3)),
-        ]);
-        let pos = min_degree(n, &edges);
-        let mut seen = vec![false; n];
-        for &p in &pos {
-            assert!(!seen[p], "position {p} given twice");
-            seen[p] = true;
-        }
-        // a Laplacian of varying stiffness, grounded on the diagonal
-        let mut dense = vec![vec![0.0; n]; n];
-        let mut k = Sparse::new(n);
-        for (e, &(a, b)) in edges.iter().enumerate() {
-            let w = 1.0 + (e % 7) as f64 * 0.37;
-            let (pa, pb) = (pos[a], pos[b]);
-            for (i, j, v) in [(pa, pa, w), (pb, pb, w), (pa, pb, -w)] {
-                k.add(i, j, v);
-                dense[i][j] += v;
-                if i != j {
-                    dense[j][i] += v;
-                }
-            }
-        }
-        for i in 0..n {
-            k.add(i, i, 0.5);
-            dense[i][i] += 0.5;
-        }
-        let (f, weak) = Ldl::factor(&k.compress(), 1e12);
-        assert!(weak.is_empty());
-        let b: Vec<f64> = (0..n).map(|i| ((i * 13) % 11) as f64 - 5.0).collect();
-        let mut x = b.clone();
-        f.solve(&mut x);
-        for i in 0..n {
-            let r: f64 = (0..n).map(|j| dense[i][j] * x[j]).sum::<f64>() - b[i];
-            assert!(r.abs() < 1e-10, "row {i}: residual {r}");
-        }
-    }
-
-    /// An equation with no stiffness is reported and restrained, wherever it is eliminated.
-    #[test]
-    fn sparse_ldl_reports_zero_pivots() {
-        let mut k = Sparse::new(3);
-        k.add(0, 0, 2.0);
-        k.add(0, 2, 1.0);
-        k.add(2, 2, 3.0);
-        let (f, weak) = Ldl::factor(&k.compress(), 1e12);
-        assert_eq!(weak, vec![1]);
-        let mut b = [1.0, 0.0, 2.0];
-        f.solve(&mut b);
-        assert!((2.0 * b[0] + b[2] - 1.0).abs() < 1e-12);
-        assert!((b[0] + 3.0 * b[2] - 2.0).abs() < 1e-12);
-        assert_eq!(b[1], 0.0);
     }
 }

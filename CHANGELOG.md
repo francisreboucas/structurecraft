@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Faster 3D frame solver.** The stiffness matrix is factored as a supernodal LDLᵀ (dense blocks of columns with the same structure, left-looking), about twice as fast as the column-by-column factorization on large models; models whose factorization would cost more than about 2·10¹⁰ operations are solved by conjugate gradients preconditioned with the inverse of each joint's block (the approach femr takes on large models), falling back to the direct factorization if they do not converge. A frame of 15×15 bays and 30 storeys (47 616 degrees of freedom) is solved in 3.9 s instead of 32 s, with the same displacements to 10⁻¹². Results of the 53 reference benchmarks are unchanged.
 - **Crates in layers.** `app-api` held 29 000 lines, half of them deliverables computed from the model. They now live in two crates of their own: `deliverables` (reinforcing bars and their checks, bills of materials, schedules, drawings, IFC and DXF export, 3D parts and solids) and `environment` (the regional workspace and the property resolver). `geom-kernel` is merged into `core-bim` as its `geom` module. `app-api` re-exports the moved modules under their old paths, so adapters, plugins and scripts are unaffected. `docs/ARCHITECTURE.md` shows the layers.
 
 ## [0.2.0] - 2026-12-05

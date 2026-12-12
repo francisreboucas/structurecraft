@@ -10,6 +10,7 @@
 
 pub mod frame3d;
 pub mod grillage;
+mod sparse;
 
 use std::collections::{BTreeMap, HashMap};
 

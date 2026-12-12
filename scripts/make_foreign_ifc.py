@@ -26,7 +26,7 @@ def main(path: str) -> None:
     ifcopenshell.api.run("aggregate.assign_object", model, relating_object=building, products=[storey])
 
     steel = ifcopenshell.api.run("material.add_material", model, name="A992")
-    concrete = ifcopenshell.api.run("material.add_material", model, name="C30")
+    concrete = ifcopenshell.api.run("material.add_material", model, name="C28")  # a class the usa environment offers
 
     def element(cls, name, profile, depth, matrix, material):
         e = ifcopenshell.api.run("root.create_entity", model, ifc_class=cls, name=name)

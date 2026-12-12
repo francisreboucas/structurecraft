@@ -1020,7 +1020,7 @@ pub fn connection_pieces(model: &Model, conn: &Element) -> Vec<Piece> {
 
 /// Whose table gives the holes of the model's bolts: its workspace's.
 pub fn hole_code(model: &Model) -> HoleCode {
-    environment::workspace::workspace(&model.info.workspace).holes
+    environment::workspace::of(model).holes
 }
 
 /// The pieces of one connection element and the holes through them.

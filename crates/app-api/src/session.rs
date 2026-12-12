@@ -405,6 +405,45 @@ pub fn parameter_refusals(ws: &crate::workspace::Workspace) -> Vec<String> {
     out
 }
 
+/// What `Session::change_environment` did, or would do.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EnvironmentChange {
+    pub from: String,
+    pub to: &'static str,
+    pub diff: crate::workspace::Diff,
+    /// Whether the project was changed (false: already current, or a dry run).
+    pub applied: bool,
+}
+
+/// Makes `model` work in the environment it carries (RFC 0014 §4): its snapshot, whether or
+/// not that environment is installed here. A file of format 14 or older carries none: it takes
+/// the installed environment its workspace names, whose snapshot is written at the next save.
+/// Refused when the snapshot cannot be served (edited, or giving a name another environment
+/// gives with other values) or the workspace is unknown.
+fn project_environment(model: &mut Model) -> Result<(), ApiError> {
+    match &model.environment {
+        Some(s) if s.id == model.info.workspace => crate::workspace::from_snapshot(s)
+            .map(|_| ())
+            .map_err(|e| {
+                ApiError::Other(format!(
+                    "{e}\nThe project carries its environment '{}' and it cannot be served with the environments installed here; `stcad project env update FILE --to ID` moves it to one of them.",
+                    s.id
+                ))
+            }),
+        Some(s) => Err(ApiError::Other(format!(
+            "ENV_INVALID: the project names the workspace '{}' and carries the environment '{}'",
+            model.info.workspace, s.id
+        ))),
+        None => {
+            known_workspace(&model.info.workspace)?;
+            let ws = crate::workspace::workspace(&model.info.workspace);
+            model.info.workspace = ws.id.to_string();
+            model.environment = Some(crate::workspace::snapshot(ws.environment));
+            Ok(())
+        }
+    }
+}
+
 /// Refuses a workspace this build does not have (RFC 0014: no silent fallback).
 fn known_workspace(id: &str) -> Result<(), ApiError> {
     if crate::workspace::find(id).is_some() {
@@ -422,7 +461,7 @@ fn known_workspace(id: &str) -> Result<(), ApiError> {
 /// sections, steel grades, concrete classes and reinforcing steel, of elements and of member
 /// types. Each is an error issue `issue.env_missing_item`.
 pub fn env_missing_items(model: &Model) -> Vec<Issue> {
-    let ws = crate::workspace::workspace(&model.info.workspace);
+    let ws = crate::workspace::of(model);
     let issue = |entity: Option<Id>, owner: String, item: &str, what: &str| {
         let args = [
             ("element", owner),
@@ -525,6 +564,15 @@ pub fn pending_proposal_count(project: &Path) -> usize {
 pub fn template_settings(template: &Model, name: &str, locale: &str) -> Model {
     let mut m = Model::new(name, locale);
     m.info.workspace = template.info.workspace.clone();
+    // the template's environment as it carries it (RFC 0014 §4), else the installed one
+    m.environment = template
+        .environment
+        .clone()
+        .filter(|s| s.id == template.info.workspace)
+        .or_else(|| crate::workspace::installed_snapshot(&template.info.workspace));
+    if let Some(s) = &m.environment {
+        m.info.workspace = s.id.clone();
+    }
     m.member_types = template.member_types.clone();
     m.load_cases = template.load_cases.clone();
     m.combination_settings = template.combination_settings;
@@ -552,13 +600,15 @@ impl Session {
     /// New in-memory project in a workspace (see [`crate::workspace`]).
     pub fn new_in(name: &str, locale: &str, workspace: &str) -> Self {
         let mut m = Model::new(name, locale);
-        m.info.workspace = crate::workspace::workspace(workspace).id.to_string();
+        let ws = crate::workspace::workspace(workspace);
+        m.info.workspace = ws.id.to_string();
+        m.environment = Some(crate::workspace::snapshot(ws.environment));
         Self::from_document(Document::new(m))
     }
 
     /// The project's workspace.
     pub fn workspace(&self) -> &'static crate::workspace::Workspace {
-        crate::workspace::workspace(&self.doc.model.info.workspace)
+        crate::workspace::of(&self.doc.model)
     }
 
     /// Design codes available in the project's workspace.
@@ -601,12 +651,12 @@ impl Session {
     }
 
     pub fn open(path: &Path) -> Result<Self, ApiError> {
-        let doc = Document::load(path)?;
-        known_workspace(&doc.model.info.workspace)?;
+        let mut doc = Document::load(path)?;
+        project_environment(&mut doc.model)?;
         let missing = env_missing_items(&doc.model);
         if !missing.is_empty() {
             return Err(missing_items_error(
-                crate::workspace::workspace(&doc.model.info.workspace).id,
+                crate::workspace::of(&doc.model).id,
                 &missing,
             ));
         }
@@ -617,51 +667,96 @@ impl Session {
         Ok(s)
     }
 
-    /// Moves the project file at `path` to the environment `to` (RFC 0014), as one transaction
-    /// of the journal. The file need not open in its current environment (that is what this is
-    /// for), but it must in the new one: every section, material and bar it uses must be
-    /// offered there, or nothing changes. Returns the environments before and after.
+    /// Updates the environment a project file carries, or moves it to another (RFC 0014 §4):
+    /// `to` names an installed environment, the project's own id when `None` (take the
+    /// installed version of it). The change is one transaction of the journal (undoable) that
+    /// replaces the snapshot. The file need not open in its current environment, but it must in
+    /// the new one: every section, material and bar it uses must be offered there, or nothing
+    /// changes. With `dry_run`, only says what would change.
     pub fn change_environment(
         path: &Path,
-        to: &str,
+        to: Option<&str>,
+        dry_run: bool,
         ctx: &ExecContext,
-    ) -> Result<(String, &'static str), ApiError> {
-        known_workspace(to)?;
-        let target = crate::workspace::workspace(to);
+    ) -> Result<EnvironmentChange, ApiError> {
         let mut doc = Document::load(path)?;
-        let before = doc.model.info.clone();
-        let mut after = before.clone();
-        after.workspace = target.id.to_string();
+        let from = doc.model.info.workspace.clone();
+        let to = to.unwrap_or(&from).to_string();
+        known_workspace(&to)?;
+        let target = crate::workspace::workspace(&to);
+        let after_env = crate::workspace::snapshot(target.environment);
+        let current = doc
+            .model
+            .environment
+            .clone()
+            .filter(|s| s.id == from)
+            .and_then(|s| crate::workspace::from_snapshot(&s).ok())
+            .or_else(|| crate::workspace::find(&from));
+        let diff = current
+            .map(|c| crate::workspace::diff(c, target))
+            .unwrap_or_default();
         let mut moved = doc.model.clone();
-        moved.info = after.clone();
+        moved.info.workspace = target.id.to_string();
+        moved.environment = Some(after_env.clone());
         let missing = env_missing_items(&moved);
         if !missing.is_empty() {
             return Err(missing_items_error(target.id, &missing));
         }
-        if before.workspace == target.id {
-            return Ok((before.workspace, target.id));
+        let unchanged = from == target.id
+            && doc
+                .model
+                .environment
+                .as_ref()
+                .is_some_and(|e| e.hash == after_env.hash);
+        let change = EnvironmentChange {
+            from,
+            to: target.id,
+            diff,
+            applied: !unchanged && !dry_run,
+        };
+        if unchanged || dry_run {
+            return Ok(change);
         }
+        let mut ops = vec![];
+        if doc.model.info.workspace != target.id {
+            let before = doc.model.info.clone();
+            let mut after = before.clone();
+            after.workspace = target.id.to_string();
+            ops.push(Op::Update {
+                before: Entity::ProjectInfo(before),
+                after: Entity::ProjectInfo(after),
+            });
+        }
+        ops.push(match doc.model.environment.clone() {
+            Some(before) => Op::Update {
+                before: Entity::Environment(before),
+                after: Entity::Environment(after_env),
+            },
+            None => Op::Insert {
+                after: Entity::Environment(after_env),
+            },
+        });
         let meta = TxMeta {
             id: Id::new(),
             author: ctx.author.clone(),
             proposed_by: None,
             origin: ctx.origin,
-            intent: format!("Move the project to the environment {}", target.id),
+            intent: if change.from == target.id {
+                format!(
+                    "Update the environment {} to the installed version",
+                    target.id
+                )
+            } else {
+                format!("Move the project to the environment {}", target.id)
+            },
             timestamp_ms: now_ms(),
             base_revision: doc.model.revision,
             kind: TxKind::Normal,
             merged_by: None,
         };
-        let from = before.workspace.clone();
-        doc.commit(
-            meta,
-            vec![Op::Update {
-                before: Entity::ProjectInfo(before),
-                after: Entity::ProjectInfo(after),
-            }],
-        )?;
+        doc.commit(meta, ops)?;
         doc.save(path)?;
-        Ok((from, target.id))
+        Ok(change)
     }
 
     fn load_proposals(path: &Path) -> Result<BTreeMap<String, Proposal>, ApiError> {
@@ -723,14 +818,11 @@ impl Session {
                 path.display()
             )));
         }
-        let t = Document::load(template)?.model;
-        known_workspace(&t.info.workspace)?;
+        let mut t = Document::load(template)?.model;
+        project_environment(&mut t)?;
         let missing = env_missing_items(&template_settings(&t, name, locale));
         if !missing.is_empty() {
-            return Err(missing_items_error(
-                crate::workspace::workspace(&t.info.workspace).id,
-                &missing,
-            ));
+            return Err(missing_items_error(crate::workspace::of(&t).id, &missing));
         }
         let mut s = Self::from_document(Document::new(template_settings(&t, name, locale)));
         s.path = Some(path.to_path_buf());
@@ -1840,7 +1932,7 @@ impl Session {
                     .ok_or_else(|| format!("'{material}' is not a steel grade"))?;
                 // a catalog plate ("CH 25") gives the template its thickness
                 let mut spec = spec.clone();
-                let plates = crate::workspace::workspace(&m.info.workspace).plates();
+                let plates = crate::workspace::of(m).plates();
                 steel_domain::connection::apply_plate(&mut spec, plates)?;
                 let spec: ConnectionSpec = serde_json::from_value(spec)
                     .map_err(|e| format!("invalid connection spec: {e}"))?;
@@ -1932,7 +2024,7 @@ impl Session {
             }
             Command::CreateComponent { spec, name } => {
                 use crate::components::{self, EXT_KEY, NON_STRUCTURAL};
-                let ws = crate::workspace::workspace(&m.info.workspace);
+                let ws = crate::workspace::of(m);
                 let taken = |n: &str| {
                     let dash = format!("{n}-");
                     !components::parts(m, n).is_empty()
@@ -2011,7 +2103,7 @@ impl Session {
                 params,
                 selection,
             } => {
-                let ws = crate::workspace::workspace(&m.info.workspace);
+                let ws = crate::workspace::of(m);
                 let cmds = crate::plugins::requests::generate(
                     m, ws, plugin, generator, params, selection,
                 )?;
@@ -2475,7 +2567,7 @@ impl Session {
                          {\"bolt_system\": \"metric\"}"
                         .into());
                 }
-                let series = crate::workspace::workspace(&m.info.workspace).bolts();
+                let series = crate::workspace::of(m).bolts();
                 for (name, anchor) in [(&patch.bolt, false), (&patch.anchor, true)] {
                     let Some(Some(name)) = name else { continue };
                     match series.and_then(|s| s.grade(name)) {
@@ -2534,11 +2626,7 @@ impl Session {
                 }
                 let current = m.building.clone().unwrap_or_default();
                 let after = match settings {
-                    Some(p) => crate::building::patched(
-                        &current,
-                        p,
-                        crate::workspace::workspace(&m.info.workspace),
-                    )?,
+                    Some(p) => crate::building::patched(&current, p, crate::workspace::of(m))?,
                     None => current,
                 };
                 match &m.building {
@@ -2674,7 +2762,7 @@ impl Session {
                             continue;
                         };
                         let name = v.as_str().unwrap_or_default();
-                        let ws = crate::workspace::workspace(&m.info.workspace);
+                        let ws = crate::workspace::of(m);
                         if !ws.offers_rebar(name) {
                             return Err(format!(
                                 "{key}.{field}: '{name}' is not a bar grade of the environment \
@@ -2988,6 +3076,7 @@ impl Session {
                 format!("detailing settings ({})", parts.join(", "))
             }
             Entity::ProjectInfo(i) => format!("project {} ({}, {})", i.name, i.locale, i.workspace),
+            Entity::Environment(e) => format!("environment {} v{}", e.id, e.version),
             Entity::Building(b) => {
                 let v = serde_json::to_value(b).unwrap_or_default();
                 let parts: Vec<String> = v
@@ -3759,7 +3848,7 @@ pub(crate) fn element_checks(
         return vec![];
     }
     // validated by `Session::check`, which every caller goes through
-    let ws = crate::workspace::workspace(&model.info.workspace);
+    let ws = crate::workspace::of(model);
     let params = code_params(code, ws).unwrap_or_default();
     let params = &params;
     if let Some(max) = code.coverage().max_fck
@@ -4403,6 +4492,8 @@ mod tests {
         let path = dir.join("p.stcad");
         let mut doc = Document::new(s.model().clone());
         doc.model.info.workspace = "europe".into();
+        // a file of format 14: no snapshot, the workspace id alone
+        doc.model.environment = None;
         doc.save(&path).unwrap();
         let err = Session::open(&path).err().unwrap().to_string();
         assert!(
@@ -4412,12 +4503,20 @@ mod tests {
         assert!(err.contains("A572-50"), "{err}");
         // moving it back is the way out; moving it to an environment that lacks its items is
         // refused and changes nothing
-        let err = Session::change_environment(&path, "india", &me)
+        let err = Session::change_environment(&path, Some("india"), false, &me)
             .unwrap_err()
             .to_string();
         assert!(err.contains("ENV_MISSING_ITEM"), "{err}");
-        let (from, to) = Session::change_environment(&path, "br-abnt", &me).unwrap();
-        assert_eq!((from.as_str(), to), ("europe", "brazil"));
+        let dry = Session::change_environment(&path, Some("br-abnt"), true, &me).unwrap();
+        assert!(!dry.applied && dry.diff.added.iter().any(|n| n == "steel A572-50"));
+        let c = Session::change_environment(&path, Some("br-abnt"), false, &me).unwrap();
+        assert_eq!(
+            (c.from.as_str(), c.to, c.applied),
+            ("europe", "brazil", true)
+        );
+        // the project now carries Brazil's snapshot; taking it again changes nothing
+        let again = Session::change_environment(&path, None, false, &me).unwrap();
+        assert!(!again.applied && again.diff.is_empty());
         let s = Session::open(&path).unwrap();
         assert_eq!(s.model().info.workspace, "brazil");
         assert!(

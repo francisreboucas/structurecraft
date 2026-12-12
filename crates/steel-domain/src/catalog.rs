@@ -738,14 +738,15 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
     Ok(c)
 }
 
-static ALL: OnceLock<(Vec<CatalogFile>, Vec<u64>)> = OnceLock::new();
+static ALL: environment_files::Served<(Vec<CatalogFile>, Vec<u64>)> =
+    environment_files::Served::new();
 static PLUGIN_FILES: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
 
 /// Hands over the catalog files of the plugin packages (RFC 0009), each with its package's
 /// name, to be loaded after the user's. It must come before the first lookup: it returns false
 /// (and the files are ignored) when the catalogs are already loaded or were handed over before.
 pub fn set_plugin_catalogs(files: Vec<(String, PathBuf)>) -> bool {
-    ALL.get().is_none() && PLUGIN_FILES.set(files).is_ok()
+    !ALL.is_built() && PLUGIN_FILES.set(files).is_ok()
 }
 
 fn read_file(f: &Path) -> Option<CatalogFile> {
@@ -790,7 +791,7 @@ fn disagree(a: &CatalogFile, b: &CatalogFile) -> bool {
 }
 
 fn loaded() -> &'static (Vec<CatalogFile>, Vec<u64>) {
-    ALL.get_or_init(|| {
+    ALL.get(|| {
         let mut out: Vec<CatalogFile> = vec![];
         let mut conflicts = vec![];
         for text in built_in() {

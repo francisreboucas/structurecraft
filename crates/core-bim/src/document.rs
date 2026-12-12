@@ -32,7 +32,8 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///     drop.
 /// 14: the project name as a versioned entity and the building settings (RFC 0013), which
 ///     older builds would drop or cannot read.
-pub const FORMAT_VERSION: u32 = 14;
+/// 15: the environment snapshot the project carries (RFC 0014), which older builds would drop.
+pub const FORMAT_VERSION: u32 = 15;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;

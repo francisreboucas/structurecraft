@@ -1,8 +1,6 @@
 //! Concrete classes are data of the environments (RFC 0014): each environment's `materials`
 //! library lists its classes. The partial factors and the modulus formula are the codes'.
 
-use std::sync::OnceLock;
-
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -179,8 +177,8 @@ struct Registry {
 }
 
 fn registry() -> &'static Registry {
-    static R: OnceLock<Registry> = OnceLock::new();
-    R.get_or_init(|| {
+    static R: environment_files::Served<Registry> = environment_files::Served::new();
+    R.get(|| {
         let mut grades: Vec<ConcreteGrade> = vec![];
         let mut conflicts = vec![];
         for text in environment_files::library_texts_of(&["materials"]) {

@@ -383,6 +383,175 @@ pub fn workspace(id: &str) -> &'static Workspace {
     find(id).unwrap_or(&all()[0])
 }
 
+/// The snapshot a project records of environment `env` (RFC 0014 §4).
+pub fn snapshot(env: &Environment) -> core_bim::EnvironmentSnapshot {
+    core_bim::EnvironmentSnapshot {
+        id: env.spec.id.clone(),
+        version: env.spec.version,
+        based_on: env.spec.based_on.clone(),
+        hash: env.hash(),
+        files: env.files.clone(),
+    }
+}
+
+/// The snapshot of the installed environment `id` names, if any.
+pub fn installed_snapshot(id: &str) -> Option<core_bim::EnvironmentSnapshot> {
+    find(id).map(|w| snapshot(w.environment))
+}
+
+/// How a project's snapshot stands against the installed environment of its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotStatus {
+    /// The installed environment is the one the project carries.
+    Current,
+    /// An environment with its id is installed with other files: `stcad project env update`
+    /// shows what changed and takes it.
+    Differs,
+    /// No environment with its id is installed here: the project keeps working with its own.
+    NotInstalled,
+}
+
+pub fn snapshot_status(s: &core_bim::EnvironmentSnapshot) -> SnapshotStatus {
+    match find(&s.id) {
+        Some(w) if w.environment.hash() == s.hash => SnapshotStatus::Current,
+        Some(_) => SnapshotStatus::Differs,
+        None => SnapshotStatus::NotInstalled,
+    }
+}
+
+/// The workspace of a project's snapshot: the installed one when the snapshot is it,
+/// otherwise one built from the snapshot's files, whose libraries are then served too (a
+/// name means one thing, so a snapshot giving a name with other values than an installed
+/// environment is refused with `ENV_CONFLICT`).
+pub fn from_snapshot(s: &core_bim::EnvironmentSnapshot) -> Result<&'static Workspace, String> {
+    if let Some(w) = find(&s.id).filter(|w| w.environment.hash() == s.hash) {
+        return Ok(w);
+    }
+    static BUILT: std::sync::Mutex<Vec<(String, &'static Workspace)>> =
+        std::sync::Mutex::new(Vec::new());
+    let mut built = BUILT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, w)) = built.iter().find(|(h, _)| *h == s.hash) {
+        return Ok(w);
+    }
+    let files = s
+        .files
+        .iter()
+        .map(|(n, t)| (n.clone(), t.as_bytes().to_vec()))
+        .collect();
+    let env = Environment::admit(files, environment_files::Origin::Snapshot).map_err(|r| {
+        r.iter()
+            .map(|r| r.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+    if env.hash() != s.hash {
+        return Err(format!(
+            "ENV_INVALID: the snapshot of '{}' does not match its hash (the file was edited)",
+            s.id
+        ));
+    }
+    let env = environment_files::adopt(env);
+    let w: &'static Workspace = Box::leak(Box::new(Workspace::from_environment(env)?));
+    built.push((s.hash.clone(), w));
+    Ok(w)
+}
+
+/// The workspace a project works in: its snapshot's when it carries one, else the installed
+/// one its workspace id names (files of format 14 and older until they are saved).
+pub fn of(model: &core_bim::Model) -> &'static Workspace {
+    model
+        .environment
+        .as_ref()
+        .filter(|s| s.id == model.info.workspace)
+        .and_then(|s| from_snapshot(s).ok())
+        .unwrap_or_else(|| workspace(&model.info.workspace))
+}
+
+/// What differs between two workspaces, by name: what `stcad project env update` and
+/// `stcad env diff` show.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Diff {
+    /// Library and manifest files added, removed and changed.
+    pub files_added: Vec<String>,
+    pub files_removed: Vec<String>,
+    pub files_changed: Vec<String>,
+    /// Names offered by one and not the other (sections, steels, concretes, bars), and
+    /// codes listed.
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    pub codes_added: Vec<String>,
+    pub codes_removed: Vec<String>,
+    /// Combination engine and parameters, when they differ.
+    pub combinations: Option<(String, String)>,
+    pub parameters_changed: bool,
+}
+
+impl Diff {
+    pub fn is_empty(&self) -> bool {
+        *self == Diff::default()
+    }
+}
+
+/// The names `w` offers, each tagged by kind ("section W250x25.3", "steel A36").
+fn offered(w: &Workspace) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    v.extend(
+        w.profile_designations
+            .iter()
+            .map(|d| format!("section {d}")),
+    );
+    v.extend(w.steel_grades.iter().map(|d| format!("steel {d}")));
+    v.extend(w.concrete_classes.iter().map(|d| format!("concrete {d}")));
+    v.extend(w.rebar_grades.iter().map(|d| format!("rebar {d}")));
+    v
+}
+
+pub fn diff(a: &Workspace, b: &Workspace) -> Diff {
+    let (fa, fb) = (&a.environment.files, &b.environment.files);
+    let (oa, ob) = (offered(a), offered(b));
+    let mut d = Diff {
+        files_added: fb
+            .keys()
+            .filter(|k| !fa.contains_key(*k))
+            .cloned()
+            .collect(),
+        files_removed: fa
+            .keys()
+            .filter(|k| !fb.contains_key(*k))
+            .cloned()
+            .collect(),
+        files_changed: fa
+            .iter()
+            .filter(|(k, t)| fb.get(*k).is_some_and(|u| u != *t))
+            .map(|(k, _)| k.clone())
+            .collect(),
+        added: ob.iter().filter(|n| !oa.contains(n)).cloned().collect(),
+        removed: oa.iter().filter(|n| !ob.contains(n)).cloned().collect(),
+        codes_added: b
+            .codes
+            .iter()
+            .filter(|c| !a.codes.contains(c))
+            .map(|c| c.to_string())
+            .collect(),
+        codes_removed: a
+            .codes
+            .iter()
+            .filter(|c| !b.codes.contains(c))
+            .map(|c| c.to_string())
+            .collect(),
+        combinations: None,
+        parameters_changed: a.parameters != b.parameters,
+    };
+    if a.combinations != b.combinations {
+        d.combinations = Some((
+            a.combinations_name.to_string(),
+            b.combinations_name.to_string(),
+        ));
+    }
+    d
+}
+
 pub fn parametric_families() -> serde_json::Value {
     serde_json::json!([
         {"family": "welded_i", "prefix": "PS", "params": ["d", "bf", "tw", "tf"],

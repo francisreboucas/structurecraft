@@ -21,6 +21,22 @@ pub struct ProjectInfo {
     pub workspace: String,
 }
 
+/// The environment a project works in, as it was admitted when the project took it (RFC 0014
+/// §4): its id, version and origin, the hash of its files and the files themselves. An open
+/// project uses its snapshot, not the installed copy, so moving it to another machine changes
+/// nothing; updating it is an explicit, undoable change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvironmentSnapshot {
+    pub id: String,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
+    /// SHA-256 of the files in name order (`Environment::hash`).
+    pub hash: String,
+    /// File name → text, exactly as admitted.
+    pub files: BTreeMap<String, String>,
+}
+
 /// Workspace of files that do not name one.
 pub const DEFAULT_WORKSPACE: &str = "br-abnt";
 
@@ -74,6 +90,11 @@ pub struct Model {
     /// have none, and models without them are written as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub building: Option<crate::BuildingSettings>,
+    /// The environment the project carries (RFC 0014 §4). Files of format 14 and older have
+    /// none: they take the installed environment their workspace names, and are given its
+    /// snapshot when they are saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<EnvironmentSnapshot>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -135,6 +156,8 @@ pub enum Entity {
     ProjectInfo(ProjectInfo),
     /// The building's settings (RFC 0013): inserted by *New building*, then updated.
     Building(crate::BuildingSettings),
+    /// The environment the project carries (RFC 0014): inserted, then updated.
+    Environment(EnvironmentSnapshot),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -153,6 +176,7 @@ pub enum EntityKey {
     DetailingSettings,
     ProjectInfo,
     Building,
+    Environment,
 }
 
 impl fmt::Display for EntityKey {
@@ -173,6 +197,7 @@ impl fmt::Display for EntityKey {
             EntityKey::DetailingSettings => write!(f, "detailing_settings"),
             EntityKey::ProjectInfo => write!(f, "project_info"),
             EntityKey::Building => write!(f, "building"),
+            EntityKey::Environment => write!(f, "environment"),
         }
     }
 }
@@ -193,6 +218,7 @@ impl Entity {
             Entity::DetailingSettings(_) => EntityKey::DetailingSettings,
             Entity::ProjectInfo(_) => EntityKey::ProjectInfo,
             Entity::Building(_) => EntityKey::Building,
+            Entity::Environment(_) => EntityKey::Environment,
         }
     }
 }
@@ -292,6 +318,7 @@ impl Model {
             combination_settings: CombinationSettings::default(),
             detailing: crate::DetailingSettings::default(),
             building: None,
+            environment: None,
         }
     }
 
@@ -316,6 +343,7 @@ impl Model {
             EntityKey::DetailingSettings => Some(Entity::DetailingSettings(self.detailing.clone())),
             EntityKey::ProjectInfo => Some(Entity::ProjectInfo(self.info.clone())),
             EntityKey::Building => self.building.clone().map(Entity::Building),
+            EntityKey::Environment => self.environment.clone().map(Entity::Environment),
         }
     }
 
@@ -352,6 +380,7 @@ impl Model {
             Entity::DetailingSettings(d) => self.detailing = d,
             Entity::ProjectInfo(i) => self.info = i,
             Entity::Building(b) => self.building = Some(b),
+            Entity::Environment(e) => self.environment = Some(e),
         }
     }
 
@@ -394,6 +423,7 @@ impl Model {
             // the project always has its info: deleting it is refused before getting here
             EntityKey::ProjectInfo => {}
             EntityKey::Building => self.building = None,
+            EntityKey::Environment => self.environment = None,
         }
     }
 

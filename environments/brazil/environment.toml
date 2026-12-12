@@ -22,6 +22,10 @@ steel = "nbr8800:2008"
 concrete = "nbr6118:2023"
 planned = ["NBR 14762", "NBR 7190", "NBR 6122"]
 
+# γa1 of NBR 8800 Table 3 (normal combinations).
+[codes.parameters."nbr8800:2008"]
+gamma_a1 = 1.10
+
 [combinations]
 engine = "nbr8681"
 name = "ABNT NBR 8681"

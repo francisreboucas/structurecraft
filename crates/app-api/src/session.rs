@@ -373,6 +373,38 @@ fn default_codes() -> (CodeRegistry, Vec<(&'static str, Vec<String>)>) {
     (r, plugin_ws)
 }
 
+/// The parameter values `code` runs with in workspace `ws`: those its environment gives,
+/// checked against what the code declares (`ENV_PARAMETER`), the defaults for the others.
+pub fn code_params(
+    code: &dyn DesignCode,
+    ws: &crate::workspace::Workspace,
+) -> Result<design_codes::Params, ApiError> {
+    match ws.parameters.get(code.id()) {
+        Some(values) => design_codes::Params::of(code, values).map_err(ApiError::Other),
+        None => Ok(design_codes::Params::default()),
+    }
+}
+
+/// Why the parameters of `ws` cannot be used with the codes this build has: a code it gives
+/// values to that it does not list or this build lacks, a parameter a code does not declare, a
+/// value out of range (`ENV_PARAMETER`). Empty when they can.
+pub fn parameter_refusals(ws: &crate::workspace::Workspace) -> Vec<String> {
+    let (codes, _) = default_codes();
+    let mut out = vec![];
+    for (id, values) in ws.parameters {
+        let Some(code) = codes.get(id).filter(|_| ws.codes.contains(&id.as_str())) else {
+            out.push(format!(
+                "ENV_PARAMETER: parameters of '{id}', which the environment does not list under [codes] or this build lacks"
+            ));
+            continue;
+        };
+        if let Err(e) = design_codes::Params::of(code, values) {
+            out.push(e);
+        }
+    }
+    out
+}
+
 /// Refuses a workspace this build does not have (RFC 0014: no silent fallback).
 fn known_workspace(id: &str) -> Result<(), ApiError> {
     if crate::workspace::find(id).is_some() {
@@ -3657,6 +3689,7 @@ impl Session {
                 }
             )));
         }
+        code_params(found, self.workspace())?;
         self.analyze();
         let results = self.analysis.as_deref().expect("analyzed");
         let code = self.codes.get(code).expect("checked");
@@ -3725,6 +3758,30 @@ pub(crate) fn element_checks(
     if e.material.family != code.family() {
         return vec![];
     }
+    // validated by `Session::check`, which every caller goes through
+    let ws = crate::workspace::workspace(&model.info.workspace);
+    let params = code_params(code, ws).unwrap_or_default();
+    let params = &params;
+    if let Some(max) = code.coverage().max_fck
+        && e.material.family == core_bim::MaterialFamily::Concrete
+        && concrete_domain::material::any_grade(&e.material.grade).is_some_and(|g| g.fck > max)
+    {
+        return vec![CheckResult {
+            element: e.id,
+            element_label: e.label(),
+            code: code.id().into(),
+            clause: String::new(),
+            check: "check.not_covered".into(),
+            combination: String::new(),
+            quantity: i18n::Quantity::Ratio,
+            demand: 0.0,
+            capacity: 0.0,
+            utilization: 0.0,
+            status: design_codes::CheckStatus::NotApplicable,
+            notes: vec!["note.fck_not_covered".into()],
+            steps: vec![],
+        }];
+    }
     let ctx_of = |m: &Element| -> Option<(Element, core_bim::MemberProperties)> {
         DomainResolver.resolve(m).ok().map(|p| (m.clone(), p))
     };
@@ -3737,6 +3794,7 @@ pub(crate) fn element_checks(
                     props: &props,
                     results: results.for_element(e.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 };
                 out.extend(code.check_member(&ctx));
             }
@@ -3752,6 +3810,7 @@ pub(crate) fn element_checks(
                     props: &props,
                     results: results.for_element(m.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 };
                 out.extend(code.check_connection(&ctx, e));
                 // a coped beam end, from the geometry the steel codes do not see (RFC 0010 §10)
@@ -3773,6 +3832,7 @@ pub(crate) fn element_checks(
                     props: &props,
                     results: results.for_element(col.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 };
                 out.extend(code.check_footing(&ctx, e));
             }
@@ -3789,6 +3849,7 @@ pub(crate) fn element_checks(
                     props,
                     results: results.for_element(m.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 })
                 .collect();
             if !ctxs.is_empty() {
@@ -3819,6 +3880,7 @@ pub(crate) fn element_checks(
                     props: &props,
                     results: results.for_element(col.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 };
                 out.extend(
                     code.check_pile_cap(&ctx, &cap, &piles)
@@ -3856,6 +3918,7 @@ pub(crate) fn element_checks(
                 props: &props,
                 results: results.for_element(col.id).collect(),
                 building: model.building.as_ref(),
+                params,
             };
             let above = footing_column(model, &top, tol);
             let above_props = above.and_then(|a| DomainResolver.resolve(a).ok());
@@ -3865,6 +3928,7 @@ pub(crate) fn element_checks(
                     props: p,
                     results: results.for_element(a.id).collect(),
                     building: model.building.as_ref(),
+                    params,
                 }),
                 _ => None,
             };
@@ -3879,6 +3943,14 @@ pub(crate) fn element_checks(
             e,
             Some(results),
         ));
+    }
+    // a report printed under a modified environment says so (RFC 0014 §2)
+    if params.modified(code.parameters()) {
+        for r in &mut out {
+            if r.code == code.id() && !r.notes.iter().any(|n| n == "note.env_parameter") {
+                r.notes.push("note.env_parameter".into());
+            }
+        }
     }
     out
 }
@@ -4272,6 +4344,30 @@ mod tests {
     /// RFC 0014: a project uses what its environment offers and nothing else. A change that
     /// brings in another environment's section or steel is refused, and so is opening a file
     /// that uses one, with the way out in the message.
+    /// The parameter values of every built-in environment are ones their codes declare, within
+    /// range, and equal to the codes' defaults (results carry no `note.env_parameter`).
+    #[test]
+    fn built_in_parameters_are_declared_and_default() {
+        let (codes, _) = default_codes();
+        for w in crate::workspace::all() {
+            assert!(
+                parameter_refusals(w).is_empty(),
+                "{}: {:?}",
+                w.id,
+                parameter_refusals(w)
+            );
+            for id in w.codes {
+                let code = codes.get(id).unwrap();
+                let p = code_params(code, w).unwrap();
+                assert!(!p.modified(code.parameters()), "{} {id}", w.id);
+            }
+        }
+        assert!(
+            crate::workspace::find("brazil").unwrap().parameters["nbr8800:2008"]["gamma_a1"]
+                == 1.10
+        );
+    }
+
     #[test]
     fn a_project_uses_only_its_environment() {
         let me = ExecContext::local_human(Origin::Cli, "test");

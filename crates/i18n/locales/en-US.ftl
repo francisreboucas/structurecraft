@@ -27,6 +27,8 @@ check.axial = Centered compression
 
 ## Assumptions (shown to the user — never hide simplifications)
 note.unfactored = Unfactored combinations: the environment follows no standard, so every partial and combination factor is 1.0.
+note.env_parameter = The environment sets a code parameter to a value other than the code's default (see the calculation record).
+note.fck_not_covered = The concrete class is stronger than the code's formulas cover (group I, fck ≤ 50 MPa); not checked.
 note.no_design_code = No design code in this environment: the model is analysed but not checked.
 note.braced_compact = Compact section, laterally braced (LTB not checked).
 note.web_compact = Compact web (Cv = 1).
@@ -343,6 +345,8 @@ report.records = Calculation records
 step.zx = Plastic modulus (major axis)
 step.fy = Steel yield strength
 step.gamma_a1 = Resistance factor γa1
+step.gamma_m0 = Resistance factor γM0
+step.gamma_m1 = Resistance factor γM1
 step.mpl = Plastic moment
 step.mrd = Design bending resistance
 step.depth = Section depth

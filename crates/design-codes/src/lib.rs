@@ -136,6 +136,102 @@ impl CheckStep {
     }
 }
 
+/// A factor a code lets an environment set (RFC 0014 §2): a value the standard leaves to a
+/// national annex, the designer or an option. The code declares it with its default (the value
+/// it used before it was a parameter), the range it accepts and the clause that defines it.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct ParamSpec {
+    /// Key under `[codes.parameters."<code id>"]`: "gamma_a1".
+    pub id: &'static str,
+    /// Symbol in calculation records: "γa1".
+    pub symbol: &'static str,
+    pub default: f64,
+    pub min: f64,
+    pub max: f64,
+    pub clause: &'static str,
+}
+
+/// What a code covers, so that the rest is reported as `check.not_covered` instead of being
+/// refused upstream (RFC 0014 §2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+pub struct Coverage {
+    /// The strongest concrete the code's formulas hold for (fck, Pa).
+    pub max_fck: Option<f64>,
+}
+
+/// The parameter values a check runs with: the environment's for those it sets, the code's
+/// defaults for the others.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Params {
+    set: Vec<(&'static str, f64)>,
+}
+
+impl Params {
+    /// No value set: every parameter at its default.
+    pub const DEFAULTS: Params = Params { set: Vec::new() };
+
+    /// The values of `code`'s parameters an environment gives in `values`, checked against what
+    /// the code declares: a key it does not declare or a value out of range is refused
+    /// (`ENV_PARAMETER`).
+    pub fn of(
+        code: &dyn DesignCode,
+        values: &std::collections::BTreeMap<String, f64>,
+    ) -> Result<Params, String> {
+        let specs = code.parameters();
+        let mut set = vec![];
+        for (k, v) in values {
+            let Some(p) = specs.iter().find(|p| p.id == k) else {
+                let known: Vec<_> = specs.iter().map(|p| p.id).collect();
+                return Err(format!(
+                    "ENV_PARAMETER: {} has no parameter '{k}' ({})",
+                    code.id(),
+                    if known.is_empty() {
+                        "it declares none".to_string()
+                    } else {
+                        format!("it declares {}", known.join(", "))
+                    }
+                ));
+            };
+            if !(v.is_finite() && *v >= p.min && *v <= p.max) {
+                return Err(format!(
+                    "ENV_PARAMETER: {} {k} = {v} is outside {}..{} ({})",
+                    code.id(),
+                    p.min,
+                    p.max,
+                    p.clause
+                ));
+            }
+            set.push((p.id, *v));
+        }
+        Ok(Params { set })
+    }
+
+    /// The value of `spec`: the environment's, else the default.
+    pub fn get(&self, spec: &ParamSpec) -> f64 {
+        self.set
+            .iter()
+            .find(|(k, _)| *k == spec.id)
+            .map_or(spec.default, |(_, v)| *v)
+    }
+
+    /// Whether any value differs from its default (`specs`: the code's parameters); results
+    /// then carry `note.env_parameter`.
+    pub fn modified(&self, specs: &[ParamSpec]) -> bool {
+        specs.iter().any(|p| self.get(p) != p.default)
+    }
+
+    /// A calculation step recording the value of `spec`.
+    pub fn step(&self, spec: &ParamSpec) -> CheckStep {
+        CheckStep::number(
+            spec.symbol,
+            &format!("step.{}", spec.id),
+            "",
+            self.get(spec),
+            2,
+        )
+    }
+}
+
 pub struct CheckContext<'a> {
     pub element: &'a Element,
     pub props: &'a MemberProperties,
@@ -143,9 +239,16 @@ pub struct CheckContext<'a> {
     /// The building's settings (RFC 0013), when the model has them: default exposure class,
     /// deflection limits.
     pub building: Option<&'a core_bim::BuildingSettings>,
+    /// The values of the code's parameters (RFC 0014 §2).
+    pub params: &'a Params,
 }
 
 impl CheckContext<'_> {
+    /// The value of the code's parameter `spec` in this check.
+    pub fn param(&self, spec: &ParamSpec) -> f64 {
+        self.params.get(spec)
+    }
+
     /// Governing result for a quantity in a limit state.
     pub fn governing(
         &self,
@@ -230,6 +333,14 @@ pub trait DesignCode: Send + Sync {
         &[]
     }
     fn family(&self) -> MaterialFamily;
+    /// Parameters the code lets an environment set: id, default, range, clause.
+    fn parameters(&self) -> &'static [ParamSpec] {
+        &[]
+    }
+    /// Materials the code covers; the rest is reported as `check.not_covered`.
+    fn coverage(&self) -> Coverage {
+        Coverage::default()
+    }
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult>;
     /// Checks of a connection element (`ElementKind::Connection`) whose supported member is
     /// `ctx.element`; results belong to the connection. None by default.

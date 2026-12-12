@@ -28,6 +28,34 @@ pub enum Family {
     Is800,
 }
 
+/// The resistance factors of yielding (`g0`: γa1, γM0, γm0) and of members (`g1`: γa1, γM1,
+/// γm0) of a code, from its parameters (RFC 0014): the values its member checks use.
+#[derive(Debug, Clone, Copy)]
+pub struct Gammas {
+    pub g0: f64,
+    pub g1: f64,
+}
+
+impl Gammas {
+    pub fn of(family: Family, params: &design_codes::Params) -> Gammas {
+        match family {
+            Family::Nbr8800 => {
+                let g = params.get(&crate::nbr8800::GAMMA_A1);
+                Gammas { g0: g, g1: g }
+            }
+            Family::Ec3 => Gammas {
+                g0: params.get(&crate::ec3::GAMMA_M0),
+                g1: params.get(&crate::ec3::GAMMA_M1),
+            },
+            Family::Is800 => {
+                let g = params.get(&crate::is800::GAMMA_M0);
+                Gammas { g0: g, g1: g }
+            }
+            Family::Aisc360 => Gammas { g0: 1.0, g1: 1.0 },
+        }
+    }
+}
+
 /// Default concrete strength under base plates (Pa).
 const DEFAULT_FC: f64 = 25e6;
 
@@ -294,6 +322,7 @@ impl Family {
     #[allow(clippy::too_many_arguments)]
     fn block_shear(
         self,
+        g: Gammas,
         agv: f64,
         anv: f64,
         agt: f64,
@@ -314,13 +343,13 @@ impl Family {
                 "φ·min(0.6·Fu·Anv + Ubs·Fu·Ant; 0.6·Fy·Agv + Ubs·Fu·Ant), φ = 0.75",
             ),
             Family::Ec3 => (
-                ubs * fu * ant / 1.25 + fy * anv / 3f64.sqrt(),
+                ubs * fu * ant / 1.25 + fy * anv / (3f64.sqrt() * g.g0),
                 "EN 1993-1-8 3.10.2",
                 "Veff = k·fu·Ant/γM2 + fy·Anv/(√3·γM0)",
             ),
             Family::Is800 => (
-                (agv * fy / (3f64.sqrt() * 1.10) + 0.9 * ant * fu / 1.25)
-                    .min(0.9 * anv * fu / (3f64.sqrt() * 1.25) + agt * fy / 1.10),
+                (agv * fy / (3f64.sqrt() * g.g0) + 0.9 * ant * fu / 1.25)
+                    .min(0.9 * anv * fu / (3f64.sqrt() * 1.25) + agt * fy / g.g0),
                 "6.4.1",
                 "min(Avg·fy/(√3·γm0) + 0.9·Atn·fu/γm1; 0.9·Avn·fu/(√3·γm1) + Atg·fy/γm0)",
             ),
@@ -329,12 +358,12 @@ impl Family {
     }
 
     /// Design flexural resistance `Mn/γ` (φ·Mn) for a nominal moment `mn`.
-    fn flexure(self, mn: f64) -> (f64, &'static str) {
+    fn flexure(self, g: Gammas, mn: f64) -> (f64, &'static str) {
         match self {
-            Family::Nbr8800 => (mn / 1.10, "Mn/γa1"),
+            Family::Nbr8800 => (mn / g.g1, "Mn/γa1"),
             Family::Aisc360 => (0.9 * mn, "φ·Mn, φ = 0.90"),
-            Family::Ec3 => (mn, "Mn/γM1, γM1 = 1.0"),
-            Family::Is800 => (mn / 1.10, "Mn/γm0"),
+            Family::Ec3 => (mn / g.g1, "Mn/γM1"),
+            Family::Is800 => (mn / g.g1, "Mn/γm0"),
         }
     }
 
@@ -352,12 +381,12 @@ impl Family {
     }
 
     /// Gross section shear yielding of a plate of area `ag`.
-    fn shear_yield(self, ag: f64, fy: f64) -> (f64, &'static str, &'static str) {
+    fn shear_yield(self, g: Gammas, ag: f64, fy: f64) -> (f64, &'static str, &'static str) {
         match self {
-            Family::Nbr8800 => (0.6 * ag * fy / 1.10, "6.5.5", "0.6·Ag·fy/γa1"),
+            Family::Nbr8800 => (0.6 * ag * fy / g.g0, "6.5.5", "0.6·Ag·fy/γa1"),
             Family::Aisc360 => (0.6 * fy * ag, "J4.2(a)", "φ·0.6·Fy·Agv, φ = 1.00"),
-            Family::Ec3 => (ag * fy / 3f64.sqrt(), "6.2.6", "Av·fy/(√3·γM0)"),
-            Family::Is800 => (ag * fy / (3f64.sqrt() * 1.10), "8.4", "Av·fy/(√3·γm0)"),
+            Family::Ec3 => (ag * fy / (3f64.sqrt() * g.g0), "6.2.6", "Av·fy/(√3·γM0)"),
+            Family::Is800 => (ag * fy / (3f64.sqrt() * g.g0), "8.4", "Av·fy/(√3·γm0)"),
         }
     }
 
@@ -411,12 +440,12 @@ impl Family {
     }
 
     /// Gross section tension yielding of a plate (or Whitmore section) of area `ag`.
-    fn tension_yield(self, ag: f64, fy: f64) -> (f64, &'static str, &'static str) {
+    fn tension_yield(self, g: Gammas, ag: f64, fy: f64) -> (f64, &'static str, &'static str) {
         match self {
-            Family::Nbr8800 => (ag * fy / 1.10, "5.2.2", "Ag·fy/γa1"),
+            Family::Nbr8800 => (ag * fy / g.g0, "5.2.2", "Ag·fy/γa1"),
             Family::Aisc360 => (0.9 * fy * ag, "J4.1(a)", "φ·Fy·Ag, φ = 0.90"),
-            Family::Ec3 => (ag * fy, "6.2.3", "A·fy/γM0, γM0 = 1.0"),
-            Family::Is800 => (ag * fy / 1.10, "6.2", "Ag·fy/γm0"),
+            Family::Ec3 => (ag * fy / g.g0, "6.2.3", "A·fy/γM0"),
+            Family::Is800 => (ag * fy / g.g0, "6.2", "Ag·fy/γm0"),
         }
     }
 
@@ -431,12 +460,12 @@ impl Family {
     }
 
     /// Plastic bending resistance of a rectangular strip with plastic modulus `z`.
-    fn plate_bending(self, z: f64, fy: f64) -> (f64, &'static str, &'static str) {
+    fn plate_bending(self, g: Gammas, z: f64, fy: f64) -> (f64, &'static str, &'static str) {
         match self {
-            Family::Nbr8800 => (z * fy / 1.10, "5.4.2.2", "Z·fy/γa1"),
+            Family::Nbr8800 => (z * fy / g.g0, "5.4.2.2", "Z·fy/γa1"),
             Family::Aisc360 => (0.9 * fy * z, "F11.1 / J10", "φ·Fy·Z, φ = 0.90"),
-            Family::Ec3 => (z * fy, "6.2.5", "Wpl·fy/γM0, γM0 = 1.0"),
-            Family::Is800 => (z * fy / 1.10, "8.2.1.2", "Zp·fy/γm0"),
+            Family::Ec3 => (z * fy / g.g0, "6.2.5", "Wpl·fy/γM0"),
+            Family::Is800 => (z * fy / g.g0, "8.2.1.2", "Zp·fy/γm0"),
         }
     }
 
@@ -482,10 +511,17 @@ impl Family {
     }
 
     /// Required base plate thickness for a uniform pressure `q` over cantilevers `a` ≥ `b`.
-    fn plate_thickness(self, q: f64, a: f64, b: f64, fy: f64) -> (f64, &'static str, &'static str) {
+    fn plate_thickness(
+        self,
+        g: Gammas,
+        q: f64,
+        a: f64,
+        b: f64,
+        fy: f64,
+    ) -> (f64, &'static str, &'static str) {
         match self {
             Family::Nbr8800 => (
-                (2.0 * q * 1.10 / fy).sqrt() * a,
+                (2.0 * q * g.g0 / fy).sqrt() * a,
                 "6.6 (cantilever)",
                 "c·√(2·σ·γa1/fy)",
             ),
@@ -495,12 +531,12 @@ impl Family {
                 "l·√(2·Pu/(φ·Fy·B·N)), φ = 0.90",
             ),
             Family::Ec3 => (
-                (3.0 * q * 1.0 / fy).sqrt() * a,
+                (3.0 * q * g.g0 / fy).sqrt() * a,
                 "EN 1993-1-8 6.2.5",
                 "c·√(3·σ·γM0/fy)",
             ),
             Family::Is800 => (
-                (2.5 * q * (a * a - 0.3 * b * b).max(0.0) * 1.10 / fy).sqrt(),
+                (2.5 * q * (a * a - 0.3 * b * b).max(0.0) * g.g0 / fy).sqrt(),
                 "7.4.3.1",
                 "√(2.5·w·(a² − 0.3·b²)·γm0/fy)",
             ),
@@ -652,6 +688,7 @@ pub fn coped_beam(
     let ElementKind::Connection { params, .. } = &conn.kind else {
         return vec![];
     };
+    let gam = Gammas::of(family, ctx.params);
     let Ok(spec) = ConnectionSpec::from_params(params) else {
         return vec![];
     };
@@ -705,7 +742,7 @@ pub fn coped_beam(
         g.fy
     };
     let m = v * c;
-    let (mrd, f) = family.flexure(fcr * snet);
+    let (mrd, f) = family.flexure(gam, fcr * snet);
     push(
         "check.cope_flexure",
         "AISC Manual Part 9",
@@ -774,7 +811,7 @@ pub fn coped_beam(
     let agt = leh * s.tw;
     let ant = agt - (cols - 0.5) * h.across * s.tw;
     let ubs = if bolts.cols > 1 { 0.5 } else { 1.0 };
-    let (rn, cl, f) = family.block_shear(agv, anv, agt, ant, g.fy, g.fu, ubs);
+    let (rn, cl, f) = family.block_shear(gam, agv, anv, agt, ant, g.fy, g.fu, ubs);
     push(
         "check.cope_block_shear",
         cl,
@@ -881,6 +918,7 @@ pub fn check(
     let ElementKind::Connection { params, .. } = &conn.kind else {
         return vec![];
     };
+    let gam = Gammas::of(family, ctx.params);
     let Ok(spec) = ConnectionSpec::from_params(params) else {
         return vec![];
     };
@@ -1058,7 +1096,7 @@ pub fn check(
             hole_rule(family, &holes, bolts, &mut push);
 
             let ag = hp * t;
-            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            let (vy, cl, f) = family.shear_yield(gam, ag, plate.fy);
             push(
                 "check.plate_shear_yield",
                 cl,
@@ -1156,7 +1194,7 @@ pub fn check(
             // two shear planes, one along each bolt line
             let planes = bolts.cols.clamp(1, 2) as f64;
             let ag = planes * hp * t;
-            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            let (vy, cl, f) = family.shear_yield(gam, ag, plate.fy);
             push(
                 "check.plate_shear_yield",
                 cl,
@@ -1332,7 +1370,8 @@ pub fn check(
                 let m = (l - 0.95 * s.d) / 2.0;
                 let nn = (b - 0.8 * s.bf) / 2.0;
                 let (a, bb) = if m >= nn { (m, nn) } else { (nn, m) };
-                let (treq, cl, f) = family.plate_thickness(q, a.max(0.0), bb.max(0.0), plate.fy);
+                let (treq, cl, f) =
+                    family.plate_thickness(gam, q, a.max(0.0), bb.max(0.0), plate.fy);
                 // the next thickness sold in the region, when the given one is not enough
                 let suggested = (treq > *t)
                     .then(|| crate::catalog::plate_series(family.plate_series()))
@@ -1417,7 +1456,7 @@ pub fn check(
                     .map(|g| g.at_thickness(st.thickness))
                     .unwrap_or(plate);
                 let ag = st.thickness * st.width;
-                let (ny, cl, f) = family.tension_yield(ag, stiff.fy);
+                let (ny, cl, f) = family.tension_yield(gam, ag, stiff.fy);
                 let mut steps = common.clone();
                 steps.extend([
                     S::q(
@@ -1526,7 +1565,8 @@ pub fn check(
                 let m = (l - 0.95 * s.d) / 2.0;
                 let nn = (b - 0.8 * s.bf) / 2.0;
                 let (a, bb) = if m >= nn { (m, nn) } else { (nn, m) };
-                let (treq, cl, f) = family.plate_thickness(q, a.max(0.0), bb.max(0.0), plate.fy);
+                let (treq, cl, f) =
+                    family.plate_thickness(gam, q, a.max(0.0), bb.max(0.0), plate.fy);
                 let suggested = (treq > *t)
                     .then(|| crate::catalog::plate_series(family.plate_series()))
                     .flatten()
@@ -1760,7 +1800,7 @@ pub fn check(
                 ],
             );
             let ag = 2.0 * la * t;
-            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            let (vy, cl, f) = family.shear_yield(gam, ag, plate.fy);
             push(
                 "check.plate_shear_yield",
                 cl,
@@ -1856,7 +1896,7 @@ pub fn check(
                 + 2.0 * (bolts.rows - 1) as f64 * bolts.pitch * 30f64.to_radians().tan();
             let lw = spread.max(d0).min(*b);
             let ag = lw * t;
-            let (ny, cl, f) = family.tension_yield(ag, plate.fy);
+            let (ny, cl, f) = family.tension_yield(gam, ag, plate.fy);
             push(
                 "check.gusset_whitmore",
                 cl,
@@ -1909,7 +1949,7 @@ pub fn check(
             let ef = (0.01 + nbear / 2.0 - t).max(0.0);
             let mu = v * ef;
             let z = la * t * t / 4.0;
-            let (mrd, cl, f) = family.plate_bending(z, plate.fy);
+            let (mrd, cl, f) = family.plate_bending(gam, z, plate.fy);
             let mut notes = vec!["note.seat_cantilever"];
             if bearing.is_none() {
                 notes.push("note.seat_bearing_default");
@@ -1943,7 +1983,7 @@ pub fn check(
                 ],
             );
             let ag = la * t;
-            let (vy, cl, f) = family.shear_yield(ag, plate.fy);
+            let (vy, cl, f) = family.shear_yield(gam, ag, plate.fy);
             push(
                 "check.plate_shear_yield",
                 cl,
@@ -2043,6 +2083,7 @@ pub fn check(
         ConnectionTemplate::BoltedSplice { .. } | ConnectionTemplate::WeldedSplice { .. } => {
             splice_checks(
                 family,
+                gam,
                 &spec.template,
                 end_moment(r, end),
                 v,
@@ -2072,6 +2113,7 @@ fn end_moment(r: &MemberResult, end: MemberEnd) -> f64 {
 #[allow(clippy::too_many_arguments)]
 fn splice_checks(
     family: Family,
+    gam: Gammas,
     template: &ConnectionTemplate,
     m: f64,
     v: f64,
@@ -2107,7 +2149,7 @@ fn splice_checks(
             }
             // a complete joint penetration weld with matching filler is as strong as the
             // base metal it joins
-            let (nf, cl, f) = family.tension_yield(af, g.fy);
+            let (nf, cl, f) = family.tension_yield(gam, af, g.fy);
             let mut st = force_steps();
             st.extend([
                 S::q("Af", "step.area", "bf · tf", af, Quantity::Area),
@@ -2123,7 +2165,7 @@ fn splice_checks(
                 st,
             );
             let aw = (s.d - 2.0 * s.tf) * s.tw;
-            let (vr, cl, f) = family.shear_yield(aw, g.fy);
+            let (vr, cl, f) = family.shear_yield(gam, aw, g.fy);
             push(
                 "check.splice_web_weld",
                 cl,
@@ -2205,7 +2247,7 @@ fn splice_checks(
             };
             let ag = (s.bf + wi) * tp;
             let an = ag - fbg.cols as f64 * d0 * tp * planes;
-            let (ny, cl, f) = family.tension_yield(ag, plate.fy);
+            let (ny, cl, f) = family.tension_yield(gam, ag, plate.fy);
             let mut st = force_steps();
             st.extend([
                 S::q(
@@ -2271,7 +2313,7 @@ fn splice_checks(
                 ],
             );
             let agv = 2.0 * hwp * twp;
-            let (vy, cl, f) = family.shear_yield(agv, plate.fy);
+            let (vy, cl, f) = family.shear_yield(gam, agv, plate.fy);
             push(
                 "check.plate_shear_yield",
                 cl,
@@ -2432,9 +2474,9 @@ mod tests {
                 .is_none()
         );
         // AISC tension yield and plastic bending of a strip
-        let (ny, _, _) = Family::Aisc360.tension_yield(0.001, 250e6);
+        let (ny, _, _) = Family::Aisc360.tension_yield(Gammas { g0: 1.0, g1: 1.0 }, 0.001, 250e6);
         assert!((ny - 0.9 * 250e6 * 0.001).abs() < 1e-9);
-        let (m, _, _) = Family::Nbr8800.plate_bending(1e-6, 250e6);
+        let (m, _, _) = Family::Nbr8800.plate_bending(Gammas { g0: 1.10, g1: 1.10 }, 1e-6, 250e6);
         assert!((m - 250.0 / 1.10).abs() < 1e-9);
     }
 }

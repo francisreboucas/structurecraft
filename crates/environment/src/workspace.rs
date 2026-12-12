@@ -38,6 +38,9 @@ pub struct Workspace {
     pub codes: &'static [&'static str],
     /// Codes of the region not implemented yet (shown to the user).
     pub planned: &'static [&'static str],
+    /// The values the environment gives the codes' parameters, by code id.
+    pub parameters:
+        &'static std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
     /// Load combination standard, for display.
     pub combinations_name: &'static str,
     /// The engine that builds the combinations (`nbr8681`, `partial_factor`).
@@ -266,6 +269,7 @@ impl Workspace {
             locale: leak(&s.locale),
             codes: leak_all(s.codes.ids()),
             planned: leak_all(s.codes.planned.iter().map(String::as_str)),
+            parameters: &s.codes.parameters,
             combinations_name: leak(&s.combinations.name),
             combinations_engine: leak(&s.combinations.engine),
             combinations: table,

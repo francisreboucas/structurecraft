@@ -94,6 +94,7 @@ fn read_libraries(dir: &Path) -> Result<Vec<(String, String)>, ApiError> {
 fn refusal_of(e: String) -> files::Refusal {
     let (code, message) = match e.split_once(": ") {
         Some(("ENV_CONFLICT", rest)) => ("ENV_CONFLICT", rest.to_string()),
+        Some(("ENV_PARAMETER", rest)) => ("ENV_PARAMETER", rest.to_string()),
         _ => ("ENV_INVALID", e),
     };
     files::Refusal {
@@ -139,6 +140,7 @@ fn summary(w: &Workspace, locale: &str) -> serde_json::Value {
         "codes": w.codes,
         "planned": w.planned,
         "combinations": {"engine": w.combinations_engine, "name": w.combinations_name},
+        "parameters": w.parameters,
         "libraries": env.spec.libraries.listed().iter().map(|(f, k)| {
             serde_json::json!({"file": f, "kind": k})
         }).collect::<Vec<_>>(),
@@ -215,7 +217,14 @@ pub fn run(cmd: &EnvCmd, locale: &str, json: bool) -> Result<ExitCode, ApiError>
             // admitted, then served: every name it gives must be one this build knows
             let result = admitted.and_then(|env| {
                 let env: &'static Environment = Box::leak(Box::new(env));
-                Workspace::from_environment(env).map_err(|e| vec![refusal_of(e)])
+                let w = Workspace::from_environment(env).map_err(|e| vec![refusal_of(e)])?;
+                // the values it gives the codes' parameters must be ones the codes declare
+                let bad = app_api::session::parameter_refusals(&w);
+                if bad.is_empty() {
+                    Ok(w)
+                } else {
+                    Err(bad.into_iter().map(refusal_of).collect())
+                }
             });
             match result {
                 Ok(w) => {

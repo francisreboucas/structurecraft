@@ -9,7 +9,7 @@
 //! covered.
 
 use core_bim::{LimitState, MaterialFamily, MemberKind};
-use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
+use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode, ParamSpec};
 use i18n::Quantity;
 
 use crate::material;
@@ -17,7 +17,15 @@ use crate::nbr8800::bracing;
 use crate::shape::IShape;
 
 const ID: &str = "is800:2007";
-pub const GAMMA_M0: f64 = 1.10;
+/// γm0, resistance governed by yielding: a parameter an environment may set (RFC 0014).
+pub const GAMMA_M0: ParamSpec = ParamSpec {
+    id: "gamma_m0",
+    symbol: "γm0",
+    default: 1.10,
+    min: 1.0,
+    max: 1.5,
+    clause: "5.4.1 Table 5",
+};
 /// Shear modulus of steel (2.2.4.1).
 const G_STEEL: f64 = 76.9e9;
 
@@ -53,9 +61,9 @@ pub fn chi(alpha: f64, lambda: f64) -> f64 {
 }
 
 /// Design bending strength (8.2.1.2 and 8.2.2) and its record.
-pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8) -> (f64, Vec<S>) {
+pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8, gm0: f64) -> (f64, Vec<S>) {
     let beta_b = if cls <= 2 { 1.0 } else { s.wx / s.zx };
-    let supported = (beta_b * s.zx * fy / GAMMA_M0).min(1.2 * s.wx * fy / GAMMA_M0);
+    let supported = (beta_b * s.zx * fy / gm0).min(1.2 * s.wx * fy / gm0);
     let pi2 = std::f64::consts::PI.powi(2);
     let mcr =
         (pi2 * e * s.iy / (llt * llt) * (G_STEEL * s.j + pi2 * e * s.cw / (llt * llt))).sqrt();
@@ -66,7 +74,7 @@ pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8) -> (f64, Vec<S>) 
     } else {
         chi(alpha_lt, lambda)
     };
-    let unsupported = beta_b * s.zx * chi_lt * fy / GAMMA_M0;
+    let unsupported = beta_b * s.zx * chi_lt * fy / gm0;
     let md = supported.min(unsupported);
     let steps = vec![
         S::number(
@@ -131,7 +139,7 @@ pub fn bending(s: &IShape, fy: f64, e: f64, llt: f64, cls: u8) -> (f64, Vec<S>) 
 }
 
 /// Design compressive strength about the minor axis (7.1.2) and its record.
-pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
+pub fn compression(s: &IShape, fy: f64, e: f64, l: f64, gm0: f64) -> (f64, Vec<S>) {
     let r = s.ry;
     let fcc = std::f64::consts::PI.powi(2) * e / (l / r).powi(2);
     let lambda = (fy / fcc).sqrt();
@@ -143,7 +151,7 @@ pub fn compression(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
         (true, _, false) => (0.76, "class d (welded, y-y, tf > 40 mm)"),
     };
     let x = chi(alpha, lambda);
-    let pd = s.area * x * fy / GAMMA_M0;
+    let pd = s.area * x * fy / gm0;
     let steps = vec![
         S::q("Ae", "step.area", "", s.area, Quantity::Area),
         S::number("KL/r", "step.slenderness", "K = 1, minor axis", l / r, 1),
@@ -162,6 +170,9 @@ impl DesignCode for Is800 {
     }
     fn aliases(&self) -> &'static [&'static str] {
         &["is800", "is-800"]
+    }
+    fn parameters(&self) -> &'static [ParamSpec] {
+        &[GAMMA_M0]
     }
     fn family(&self) -> MaterialFamily {
         MaterialFamily::Steel
@@ -184,6 +195,7 @@ impl DesignCode for Is800 {
         let Some(g) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };
+        let gm0 = ctx.param(&GAMMA_M0);
         let Some(s) = IShape::from(&ctx.props.section) else {
             return vec![ctx.not_covered(ID, "note.section_not_covered")];
         };
@@ -206,7 +218,7 @@ impl DesignCode for Is800 {
         let br = bracing(ctx.element);
         let length = ctx.results.first().map(|r| r.length).unwrap_or(0.0);
         let llt = br.lb.unwrap_or(length).max(1e-3);
-        let (md, bsteps) = bending(&s, fy, e, llt, cls);
+        let (md, bsteps) = bending(&s, fy, e, llt, cls, gm0);
         let mut notes: Vec<&str> = vec![];
         if br.lb.is_none() {
             notes.push("note.lb_member_length");
@@ -230,7 +242,7 @@ impl DesignCode for Is800 {
                 }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let av = s.d * s.tw;
-                    let vd = av * fy / (3f64.sqrt() * GAMMA_M0);
+                    let vd = av * fy / (3f64.sqrt() * gm0);
                     out.push(
                         ctx.result(
                             ID,
@@ -282,13 +294,13 @@ impl DesignCode for Is800 {
             }
             Some(MemberKind::Column) => {
                 let ze_y = 2.0 * s.iy / s.bf;
-                let mdy = (s.zy * fy / GAMMA_M0).min(1.2 * ze_y * fy / GAMMA_M0);
+                let mdy = (s.zy * fy / gm0).min(1.2 * ze_y * fy / gm0);
                 let worst = ctx
                     .results
                     .iter()
                     .filter(|r| r.limit_state == LimitState::Uls)
                     .map(|r| {
-                        let (pd, _) = compression(&s, fy, e, r.length);
+                        let (pd, _) = compression(&s, fy, e, r.length, gm0);
                         let p = r.n.max(0.0);
                         let mz = r.m_pos.abs().max(r.m_neg.abs());
                         let my = r.m_minor.abs();
@@ -296,7 +308,7 @@ impl DesignCode for Is800 {
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1));
                 if let Some((r, ratio, p, pd, mz, my)) = worst {
-                    let (_, steps) = compression(&s, fy, e, r.length);
+                    let (_, steps) = compression(&s, fy, e, r.length, gm0);
                     out.push(
                         ctx.result(
                             ID,
@@ -372,10 +384,10 @@ mod tests {
         let g = material::grade("E250").unwrap();
         let cls = class(&s, g.fy);
         assert!(cls <= 2, "class {cls}");
-        let (md, _) = bending(&s, g.fy, g.e, 0.3, cls);
-        let expect = (s.zx * g.fy / GAMMA_M0).min(1.2 * s.wx * g.fy / GAMMA_M0);
+        let (md, _) = bending(&s, g.fy, g.e, 0.3, cls, GAMMA_M0.default);
+        let expect = (s.zx * g.fy / GAMMA_M0.default).min(1.2 * s.wx * g.fy / GAMMA_M0.default);
         assert!((md - expect).abs() / expect < 1e-9);
-        let (long, _) = bending(&s, g.fy, g.e, 8.0, cls);
+        let (long, _) = bending(&s, g.fy, g.e, 8.0, cls, GAMMA_M0.default);
         assert!(long < 0.6 * md);
     }
 

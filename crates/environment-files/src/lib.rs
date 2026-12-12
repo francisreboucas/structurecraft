@@ -91,6 +91,10 @@ pub struct Codes {
     /// Standards of the region that are not implemented yet (shown to the user).
     #[serde(default)]
     pub planned: Vec<String>,
+    /// Values of the codes' parameters (`[codes.parameters."nbr8800:2008"]`), by code id: only
+    /// those a code declares, within its range (RFC 0014 §2).
+    #[serde(default)]
+    pub parameters: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
 }
 
 impl Codes {

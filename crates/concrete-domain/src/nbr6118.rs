@@ -382,6 +382,12 @@ impl DesignCode for Nbr6118 {
     fn family(&self) -> MaterialFamily {
         MaterialFamily::Concrete
     }
+    /// The formulas implemented are those of group I (fck ≤ 50 MPa).
+    fn coverage(&self) -> design_codes::Coverage {
+        design_codes::Coverage {
+            max_fck: Some(50e6),
+        }
+    }
 
     fn check_slab_punching(
         &self,

@@ -26,6 +26,8 @@ check.axial = Compressão centrada
 
 ## Hipóteses (exibidas ao usuário — nunca esconder simplificações)
 note.unfactored = Combinações sem fatores: o environment não segue norma, então todo coeficiente de ponderação e de combinação vale 1,0.
+note.env_parameter = O environment define um parâmetro da norma com valor diferente do padrão da norma (ver o memorial de cálculo).
+note.fck_not_covered = A classe do concreto passa do que as fórmulas da norma cobrem (grupo I, fck ≤ 50 MPa); não verificado.
 note.no_design_code = Nenhuma norma de cálculo neste environment: o modelo é analisado, mas não verificado.
 note.braced_compact = Seção compacta e contida lateralmente (FLT não verificada).
 note.web_compact = Alma compacta (Cv = 1).
@@ -342,6 +344,8 @@ report.records = Memória de cálculo
 step.zx = Módulo plástico (eixo de maior inércia)
 step.fy = Resistência ao escoamento do aço
 step.gamma_a1 = Coeficiente de ponderação γa1
+step.gamma_m0 = Coeficiente de ponderação γM0
+step.gamma_m1 = Coeficiente de ponderação γM1
 step.mpl = Momento de plastificação
 step.mrd = Momento fletor resistente de cálculo
 step.depth = Altura da seção

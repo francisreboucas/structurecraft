@@ -22,6 +22,12 @@ steel = "en1993-1-1:2005"
 concrete = "en1992-1-1:2004"
 planned = ["EN 1991 actions", "EN 1997 foundations"]
 
+# The recommended values of EN 1993-1-1 6.1; a National Annex that sets others is an
+# environment of its own (copy this one and change them).
+[codes.parameters."en1993-1-1:2005"]
+gamma_m0 = 1.0
+gamma_m1 = 1.0
+
 [combinations]
 engine = "partial_factor"
 name = "EN 1990 (6.10)"

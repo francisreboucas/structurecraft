@@ -9,7 +9,7 @@
 //! deflection L/250. Class 3 sections use the elastic modulus; class 4 is not covered.
 
 use core_bim::{LimitState, MaterialFamily, MemberKind};
-use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
+use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode, ParamSpec};
 use i18n::Quantity;
 
 use crate::material;
@@ -17,8 +17,24 @@ use crate::nbr8800::bracing;
 use crate::shape::IShape;
 
 const ID: &str = "en1993-1-1:2005";
-pub const GAMMA_M0: f64 = 1.0;
-pub const GAMMA_M1: f64 = 1.0;
+/// γM0, resistance of cross-sections: a parameter an environment may set (RFC 0014).
+pub const GAMMA_M0: ParamSpec = ParamSpec {
+    id: "gamma_m0",
+    symbol: "γM0",
+    default: 1.0,
+    min: 1.0,
+    max: 1.3,
+    clause: "6.1 (NDP)",
+};
+/// γM1, resistance of members to instability: a parameter an environment may set (RFC 0014).
+pub const GAMMA_M1: ParamSpec = ParamSpec {
+    id: "gamma_m1",
+    symbol: "γM1",
+    default: 1.0,
+    min: 1.0,
+    max: 1.3,
+    clause: "6.1 (NDP)",
+};
 const G_STEEL: f64 = 81e9;
 
 pub struct Ec3;
@@ -56,7 +72,15 @@ pub fn chi(alpha: f64, lambda: f64, plateau: f64) -> f64 {
 }
 
 /// Lateral-torsional buckling resistance Mb,Rd (general case) and the record.
-pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) -> (f64, Vec<S>) {
+pub fn lateral_torsional(
+    s: &IShape,
+    fy: f64,
+    e: f64,
+    lb: f64,
+    c1: f64,
+    w: f64,
+    gm1: f64,
+) -> (f64, Vec<S>) {
     let pi2 = std::f64::consts::PI.powi(2);
     let mcr = c1 * pi2 * e * s.iy / (lb * lb)
         * (s.cw / s.iy + lb * lb * G_STEEL * s.j / (pi2 * e * s.iy)).sqrt();
@@ -74,7 +98,7 @@ pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) 
     } else {
         chi(alpha, lambda, 0.2)
     };
-    let mb = chi_lt * w * fy / GAMMA_M1;
+    let mb = chi_lt * w * fy / gm1;
     let steps = vec![
         S::q("Lcr", "step.lb", "", lb, Quantity::Length),
         S::number("C1", "step.cb", "from Cb", c1, 2),
@@ -106,7 +130,7 @@ pub fn lateral_torsional(s: &IShape, fy: f64, e: f64, lb: f64, c1: f64, w: f64) 
 }
 
 /// Flexural buckling resistance about the minor axis Nb,Rd and the record.
-pub fn buckling(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
+pub fn buckling(s: &IShape, fy: f64, e: f64, l: f64, gm1: f64) -> (f64, Vec<S>) {
     let ncr = std::f64::consts::PI.powi(2) * e * s.iy / (l * l);
     let lambda = (s.area * fy / ncr).sqrt();
     // Table 6.2, z-z: rolled I curve b (h/b > 1.2) or c; welded I curve c (tf ≤ 40 mm) or d
@@ -121,7 +145,7 @@ pub fn buckling(s: &IShape, fy: f64, e: f64, l: f64) -> (f64, Vec<S>) {
     } else {
         chi(alpha, lambda, 0.2)
     };
-    let nb = x * s.area * fy / GAMMA_M1;
+    let nb = x * s.area * fy / gm1;
     let steps = vec![
         S::q("A", "step.area", "", s.area, Quantity::Area),
         S::q("Ncr", "step.ne", "π²EIz/L²", ncr, Quantity::Force),
@@ -140,6 +164,9 @@ impl DesignCode for Ec3 {
     fn aliases(&self) -> &'static [&'static str] {
         &["ec3", "en1993", "en1993-1-1"]
     }
+    fn parameters(&self) -> &'static [ParamSpec] {
+        &[GAMMA_M0, GAMMA_M1]
+    }
     fn family(&self) -> MaterialFamily {
         MaterialFamily::Steel
     }
@@ -156,6 +183,7 @@ impl DesignCode for Ec3 {
         let Some(g) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };
+        let (gm0, gm1) = (ctx.param(&GAMMA_M0), ctx.param(&GAMMA_M1));
         let Some(s) = IShape::from(&ctx.props.section) else {
             return vec![ctx.not_covered(ID, "note.section_not_covered")];
         };
@@ -180,8 +208,8 @@ impl DesignCode for Ec3 {
         let length = ctx.results.first().map(|r| r.length).unwrap_or(0.0);
         let lb = br.lb.unwrap_or(length).max(1e-3);
         let c1 = br.cb.unwrap_or(1.0).clamp(1.0, 3.0);
-        let mc = w * fy / GAMMA_M0;
-        let (mb, lsteps) = lateral_torsional(&s, fy, e, lb, c1, w);
+        let mc = w * fy / gm0;
+        let (mb, lsteps) = lateral_torsional(&s, fy, e, lb, c1, w, gm1);
         let m_rd = mc.min(mb);
         let mut notes: Vec<&str> = vec![];
         if br.lb.is_none() {
@@ -237,7 +265,7 @@ impl DesignCode for Ec3 {
                 }
                 if let Some(r) = ctx.governing(LimitState::Uls, |r| r.v_max) {
                     let av = (s.area - 2.0 * s.bf * s.tf + s.tw * s.tf).max(s.h * s.tw);
-                    let v_rd = av * fy / (3f64.sqrt() * GAMMA_M0);
+                    let v_rd = av * fy / (3f64.sqrt() * gm0);
                     out.push(
                         ctx.result(
                             ID,
@@ -300,13 +328,13 @@ impl DesignCode for Ec3 {
                 }
             }
             Some(MemberKind::Column) => {
-                let mz_rd = s.zy * fy / GAMMA_M0;
+                let mz_rd = s.zy * fy / gm0;
                 let worst = ctx
                     .results
                     .iter()
                     .filter(|r| r.limit_state == LimitState::Uls)
                     .map(|r| {
-                        let (nb, _) = buckling(&s, fy, e, r.length);
+                        let (nb, _) = buckling(&s, fy, e, r.length, gm1);
                         let n = r.n.max(0.0);
                         let my = r.m_pos.abs().max(r.m_neg.abs());
                         let mz = r.m_minor.abs();
@@ -314,7 +342,7 @@ impl DesignCode for Ec3 {
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1));
                 if let Some((r, ratio, n, nb, my, mz)) = worst {
-                    let (_, steps) = buckling(&s, fy, e, r.length);
+                    let (_, steps) = buckling(&s, fy, e, r.length, gm1);
                     out.push(
                         ctx.result(
                             ID,
@@ -389,9 +417,9 @@ mod tests {
         let s = IShape::from(&crate::catalog::lookup("IPE300").unwrap()).unwrap();
         let g = material::grade("S355").unwrap();
         assert_eq!(class(&s, g.fy), 1);
-        let (mb, _) = lateral_torsional(&s, g.fy, g.e, 0.3, 1.0, s.zx);
+        let (mb, _) = lateral_torsional(&s, g.fy, g.e, 0.3, 1.0, s.zx, 1.0);
         assert!((mb - s.zx * g.fy).abs() / mb < 1e-9);
-        let (long, _) = lateral_torsional(&s, g.fy, g.e, 8.0, 1.0, s.zx);
+        let (long, _) = lateral_torsional(&s, g.fy, g.e, 8.0, 1.0, s.zx, 1.0);
         assert!(long < 0.6 * mb);
     }
 
@@ -422,8 +450,8 @@ mod tests {
     fn welded_sections_use_their_buckling_curve() {
         let w = IShape::from(&ps_500x300(true)).unwrap();
         let r = IShape::from(&ps_500x300(false)).unwrap();
-        let (nw, _) = buckling(&w, 345e6, 200e9, 4.0);
-        let (nr, _) = buckling(&r, 345e6, 200e9, 4.0);
+        let (nw, _) = buckling(&w, 345e6, 200e9, 4.0, 1.0);
+        let (nr, _) = buckling(&r, 345e6, 200e9, 4.0, 1.0);
         assert!((nw - 2_705_254.5).abs() / nw < 1e-4, "{nw}");
         assert!((nr - 2_943_781.2).abs() / nr < 1e-4, "{nr}");
     }

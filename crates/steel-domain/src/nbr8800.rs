@@ -6,13 +6,22 @@
 //! combined axial and bending (5.5.1.2), local buckling (Annex F), tension, connections (6.x).
 
 use core_bim::{LimitState, MaterialFamily, MemberKind};
-use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode};
+use design_codes::{CheckContext, CheckResult, CheckStep as S, DesignCode, ParamSpec};
 use i18n::Quantity;
 
 use crate::material;
 use crate::shape::IShape;
 
-pub const GAMMA_A1: f64 = 1.10;
+/// γa1, the resistance factor of yielding and instability (Table 3, normal combinations): a
+/// parameter an environment may set (RFC 0014).
+pub const GAMMA_A1: ParamSpec = ParamSpec {
+    id: "gamma_a1",
+    symbol: "γa1",
+    default: 1.10,
+    min: 1.0,
+    max: 1.5,
+    clause: "4.8.2 Table 3",
+};
 const ID: &str = "nbr8800:2008";
 
 /// A deflection divisor as written in a limit: 350, 287.5.
@@ -48,6 +57,7 @@ fn z_minor(s: &core_bim::SectionProperties) -> f64 {
 /// otherwise NSd/(2·NRd) + (Mx,Sd/Mx,Rd + My,Sd/My,Rd) ≤ 1.
 fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult> {
     let s = &ctx.props.section;
+    let ga1 = ctx.param(&GAMMA_A1);
     let worst = ctx
         .results
         .iter()
@@ -56,11 +66,11 @@ fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult>
         .map(|r| {
             let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
             let lambda0 = (s.area * g.fy / ne).sqrt();
-            let n_rd = chi(lambda0) * s.area * g.fy / GAMMA_A1;
-            let mx_rd = bending_resistance(s, g, r.length, bracing(ctx.element))
+            let n_rd = chi(lambda0) * s.area * g.fy / ga1;
+            let mx_rd = bending_resistance(s, g, r.length, bracing(ctx.element), ga1)
                 .map(|x| x.0)
-                .unwrap_or(s.z_pl_major * g.fy / GAMMA_A1);
-            let my_rd = z_minor(s) * g.fy / GAMMA_A1;
+                .unwrap_or(s.z_pl_major * g.fy / ga1);
+            let my_rd = z_minor(s) * g.fy / ga1;
             let n_sd = r.n.max(0.0);
             let (mx, my) = (r.m_pos.abs().max(r.m_neg.abs()), r.m_minor.abs());
             let nr = n_sd / n_rd;
@@ -165,6 +175,7 @@ pub fn bending_resistance(
     g: &material::SteelGrade,
     length: f64,
     br: Bracing,
+    ga1: f64,
 ) -> Option<(f64, Vec<design_codes::CheckStep>, &'static str)> {
     let i = IShape::from(s)?;
     let (e, fy) = (g.e, g.fy);
@@ -230,7 +241,7 @@ pub fn bending_resistance(
         .into_iter()
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .expect("three modes");
-    let m_rd = mrk / GAMMA_A1;
+    let m_rd = mrk / ga1;
     use design_codes::CheckStep as S;
     let steps = vec![
         S::fixed("Zx", "step.zx", "", s.z_pl_major, 1e6, "cm³", 1),
@@ -295,7 +306,7 @@ pub fn bending_resistance(
             1,
         ),
         S::q("MRk,FLA", "step.m_fla", "G.2.3", m_fla, Quantity::Moment),
-        S::number("γa1", "step.gamma_a1", "", GAMMA_A1, 2),
+        S::number("γa1", "step.gamma_a1", "", ga1, 2),
         S::q(
             "MRd",
             "step.mrd",
@@ -309,7 +320,7 @@ pub fn bending_resistance(
 
 /// Design shear resistance parallel to the flanges of an I or H shape (5.4.3.5): 5.4.3.1.1
 /// with λ = bf/2tf, kv = 1.2 and Vpl = 0.60·Aw·fy, Aw = 2·bf·tf (5.4.3.1.2).
-pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64) -> (f64, Vec<S>) {
+pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64, ga1: f64) -> (f64, Vec<S>) {
     let kv = 1.2;
     let lambda = s.bf / (2.0 * s.tf);
     let lp = 1.10 * (kv * e / fy).sqrt();
@@ -326,7 +337,7 @@ pub fn weak_axis_shear(s: &IShape, fy: f64, e: f64) -> (f64, Vec<S>) {
             "1.24 (λp/λ)² · Vpl / γa1 (λ > λr)",
         )
     };
-    let v_rd = factor * v_pl / GAMMA_A1;
+    let v_rd = factor * v_pl / ga1;
     let steps = vec![
         S::q("bf", "step.bf", "", s.bf, Quantity::SectionLength),
         S::fixed("tf", "step.tf", "", s.tf, 1e3, "mm", 1),
@@ -346,6 +357,9 @@ impl DesignCode for Nbr8800 {
     }
     fn aliases(&self) -> &'static [&'static str] {
         &["nbr8800", "nbr-8800"]
+    }
+    fn parameters(&self) -> &'static [ParamSpec] {
+        &[GAMMA_A1]
     }
     fn family(&self) -> MaterialFamily {
         MaterialFamily::Steel
@@ -368,6 +382,7 @@ impl DesignCode for Nbr8800 {
         let Some(g) = material::grade(&ctx.element.material.grade) else {
             return vec![];
         };
+        let ga1 = ctx.param(&GAMMA_A1);
         let s = &ctx.props.section;
         if IShape::from(s).is_none() {
             return vec![ctx.not_covered(ID, "note.section_not_covered")];
@@ -383,7 +398,7 @@ impl DesignCode for Nbr8800 {
                         (true, false) => &["note.cb_one"],
                         (true, true) => &[],
                     };
-                    match bending_resistance(s, &g, r.length, br) {
+                    match bending_resistance(s, &g, r.length, br, ga1) {
                         Some((m_rd, steps, _)) => out.push(
                             ctx.result(
                                 ID,
@@ -414,7 +429,7 @@ impl DesignCode for Nbr8800 {
                 {
                     let aw = s.depth * tw;
                     let v_pl = 0.6 * aw * g.fy;
-                    let v_rd = v_pl / GAMMA_A1;
+                    let v_rd = v_pl / ga1;
                     out.push(
                         ctx.result(
                             ID,
@@ -482,7 +497,7 @@ impl DesignCode for Nbr8800 {
                     let ne = std::f64::consts::PI.powi(2) * g.e * s.i_minor / r.length.powi(2);
                     let lambda0 = (s.area * g.fy / ne).sqrt();
                     let x = chi(lambda0);
-                    let n_rd = x * s.area * g.fy / GAMMA_A1;
+                    let n_rd = x * s.area * g.fy / ga1;
                     let chi_formula = if lambda0 <= 1.5 {
                         "0.658^(λ0²)"
                     } else {
@@ -533,7 +548,7 @@ impl DesignCode for Nbr8800 {
             IShape::from(s),
         ) && r.v_minor > 0.0
         {
-            let (v_rd, steps) = weak_axis_shear(&i, g.fy, g.e);
+            let (v_rd, steps) = weak_axis_shear(&i, g.fy, g.e, ga1);
             out.push(
                 ctx.result(
                     ID,
@@ -618,11 +633,43 @@ mod tests {
             props: &props,
             results: vec![&r],
             building: None,
+            params: &design_codes::Params::DEFAULTS,
         };
         let out = Nbr8800.check_member(&ctx);
         let bend = out.iter().find(|c| c.check == "check.bending").unwrap();
         assert!((bend.capacity - 97_572.0).abs() < 10.0, "{}", bend.capacity);
         assert!(bend.utilization < 1.0);
+
+        // an environment setting γa1 = 1.25 (RFC 0014): the resistance follows and the
+        // calculation record shows the value used
+        let values = [("gamma_a1".to_string(), 1.25)].into();
+        let params = design_codes::Params::of(&Nbr8800, &values).unwrap();
+        assert!(params.modified(Nbr8800.parameters()));
+        let ctx = CheckContext {
+            params: &params,
+            ..ctx
+        };
+        let out = Nbr8800.check_member(&ctx);
+        let bend = out.iter().find(|c| c.check == "check.bending").unwrap();
+        assert!(
+            (bend.capacity - 97_572.0 * 1.10 / 1.25).abs() < 10.0,
+            "{}",
+            bend.capacity
+        );
+        assert!(
+            bend.steps
+                .iter()
+                .any(|st| st.symbol == "γa1" && st.value == 1.25)
+        );
+        // a key the code does not declare, or a value out of its range, is refused
+        let bad = [("gamma_x".to_string(), 1.2)].into();
+        let err = design_codes::Params::of(&Nbr8800, &bad).unwrap_err();
+        assert!(
+            err.starts_with("ENV_PARAMETER") && err.contains("gamma_a1"),
+            "{err}"
+        );
+        let far = [("gamma_a1".to_string(), 0.5)].into();
+        assert!(design_codes::Params::of(&Nbr8800, &far).is_err());
     }
 
     /// The building's floor limit (RFC 0013) replaces Table C.1's L/350.
@@ -658,6 +705,7 @@ mod tests {
                 props: &props,
                 results: vec![&r],
                 building: b,
+                params: &design_codes::Params::DEFAULTS,
             };
             let out = Nbr8800.check_member(&ctx);
             let d = out.iter().find(|c| c.check == "check.deflection").unwrap();
@@ -700,11 +748,19 @@ mod tests {
                 lb: Some(0.5),
                 cb: None,
             },
+            GAMMA_A1.default,
         )
         .unwrap();
         assert_eq!(mode, "FLT");
-        assert!((short - s.z_pl_major * g.fy / GAMMA_A1).abs() < 1e-6);
-        let (long, _, _) = bending_resistance(&s, &g, 6.0, Bracing { lb: None, cb: None }).unwrap();
+        assert!((short - s.z_pl_major * g.fy / GAMMA_A1.default).abs() < 1e-6);
+        let (long, _, _) = bending_resistance(
+            &s,
+            &g,
+            6.0,
+            Bracing { lb: None, cb: None },
+            GAMMA_A1.default,
+        )
+        .unwrap();
         assert!(long < 0.25 * short, "{long} vs {short}");
         // Cb raises the resistance, never above the plastic moment
         let (cb, _, _) = bending_resistance(
@@ -715,6 +771,7 @@ mod tests {
                 lb: Some(1.5),
                 cb: Some(1.3),
             },
+            GAMMA_A1.default,
         )
         .unwrap();
         let (one, _, _) = bending_resistance(
@@ -725,6 +782,7 @@ mod tests {
                 lb: Some(1.5),
                 cb: None,
             },
+            GAMMA_A1.default,
         )
         .unwrap();
         assert!(cb > one && cb <= short + 1e-6);
@@ -755,8 +813,10 @@ mod tests {
             lb: Some(0.3),
             cb: None,
         };
-        let (w, _, mode) = bending_resistance(&ps_500x300(true), &g, 6.0, br).unwrap();
-        let (r, _, _) = bending_resistance(&ps_500x300(false), &g, 6.0, br).unwrap();
+        let (w, _, mode) =
+            bending_resistance(&ps_500x300(true), &g, 6.0, br, GAMMA_A1.default).unwrap();
+        let (r, _, _) =
+            bending_resistance(&ps_500x300(false), &g, 6.0, br, GAMMA_A1.default).unwrap();
         assert_eq!(mode, "FLM");
         assert!((w - 644_427.9).abs() / w < 1e-4, "{w}");
         assert!((r - 664_455.0).abs() / r < 1e-4, "{r}");
@@ -782,7 +842,7 @@ mod tests {
             (0.5, 0.008, 1_397_675.6),
             (0.5, 0.006, 678_813.7),
         ] {
-            let (v_rd, steps) = weak_axis_shear(&welded(bf, tf), 345e6, 200e9);
+            let (v_rd, steps) = weak_axis_shear(&welded(bf, tf), 345e6, 200e9, GAMMA_A1.default);
             assert!(
                 (v_rd - expected).abs() / expected < 1e-6,
                 "{bf}x{tf}: {v_rd}"
@@ -849,6 +909,7 @@ mod tests {
             props: &props,
             results: vec![&r],
             building: None,
+            params: &design_codes::Params::DEFAULTS,
         };
         let bolts = |condition: &str, hole: serde_json::Value| {
             serde_json::json!({"bolt": {"standard": "ASTM A325", "diameter": 0.01905,

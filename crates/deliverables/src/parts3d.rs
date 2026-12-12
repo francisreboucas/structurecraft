@@ -985,8 +985,12 @@ pub fn trims(model: &Model, e: &Element) -> (f64, f64) {
             T::EndPlate {
                 plate_thickness, ..
             } => s0 + plate_thickness,
-            T::BoltedSplice { gap, .. } => {
-                gap.unwrap_or(steel_domain::connection::SPLICE_GAP) / 2.0
+            T::BoltedSplice {
+                gap, flange_bolts, ..
+            } => {
+                gap.unwrap_or_else(|| {
+                    steel_domain::connection::splice_gap(flange_bolts.bolt.diameter)
+                }) / 2.0
             }
             T::WeldedSplice { .. } => 0.0,
             // a brace stops short of the support, lapping its gusset or lug
@@ -1090,7 +1094,7 @@ pub fn connection_parts(model: &Model, conn: &Element) -> Parts {
 /// The pieces of a template at a member end with frame `f`, section `s` and the support's
 /// face `s0` along `u`.
 pub fn pieces(template: &T, f: &Frame, s: Sizes, s0: f64) -> Vec<Piece> {
-    parts(template, f, s, s0, DEFAULT_PLY, HoleCode::Nbr8800).pieces
+    parts(template, f, s, s0, DEFAULT_PLY, HoleCode::named("nbr8800")).pieces
 }
 
 /// The gauge of an angle's leg `a` (m) from its heel, for bolts of diameter `d` (RFC 0010
@@ -1348,7 +1352,7 @@ pub fn parts(template: &T, f: &Frame, s: Sizes, s0: f64, ply: f64, code: HoleCod
             out.push(f.block(Plate, (-t / 2.0, 0.0, 0.0), (*t, *b, *l)));
             let d = anchors.bolt.diameter;
             let z = HeadShape::of(&anchors.bolt.standard).sizes(d);
-            let emb = embedment.unwrap_or(steel_domain::connection::EMBEDMENT_DIAMETERS * d);
+            let emb = embedment.unwrap_or_else(|| steel_domain::connection::embedment(d));
             for (y, x) in grid(anchors.rows, anchors.cols, anchors.pitch, anchors.gauge) {
                 // the rod from a few threads above the nut down into the concrete
                 let nuts = 1.0 + anchors.bolt.lock_nut as u8 as f64;
@@ -1500,8 +1504,8 @@ pub fn parts(template: &T, f: &Frame, s: Sizes, s0: f64, ply: f64, code: HoleCod
             web_bolts: wb,
             gap,
         } => {
-            let g = gap.unwrap_or(steel_domain::connection::SPLICE_GAP);
-            let d0 = fb.bolt.diameter + 0.002;
+            let g = gap.unwrap_or_else(|| steel_domain::connection::splice_gap(fb.bolt.diameter));
+            let d0 = fb.bolt.diameter + steel_domain::connection::hole_clearance(fb.bolt.diameter);
             let wf = s.bf;
             for sg in [-1.0, 1.0] {
                 let ho = sg * (s.d / 2.0 + tp / 2.0);
@@ -1627,12 +1631,12 @@ mod tests {
         let f = frame();
         // a bolt across the member (along w)
         let (a, b) = ([0.1, 0.02, 0.0], [0.1, -0.02, 0.0]);
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         bolt(&mut parts, &f, a, b, &group("ASTM A325", None));
         let h = parts.holes[0];
         assert!((h.width - 0.0215).abs() < 1e-12 && (h.length - 0.0215).abs() < 1e-12);
         assert!(h.in_members && h.from == a && h.to == b);
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         let along = HoleType::LongSlot {
             direction: SlotDirection::Along,
         };
@@ -1640,14 +1644,14 @@ mod tests {
         let h = parts.holes[0];
         assert!((h.length - 0.05).abs() < 1e-12);
         assert!((h.slot[0] - 1.0).abs() < 1e-12, "{:?}", h.slot);
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         let across = HoleType::ShortSlot {
             direction: SlotDirection::Across,
         };
         bolt(&mut parts, &f, a, b, &group("ASTM A325", Some(across)));
         assert!((parts.holes[0].slot[2].abs() - 1.0).abs() < 1e-12);
         // a bolt along the member (an end plate's): "along" is up the section
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         bolt(
             &mut parts,
             &f,
@@ -1685,7 +1689,7 @@ mod tests {
             ("ISO 4762 8.8", Shape::Round, 0.030, false, 0.075),
         ] {
             let g = group(standard, None);
-            let mut parts = Parts::new(HoleCode::Nbr8800);
+            let mut parts = Parts::new(HoleCode::named("nbr8800"));
             bolt(&mut parts, &f, [0.0; 3], [0.05, 0.0, 0.0], &g);
             let out = parts.pieces;
             let shapes: Vec<Shape> = out.iter().map(|p| p.shape).collect();
@@ -1706,7 +1710,7 @@ mod tests {
         // the head goes to the other side when the group says so
         let mut g = group("ISO 4014 8.8", None);
         g.head = Some(BoltSide::Second);
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         bolt(&mut parts, &f, [0.0; 3], [0.05, 0.0, 0.0], &g);
         let c = |p: &Piece| p.corners.iter().map(|c| c[0]).sum::<f64>() / 8.0;
         assert!(c(&parts.pieces[1]) > 0.05, "head beyond the far ply");
@@ -1740,7 +1744,7 @@ mod tests {
         let line = |sg: f64| ([0.0, sg * 0.005, -0.1], [0.0, sg * 0.005, 0.1]);
         let w = Weld::fillet(0.005, 0.2);
         let leg = 0.005 * std::f64::consts::SQRT_2;
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         fillets(&mut parts, &w, line, f.u, f.w);
         assert_eq!(parts.pieces.len(), 2);
         for p in &parts.pieces {
@@ -1765,7 +1769,7 @@ mod tests {
             }),
             site: true,
         };
-        let mut parts = Parts::new(HoleCode::Nbr8800);
+        let mut parts = Parts::new(HoleCode::named("nbr8800"));
         fillets(&mut parts, &w, line, f.u, f.w);
         // (0.2 − 0.05)/0.075 + 1 = 3 segments of 50 mm
         assert_eq!(parts.pieces.len(), 3);
@@ -1792,7 +1796,7 @@ mod tests {
             web_prep: None,
             site: false,
         };
-        let parts = parts(&t, &f, s, 0.0, 0.0, HoleCode::Nbr8800);
+        let parts = parts(&t, &f, s, 0.0, 0.0, HoleCode::named("nbr8800"));
         assert!(parts.welds.iter().all(|w| w.groove));
         // two flanges, two web stretches (above and below the middle)
         assert_eq!(parts.welds.len(), 4);

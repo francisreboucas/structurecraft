@@ -146,14 +146,16 @@ pub struct Lengths {
 }
 
 impl Lengths {
-    /// Inch bolts: by 1/4" up to 6", by 1/2" above, up to 12".
+    /// Inch bolts when no bolt series gives their lengths: by 1/4" up to 6", by 1/2" above,
+    /// up to 12".
     pub const INCH: Lengths = Lengths {
         step: 6.35,
         until: 152.4,
         then: 12.7,
         max: 304.8,
     };
-    /// Metric bolts: by 5 mm up to 80 mm, by 10 mm above, up to 300 mm.
+    /// Metric bolts when no bolt series gives their lengths: by 5 mm up to 80 mm, by 10 mm
+    /// above, up to 300 mm.
     pub const METRIC: Lengths = Lengths {
         step: 5.0,
         until: 80.0,
@@ -161,12 +163,17 @@ impl Lengths {
         max: 300.0,
     };
 
-    /// The default lengths of a diameter's system.
+    /// The default lengths of a diameter's system: those of the served assembly tables, else
+    /// the generic ones.
     pub fn of(d: f64) -> Lengths {
-        match BoltSystem::of(d) {
-            BoltSystem::Inch => Lengths::INCH,
-            BoltSystem::Metric => Lengths::METRIC,
-        }
+        let system = BoltSystem::of(d);
+        assembly_tables()
+            .filter(|t| t.system == system)
+            .find_map(|t| t.lengths)
+            .unwrap_or(match system {
+                BoltSystem::Inch => Lengths::INCH,
+                BoltSystem::Metric => Lengths::METRIC,
+            })
     }
 
     /// The shortest commercial length (m) not below `l` (m); past the longest, `l` rounded up
@@ -247,78 +254,52 @@ pub fn coarse_pitch(d: f64) -> f64 {
     }
 }
 
-// (d, head across flats, head height, thread, nut height, washer OD, washer t), mm.
-type Row = (f64, f64, f64, f64, f64, f64, f64);
-
-/// Heavy hex structural bolts (ASME B18.2.6), heavy hex nuts, F436 washers.
-const INCH_HEAVY_HEX: [Row; 8] = [
-    (12.7, 22.23, 7.94, 25.4, 12.30, 26.97, 4.0),
-    (15.875, 26.99, 9.92, 31.75, 15.48, 33.34, 4.0),
-    (19.05, 31.75, 11.91, 34.93, 18.65, 37.31, 4.0),
-    (22.225, 36.51, 13.89, 38.10, 21.83, 44.45, 4.0),
-    (25.4, 41.28, 15.88, 44.45, 25.00, 50.80, 4.0),
-    (28.575, 46.04, 17.46, 50.80, 28.18, 57.15, 4.0),
-    (31.75, 50.80, 19.84, 50.80, 31.35, 63.50, 4.0),
-    (38.1, 60.33, 23.81, 57.15, 37.70, 76.20, 4.0),
-];
-
-/// Hex bolts (ISO 4014/4017), hex nuts (ISO 4032), plain washers (ISO 7089); thread 2d + 6.
-const METRIC_HEX: [Row; 9] = [
-    (12.0, 18.0, 7.5, 30.0, 10.8, 24.0, 2.5),
-    (16.0, 24.0, 10.0, 38.0, 14.8, 30.0, 3.0),
-    (20.0, 30.0, 12.5, 46.0, 18.0, 37.0, 3.0),
-    (22.0, 34.0, 14.0, 50.0, 19.4, 39.0, 3.0),
-    (24.0, 36.0, 15.0, 54.0, 21.5, 44.0, 4.0),
-    (27.0, 41.0, 17.0, 60.0, 23.8, 50.0, 4.0),
-    (30.0, 46.0, 18.7, 66.0, 25.6, 56.0, 4.0),
-    (36.0, 55.0, 22.5, 78.0, 31.0, 66.0, 5.0),
-    (42.0, 65.0, 26.0, 90.0, 34.0, 78.0, 8.0),
-];
-
-/// Preloadable HV sets (EN 14399-4 bolts and nuts, EN 14399-6 washers).
-const METRIC_HEAVY_HEX: [Row; 8] = [
-    (12.0, 22.0, 8.0, 23.0, 10.0, 24.0, 3.0),
-    (16.0, 27.0, 10.0, 28.0, 13.0, 30.0, 4.0),
-    (20.0, 32.0, 13.0, 33.0, 16.0, 37.0, 4.0),
-    (22.0, 36.0, 14.0, 34.0, 18.0, 39.0, 4.0),
-    (24.0, 41.0, 15.0, 39.0, 20.0, 44.0, 4.0),
-    (27.0, 46.0, 17.0, 41.0, 22.0, 50.0, 5.0),
-    (30.0, 50.0, 19.0, 44.0, 24.0, 56.0, 5.0),
-    (36.0, 60.0, 23.0, 52.0, 29.0, 66.0, 6.0),
-];
-
-fn from_table(table: &[Row], d: f64, nut_width: impl Fn(f64) -> f64) -> Option<FastenerSize> {
-    let mm = d * 1000.0;
-    table
-        .iter()
-        .find(|r| (r.0 - mm).abs() <= BOLT_TOLERANCE * 1000.0)
-        .map(|&(_, s, k, b, m, od, t)| FastenerSize {
-            d,
-            head_width: s * 1e-3,
-            head_height: k * 1e-3,
-            thread: b * 1e-3,
-            pitch: coarse_pitch(d),
-            nut_width: nut_width(s) * 1e-3,
-            nut_height: m * 1e-3,
-            washer_od: od * 1e-3,
-            washer_t: t * 1e-3,
-        })
+/// The sizes of one kind of assembly as a bolt series gives them (`[[assembly]]`): bolts of a
+/// head shape and system with their nuts and washers, row by diameter, and their commercial
+/// lengths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssemblyTable {
+    /// What the rows are ("ASME B18.2.6 heavy hex bolts, A563 DH nuts, F436 washers").
+    pub name: String,
+    pub head: HeadShape,
+    pub system: BoltSystem,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lengths: Option<Lengths>,
+    #[serde(rename = "size")]
+    pub sizes: Vec<SizeRow>,
 }
 
-/// The sizes of a bolt of `head` shape and diameter `d` (m) from the built-in tables, or from
-/// the shape's proportions for diameters the tables lack.
+/// The assembly tables of every bolt series served.
+fn assembly_tables() -> impl Iterator<Item = &'static AssemblyTable> {
+    crate::catalog::catalogs()
+        .iter()
+        .filter(|c| c.kind == crate::catalog::CatalogKind::BoltSeries)
+        .flat_map(|c| c.assemblies.iter())
+}
+
+/// The row of diameter `d` (m) in an assembly table of `head` and `system`.
+fn from_tables(head: HeadShape, system: BoltSystem, d: f64) -> Option<FastenerSize> {
+    assembly_tables()
+        .filter(|t| t.head == head && t.system == system)
+        .flat_map(|t| t.sizes.iter())
+        .find(|r| (r.d * 1e-3 - d).abs() <= BOLT_TOLERANCE)
+        .map(|r| FastenerSize { d, ..r.size() })
+}
+
+/// The sizes of a bolt of `head` shape and diameter `d` (m) from the assembly tables of the
+/// bolt series served, or from the shape's proportions for diameters the tables lack. A
+/// socket head takes the nut and washer of the hex assembly.
 pub fn nominal_size(head: HeadShape, d: f64) -> FastenerSize {
     let inch = is_inch(d);
-    let table = match (head, inch) {
-        (HeadShape::HeavyHex, true) => from_table(&INCH_HEAVY_HEX, d, |s| s),
-        (HeadShape::HeavyHex, false) => from_table(&METRIC_HEAVY_HEX, d, |s| s),
-        (HeadShape::Hex, false) => from_table(&METRIC_HEX, d, |s| s),
-        (HeadShape::Socket, false) => from_table(&METRIC_HEX, d, |s| s).map(|z| FastenerSize {
+    let system = BoltSystem::of(d);
+    let table = match head {
+        HeadShape::Socket => from_tables(HeadShape::Hex, system, d).map(|z| FastenerSize {
             head_width: 1.5 * d,
             head_height: d,
             ..z
         }),
-        (HeadShape::Hex | HeadShape::Socket, true) => None,
+        _ => from_tables(head, system, d),
     };
     table.unwrap_or_else(|| {
         let z = head.sizes(d);

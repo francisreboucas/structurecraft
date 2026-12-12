@@ -95,6 +95,10 @@ pub struct CatalogFile {
     /// Bolt series: the bolts and anchor rods of the region.
     #[serde(default, rename = "bolt")]
     pub bolts: Vec<BoltGrade>,
+    /// Bolt series: the head, nut and washer sizes of a kind of assembly, for grades that do
+    /// not give their own (`[[assembly]]`).
+    #[serde(default, rename = "assembly", skip_serializing_if = "Vec::is_empty")]
+    pub assemblies: Vec<crate::fasteners::AssemblyTable>,
     /// Panel series: the cladding panels sold in the region.
     #[serde(default, rename = "panel")]
     pub panels: Vec<Panel>,

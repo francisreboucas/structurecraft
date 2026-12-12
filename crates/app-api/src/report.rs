@@ -524,7 +524,7 @@ pub fn loads_html(model: &Model, f: &Formatter) -> String {
             t(exceptional_companions_key(s.exceptional_companions))
         );
     }
-    let combos = (ws.combine)(&cases, settings);
+    let combos = ws.combine(&cases, settings);
     h += &format!(
         "<h3>{}</h3><p class=\"muted\">{}</p><table>",
         t("report.combinations"),
@@ -545,7 +545,7 @@ pub fn loads_html(model: &Model, f: &Formatter) -> String {
         );
     }
     h += "</table>";
-    let notes = (ws.combination_notes)(&cases, settings);
+    let notes = ws.combination_notes(&cases, settings);
     if !notes.is_empty() {
         h += &format!("<div class=\"muted\">{} ", t("report.assumptions"));
         h += &notes.iter().map(|n| t(n)).collect::<Vec<_>>().join(" · ");

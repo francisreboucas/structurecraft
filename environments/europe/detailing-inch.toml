@@ -19,6 +19,12 @@ access_length_tw = 1.5
 access_length = 38.0
 access_height = 19.0
 access_radius = 10.0
+# Defaults of what a connection may set: splice gap, anchor embedment (in diameters), lever of
+# a shear tab or clip angle; hole clearance of the net sections in preliminary design.
+splice_gap = 10.0
+embedment_diameters = 12.0
+lever = 50.0
+hole_clearance = 2.0
 
 # d, pitch, minimum and default edge, end plate gauge, plate, clip angle (mm)
 [[size]]

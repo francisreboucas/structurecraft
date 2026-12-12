@@ -1,0 +1,36 @@
+# Bolt hole sizes of EN 1090-2 Table 11 (used with EN 1993-1-8, and with IS 800, which follows the
+# same clearances). Inch bolts take the same rows.
+format = 2
+kind = "holes"
+id = "en1090"
+name = "EN 1090-2 Table 11"
+source = "EN 1090-2:2018 Table 11, transcribed for illustration; check it against the standard before fabrication"
+status = "illustrative"
+# A long slot is 2.5 d.
+long_slot = 2.5
+round_mm = true
+
+# Clearances in mm, by diameter rounded to the mm.
+
+[[metric]]
+up_to = 14.0
+standard = 1.0
+oversized = 3.0
+short_slot = 4.0
+
+[[metric]]
+up_to = 22.0
+standard = 2.0
+oversized = 4.0
+short_slot = 6.0
+
+[[metric]]
+up_to = 24.0
+standard = 2.0
+oversized = 6.0
+short_slot = 8.0
+
+[[metric]]
+standard = 3.0
+oversized = 8.0
+short_slot = 10.0

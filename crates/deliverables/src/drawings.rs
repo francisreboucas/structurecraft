@@ -699,8 +699,8 @@ enum WeldConvention {
 
 impl WeldConvention {
     fn of(model: &Model) -> WeldConvention {
-        match crate::parts3d::hole_code(model) {
-            steel_domain::holes::HoleCode::En1090 => WeldConvention::Iso,
+        match environment::workspace::workspace(&model.info.workspace).weld_symbols {
+            "iso" => WeldConvention::Iso,
             _ => WeldConvention::Aws,
         }
     }
@@ -1108,10 +1108,10 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     ..
                 } => {
                     let [_, w, _] = spec.template.plate_size();
-                    let d0 = g.bolt.diameter + 0.002;
+                    use steel_domain::connection::{hole_clearance, splice_gap};
+                    let d0 = g.bolt.diameter + hole_clearance(g.bolt.diameter);
                     let mid = flange_plate_length / 2.0;
-                    let first =
-                        gap.unwrap_or(steel_domain::connection::SPLICE_GAP) / 2.0 + 1.5 * d0;
+                    let first = gap.unwrap_or_else(|| splice_gap(g.bolt.diameter)) / 2.0 + 1.5 * d0;
                     for side in [-1.0, 1.0] {
                         for i in 0..g.rows {
                             for j in 0..g.cols {
@@ -1418,7 +1418,7 @@ mod tests {
         };
         let slot = |direction| HoleType::LongSlot { direction };
         let h = DrawnHole::of(
-            HoleCode::Nbr8800,
+            HoleCode::named("nbr8800"),
             &g,
             slot(SlotDirection::Along),
             (0.0, 0.0),
@@ -1427,7 +1427,7 @@ mod tests {
         assert!((h.sx - 0.05).abs() < 1e-12 && (h.sy - 0.0215).abs() < 1e-12);
         assert_eq!(h.label(), "22x50");
         let h = DrawnHole::of(
-            HoleCode::Nbr8800,
+            HoleCode::named("nbr8800"),
             &g,
             slot(SlotDirection::Along),
             (0.0, 0.0),
@@ -1435,14 +1435,20 @@ mod tests {
         );
         assert!((h.sy - 0.05).abs() < 1e-12);
         let h = DrawnHole::of(
-            HoleCode::Nbr8800,
+            HoleCode::named("nbr8800"),
             &g,
             slot(SlotDirection::Across),
             (0.0, 0.0),
             true,
         );
         assert!((h.sy - 0.05).abs() < 1e-12);
-        let round = DrawnHole::of(HoleCode::Nbr8800, &g, HoleType::Standard, (0.0, 0.0), true);
+        let round = DrawnHole::of(
+            HoleCode::named("nbr8800"),
+            &g,
+            HoleType::Standard,
+            (0.0, 0.0),
+            true,
+        );
         assert_eq!(round.label(), "d22");
         // the slot's outline: two half-circles of 8 sides and two straight sides, no circle
         let mut d = Dxf::begin(&[("HOLES", 1)]);

@@ -61,6 +61,32 @@ pub struct DetailRules {
     pub access_length: f64,
     pub access_height: f64,
     pub access_radius: f64,
+    /// Gap between the members' ends of a splice, unless the connection sets one.
+    #[serde(default = "default_splice_gap")]
+    pub splice_gap: f64,
+    /// Anchor rod embedment in diameters, unless the connection sets one.
+    #[serde(default = "default_embedment_diameters")]
+    pub embedment_diameters: f64,
+    /// Lever of a shear tab or clip angle (support face to the bolt line), unless the
+    /// connection sets one.
+    #[serde(default = "default_lever")]
+    pub lever: f64,
+    /// Hole clearance over the bolt diameter in the net sections of a preliminary design.
+    #[serde(default = "default_hole_clearance")]
+    pub hole_clearance: f64,
+}
+
+fn default_splice_gap() -> f64 {
+    10.0
+}
+fn default_embedment_diameters() -> f64 {
+    12.0
+}
+fn default_lever() -> f64 {
+    50.0
+}
+fn default_hole_clearance() -> f64 {
+    2.0
 }
 
 impl Default for DetailRules {
@@ -77,6 +103,10 @@ impl Default for DetailRules {
             access_length: 38.0,
             access_height: 19.0,
             access_radius: 10.0,
+            splice_gap: default_splice_gap(),
+            embedment_diameters: default_embedment_diameters(),
+            lever: default_lever(),
+            hole_clearance: default_hole_clearance(),
         }
     }
 }
@@ -165,6 +195,13 @@ pub fn table(system: BoltSystem) -> Option<DetailingTable> {
         .rev()
         .find(|c| c.kind == CatalogKind::Detailing && c.id == id)
         .map(|file| DetailingTable { file })
+}
+
+/// The rules of the detailing table of bolt diameter `d`'s system (m), else the defaults.
+pub fn rules_of(d: f64) -> DetailRules {
+    table(BoltSystem::of(d))
+        .map(|t| t.rules())
+        .unwrap_or_default()
 }
 
 /// Checks a detailing file's rows (called by the catalog parser).

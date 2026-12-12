@@ -19,12 +19,14 @@ description = "Sem norma: unidades SI, seções paramétricas, um aço e um conc
 [codes]
 
 [combinations]
-engine = "unfactored"
+engine = "partial_factor"
 name = "Unfactored (every factor 1.0)"
+file = "combinations.toml"
 
 [libraries]
 materials = "materials.toml"
+holes = "holes.toml"
 
 [detailing]
 bolt_system = "metric"
-holes = "en1090"
+weld_symbols = "iso"

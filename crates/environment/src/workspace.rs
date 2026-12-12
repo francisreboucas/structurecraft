@@ -12,7 +12,7 @@
 use std::sync::OnceLock;
 
 use core_bim::{Combination, CombinationSettings, LoadCase};
-use design_codes::{combinations, nbr8681};
+use design_codes::combinations;
 use environment_files::Environment;
 use i18n::UnitSystem;
 use serde::Serialize;
@@ -40,14 +40,11 @@ pub struct Workspace {
     pub planned: &'static [&'static str],
     /// Load combination standard, for display.
     pub combinations_name: &'static str,
-    /// The engine that builds the combinations (`nbr8681`, `asce7-lrfd`, `en1990`, `is875`).
+    /// The engine that builds the combinations (`nbr8681`, `partial_factor`).
     pub combinations_engine: &'static str,
-    /// The load combinations of the cases under the project's settings (RFC 0007).
+    /// The engine and the tables it reads (the environment's `combinations.toml`).
     #[serde(skip)]
-    pub combine: fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>,
-    /// i18n keys (`note.*`) of the simplifications behind those combinations.
-    #[serde(skip)]
-    pub combination_notes: fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>,
+    pub combinations: &'static combinations::Table,
     /// Steel grades and concrete classes of the environment's materials library, the first of
     /// each the default of new members. A project uses these and no others.
     pub steel_grades: &'static [&'static str],
@@ -66,8 +63,10 @@ pub struct Workspace {
     pub plate_series: &'static str,
     /// Id of the series of bolts and anchor rods (the environment's bolt library).
     pub bolt_series: &'static str,
-    /// Whose table gives the bolt holes (RFC 0010).
+    /// The table that gives the bolt holes (RFC 0010): the environment's `holes` library.
     pub holes: HoleCode,
+    /// How weld symbols are drawn: `aws` or `iso`.
+    pub weld_symbols: &'static str,
     /// The bolt system new connections default to (RFC 0010 §1): inch in Brazil (civil
     /// construction) and the United States, metric in Europe and India. A project can change
     /// it (`set_detailing_settings`).
@@ -79,57 +78,6 @@ pub struct Workspace {
     /// The environment the workspace is built from.
     #[serde(skip)]
     pub environment: &'static Environment,
-}
-
-// The settings are NBR 8681 settings: the other rule sets ignore them.
-fn nbr(c: &[LoadCase], s: &CombinationSettings) -> Vec<Combination> {
-    nbr8681::combinations(c, &s.nbr8681)
-}
-fn nbr_notes(c: &[LoadCase], s: &CombinationSettings) -> Vec<&'static str> {
-    nbr8681::notes(c, &s.nbr8681)
-}
-fn no_notes(_: &[LoadCase], _: &CombinationSettings) -> Vec<&'static str> {
-    vec![]
-}
-fn asce7(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
-    combinations::combinations(c, &combinations::ASCE7_LRFD)
-}
-fn en1990(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
-    combinations::combinations(c, &combinations::EN1990)
-}
-fn is875(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
-    combinations::combinations(c, &combinations::IS875)
-}
-fn unfactored(c: &[LoadCase], _: &CombinationSettings) -> Vec<Combination> {
-    combinations::combinations(c, &combinations::UNFACTORED)
-}
-fn unfactored_notes(_: &[LoadCase], _: &CombinationSettings) -> Vec<&'static str> {
-    vec!["note.unfactored"]
-}
-
-type Combine = fn(&[LoadCase], &CombinationSettings) -> Vec<Combination>;
-type Notes = fn(&[LoadCase], &CombinationSettings) -> Vec<&'static str>;
-
-/// The combination engines this build has, by the name an environment gives them.
-fn engine(name: &str) -> Option<(Combine, Notes)> {
-    Some(match name {
-        "nbr8681" => (nbr as Combine, nbr_notes as Notes),
-        "asce7-lrfd" => (asce7, no_notes),
-        "en1990" => (en1990, no_notes),
-        "is875" => (is875, no_notes),
-        // no standard: every factor 1.0 (the blank environment)
-        "unfactored" => (unfactored, unfactored_notes),
-        _ => return None,
-    })
-}
-
-fn hole_code(name: &str) -> Option<HoleCode> {
-    Some(match name {
-        "nbr8800" => HoleCode::Nbr8800,
-        "aisc360" => HoleCode::Aisc360,
-        "en1090" => HoleCode::En1090,
-        _ => return None,
-    })
 }
 
 fn bolt_system(name: &str) -> Option<BoltSystem> {
@@ -214,6 +162,8 @@ fn contents(env: &'static Environment) -> Result<Contents, String> {
                     return Err(conflict(&m.id));
                 }
             }
+            // read and interned by `from_environment`
+            "holes" => {}
             _ => {
                 let cat = steel_domain::catalog::parse(text).map_err(bad)?;
                 for sh in &cat.shapes {
@@ -262,14 +212,41 @@ impl Workspace {
     /// library must read and agree with the other environments' on the names they share.
     pub fn from_environment(env: &'static Environment) -> Result<Workspace, String> {
         let s = &env.spec;
+        if !combinations::ENGINES.contains(&s.combinations.engine.as_str()) {
+            return Err(format!(
+                "unknown combination engine '{}' (this build has {})",
+                s.combinations.engine,
+                combinations::ENGINES.join(", ")
+            ));
+        }
         let c = contents(env)?;
-        let (combine, combination_notes) = engine(&s.combinations.engine)
-            .ok_or_else(|| format!("unknown combination engine '{}'", s.combinations.engine))?;
+        let file = s.combinations.file.as_deref().ok_or_else(|| {
+            "[combinations] needs the file of its tables (`file = \"combinations.toml\"`)"
+                .to_string()
+        })?;
+        let table = combinations::parse(env.file(file).unwrap_or_default())
+            .map_err(|e| format!("{file}: {e}"))?;
+        if table.engine_name() != s.combinations.engine {
+            return Err(format!(
+                "{file}: holds the tables of the engine '{}', where [combinations] names '{}'",
+                table.engine_name(),
+                s.combinations.engine
+            ));
+        }
+        let table: &'static combinations::Table = Box::leak(Box::new(table));
         let units =
             UnitSystem::parse(&s.units).ok_or_else(|| format!("unknown units '{}'", s.units))?;
-        let holes = match &s.detailing.holes {
-            Some(h) => hole_code(h).ok_or_else(|| format!("unknown hole table '{h}'"))?,
-            None => HoleCode::En1090,
+        let holes_file = s
+            .libraries
+            .holes
+            .as_deref()
+            .ok_or("[libraries] needs a holes table (`holes = \"holes.toml\"`)")?;
+        let holes = steel_domain::holes::parse(env.file(holes_file).unwrap_or_default())
+            .map_err(|e| format!("{holes_file}: {e}"))
+            .and_then(HoleCode::intern)?;
+        let weld_symbols = match s.detailing.weld_symbols.as_deref().unwrap_or("aws") {
+            w @ ("aws" | "iso") => w,
+            w => return Err(format!("unknown weld symbols '{w}' (aws or iso)")),
         };
         let bolt_system = match &s.detailing.bolt_system {
             Some(b) => bolt_system(b).ok_or_else(|| format!("unknown bolt system '{b}'"))?,
@@ -291,8 +268,7 @@ impl Workspace {
             planned: leak_all(s.codes.planned.iter().map(String::as_str)),
             combinations_name: leak(&s.combinations.name),
             combinations_engine: leak(&s.combinations.engine),
-            combine,
-            combination_notes,
+            combinations: table,
             steel_grades: c.steel.leak(),
             concrete_classes: c.concrete.leak(),
             rebar_grades: c.rebar.leak(),
@@ -306,11 +282,26 @@ impl Workspace {
             plate_series: series(&s.libraries.plates),
             bolt_series: series(&s.libraries.bolts),
             holes,
+            weld_symbols,
             bolt_system,
             panel_series: series(&s.libraries.panels),
             rebar_grade: leak(s.materials.rebar.as_deref().unwrap_or("")),
             environment: env,
         })
+    }
+
+    /// The load combinations of the cases under the project's settings (RFC 0007).
+    pub fn combine(&self, cases: &[LoadCase], s: &CombinationSettings) -> Vec<Combination> {
+        self.combinations.combine(cases, s)
+    }
+
+    /// i18n keys (`note.*`) of the simplifications behind those combinations.
+    pub fn combination_notes(
+        &self,
+        cases: &[LoadCase],
+        s: &CombinationSettings,
+    ) -> Vec<&'static str> {
+        self.combinations.notes(cases, s)
     }
 
     /// The name in `locale` ("pt-BR"), else the default.
@@ -556,7 +547,7 @@ mod tests {
                 .load_cases
                 .into_values()
                 .collect::<Vec<_>>();
-            assert!((w.combine)(&cases, &CombinationSettings::default()).len() >= 2);
+            assert!(w.combine(&cases, &CombinationSettings::default()).len() >= 2);
             for l in i18n::Locale::ALL {
                 assert!(!w.title_in(l.tag()).is_empty());
             }
@@ -598,7 +589,7 @@ mod tests {
                 ["V", "P", "CV"],
                 "br",
                 BoltSystem::Inch,
-                HoleCode::Nbr8800,
+                HoleCode::named("nbr8800"),
                 "br",
                 "CA-50",
             ),
@@ -615,7 +606,7 @@ mod tests {
                 ["B", "C", "BR"],
                 "us",
                 BoltSystem::Inch,
-                HoleCode::Aisc360,
+                HoleCode::named("aisc360"),
                 "intl",
                 "Grade 60",
             ),
@@ -634,7 +625,7 @@ mod tests {
                 ["B", "C", "BR"],
                 "eu",
                 BoltSystem::Metric,
-                HoleCode::En1090,
+                HoleCode::named("en1090"),
                 "intl",
                 "B500",
             ),
@@ -651,7 +642,7 @@ mod tests {
                 ["B", "C", "BR"],
                 "in",
                 BoltSystem::Metric,
-                HoleCode::En1090,
+                HoleCode::named("en1090"),
                 "intl",
                 "Fe 500",
             ),
@@ -711,7 +702,7 @@ mod tests {
     fn the_blank_environment_is_neutral() {
         let w = find("blank").unwrap();
         assert!(w.codes.is_empty());
-        assert_eq!(w.combinations_engine, "unfactored");
+        assert_eq!(w.combinations_engine, "partial_factor");
         assert_eq!(
             (w.steel_grades, w.concrete_classes),
             (&["Steel"][..], &["Concrete"][..])
@@ -723,14 +714,14 @@ mod tests {
             .load_cases
             .into_values()
             .collect::<Vec<_>>();
-        let combos = (w.combine)(&cases, &CombinationSettings::default());
+        let combos = w.combine(&cases, &CombinationSettings::default());
         assert!(
             combos
                 .iter()
                 .all(|c| c.factors.iter().all(|(_, f)| *f == 1.0))
         );
         assert_eq!(
-            (w.combination_notes)(&cases, &CombinationSettings::default()),
+            w.combination_notes(&cases, &CombinationSettings::default()),
             ["note.unfactored"]
         );
     }
@@ -763,17 +754,22 @@ mod tests {
     #[test]
     fn an_environment_redefining_a_shared_name_is_refused() {
         let manifest = "format = 1\nid = \"acme\"\nversion = 1\ntitle = \"A\"\n\
-            units = \"si-kn\"\nlocale = \"en-US\"\n[combinations]\nengine = \"en1990\"\n\
-            [libraries]\nmaterials = \"m.toml\"\n";
+            units = \"si-kn\"\nlocale = \"en-US\"\n[combinations]\nengine = \"partial_factor\"\n\
+            file = \"c.toml\"\n[libraries]\nmaterials = \"m.toml\"\nholes = \"h.toml\"\n";
         let europe = environment_files::find_builtin("europe").unwrap();
         let ours = europe.file("materials.toml").unwrap().to_string();
-        let env = admitted(&[
-            ("environment.toml", manifest.into()),
-            ("m.toml", ours.clone()),
-        ]);
+        let shared = |m: String| {
+            admitted(&[
+                ("environment.toml", manifest.into()),
+                ("m.toml", m),
+                ("c.toml", europe.file("combinations.toml").unwrap().into()),
+                ("h.toml", europe.file("holes.toml").unwrap().into()),
+            ])
+        };
+        let env = shared(ours.clone());
         assert!(Workspace::from_environment(env).is_ok());
         let changed = ours.replacen("fy = 355.0", "fy = 360.0", 1);
-        let env = admitted(&[("environment.toml", manifest.into()), ("m.toml", changed)]);
+        let env = shared(changed);
         let err = Workspace::from_environment(env).unwrap_err();
         assert!(
             err.starts_with("ENV_CONFLICT") && err.contains("S355"),
@@ -781,7 +777,7 @@ mod tests {
         );
         let renamed = ours.replacen("name = \"S355\"", "name = \"S355-ACME\"", 1);
         let renamed = renamed.replacen("fy = 355.0", "fy = 360.0", 1);
-        let env = admitted(&[("environment.toml", manifest.into()), ("m.toml", renamed)]);
+        let env = shared(renamed);
         assert!(Workspace::from_environment(env).is_ok());
     }
 

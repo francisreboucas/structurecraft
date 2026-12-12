@@ -1,0 +1,14 @@
+# Generic bolt holes of the blank environment: invented, rounded clearances for modelling only.
+format = 2
+kind = "holes"
+id = "generic"
+name = "Generic holes (no standard)"
+source = "Invented: no standard"
+status = "illustrative"
+long_slot = 2.5
+round_mm = false
+
+[[metric]]
+standard = 2.0
+oversized = 4.0
+short_slot = 6.0

@@ -40,6 +40,7 @@ use core_bim::{
     Nbr8681Settings, SpecialCompanions, TwinRule,
 };
 
+pub use tables::Tables;
 use tables::{Kind, gamma_g, gamma_g_fav, gamma_q, psi};
 
 /// A term of a combination: case, factor, whether the factor comes from an override.
@@ -86,12 +87,13 @@ fn combination(name: String, limit_state: LimitState, t: Terms) -> Combination {
 }
 
 /// Combinations of `cases` under the default settings (actions considered separately).
-pub fn normal_combinations(cases: &[LoadCase]) -> Vec<Combination> {
-    combinations(cases, &Nbr8681Settings::default())
+pub fn normal_combinations(cases: &[LoadCase], tb: &Tables) -> Vec<Combination> {
+    combinations(cases, &Nbr8681Settings::default(), tb)
 }
 
-/// Every NBR 8681 combination of `cases` under the project settings `s`.
-pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination> {
+/// Every NBR 8681 combination of `cases` under the project settings `s`, with the
+/// environment's tables `tb`.
+pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings, tb: &Tables) -> Vec<Combination> {
     let perm: Vec<&LoadCase> = cases
         .iter()
         .filter(|c| c.nature == LoadNature::Permanent)
@@ -106,7 +108,7 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
         .collect();
 
     let mut uls: Vec<(&str, Terms)> = Vec::new();
-    ultimate(&perm, &var, &var, Kind::Normal, s, "ELU", &mut uls);
+    ultimate(&perm, &var, &var, Kind::Normal, s, tb, "ELU", &mut uls);
     let construction: Vec<&LoadCase> = var
         .iter()
         .copied()
@@ -114,21 +116,30 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
         .collect();
     if s.special || !construction.is_empty() {
         let leaders = if s.special { &var } else { &construction };
-        ultimate(&perm, &var, leaders, Kind::Special, s, "ELU-ESP", &mut uls);
+        ultimate(
+            &perm,
+            &var,
+            leaders,
+            Kind::Special,
+            s,
+            tb,
+            "ELU-ESP",
+            &mut uls,
+        );
     }
     for a in &acc {
         let mut t = Terms::new();
         for p in &perm {
-            push(&mut t, p, gamma_g(p, Kind::Exceptional, s));
+            push(&mut t, p, gamma_g(tb, p, Kind::Exceptional, s));
         }
         push(&mut t, a, (1.0, false));
         for v in &var {
-            let (g, go) = gamma_q(v, Kind::Exceptional, s);
+            let (g, go) = gamma_q(tb, v, Kind::Exceptional, s);
             let (p, po) = match s.exceptional_companions {
-                ExceptionalCompanions::Psi2 => psi(v, 2),
-                ExceptionalCompanions::Psi0 => psi(v, 0),
+                ExceptionalCompanions::Psi2 => psi(tb, v, 2),
+                ExceptionalCompanions::Psi0 => psi(tb, v, 0),
                 ExceptionalCompanions::Fire => {
-                    let (p2, po) = psi(v, 2);
+                    let (p2, po) = psi(tb, v, 2);
                     (0.7 * p2, po)
                 }
             };
@@ -152,7 +163,7 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
     // quasi-permanent combination (5.1.5.1): ΣG + Σ ψ2·Qj
     let mut qp = base();
     for v in &var {
-        push(&mut qp, v, psi(v, 2));
+        push(&mut qp, v, psi(tb, v, 2));
     }
     out.push(combination("ELS-QP".into(), LimitState::Sls, qp));
     // frequent combinations (5.1.5.2): ΣG + ψ1·Q1 + Σ ψ2·Qj
@@ -162,7 +173,7 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
     for i in 0..var.len() {
         let mut t = base();
         for (j, v) in var.iter().enumerate() {
-            push(&mut t, v, psi(v, if i == j { 1 } else { 2 }));
+            push(&mut t, v, psi(tb, v, if i == j { 1 } else { 2 }));
         }
         out.push(combination(
             format!("ELS-FREQ{}", i + 1),
@@ -181,7 +192,7 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
     for i in 0..var.len() {
         let mut t = base();
         for (j, v) in var.iter().enumerate() {
-            push(&mut t, v, if i == j { (1.0, false) } else { psi(v, 1) });
+            push(&mut t, v, if i == j { (1.0, false) } else { psi(tb, v, 1) });
         }
         out.push(combination(
             format!("ELS-RARA{}", i + 1),
@@ -195,18 +206,20 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<Combination>
 /// Ultimate combinations of one type (normal or special): each of `leaders` leading in turn
 /// with the other variable actions as companions (γq·ψ0), then the favourable twins. Without
 /// a leading action, one combination of the permanent actions.
+#[allow(clippy::too_many_arguments)]
 fn ultimate<'a>(
     perm: &[&LoadCase],
     var: &[&LoadCase],
     leaders: &[&LoadCase],
     k: Kind,
     s: &Nbr8681Settings,
+    tb: &Tables,
     prefix: &'a str,
     out: &mut Vec<(&'a str, Terms)>,
 ) {
     let mut base = Terms::new();
     for p in perm {
-        push(&mut base, p, gamma_g(p, k, s));
+        push(&mut base, p, gamma_g(tb, p, k, s));
     }
     if leaders.is_empty() {
         out.push((prefix, base));
@@ -217,10 +230,10 @@ fn ultimate<'a>(
         let mut t = base.clone();
         for v in var {
             if v.id == leader.id {
-                push(&mut t, v, gamma_q(v, k, s));
+                push(&mut t, v, gamma_q(tb, v, k, s));
             } else {
-                let (g, go) = gamma_q(v, k, s);
-                let (p0, po) = psi(v, companion_psi(k, s));
+                let (g, go) = gamma_q(tb, v, k, s);
+                let (p0, po) = psi(tb, v, companion_psi(k, s));
                 push(&mut t, v, (g * p0, go || po));
             }
         }
@@ -229,9 +242,9 @@ fn ultimate<'a>(
             // permanent actions favourable, the other variable actions 0
             let mut twin = Terms::new();
             for p in perm {
-                push(&mut twin, p, gamma_g_fav(p, k));
+                push(&mut twin, p, gamma_g_fav(tb, p, k));
             }
-            push(&mut twin, leader, gamma_q(leader, k, s));
+            push(&mut twin, leader, gamma_q(tb, leader, k, s));
             if twin != t {
                 twins.push(twin);
             }
@@ -251,12 +264,12 @@ fn companion_psi(k: Kind, s: &Nbr8681Settings) -> usize {
 }
 
 /// i18n keys (`note.*`) of the simplifications behind the combinations of `cases` under `s`.
-pub fn notes(cases: &[LoadCase], s: &Nbr8681Settings) -> Vec<&'static str> {
+pub fn notes(cases: &[LoadCase], s: &Nbr8681Settings, tb: &Tables) -> Vec<&'static str> {
     let mut out = Vec::new();
     if cases.iter().any(tables::uses_mvp_factors) {
         out.push("note.nbr8681_uncategorized");
     }
-    if cases.iter().any(tables::psi_not_tabulated) {
+    if cases.iter().any(|c| tables::psi_not_tabulated(tb, c)) {
         out.push("note.nbr8681_psi_not_tabulated");
     }
     let special = s.special

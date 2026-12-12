@@ -57,3 +57,275 @@ fub = 800.0
 head = "socket"
 diameters = [12.0, 16.0, 20.0, 24.0, 30.0]
 labels = ["M12", "M16", "M20", "M24", "M30"]
+
+# Assemblies: head, nut and washer sizes (mm) by diameter for the grades above that give none
+# of their own, and the commercial lengths of each system (by `step` up to `until`, by `then`
+# above, up to `max`). Transcribed for illustration from the product standards named.
+
+[[assembly]]
+name = "ASME B18.2.6 heavy hex bolts, heavy hex nuts, F436 washers"
+head = "heavy_hex"
+system = "inch"
+lengths = { step = 6.35, until = 152.4, then = 12.7, max = 304.8 }
+
+[[assembly.size]]
+d = 12.7
+head_width = 22.23
+head_height = 7.94
+thread = 25.4
+nut_width = 22.23
+nut_height = 12.3
+washer_od = 26.97
+washer_t = 4.0
+
+[[assembly.size]]
+d = 15.875
+head_width = 26.99
+head_height = 9.92
+thread = 31.75
+nut_width = 26.99
+nut_height = 15.48
+washer_od = 33.34
+washer_t = 4.0
+
+[[assembly.size]]
+d = 19.05
+head_width = 31.75
+head_height = 11.91
+thread = 34.93
+nut_width = 31.75
+nut_height = 18.65
+washer_od = 37.31
+washer_t = 4.0
+
+[[assembly.size]]
+d = 22.225
+head_width = 36.51
+head_height = 13.89
+thread = 38.1
+nut_width = 36.51
+nut_height = 21.83
+washer_od = 44.45
+washer_t = 4.0
+
+[[assembly.size]]
+d = 25.4
+head_width = 41.28
+head_height = 15.88
+thread = 44.45
+nut_width = 41.28
+nut_height = 25.0
+washer_od = 50.8
+washer_t = 4.0
+
+[[assembly.size]]
+d = 28.575
+head_width = 46.04
+head_height = 17.46
+thread = 50.8
+nut_width = 46.04
+nut_height = 28.18
+washer_od = 57.15
+washer_t = 4.0
+
+[[assembly.size]]
+d = 31.75
+head_width = 50.8
+head_height = 19.84
+thread = 50.8
+nut_width = 50.8
+nut_height = 31.35
+washer_od = 63.5
+washer_t = 4.0
+
+[[assembly.size]]
+d = 38.1
+head_width = 60.33
+head_height = 23.81
+thread = 57.15
+nut_width = 60.33
+nut_height = 37.7
+washer_od = 76.2
+washer_t = 4.0
+
+[[assembly]]
+name = "ISO 4014/4017 hex bolts, ISO 4032 nuts, ISO 7089 washers (thread 2d + 6)"
+head = "hex"
+system = "metric"
+lengths = { step = 5.0, until = 80.0, then = 10.0, max = 300.0 }
+
+[[assembly.size]]
+d = 12.0
+head_width = 18.0
+head_height = 7.5
+thread = 30.0
+nut_width = 18.0
+nut_height = 10.8
+washer_od = 24.0
+washer_t = 2.5
+
+[[assembly.size]]
+d = 16.0
+head_width = 24.0
+head_height = 10.0
+thread = 38.0
+nut_width = 24.0
+nut_height = 14.8
+washer_od = 30.0
+washer_t = 3.0
+
+[[assembly.size]]
+d = 20.0
+head_width = 30.0
+head_height = 12.5
+thread = 46.0
+nut_width = 30.0
+nut_height = 18.0
+washer_od = 37.0
+washer_t = 3.0
+
+[[assembly.size]]
+d = 22.0
+head_width = 34.0
+head_height = 14.0
+thread = 50.0
+nut_width = 34.0
+nut_height = 19.4
+washer_od = 39.0
+washer_t = 3.0
+
+[[assembly.size]]
+d = 24.0
+head_width = 36.0
+head_height = 15.0
+thread = 54.0
+nut_width = 36.0
+nut_height = 21.5
+washer_od = 44.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 27.0
+head_width = 41.0
+head_height = 17.0
+thread = 60.0
+nut_width = 41.0
+nut_height = 23.8
+washer_od = 50.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 30.0
+head_width = 46.0
+head_height = 18.7
+thread = 66.0
+nut_width = 46.0
+nut_height = 25.6
+washer_od = 56.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 36.0
+head_width = 55.0
+head_height = 22.5
+thread = 78.0
+nut_width = 55.0
+nut_height = 31.0
+washer_od = 66.0
+washer_t = 5.0
+
+[[assembly.size]]
+d = 42.0
+head_width = 65.0
+head_height = 26.0
+thread = 90.0
+nut_width = 65.0
+nut_height = 34.0
+washer_od = 78.0
+washer_t = 8.0
+
+[[assembly]]
+name = "EN 14399-4 HV bolts and nuts, EN 14399-6 washers"
+head = "heavy_hex"
+system = "metric"
+lengths = { step = 5.0, until = 80.0, then = 10.0, max = 300.0 }
+
+[[assembly.size]]
+d = 12.0
+head_width = 22.0
+head_height = 8.0
+thread = 23.0
+nut_width = 22.0
+nut_height = 10.0
+washer_od = 24.0
+washer_t = 3.0
+
+[[assembly.size]]
+d = 16.0
+head_width = 27.0
+head_height = 10.0
+thread = 28.0
+nut_width = 27.0
+nut_height = 13.0
+washer_od = 30.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 20.0
+head_width = 32.0
+head_height = 13.0
+thread = 33.0
+nut_width = 32.0
+nut_height = 16.0
+washer_od = 37.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 22.0
+head_width = 36.0
+head_height = 14.0
+thread = 34.0
+nut_width = 36.0
+nut_height = 18.0
+washer_od = 39.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 24.0
+head_width = 41.0
+head_height = 15.0
+thread = 39.0
+nut_width = 41.0
+nut_height = 20.0
+washer_od = 44.0
+washer_t = 4.0
+
+[[assembly.size]]
+d = 27.0
+head_width = 46.0
+head_height = 17.0
+thread = 41.0
+nut_width = 46.0
+nut_height = 22.0
+washer_od = 50.0
+washer_t = 5.0
+
+[[assembly.size]]
+d = 30.0
+head_width = 50.0
+head_height = 19.0
+thread = 44.0
+nut_width = 50.0
+nut_height = 24.0
+washer_od = 56.0
+washer_t = 5.0
+
+[[assembly.size]]
+d = 36.0
+head_width = 60.0
+head_height = 23.0
+thread = 52.0
+nut_width = 60.0
+nut_height = 29.0
+washer_od = 66.0
+washer_t = 6.0

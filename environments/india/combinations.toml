@@ -1,0 +1,22 @@
+# Load combinations of IS 456 Table 18 / IS 875 (Part 5), for the partial-factor engine:
+# 1.5(DL + LL), 1.5(DL + WL) with companions; favourable 0.9DL + 1.5WL (IS 456 Table 18,
+# IS 800 Table 4); serviceability DL + LL.
+format = 2
+kind = "combinations"
+id = "is875-5"
+name = "IS 875 (Part 5) / IS 456"
+source = "IS 456:2000 Table 18, IS 800:2007 Table 4, transcribed for illustration"
+status = "illustrative"
+engine = "partial_factor"
+
+[partial_factor]
+uls = "LC"
+sls = "SLS"
+gamma_g = 1.5
+gamma_g_fav = 0.9
+gamma_q = 1.5
+gamma_w = 1.5
+psi0 = 1.0
+psi0_wind = 0.8
+psi2 = 1.0
+psi2_wind = 0.0

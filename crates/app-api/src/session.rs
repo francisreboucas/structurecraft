@@ -3605,14 +3605,15 @@ impl Session {
     pub fn combinations(&self) -> Vec<core_bim::Combination> {
         let m = &self.doc.model;
         let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
-        (self.workspace().combine)(&cases, &m.combination_settings)
+        self.workspace().combine(&cases, &m.combination_settings)
     }
 
     /// i18n keys (`note.*`) of the simplifications behind [`Session::combinations`].
     pub fn combination_notes(&self) -> Vec<&'static str> {
         let m = &self.doc.model;
         let cases: Vec<LoadCase> = m.load_cases.values().cloned().collect();
-        (self.workspace().combination_notes)(&cases, &m.combination_settings)
+        self.workspace()
+            .combination_notes(&cases, &m.combination_settings)
     }
 
     /// Checks of every registered design code.

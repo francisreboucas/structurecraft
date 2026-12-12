@@ -511,7 +511,7 @@ impl ConnectionSpec {
                 {
                     return Err("splice needs positive plate sizes (m)".into());
                 }
-                let g = gap.unwrap_or(SPLICE_GAP);
+                let g = gap.unwrap_or_else(|| splice_gap(flange_bolts.bolt.diameter));
                 if 2.0 * (flange_bolts.rows - 1) as f64 * flange_bolts.pitch + g
                     >= *flange_plate_length
                     || 2.0 * (web_bolts.cols - 1) as f64 * web_bolts.gauge + g >= *web_plate_length
@@ -589,14 +589,33 @@ pub fn bolt_fub(standard: &str) -> Option<f64> {
     crate::catalog::bolt_grade(standard).map(|g| g.fub_pa())
 }
 
-/// Default bolt hole clearance used to size plates from their bolts (m).
-const HOLE_CLEARANCE: f64 = 0.002;
+// The defaults below are detailing data (`[rules]` of the detailing table of the bolt's
+// system, RFC 0014), read where the connection leaves them unset.
 
-/// Default gap between the beam ends of a bolted splice (m).
-pub const SPLICE_GAP: f64 = 0.01;
+/// Bolt hole clearance used to size plates from bolts of diameter `d` (m).
+pub fn hole_clearance(d: f64) -> f64 {
+    crate::detailing::rules_of(d).hole_clearance * 1e-3
+}
 
-/// Default embedment of anchor rods, in rod diameters.
-pub const EMBEDMENT_DIAMETERS: f64 = 12.0;
+/// Gap between the beam ends of a bolted splice whose flange bolts are `d` (m).
+pub fn splice_gap(d: f64) -> f64 {
+    crate::detailing::rules_of(d).splice_gap * 1e-3
+}
+
+/// Embedment of anchor rods of diameter `d` (m).
+pub fn embedment(d: f64) -> f64 {
+    crate::detailing::rules_of(d).embedment_diameters * d
+}
+
+/// Distance from the support face to the bolt line of a shear tab with bolts `d` (m).
+pub fn default_lever(d: f64) -> f64 {
+    crate::detailing::rules_of(d).lever * 1e-3
+}
+
+/// Clearance between a beam's end and the face it frames into, with bolts `d` (m).
+pub fn end_clearance(d: f64) -> f64 {
+    crate::detailing::rules_of(d).end_clearance * 1e-3
+}
 
 impl ConnectionTemplate {
     /// Thickness of the connection's plate (m); the angles' thickness for clip and seat angles.
@@ -678,7 +697,7 @@ impl ConnectionTemplate {
                 ..
             } => {
                 // flange plates as wide as their bolts and edges need
-                let d0 = flange_bolts.bolt.diameter + HOLE_CLEARANCE;
+                let d0 = flange_bolts.bolt.diameter + hole_clearance(flange_bolts.bolt.diameter);
                 let wf = (flange_bolts.cols - 1) as f64 * flange_bolts.gauge + 3.0 * d0 * 1.5;
                 let mut v = vec![[*tf, wf, *flange_plate_length]; 2];
                 if *inner_plates {
@@ -730,8 +749,8 @@ impl ConnectionTemplate {
                 edge,
                 ..
             } => {
-                let d0 = bolts.bolt.diameter + HOLE_CLEARANCE;
-                let w = lever.unwrap_or(0.05)
+                let d0 = bolts.bolt.diameter + hole_clearance(bolts.bolt.diameter);
+                let w = lever.unwrap_or_else(|| default_lever(bolts.bolt.diameter))
                     + (bolts.cols - 1) as f64 * bolts.gauge
                     + edge.unwrap_or(1.5 * d0);
                 [*plate_thickness, w, *plate_height]
@@ -742,7 +761,8 @@ impl ConnectionTemplate {
                 edge,
                 ..
             } => {
-                let e1 = edge.unwrap_or(1.5 * (bolts.bolt.diameter + HOLE_CLEARANCE));
+                let e1 = edge
+                    .unwrap_or(1.5 * (bolts.bolt.diameter + hole_clearance(bolts.bolt.diameter)));
                 let w = (bolts.cols - 1) as f64 * bolts.gauge + 2.0 * e1;
                 let h = (bolts.rows - 1) as f64 * bolts.pitch + 2.0 * e1;
                 [*plate_thickness, w, h]

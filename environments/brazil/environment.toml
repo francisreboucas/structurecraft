@@ -25,6 +25,7 @@ planned = ["NBR 14762", "NBR 7190", "NBR 6122"]
 [combinations]
 engine = "nbr8681"
 name = "ABNT NBR 8681"
+file = "combinations.toml"
 
 # The grades and classes, the first of each list the default, are the materials library;
 # here only the reinforcing steel of the region's concrete code.
@@ -33,6 +34,7 @@ rebar = "CA-50"
 
 [libraries]
 materials = "materials.toml"
+holes = "holes.toml"
 profiles = ["w-shapes.toml", "cvs-shapes.toml", "cs-shapes.toml", "ce-shapes.toml",
             "i-shapes.toml", "vs-shapes.toml"]
 # Only the designations of these series are offered (W takes W250x25.3, not WT).
@@ -50,6 +52,6 @@ column = "P"
 brace = "CV"
 
 [detailing]
+weld_symbols = "aws"
 # Inch bolts in Brazilian civil construction (RFC 0010 §1); a project can change it.
 bolt_system = "inch"
-holes = "nbr8800"

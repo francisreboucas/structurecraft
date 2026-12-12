@@ -13,7 +13,7 @@ pub mod combinations;
 pub mod nbr8681;
 
 use analysis_engine::MemberResult;
-use core_bim::{Combination, Element, Id, LimitState, LoadCase, MaterialFamily, MemberProperties};
+use core_bim::{Element, Id, LimitState, MaterialFamily, MemberProperties};
 use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
@@ -230,10 +230,6 @@ pub trait DesignCode: Send + Sync {
         &[]
     }
     fn family(&self) -> MaterialFamily;
-    /// Combination rules (default: NBR 8681). Foreign codes override this.
-    fn combinations(&self, cases: &[LoadCase]) -> Vec<Combination> {
-        nbr8681::normal_combinations(cases)
-    }
     fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult>;
     /// Checks of a connection element (`ElementKind::Connection`) whose supported member is
     /// `ctx.element`; results belong to the connection. None by default.

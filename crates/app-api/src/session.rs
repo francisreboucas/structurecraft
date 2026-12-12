@@ -190,7 +190,7 @@ pub struct ModelSummary {
     pub last_change: Option<String>,
     pub pending_proposals: Vec<ProposalInfo>,
     pub design_codes: Vec<&'static str>,
-    /// Regional workspace id ("br-abnt", "us", "eu", "in").
+    /// The id of the project's environment.
     pub workspace: &'static str,
     pub analysis_up_to_date: bool,
     /// Columns whose base sets its own condition (RFC 0004): mark → "fixed", "pinned" or
@@ -216,8 +216,6 @@ pub struct Session {
     proposals: BTreeMap<String, Proposal>,
     pub policy: Policy,
     codes: CodeRegistry,
-    /// Plugin codes and the workspaces they serve.
-    plugin_ws: Vec<(&'static str, Vec<String>)>,
     tol: Tolerance,
     /// The results of the last analysis, shared with whoever shows them.
     analysis: Option<Arc<AnalysisResults>>,
@@ -360,17 +358,32 @@ pub(crate) fn builtin_code_ids() -> Vec<(&'static str, &'static [&'static str])>
 }
 
 /// Built-in codes plus the plugins' (RFC 0009), with the workspaces each plugin code serves.
-fn default_codes() -> (CodeRegistry, Vec<(&'static str, Vec<String>)>) {
+fn default_codes() -> CodeRegistry {
     let mut r = CodeRegistry::default();
     for c in builtin_codes() {
         r.register(c);
     }
-    let mut plugin_ws = vec![];
     for p in crate::plugins::registry().codes() {
-        plugin_ws.push((p.id(), p.workspaces.clone()));
         r.register(Box::new(crate::plugins::SharedCode(p.clone())));
     }
-    (r, plugin_ws)
+    r
+}
+
+/// The modules an environment names that neither this build nor its plugins provide
+/// (`ENV_MODULE_MISSING`, RFC 0014 §5): the environment is still served, and checking with
+/// them is refused instead of being done with another code.
+pub fn missing_modules(ws: &crate::workspace::Workspace) -> Vec<String> {
+    let codes = default_codes();
+    ws.codes
+        .iter()
+        .filter(|id| codes.get(id).is_none())
+        .map(|id| {
+            format!(
+                "ENV_MODULE_MISSING: the environment '{}' names the code '{id}', which neither this build nor an enabled plugin provides",
+                ws.id
+            )
+        })
+        .collect()
 }
 
 /// The parameter values `code` runs with in workspace `ws`: those its environment gives,
@@ -389,7 +402,7 @@ pub fn code_params(
 /// values to that it does not list or this build lacks, a parameter a code does not declare, a
 /// value out of range (`ENV_PARAMETER`). Empty when they can.
 pub fn parameter_refusals(ws: &crate::workspace::Workspace) -> Vec<String> {
-    let (codes, _) = default_codes();
+    let codes = default_codes();
     let mut out = vec![];
     for (id, values) in ws.parameters {
         let Some(code) = codes.get(id).filter(|_| ws.codes.contains(&id.as_str())) else {
@@ -435,6 +448,10 @@ fn project_environment(model: &mut Model) -> Result<(), ApiError> {
             model.info.workspace, s.id
         ))),
         None => {
+            if model.info.workspace.is_empty() {
+                // written before workspaces existed
+                model.info.workspace = crate::workspace::default_id().to_string();
+            }
             known_workspace(&model.info.workspace)?;
             let ws = crate::workspace::workspace(&model.info.workspace);
             model.info.workspace = ws.id.to_string();
@@ -594,7 +611,7 @@ fn mtime(p: &Path) -> Option<SystemTime> {
 
 impl Session {
     pub fn new(name: &str, locale: &str) -> Self {
-        Self::new_in(name, locale, core_bim::DEFAULT_WORKSPACE)
+        Self::new_in(name, locale, crate::workspace::default_id())
     }
 
     /// New in-memory project in a workspace (see [`crate::workspace`]).
@@ -620,19 +637,14 @@ impl Session {
             .collect()
     }
 
-    /// Whether a code may be used in the project's workspace: its own codes, and plugins that
-    /// list the workspace (or "*").
+    /// Whether a code may be used in the project's workspace: one its environment names, built
+    /// in or from a plugin (RFC 0014, phase 7: the plugin manifest's `workspaces` is retired).
     fn code_allowed(&self, id: &str) -> bool {
-        let ws = self.workspace();
-        ws.codes.contains(&id)
-            || self
-                .plugin_ws
-                .iter()
-                .any(|(p, list)| *p == id && list.iter().any(|w| w == "*" || ws.answers(w)))
+        self.workspace().codes.contains(&id)
     }
 
     pub fn from_document(doc: Document) -> Self {
-        let (codes, plugin_ws) = default_codes();
+        let codes = default_codes();
         Self {
             doc,
             path: None,
@@ -640,7 +652,6 @@ impl Session {
             proposals: BTreeMap::new(),
             policy: Policy::default(),
             codes,
-            plugin_ws,
             tol: Tolerance::default(),
             analysis: None,
             analysis_epoch: next_epoch(),
@@ -776,7 +787,7 @@ impl Session {
 
     /// Creates a new file (fails if it exists).
     pub fn create(path: &Path, name: &str, locale: &str) -> Result<Self, ApiError> {
-        Self::create_in(path, name, locale, core_bim::DEFAULT_WORKSPACE)
+        Self::create_in(path, name, locale, crate::workspace::default_id())
     }
 
     /// Creates a project file in a workspace.
@@ -3763,6 +3774,12 @@ impl Session {
 
     pub fn check(&mut self, code: &str) -> Result<Vec<CheckResult>, ApiError> {
         let Some(found) = self.codes.get(code) else {
+            if self.workspace().codes.contains(&code) {
+                return Err(ApiError::Other(format!(
+                    "ENV_MODULE_MISSING: '{code}', which the environment '{}' names, is provided by neither this build nor an enabled plugin",
+                    self.workspace().id
+                )));
+            }
             return Err(ApiError::UnknownCode(code.into()));
         };
         // checking against another region's standard is refused, not silently done
@@ -4437,7 +4454,7 @@ mod tests {
     /// range, and equal to the codes' defaults (results carry no `note.env_parameter`).
     #[test]
     fn built_in_parameters_are_declared_and_default() {
-        let (codes, _) = default_codes();
+        let codes = default_codes();
         for w in crate::workspace::all() {
             assert!(
                 parameter_refusals(w).is_empty(),

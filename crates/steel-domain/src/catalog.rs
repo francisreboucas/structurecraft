@@ -16,9 +16,6 @@
 //! commercial plate thicknesses of a region instead of shapes, and one with
 //! `kind = "bolt_series"` its bolts and anchor rods: standard, fub and commercial diameters.
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
 use core_bim::{Fabrication, SectionProperties, ShapeClass};
 use serde::{Deserialize, Serialize};
 
@@ -740,30 +737,9 @@ pub fn parse(text: &str) -> Result<CatalogFile, String> {
 
 static ALL: environment_files::Served<(Vec<CatalogFile>, Vec<u64>)> =
     environment_files::Served::new();
-static PLUGIN_FILES: OnceLock<Vec<(String, PathBuf)>> = OnceLock::new();
 
-/// Hands over the catalog files of the plugin packages (RFC 0009), each with its package's
-/// name, to be loaded after the user's. It must come before the first lookup: it returns false
-/// (and the files are ignored) when the catalogs are already loaded or were handed over before.
-pub fn set_plugin_catalogs(files: Vec<(String, PathBuf)>) -> bool {
-    !ALL.is_built() && PLUGIN_FILES.set(files).is_ok()
-}
-
-fn read_file(f: &Path) -> Option<CatalogFile> {
-    match std::fs::read_to_string(f)
-        .map_err(|e| e.to_string())
-        .and_then(|t| parse(&t))
-    {
-        Ok(c) => Some(c),
-        Err(e) => {
-            eprintln!("catalog {}: {e}", f.display());
-            None
-        }
-    }
-}
-
-/// Every loaded catalog: the environments' libraries, then the plugins' (a later plugin shape
-/// with the same designation, or a later series with the same id, replaces an earlier one).
+/// Every loaded catalog: the libraries of the environments served (those that plugins add to
+/// an environment included, RFC 0014 phase 7) and of the environments adopted from projects.
 pub fn catalogs() -> &'static [CatalogFile] {
     &loaded().0
 }
@@ -810,12 +786,6 @@ fn loaded() -> &'static (Vec<CatalogFile>, Vec<u64>) {
                 conflicts.push(environment_files::fingerprint(text));
             } else {
                 out.push(c);
-            }
-        }
-        for (plugin, f) in PLUGIN_FILES.get().into_iter().flatten() {
-            if let Some(mut c) = read_file(f) {
-                c.plugin = Some(plugin.clone());
-                out.push(c)
             }
         }
         (out, conflicts)

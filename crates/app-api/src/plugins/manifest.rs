@@ -209,9 +209,21 @@ pub struct CodeDecl {
     pub aliases: Vec<String>,
     /// steel | concrete
     pub family: String,
-    /// Workspaces the code may be used in ("*" for every one).
-    #[serde(default)]
+    /// Retired (RFC 0014, phase 7): read so older manifests still load, and ignored. A code is
+    /// used where an environment names it under `[codes]`.
+    #[serde(default, skip_serializing)]
     pub workspaces: Vec<String>,
+}
+
+/// Libraries a package adds to an environment (`[[extends]]`, RFC 0014 §3): sections and
+/// detailing rules, files of the package.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtendsDecl {
+    /// The environment's id.
+    pub environment: String,
+    /// Files or folders (their `*.toml`) of the package.
+    pub libraries: Vec<String>,
 }
 
 /// A parametric assembly of a package.
@@ -302,9 +314,15 @@ pub struct Manifest {
     /// request calls its function named like the method.
     #[serde(default)]
     pub script: Option<String>,
-    /// Catalog files or folders, relative to the manifest.
+    /// Catalog files or folders, relative to the manifest, that `stcad plugin check` reads. Since
+    /// RFC 0014 (phase 7) an environment offers them only when an `[[extends]]` adds them to it.
     #[serde(default)]
     pub catalogs: Vec<String>,
+    /// Environment folders the package ships: each an environment, or a folder of them.
+    #[serde(default)]
+    pub environments: Vec<String>,
+    #[serde(default)]
+    pub extends: Vec<ExtendsDecl>,
     #[serde(default, rename = "code")]
     pub codes: Vec<CodeDecl>,
     #[serde(default, rename = "component")]
@@ -370,6 +388,8 @@ impl Manifest {
                     command: v1.command,
                     script: None,
                     catalogs: vec![],
+                    environments: vec![],
+                    extends: vec![],
                     codes: vec![CodeDecl {
                         id: v1.id,
                         aliases: v1.aliases,
@@ -416,7 +436,11 @@ impl Manifest {
                 "{id}: `script` is a Python file in the package (\"main.py\")"
             ));
         }
-        if !needs_process && self.catalogs.is_empty() {
+        if !needs_process
+            && self.catalogs.is_empty()
+            && self.environments.is_empty()
+            && self.extends.is_empty()
+        {
             return Err(format!("{id}: the package provides nothing"));
         }
         let unique = |kind: &str, ids: Vec<&str>| -> Result<(), String> {
@@ -502,11 +526,28 @@ impl Manifest {
                 return Err(format!("{who}: needs '{n}': use analysis or checks"));
             }
         }
-        for c in &self.catalogs {
+        let paths = self
+            .catalogs
+            .iter()
+            .map(|c| ("catalog", c))
+            .chain(self.environments.iter().map(|c| ("environment", c)))
+            .chain(
+                self.extends
+                    .iter()
+                    .flat_map(|x| x.libraries.iter().map(|c| ("library", c))),
+            );
+        for (what, c) in paths {
             let p = std::path::Path::new(c);
             if p.is_absolute() || p.components().any(|c| c == std::path::Component::ParentDir) {
                 return Err(format!(
-                    "{id}: catalog '{c}' must be a path inside the package"
+                    "{id}: {what} '{c}' must be a path inside the package"
+                ));
+            }
+        }
+        for x in &self.extends {
+            if x.environment.trim().is_empty() || x.libraries.is_empty() {
+                return Err(format!(
+                    "{id}: an [[extends]] names an environment and its libraries"
                 ));
             }
         }
@@ -542,6 +583,8 @@ impl Manifest {
         [
             ("code", self.codes.len()),
             ("catalog", self.catalogs.len()),
+            ("environment", self.environments.len()),
+            ("extension", self.extends.len()),
             ("component", self.components.len()),
             ("generator", self.generators.len()),
             ("exporter", self.exporters.len()),

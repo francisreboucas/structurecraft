@@ -14,10 +14,10 @@ pub struct ProjectInfo {
     pub name: String,
     /// Default project language (BCP 47), e.g. "pt-BR".
     pub locale: String,
-    /// Regional workspace the project works in ("br-abnt", "us", "eu", "in"): design codes,
-    /// load combinations, units and catalogs. Files written before workspaces existed were
-    /// Brazilian.
-    #[serde(default = "default_workspace")]
+    /// The id of the environment the project works in (RFC 0014): design codes, load
+    /// combinations, units and catalogs. Empty in files written before workspaces existed,
+    /// which are read in the default environment (the first of the list).
+    #[serde(default)]
     pub workspace: String,
 }
 
@@ -35,13 +35,6 @@ pub struct EnvironmentSnapshot {
     pub hash: String,
     /// File name → text, exactly as admitted.
     pub files: BTreeMap<String, String>,
-}
-
-/// Workspace of files that do not name one.
-pub const DEFAULT_WORKSPACE: &str = "br-abnt";
-
-fn default_workspace() -> String {
-    DEFAULT_WORKSPACE.to_string()
 }
 
 /// Storey / level (spatial hierarchy). Phase 2: Site > Building > Storey (IFC).
@@ -303,7 +296,7 @@ impl Model {
             info: ProjectInfo {
                 name: name.into(),
                 locale: locale.into(),
-                workspace: default_workspace(),
+                workspace: String::new(),
             },
             revision: 0,
             levels: BTreeMap::new(),

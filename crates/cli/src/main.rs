@@ -49,10 +49,10 @@ enum Cmd {
         name: String,
         #[arg(long, default_value = "en-US")]
         locale: String,
-        /// Regional workspace: brazil, usa, europe, india (see `stcad workspaces`); the ids of
-        /// 0.2.0 (br-abnt, us, eu, in) are accepted too.
-        #[arg(long, default_value = "brazil", conflicts_with = "template")]
-        workspace: String,
+        /// The environment (see `stcad env list`; older ids are accepted too). Default: the
+        /// first of the list.
+        #[arg(long, conflicts_with = "template")]
+        workspace: Option<String>,
         /// Office template: start from this project's settings (workspace, member types, load
         /// cases, combinations) without its geometry.
         #[arg(long)]
@@ -1211,7 +1211,14 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         } => {
             let s = match template {
                 Some(t) => Session::create_from_template(file, name, locale, t)?,
-                None => Session::create_in(file, name, locale, workspace)?,
+                None => Session::create_in(
+                    file,
+                    name,
+                    locale,
+                    workspace
+                        .as_deref()
+                        .unwrap_or(app_api::workspace::default_id()),
+                )?,
             };
             let path = s
                 .path()

@@ -82,12 +82,19 @@ license = "MIT"
 homepage = "https://example.com/acme-trusses"
 command = ["python", "main.py"] # needed by codes, components, generators and exporters
 catalogs = ["catalogs"]         # files or folders of catalog TOML, relative to the manifest
+environments = ["environments"] # environment folders the package ships (RFC 0014, phase 7)
 
+# Since RFC 0014 (phase 7) a package's sections are offered only by the environments it extends.
+[[extends]]
+environment = "usa"
+libraries = ["catalogs"]
+
+# Since RFC 0014 (phase 7) a code is used where an environment names it under [codes]; the
+# `workspaces` field this example had is read and ignored.
 [[code]]
 id = "demo-asd:2024"
 aliases = ["demo-asd"]
 family = "steel"
-workspaces = ["*"]
 
 [[component]]
 id = "warren"

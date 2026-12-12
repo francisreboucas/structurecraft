@@ -118,7 +118,7 @@ impl StructureApp {
         match section {
             Section::General => {
                 self.units = UnitSystem::SiKn;
-                self.new_workspace = app_api::core_bim::DEFAULT_WORKSPACE.to_string();
+                self.new_workspace = app_api::workspace::default_id().to_string();
             }
             Section::Interface => {
                 self.theme = egui::ThemePreference::Dark;

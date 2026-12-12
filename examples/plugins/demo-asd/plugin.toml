@@ -1,6 +1,9 @@
 # Example plugin package (RFC 0009): an external design code. The protocol is described in
 # crates/app-api/src/plugins/mod.rs.
 #   stcad plugin install examples/plugins/demo-asd
+# A code is used where an environment names it (RFC 0014): make one that does, e.g.
+#   stcad env new usa-asd --from usa      then set  [codes] steel = "demo-asd:2024"
+#   stcad project env update project.stcad --to usa-asd
 #   stcad check project.stcad --code demo-asd
 # or, without installing it: STCAD_PLUGINS=examples/plugins/demo-asd stcad check …
 format = 2
@@ -16,4 +19,3 @@ command = ["python", "asd.py"]
 id = "demo-asd:2024"
 aliases = ["demo-asd"]
 family = "steel"
-workspaces = ["*"]

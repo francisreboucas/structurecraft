@@ -318,10 +318,10 @@ pub(crate) fn notes_ui(ui: &mut Ui, notes: &[&str], l: Locale) {
 }
 
 impl StructureApp {
-    /// The project combines its load cases by NBR 8681 (Brazilian workspace): load case
+    /// The project's environment combines its load cases by the NBR 8681 engine: load case
     /// categories and the combination settings apply.
     pub(crate) fn nbr8681(&self) -> bool {
-        self.ws().id == "br-abnt"
+        self.ws().combinations_engine == "nbr8681"
     }
 
     pub(crate) fn open_case_edit(&mut self, id: &str) {

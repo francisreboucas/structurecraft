@@ -46,8 +46,8 @@ pub use loads::{
     TwinRule,
 };
 pub use model::{
-    DEFAULT_WORKSPACE, Entity, EntityKey, EnvironmentSnapshot, GridDirection, GridLine, Issue,
-    Level, MemberType, Model, Op, ProjectInfo, Severity, WallFrame, on_panel, panel_outline,
+    Entity, EntityKey, EnvironmentSnapshot, GridDirection, GridLine, Issue, Level, MemberType,
+    Model, Op, ProjectInfo, Severity, WallFrame, on_panel, panel_outline,
 };
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};

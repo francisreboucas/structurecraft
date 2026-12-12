@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 mod env;
 mod plugin;
 mod script;
+mod truss;
 
 #[derive(Parser)]
 #[command(
@@ -344,6 +345,10 @@ enum Cmd {
     /// Python scripts on a project, with the embedded interpreter (`import structurecraft`).
     #[command(subcommand)]
     Script(script::ScriptCmd),
+    /// Nonlinear truss analysis with path following (large displacements, plasticity) on a
+    /// standalone JSON model.
+    #[command(subcommand)]
+    Truss(truss::TrussCmd),
 }
 
 #[derive(Subcommand)]
@@ -1049,6 +1054,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             )?;
         }
         Cmd::Script(c) => return script::run(c),
+        Cmd::Truss(c) => return truss::run(c, cli.json),
         Cmd::Plugin(p) => return plugin::run(p, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Env(c) => return env::run(c, cli.lang.as_deref().unwrap_or("en-US"), cli.json),
         Cmd::Project(c) => return env::run_project(c, cli.json),

@@ -901,6 +901,7 @@ dependencies = [
  "app-api",
  "clap",
  "mcp-server",
+ "nonlinear-truss",
  "serde",
  "serde_json",
 ]
@@ -3071,6 +3072,15 @@ name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
+
+[[package]]
+name = "nonlinear-truss"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "num-complex"

@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 app-api.workspace = true
 mcp-server.workspace = true
+nonlinear-truss.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

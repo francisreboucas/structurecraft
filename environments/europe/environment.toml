@@ -58,3 +58,10 @@ brace = "BR"
 [detailing]
 bolt_system = "metric"
 weld_symbols = "iso"
+
+# The building window's choices: a list left out hides its field.
+[building]
+occupancies = ["residential", "office", "commercial", "industrial", "warehouse", "parking", "school", "hospital", "assembly"]
+corrosivity = ["C1", "C2", "C3", "C4", "C5", "CX"]
+protection = ["none", "paint", "galvanized", "duplex"]
+fire_resistance = [0, 30, 60, 90, 120, 180]

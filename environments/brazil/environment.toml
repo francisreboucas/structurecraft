@@ -59,3 +59,16 @@ brace = "CV"
 weld_symbols = "aws"
 # Inch bolts in Brazilian civil construction (RFC 0010 §1); a project can change it.
 bolt_system = "inch"
+
+# The building window's choices: a list left out hides its field.
+[building]
+occupancies = ["residential", "office", "commercial", "industrial", "warehouse", "parking", "school", "hospital", "assembly"]
+corrosivity = ["C1", "C2", "C3", "C4", "C5", "CX"]
+protection = ["none", "paint", "galvanized", "duplex"]
+fire_resistance = [0, 30, 60, 90, 120, 180]
+# NBR 6118 Table 6.1 (CAA I to IV), NBR 6123 terrain categories I to V and classes A to C,
+# NBR 15421 seismic zones 0 to 4
+exposure_classes = [1, 2, 3, 4]
+wind_terrain = [1, 2, 3, 4, 5]
+wind_classes = ["A", "B", "C"]
+seismic_zones = [0, 1, 2, 3, 4]

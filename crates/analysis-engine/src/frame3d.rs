@@ -23,6 +23,9 @@
 //!   factored as a supernodal LDLᵀ (`sparse.rs`), so slabs (a grillage of strips each)
 //!   cost what their own entries cost, not a band as wide as a floor; models whose
 //!   factorization would cost too much are solved by block-Jacobi conjugate gradients.
+//! - Second order (`second_order`, P-Delta): each combination is solved again with the
+//!   geometric stiffness of the axial forces of its last solution until the displacements
+//!   settle (as femr's P-Delta solver); loads beyond the elastic critical load are reported.
 //! - Rotations with no stiffness (e.g. a beam spinning about
 //!   its own axis on pins) are restrained with a warning; a translation with no stiffness is a
 //!   mechanism and stops the analysis.
@@ -51,7 +54,15 @@ const STATIONS: usize = 9;
 pub struct FrameSolver {
     /// Pinned column bases (translations restrained) instead of fixed.
     pub pinned_bases: bool,
+    /// Second-order analysis (P-Delta): each combination is solved again with the geometric
+    /// stiffness of the axial forces it causes until the displacements settle.
+    pub second_order: bool,
 }
+
+/// Iterations of the P-Delta analysis of a combination, and the relative change of the
+/// displacements at which it has converged (as femr's P-Delta solver).
+const PDELTA_ITERATIONS: usize = 20;
+const PDELTA_TOL: f64 = 1e-6;
 
 type V3 = [f64; 3];
 
@@ -121,11 +132,11 @@ fn torsion_constant(bar: &Bar) -> f64 {
 
 /// Section and material constants of an analysis element.
 #[derive(Clone, Copy)]
-struct Stiff {
-    ea: f64,
-    eiy: f64,
-    eiz: f64,
-    gj: f64,
+pub(crate) struct Stiff {
+    pub(crate) ea: f64,
+    pub(crate) eiy: f64,
+    pub(crate) eiz: f64,
+    pub(crate) gj: f64,
 }
 
 fn stiffness(bar: &Bar) -> Stiff {
@@ -143,7 +154,7 @@ fn stiffness(bar: &Bar) -> Stiff {
 }
 
 /// 12 × 12 local stiffness matrix.
-fn k_local(s: Stiff, l: f64) -> [[f64; 12]; 12] {
+pub(crate) fn k_local(s: Stiff, l: f64) -> [[f64; 12]; 12] {
     let mut k = [[0.0; 12]; 12];
     let mut set = |i: usize, j: usize, v: f64| {
         k[i][j] = v;
@@ -431,21 +442,21 @@ fn factor(c: &Combination, case: &str) -> f64 {
 }
 
 /// One analysis element: a whole member or a piece of one split at interior nodes.
-struct Elem {
-    bar: usize,
-    n1: usize,
-    n2: usize,
+pub(crate) struct Elem {
+    pub(crate) bar: usize,
+    pub(crate) n1: usize,
+    pub(crate) n2: usize,
     /// Distance of the element's start from the member's start (m).
-    x0: f64,
-    l: f64,
-    r: [V3; 3],
-    s: Stiff,
+    pub(crate) x0: f64,
+    pub(crate) l: f64,
+    pub(crate) r: [V3; 3],
+    pub(crate) s: Stiff,
     /// Released local DOFs (θy = 4/10 minor, θz = 5/11 major at start/end).
-    rel: Vec<usize>,
+    pub(crate) rel: Vec<usize>,
 }
 
 /// Solves the small dense system `a x = b` (Gaussian elimination, partial pivoting).
-fn solve_small(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
+pub(crate) fn solve_small(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
     let n = b.len();
     for c in 0..n {
         let p = (c..n)
@@ -478,7 +489,11 @@ fn solve_small(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Vec<f64> {
 }
 
 /// Static condensation of released DOFs: condensed stiffness and fixed-end forces.
-fn condense(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize]) -> ([[f64; 12]; 12], [f64; 12]) {
+pub(crate) fn condense(
+    k: &[[f64; 12]; 12],
+    f: &[f64; 12],
+    rel: &[usize],
+) -> ([[f64; 12]; 12], [f64; 12]) {
     if rel.is_empty() {
         return (*k, *f);
     }
@@ -514,7 +529,12 @@ fn condense(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize]) -> ([[f64; 12]; 1
 }
 
 /// Rotations at released DOFs from the element's other displacements (zero end moments).
-fn recover_released(k: &[[f64; 12]; 12], f: &[f64; 12], rel: &[usize], u: &mut [f64; 12]) {
+pub(crate) fn recover_released(
+    k: &[[f64; 12]; 12],
+    f: &[f64; 12],
+    rel: &[usize],
+    u: &mut [f64; 12],
+) {
     if rel.is_empty() {
         return;
     }
@@ -594,30 +614,30 @@ impl NodeCells {
     }
 }
 
-// ---------------------------------------------------------------------------------- solver
+/// The analysis model in solver form: members split at interior joints into pieces, and the
+/// equations of the free degrees of freedom of every joint in minimum-degree order.
+pub(crate) struct Disc {
+    pub(crate) elems: Vec<Elem>,
+    /// Pieces of each bar, in order from its i end.
+    pub(crate) pieces: Vec<Vec<usize>>,
+    pub(crate) bar_of: BTreeMap<Id, usize>,
+    pub(crate) all_bars: BTreeMap<Id, Vec<usize>>,
+    pub(crate) nn: usize,
+    pub(crate) eq: Vec<[Option<usize>; 6]>,
+    pub(crate) used: Vec<bool>,
+    pub(crate) neq: usize,
+    /// Joint and degree of freedom of each equation.
+    pub(crate) who: Vec<(usize, usize)>,
+    /// First equation of each joint.
+    pub(crate) blocks: Vec<usize>,
+}
 
-impl Solver for FrameSolver {
-    fn name(&self) -> &'static str {
-        if self.pinned_bases {
-            "frame3d-v1 (pinned bases)"
-        } else {
-            "frame3d-v1"
-        }
-    }
-
-    fn solve(
-        &self,
-        am: &AnalyticalModel,
-        loads: &LoadSet,
-        combos: &[Combination],
-    ) -> AnalysisResults {
-        let mut warnings = am.warnings.clone();
-        warnings.extend(loads.warnings.iter().cloned());
+impl FrameSolver {
+    pub(crate) fn discretize(&self, am: &AnalyticalModel) -> Disc {
         let pos = |n: usize| -> V3 {
             let p = am.nodes[n].position;
             [p.x, p.y, p.z]
         };
-
         // ---- split members at interior nodes
         let cells = NodeCells::new(am);
         let mut elems: Vec<Elem> = vec![];
@@ -727,47 +747,6 @@ impl Solver for FrameSolver {
             }
         }
         let neq = next;
-        let dofs = |e: &Elem| -> [Option<usize>; 12] {
-            let mut out = [None; 12];
-            out[..6].copy_from_slice(&eq[e.n1]);
-            out[6..].copy_from_slice(&eq[e.n2]);
-            out
-        };
-
-        // ---- global element matrices (Tᵀ k T) and assembly
-        let mut k = Sparse::new(neq);
-        let mut kg_all = Vec::with_capacity(elems.len());
-        for e in &elems {
-            let kl = k_local(e.s, e.l);
-            let (kc, _) = condense(&kl, &[0.0; 12], &e.rel);
-            let kg = transform_k(&kc, &e.r);
-            let ds = dofs(e);
-            for i in 0..12 {
-                for j in 0..12 {
-                    if let (Some(a), Some(b)) = (ds[i], ds[j])
-                        && a <= b
-                    {
-                        k.add(a, b, kg[i][j]);
-                    }
-                }
-            }
-            kg_all.push(kl);
-        }
-        // elastic supports (RFC 0004): spring stiffness on the diagonal of free base DOFs
-        for (n, node) in am.nodes.iter().enumerate() {
-            let Some(base) = node.base.filter(|_| node.support) else {
-                continue;
-            };
-            for d in 0..6 {
-                if let (Some(kd), Some(e)) = (base.spring(d), eq[n][d])
-                    && kd > 0.0
-                {
-                    k.add(e, e, kd);
-                }
-            }
-        }
-        let k = k.compress();
-        let diag_max = (0..neq).map(|j| k.diagonal(j).abs()).fold(1.0, f64::max);
         // which node/dof each equation is
         let mut who = vec![(0usize, 0usize); neq];
         for (n, row) in eq.iter().enumerate() {
@@ -781,6 +760,112 @@ impl Solver for FrameSolver {
         let blocks: Vec<usize> = (0..neq)
             .filter(|&e| e == 0 || who[e].0 != who[e - 1].0)
             .collect();
+        Disc {
+            elems,
+            pieces,
+            bar_of,
+            all_bars,
+            nn,
+            eq,
+            used,
+            neq,
+            who,
+            blocks,
+        }
+    }
+}
+
+/// Global stiffness (Tᵀ k T of each piece, condensed for its releases) from the local matrices
+/// `kls`, with the springs of elastic supports.
+pub(crate) fn assemble_k(
+    am: &AnalyticalModel,
+    elems: &[Elem],
+    eq: &[[Option<usize>; 6]],
+    neq: usize,
+    kls: &[[[f64; 12]; 12]],
+) -> Sparse {
+    let dofs = |e: &Elem| -> [Option<usize>; 12] {
+        let mut out = [None; 12];
+        out[..6].copy_from_slice(&eq[e.n1]);
+        out[6..].copy_from_slice(&eq[e.n2]);
+        out
+    };
+    let mut k = Sparse::new(neq);
+    for (e, kl) in elems.iter().zip(kls) {
+        let (kc, _) = condense(kl, &[0.0; 12], &e.rel);
+        let kg = transform_k(&kc, &e.r);
+        let ds = dofs(e);
+        for i in 0..12 {
+            for j in 0..12 {
+                if let (Some(a), Some(b)) = (ds[i], ds[j])
+                    && a <= b
+                {
+                    k.add(a, b, kg[i][j]);
+                }
+            }
+        }
+    }
+    // elastic supports (RFC 0004): spring stiffness on the diagonal of free base DOFs
+    for (n, node) in am.nodes.iter().enumerate() {
+        let Some(base) = node.base.filter(|_| node.support) else {
+            continue;
+        };
+        for d in 0..6 {
+            if let (Some(kd), Some(e)) = (base.spring(d), eq[n][d])
+                && kd > 0.0
+            {
+                k.add(e, e, kd);
+            }
+        }
+    }
+    k.compress()
+}
+
+// ---------------------------------------------------------------------------------- solver
+
+impl Solver for FrameSolver {
+    fn name(&self) -> &'static str {
+        match (self.pinned_bases, self.second_order) {
+            (false, false) => "frame3d-v1",
+            (true, false) => "frame3d-v1 (pinned bases)",
+            (false, true) => "frame3d-v1 (P-Delta)",
+            (true, true) => "frame3d-v1 (P-Delta, pinned bases)",
+        }
+    }
+
+    fn solve(
+        &self,
+        am: &AnalyticalModel,
+        loads: &LoadSet,
+        combos: &[Combination],
+    ) -> AnalysisResults {
+        let mut warnings = am.warnings.clone();
+        warnings.extend(loads.warnings.iter().cloned());
+
+        let Disc {
+            elems,
+            pieces,
+            bar_of,
+            all_bars,
+            nn,
+            eq,
+            used,
+            neq,
+            who,
+            blocks,
+        } = self.discretize(am);
+        let dofs = |e: &Elem| -> [Option<usize>; 12] {
+            let mut out = [None; 12];
+            out[..6].copy_from_slice(&eq[e.n1]);
+            out[6..].copy_from_slice(&eq[e.n2]);
+            out
+        };
+
+        // ---- local element matrices, and the global stiffness (Tᵀ k T, condensed for releases)
+        let kg_all: Vec<[[f64; 12]; 12]> = elems.iter().map(|e| k_local(e.s, e.l)).collect();
+        let assemble = |kls: &[[[f64; 12]; 12]]| assemble_k(am, &elems, &eq, neq, kls);
+        let k = assemble(&kg_all);
+        let diag_max = (0..neq).map(|j| k.diagonal(j).abs()).fold(1.0, f64::max);
         let (k, weak) = Factor::new(k, diag_max * 1e6, &blocks);
         let mechanism = report_weak(am, &who, &weak, &mut warnings);
         if mechanism {
@@ -941,65 +1026,130 @@ impl Solver for FrameSolver {
             let fe_of =
                 |i: usize, e: &Elem, q: V3| add12(&add12(&fixed_end(q, e.l), &fx[i]), &th[i]);
             let mut keep_start = vec![false; elems.len()];
-            let mut rhs = vec![0.0; neq];
-            for (i, ((e, q), kl)) in elems.iter().zip(&ql).zip(&kg_all).enumerate() {
-                let (kc, fe) = condense(kl, &fe_of(i, e, *q), &e.rel);
-                // a moved support: the free degrees of freedom lose K_fr·u_r
-                if moved[e.n1] || moved[e.n2] {
-                    let mut ug = [0.0; 12];
-                    ug[..6].copy_from_slice(&pres[e.n1]);
-                    ug[6..].copy_from_slice(&pres[e.n2]);
-                    let kg = transform_k(&kc, &e.r);
+            for (piece, _, _) in &at_nodes {
+                keep_start[*piece] = true;
+            }
+            let build_rhs = |kls: &[[[f64; 12]; 12]], weak: &[usize]| -> Vec<f64> {
+                let mut rhs = vec![0.0; neq];
+                for (i, ((e, q), kl)) in elems.iter().zip(&ql).zip(kls).enumerate() {
+                    let (kc, fe) = condense(kl, &fe_of(i, e, *q), &e.rel);
+                    // a moved support: the free degrees of freedom lose K_fr·u_r
+                    if moved[e.n1] || moved[e.n2] {
+                        let mut ug = [0.0; 12];
+                        ug[..6].copy_from_slice(&pres[e.n1]);
+                        ug[6..].copy_from_slice(&pres[e.n2]);
+                        let kg = transform_k(&kc, &e.r);
+                        for (i, d) in dofs(e).iter().enumerate() {
+                            if let Some(d) = d {
+                                rhs[*d] -= (0..12).map(|j| kg[i][j] * ug[j]).sum::<f64>();
+                            }
+                        }
+                    }
+                    let pg = transform_back(&fe, &e.r);
                     for (i, d) in dofs(e).iter().enumerate() {
                         if let Some(d) = d {
-                            rhs[*d] -= (0..12).map(|j| kg[i][j] * ug[j]).sum::<f64>();
+                            rhs[*d] -= pg[i];
                         }
                     }
                 }
-                let pg = transform_back(&fe, &e.r);
-                for (i, d) in dofs(e).iter().enumerate() {
-                    if let Some(d) = d {
-                        rhs[*d] -= pg[i];
+                for (nl, at) in loads.nodal.iter().zip(&nodal_at) {
+                    let Some(f) = c
+                        .factors
+                        .iter()
+                        .find(|(case, _)| *case == nl.case)
+                        .map(|x| x.1)
+                    else {
+                        continue;
+                    };
+                    let Some(n) = *at else {
+                        continue;
+                    };
+                    for d in 0..6 {
+                        let v = if d < 3 { nl.force[d] } else { nl.moment[d - 3] };
+                        if let Some(e) = eq[n][d] {
+                            rhs[e] += f * v;
+                        }
                     }
                 }
-            }
-            for (nl, at) in loads.nodal.iter().zip(&nodal_at) {
-                let Some(f) = c
-                    .factors
-                    .iter()
-                    .find(|(case, _)| *case == nl.case)
-                    .map(|x| x.1)
-                else {
-                    continue;
-                };
-                let Some(n) = *at else {
-                    continue;
-                };
-                for d in 0..6 {
-                    let v = if d < 3 { nl.force[d] } else { nl.moment[d - 3] };
-                    if let Some(e) = eq[n][d] {
-                        rhs[e] += f * v;
+                for &(e, v) in &ground {
+                    rhs[e] += v;
+                }
+                // forces and moments at interior split nodes act on the node, in global components
+                for (piece, f, m) in &at_nodes {
+                    let n = elems[*piece].n1;
+                    for d in 0..6 {
+                        let v = if d < 3 { f[d] } else { m[d - 3] };
+                        if let Some(e) = eq[n][d] {
+                            rhs[e] += v;
+                        }
                     }
                 }
-            }
-            for (e, v) in ground {
-                rhs[e] += v;
-            }
-            // forces and moments at interior split nodes act on the node, in global components
-            for (piece, f, m) in &at_nodes {
-                let n = elems[*piece].n1;
-                keep_start[*piece] = true;
-                for d in 0..6 {
-                    let v = if d < 3 { f[d] } else { m[d - 3] };
-                    if let Some(e) = eq[n][d] {
-                        rhs[e] += v;
-                    }
+                for w in weak {
+                    rhs[*w] = 0.0;
                 }
-            }
-            for w in &weak {
-                rhs[*w] = 0.0;
-            }
+                rhs
+            };
+            let mut rhs = build_rhs(&kg_all, &weak);
             k.solve(&mut rhs);
+            // ---- second order: the geometric stiffness of each piece's axial force joins its
+            // stiffness, and the combination is solved again until the displacements settle
+            let mut kls: Vec<[[f64; 12]; 12]> = vec![];
+            if self.second_order {
+                let mut settled = false;
+                for _ in 0..PDELTA_ITERATIONS {
+                    let current: &[[[f64; 12]; 12]] = if kls.is_empty() { &kg_all } else { &kls };
+                    let u_of = |n: usize, d: usize| eq[n][d].map(|e| rhs[e]).unwrap_or(pres[n][d]);
+                    let next: Vec<[[f64; 12]; 12]> = elems
+                        .iter()
+                        .zip(&ql)
+                        .zip(current)
+                        .zip(&kg_all)
+                        .enumerate()
+                        .map(|(pi, (((e, q), kt), ke))| {
+                            let mut ug = [0.0; 12];
+                            for d in 0..6 {
+                                ug[d] = u_of(e.n1, d);
+                                ug[6 + d] = u_of(e.n2, d);
+                            }
+                            let mut ul = transform_vec(&ug, &e.r);
+                            let fe = fe_of(pi, e, *q);
+                            recover_released(kt, &fe, &e.rel, &mut ul);
+                            let f: Vec<f64> = (0..12)
+                                .map(|i| fe[i] + (0..12).map(|j| kt[i][j] * ul[j]).sum::<f64>())
+                                .collect();
+                            // tension positive: the far end pulls along +x, the near end along −x
+                            let n = (f[6] - f[0]) / 2.0;
+                            add_kk(ke, &k_geometric(n, e.l))
+                        })
+                        .collect();
+                    let (kt, weak_t) = Factor::new(assemble(&next), diag_max * 1e6, &blocks);
+                    let mut u = build_rhs(&next, &weak_t);
+                    kt.solve(&mut u);
+                    kls = next;
+                    if kt.negative_pivots() > 0 {
+                        warnings.push(format!(
+                            "combination {}: the loads exceed the elastic critical load (the second-order stiffness is not positive definite); its second-order results are not valid",
+                            c.name
+                        ));
+                        rhs = u;
+                        settled = true;
+                        break;
+                    }
+                    let change = rel_change(&rhs, &u);
+                    rhs = u;
+                    if change < PDELTA_TOL {
+                        settled = true;
+                        break;
+                    }
+                }
+                if !settled {
+                    warnings.push(format!(
+                        "combination {}: the second-order (P-Delta) analysis did not converge in {PDELTA_ITERATIONS} iterations",
+                        c.name
+                    ));
+                }
+            }
+            let kls: &[[[f64; 12]; 12]] = if kls.is_empty() { &kg_all } else { &kls };
             let u_of = |n: usize, d: usize| eq[n][d].map(|e| rhs[e]).unwrap_or(pres[n][d]);
             for n in am.nodes.iter().filter(|n| used[n.index]) {
                 let mut u = [0.0; 6];
@@ -1015,7 +1165,7 @@ impl Solver for FrameSolver {
 
             // ---- element end forces and stations, gathered per member
             let mut per_bar: BTreeMap<usize, Vec<Station>> = BTreeMap::new();
-            for (pi, ((e, q), kl)) in elems.iter().zip(&ql).zip(&kg_all).enumerate() {
+            for (pi, ((e, q), kl)) in elems.iter().zip(&ql).zip(kls).enumerate() {
                 let mut ug = [0.0; 12];
                 for d in 0..6 {
                     ug[d] = u_of(e.n1, d);
@@ -1125,9 +1275,65 @@ impl Solver for FrameSolver {
     }
 }
 
+/// Geometric stiffness of a piece under axial force `n` (tension positive), local axes: the
+/// cubic-displacement (consistent) matrix of both bending planes (Przemieniecki; femr's
+/// `beam_geometric_stiffness_local`). Axial and torsional terms are left out.
+fn k_geometric(n: f64, l: f64) -> [[f64; 12]; 12] {
+    let mut k = [[0.0; 12]; 12];
+    let c = n / l;
+    let mut set = |i: usize, j: usize, v: f64| {
+        k[i][j] = v;
+        k[j][i] = v;
+    };
+    let (a, b, d, e) = (
+        1.2 * c,
+        0.1 * l * c,
+        2.0 * l * l * c / 15.0,
+        -l * l * c / 30.0,
+    );
+    // v, θz (same signs as the elastic matrix)
+    set(1, 1, a);
+    set(7, 7, a);
+    set(1, 7, -a);
+    set(1, 5, b);
+    set(1, 11, b);
+    set(5, 7, -b);
+    set(7, 11, -b);
+    set(5, 5, d);
+    set(11, 11, d);
+    set(5, 11, e);
+    // w, θy
+    set(2, 2, a);
+    set(8, 8, a);
+    set(2, 8, -a);
+    set(2, 4, -b);
+    set(2, 10, -b);
+    set(4, 8, b);
+    set(8, 10, b);
+    set(4, 4, d);
+    set(10, 10, d);
+    set(4, 10, e);
+    k
+}
+
+fn add_kk(a: &[[f64; 12]; 12], b: &[[f64; 12]; 12]) -> [[f64; 12]; 12] {
+    std::array::from_fn(|i| std::array::from_fn(|j| a[i][j] + b[i][j]))
+}
+
+/// ‖b − a‖ / ‖b‖ (0 when both vanish).
+fn rel_change(a: &[f64], b: &[f64]) -> f64 {
+    let num: f64 = a.iter().zip(b).map(|(x, y)| (y - x) * (y - x)).sum();
+    let den: f64 = b.iter().map(|y| y * y).sum();
+    if den == 0.0 {
+        if num == 0.0 { 0.0 } else { f64::INFINITY }
+    } else {
+        (num / den).sqrt()
+    }
+}
+
 /// Warns about the equations a solver restrained: a translation is a mechanism (returns
 /// `true`), a rotation with no stiffness is only counted.
-fn report_weak(
+pub(crate) fn report_weak(
     am: &AnalyticalModel,
     who: &[(usize, usize)],
     weak: &[usize],
@@ -1355,7 +1561,7 @@ fn station_points(l: f64, p: &PieceLoads, at: &dyn Fn(f64, bool) -> Station) -> 
     xs
 }
 
-fn transform_k(kl: &[[f64; 12]; 12], r: &[V3; 3]) -> [[f64; 12]; 12] {
+pub(crate) fn transform_k(kl: &[[f64; 12]; 12], r: &[V3; 3]) -> [[f64; 12]; 12] {
     // Kg = Tᵀ k T with T = blockdiag(R, R, R, R)
     let mut tmp = [[0.0; 12]; 12];
     for i in 0..12 {
@@ -1378,7 +1584,7 @@ fn transform_k(kl: &[[f64; 12]; 12], r: &[V3; 3]) -> [[f64; 12]; 12] {
 }
 
 /// Local → global for a 12-vector (Tᵀ v).
-fn transform_back(v: &[f64; 12], r: &[V3; 3]) -> [f64; 12] {
+pub(crate) fn transform_back(v: &[f64; 12], r: &[V3; 3]) -> [f64; 12] {
     let mut out = [0.0; 12];
     for b in 0..4 {
         for c in 0..3 {
@@ -1389,7 +1595,7 @@ fn transform_back(v: &[f64; 12], r: &[V3; 3]) -> [f64; 12] {
 }
 
 /// Global → local for a 12-vector (T v).
-fn transform_vec(v: &[f64; 12], r: &[V3; 3]) -> [f64; 12] {
+pub(crate) fn transform_vec(v: &[f64; 12], r: &[V3; 3]) -> [f64; 12] {
     let mut out = [0.0; 12];
     for b in 0..4 {
         for a in 0..3 {
@@ -1474,6 +1680,7 @@ mod tests {
         loads.insert((beam, "Q".into()), 10_000.0);
         let r = FrameSolver {
             pinned_bases: pinned,
+            ..Default::default()
         }
         .solve(&am, &loads, &[combo(LimitState::Sls)]);
         (r, beam, c1)
@@ -1509,6 +1716,7 @@ mod tests {
         });
         let r = FrameSolver {
             pinned_bases: pinned,
+            ..Default::default()
         }
         .solve(&am, &loads, &[combo(LimitState::Sls)]);
         assert!(
@@ -2538,5 +2746,85 @@ mod tests {
             r.warnings
         );
         assert_eq!(warned("not at a supported joint"), 1, "{:?}", r.warnings);
+    }
+
+    /// Cantilever column (8 pieces, fixed base) under an axial load `p` (positive down) and a
+    /// lateral load `h` at the top; returns the top's lateral displacement and the warnings.
+    fn cantilever(second_order: bool, p: f64, h: f64) -> (f64, Vec<String>) {
+        let mut am = AnalyticalModel::default();
+        let tol = Tolerance::default();
+        let n = 8;
+        let l = 4.0;
+        let ids: Vec<usize> = (0..=n)
+            .map(|k| {
+                node_at(
+                    &mut am.nodes,
+                    Point3::new(0.0, 0.0, l * k as f64 / n as f64),
+                    &tol,
+                )
+            })
+            .collect();
+        am.nodes[ids[0]].support = true;
+        for k in 0..n {
+            am.bars.push(bar(
+                Id::new(),
+                MemberKind::Column,
+                ids[k],
+                ids[k + 1],
+                l / n as f64,
+                1e-5,
+            ));
+        }
+        let mut loads = LoadSet::new();
+        loads.nodal.push(crate::NodalForce {
+            position: Point3::new(0.0, 0.0, l),
+            case: "Q".into(),
+            force: [h, 0.0, -p],
+            moment: [0.0; 3],
+        });
+        let r = FrameSolver {
+            second_order,
+            ..Default::default()
+        }
+        .solve(&am, &loads, &[combo(LimitState::Uls)]);
+        let top = r
+            .nodes
+            .iter()
+            .find(|n| (n.position.z - l).abs() < 1e-9)
+            .map_or(f64::NAN, |n| n.u[0]);
+        (top, r.warnings)
+    }
+
+    /// Exact second-order deflection of a cantilever under P and H (Timoshenko & Gere):
+    /// δ = H (tan kL / k − L) / P, k = √(P / EI); at P = Pcr/2 it is about twice the linear one.
+    #[test]
+    fn p_delta_cantilever_matches_the_exact_amplification() {
+        let (ei, l, h) = (200e9 * 1e-5, 4.0, 1_000.0);
+        let pcr = std::f64::consts::PI.powi(2) * ei / (4.0 * l * l);
+        let p = 0.5 * pcr;
+        let (lin, w1) = cantilever(false, p, h);
+        let (sec, w2) = cantilever(true, p, h);
+        assert!(w1.is_empty() && w2.is_empty(), "{w1:?} {w2:?}");
+        assert!((lin - h * l.powi(3) / (3.0 * ei)).abs() < 1e-9 * lin.abs());
+        let k = (p / ei).sqrt();
+        let exact = h * ((k * l).tan() / k - l) / p;
+        assert!(
+            (sec / exact - 1.0).abs() < 2e-3,
+            "P-Delta {sec}, exact {exact}"
+        );
+        // tension stiffens: the same load pulling up deflects less than the linear analysis
+        let (tens, _) = cantilever(true, -p, h);
+        assert!(tens < lin && tens > 0.0);
+        // without axial load the second-order analysis is the linear one
+        let (zero, _) = cantilever(true, 0.0, h);
+        assert!((zero - lin).abs() < 1e-12);
+    }
+
+    #[test]
+    fn p_delta_above_the_critical_load_is_reported() {
+        let (ei, l) = (200e9 * 1e-5, 4.0);
+        let pcr = std::f64::consts::PI.powi(2) * ei / (4.0 * l * l);
+        let (_, w) = cantilever(true, 1.3 * pcr, 1_000.0);
+        assert!(w.iter().any(|m| m.contains("critical load")), "{w:?}");
     }
 }

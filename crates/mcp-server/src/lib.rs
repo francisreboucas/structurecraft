@@ -569,7 +569,7 @@ fn tool_defs(s: &Session) -> Value {
         { "name": "run_analysis", "title": "Run analysis",
           "description": "Derives the analytical model and solves all load combinations with the linear 3D frame solver (fixed column bases by default) or the didactic simple-span solver. Does not change the model. Results include internal-force stations along each member and warnings such as mechanisms (missing supports).",
           "inputSchema": { "type": "object", "properties": {
-              "solver": { "type": "string", "enum": ["frame", "frame-pinned", "simple"] } } },
+              "solver": { "type": "string", "enum": ["frame", "frame-pinned", "frame-pdelta", "frame-pinned-pdelta", "simple"] } } },
           "annotations": ro },
         { "name": "run_design_checks", "title": "Run design checks",
           "description": "Code checks with clause references, utilization ratios and the simplifying assumptions used.",

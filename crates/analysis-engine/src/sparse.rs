@@ -643,6 +643,20 @@ impl Factor {
         }
     }
 
+    /// Negative pivots of the direct factorization (the matrix is not positive definite);
+    /// 0 for the iterative solver, which only takes positive definite matrices (it falls back
+    /// to the direct one otherwise).
+    pub(crate) fn negative_pivots(&self) -> usize {
+        let l = match self {
+            Factor::Direct(l) => l,
+            Factor::Iterative { fallback, .. } => match fallback.get() {
+                Some((l, _)) => l,
+                None => return 0,
+            },
+        };
+        l.d.iter().filter(|d| **d < 0.0).count()
+    }
+
     #[cfg(test)]
     pub(crate) fn is_iterative(&self) -> bool {
         matches!(self, Factor::Iterative { .. })

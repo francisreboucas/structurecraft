@@ -16,7 +16,7 @@
                                    │                         resolver (RFC 0014)
    design codes   design-codes ← steel-domain · concrete-domain
                                    │
-   engines             analysis-engine · solids
+   engines      analysis-engine · solids · nonlinear-truss
                                    │
    foundation      core-bim · i18n · environment-files      entities, reversible Op,
                                                             journal, file, geometry;
@@ -33,7 +33,8 @@ so adapters keep a single entry point. The tests of `deliverables` build their m
 | foundation | `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file; `geom`: Point3/Line3 and tolerances | **high** (RFC to change) |
 | foundation | `environment-files` | the environment folders (RFC 0014): `environment.toml` and its library files, their admission, and the built-in ones embedded from `environments/` | medium |
 | foundation | `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
-| engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision` | high (trait), low (solvers) |
+| engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision`; the 3D frame solver (sparse supernodal LDLᵀ or block-Jacobi CG, P-Delta), modal and response spectrum analysis (`dynamics`) | high (trait), low (solvers) |
+| engines | `nonlinear-truss` | geometrically and materially nonlinear 3D trusses by path following (a port of TrussPy); standalone JSON models, no dependency on the BIM model | medium |
 | engines | `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
 | design codes | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
 | design codes | `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |

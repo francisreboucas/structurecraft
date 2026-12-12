@@ -14,6 +14,7 @@ use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, r
 use clap::{Parser, Subcommand, ValueEnum};
 
 mod env;
+mod modal;
 mod plugin;
 mod script;
 mod truss;
@@ -34,7 +35,8 @@ struct Cli {
     /// Structured JSON output.
     #[arg(long, global = true)]
     json: bool,
-    /// Solver: frame (3D frame, fixed bases; default), frame-pinned, simple (didactic).
+    /// Solver: frame (3D frame, fixed bases; default), frame-pinned, frame-pdelta and
+    /// frame-pinned-pdelta (second order), simple (didactic).
     #[arg(long, global = true, default_value = "frame")]
     solver: String,
     #[command(subcommand)]
@@ -278,6 +280,10 @@ enum Cmd {
     Analyze {
         file: PathBuf,
     },
+    /// Modal analysis of the 3D frame (periods, frequencies, mass participation); with
+    /// --spectrum, a response spectrum analysis (NBR 15421, Eurocode 8, ASCE 7 or a table)
+    /// combined with CQC or SRSS. Exit status 1 when no mode is found.
+    Modal(modal::ModalArgs),
     /// Design code checks.
     Check {
         file: PathBuf,
@@ -2544,6 +2550,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, out) = open(cli, file)?;
             let issues = s.validate();
             out.print(&issues, || report::issues_text(&issues, &out.fmt));
+        }
+        Cmd::Modal(a) => {
+            let (s, out) = open(cli, &a.file)?;
+            return modal::run(&s, a, out.json);
         }
         Cmd::Analyze { file } => {
             let (mut s, out) = open(cli, file)?;

@@ -8,6 +8,7 @@
 //! stiffness, 6 DOF per node; the default) and `SimpleSpanSolver` (simply supported beams and
 //! load take-down, kept as a didactic comparison).
 
+pub mod dynamics;
 pub mod frame3d;
 pub mod grillage;
 mod sparse;

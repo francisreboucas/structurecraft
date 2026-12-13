@@ -397,6 +397,9 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
         })
         .collect();
     let total: f32 = widths.iter().sum();
+    // the control's own id: two controls with the same labels (one per direction, say) must
+    // not share their buttons' ids
+    let base = ui.next_auto_id();
     let (outer, _) = ui.allocate_exact_size(egui::vec2(total, h), egui::Sense::hover());
     ui.painter().rect_filled(outer, 7.0, t.bg_input);
     ui.painter().rect_stroke(
@@ -409,7 +412,7 @@ pub(crate) fn segmented<T: PartialEq + Copy>(
     for ((v, icon, label), w) in options.iter().zip(widths) {
         let rect = egui::Rect::from_min_size(egui::pos2(x, outer.top()), egui::vec2(w, h));
         x += w;
-        let id = ui.id().with(("segment", label));
+        let id = base.with(("segment", label));
         let r = ui
             .interact(rect, id, egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);

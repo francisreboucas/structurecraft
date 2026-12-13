@@ -2,7 +2,16 @@
 title: "Getting started"
 ---
 
+## Download
+
+Ready-made builds of the desktop app and the CLI for Windows, macOS and Linux are on the
+[Download](/structurecraft/docs/download/) page: unpack one and skip to
+[Your first model](#your-first-model), using the `stcad` and `structurecraft` of its folder.
+
 ## Requirements
+
+To build from the source:
+
 
 - [Rust](https://rustup.rs) **1.96** or later.
 - Git.

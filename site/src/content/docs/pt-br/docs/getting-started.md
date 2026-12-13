@@ -2,7 +2,16 @@
 title: "Primeiros passos"
 ---
 
+## Download
+
+Versões prontas do aplicativo desktop e da CLI para Windows, macOS e Linux estão na página de
+[Download](/structurecraft/pt-br/docs/download/): descompacte uma e pule para
+[Seu primeiro modelo](#seu-primeiro-modelo), usando o `stcad` e o `structurecraft` da pasta.
+
 ## Requisitos
+
+Para compilar a partir do código-fonte:
+
 
 - [Rust](https://rustup.rs) **1.96** ou mais recente.
 - Git.

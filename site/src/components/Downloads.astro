@@ -1,0 +1,58 @@
+---
+// The download table of the current release: one archive per platform, its SHA-256 and the
+// release page. The archive names are those the release workflow (.github/workflows/release.yml)
+// gives: structurecraft-<tag>-<target>.zip on Windows, .tar.gz elsewhere.
+import { release, repo } from "./strings";
+
+const lang = Astro.locals.starlightRoute.lang;
+const pt = lang === "pt-BR";
+const base = `${repo}/releases/download/${release}/`;
+const rows = [
+  {
+    os: "Windows",
+    arch: pt ? "x64 (Windows 10 ou mais recente)" : "x64 (Windows 10 or later)",
+    file: `structurecraft-${release}-x86_64-pc-windows-msvc.zip`,
+  },
+  {
+    os: "macOS",
+    arch: pt ? "Apple Silicon (M1 ou mais recente)" : "Apple silicon (M1 or later)",
+    file: `structurecraft-${release}-aarch64-apple-darwin.tar.gz`,
+  },
+  {
+    os: "Linux",
+    arch: "x86-64 (glibc)",
+    file: `structurecraft-${release}-x86_64-unknown-linux-gnu.tar.gz`,
+  },
+];
+const head = pt ? ["Sistema", "Plataforma", "Arquivo", "Soma"] : ["System", "Platform", "Archive", "Checksum"];
+---
+
+<table>
+  <thead>
+    <tr>{head.map((h) => <th>{h}</th>)}</tr>
+  </thead>
+  <tbody>
+    {
+      rows.map((r) => (
+        <tr>
+          <td>
+            <strong>{r.os}</strong>
+          </td>
+          <td>{r.arch}</td>
+          <td>
+            <a href={base + r.file}>{r.file}</a>
+          </td>
+          <td>
+            <a href={base + r.file + ".sha256"}>SHA-256</a>
+          </td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+<p>
+  {pt ? "Notas, versões anteriores e o código-fonte de cada versão: " : "Release notes, earlier versions and the source of each release: "}
+  <a href={`${repo}/releases/tag/${release}`}>{pt ? `página da versão ${release}` : `the ${release} release page`}</a>
+  {" · "}
+  <a href={`${repo}/releases`}>{pt ? "todas as versões" : "all releases"}</a>.
+</p>

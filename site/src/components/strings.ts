@@ -1,6 +1,10 @@
 // Text of the landing page, in the site's two languages. Paths are relative to the site's base.
 export type Lang = "en" | "pt-BR";
 
+/// The release the download links point at: change it when a new version is published.
+export const release = "v0.3.0";
+export const repo = "https://github.com/francisreboucas/structurecraft";
+
 export const shots = {
   building3d: "screenshots/concrete-building-3d.png",
   utilization: "screenshots/concrete-building-utilization.png",
@@ -45,6 +49,7 @@ interface Strings {
   startTitle: string;
   startText: string;
   startLink: string;
+  download: string;
   startCode: string;
   footProject: string;
   footSource: string;
@@ -55,7 +60,7 @@ interface Strings {
 }
 
 const en: Strings = {
-  tag: "v0.1 · Open source · Rust · GPL-3.0",
+  tag: `${release.slice(0, 4)} · Open source · Rust · GPL-3.0`,
   warning:
     "<strong>Early stage.</strong> Design-code checks are subsets with declared assumptions, and some catalogs are still illustrative. <strong>Do not use it for real projects.</strong>",
   heroAlt:
@@ -136,6 +141,7 @@ const en: Strings = {
   startText:
     "Install from source with Cargo (Rust 1.96 or later), create a project, apply the example frame, run the checks and open it in the app.",
   startLink: "Getting started",
+  download: `Or download ${release} for Windows, macOS or Linux`,
   startCode:
     'git clone https://github.com/francisreboucas/structurecraft.git\ncd structurecraft\ncargo install --path crates/cli\ncargo install --path crates/ui-shell\n\nstcad new demo --name "Demo"\nstcad apply demo.stcad examples/mixed-frame.json\nstcad check demo.stcad --code nbr8800\nstructurecraft demo.stcad',
   footProject: "Project",
@@ -147,7 +153,7 @@ const en: Strings = {
 };
 
 const pt: Strings = {
-  tag: "v0.1 · Código aberto · Rust · GPL-3.0",
+  tag: `${release.slice(0, 4)} · Código aberto · Rust · GPL-3.0`,
   warning:
     "<strong>Estágio inicial.</strong> As verificações de norma são subconjuntos com hipóteses declaradas e alguns catálogos ainda são ilustrativos. <strong>Não use em projeto real.</strong>",
   heroAlt:
@@ -228,6 +234,7 @@ const pt: Strings = {
   startText:
     "Instale a partir do código-fonte com o Cargo (Rust 1.96 ou mais recente), crie um projeto, aplique o pórtico de exemplo, rode as verificações e abra no aplicativo.",
   startLink: "Primeiros passos",
+  download: `Ou baixe a ${release} para Windows, macOS ou Linux`,
   startCode:
     'git clone https://github.com/francisreboucas/structurecraft.git\ncd structurecraft\ncargo install --path crates/cli\ncargo install --path crates/ui-shell\n\nstcad new demo --name "Demo"\nstcad apply demo.stcad examples/mixed-frame.json\nstcad --lang pt-BR check demo.stcad --code nbr8800\nstructurecraft --lang pt-BR demo.stcad',
   footProject: "Projeto",

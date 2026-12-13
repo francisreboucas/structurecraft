@@ -1,0 +1,59 @@
+---
+title: "Download"
+description: "Ready-made builds of the StructureCraft desktop app and the stcad CLI for Windows, macOS and Linux."
+---
+
+import { Aside } from "@astrojs/starlight/components";
+import Downloads from "../../../components/Downloads.astro";
+
+Each archive holds the desktop app `structurecraft`, the CLI `stcad`, the examples, the
+licence and the changelog. Nothing is installed: unpack it and run the programs from the folder.
+
+<Downloads />
+
+<Aside type="caution" title="Early stage">
+Design-code checks are subsets with declared assumptions, and some catalogs are still
+illustrative. Do not use it for real projects.
+</Aside>
+
+## Windows
+
+Unpack the `.zip` and open `structurecraft.exe`. The builds are not signed, so SmartScreen may
+warn the first time: choose **More info › Run anyway**. `stcad.exe` runs from a terminal in the
+same folder.
+
+## macOS
+
+```bash
+tar xzf structurecraft-v0.3.0-aarch64-apple-darwin.tar.gz
+cd structurecraft-v0.3.0-aarch64-apple-darwin
+xattr -dr com.apple.quarantine .   # the builds are not notarized
+./structurecraft
+```
+
+## Linux
+
+```bash
+tar xzf structurecraft-v0.3.0-x86_64-unknown-linux-gnu.tar.gz
+cd structurecraft-v0.3.0-x86_64-unknown-linux-gnu
+./structurecraft
+```
+
+The app runs on X11 and Wayland desktops with OpenGL.
+
+## Check the download
+
+Each archive has a `.sha256` file beside it:
+
+```bash
+sha256sum -c structurecraft-v0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256   # Linux
+shasum -a 256 -c structurecraft-v0.3.0-aarch64-apple-darwin.tar.gz.sha256   # macOS
+```
+
+On Windows, compare the output of `Get-FileHash structurecraft-v0.3.0-x86_64-pc-windows-msvc.zip`
+with the file's content.
+
+## Next
+
+[Getting started](/structurecraft/docs/getting-started/) builds a first model; to build from
+the source instead, see [Install from source](/structurecraft/docs/getting-started/#install-from-source).

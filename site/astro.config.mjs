@@ -36,6 +36,7 @@ export default defineConfig({
           translations: { "pt-BR": "Guia do usuário" },
           items: [
             "docs",
+            "docs/download",
             "docs/getting-started",
             "docs/desktop-app",
             "docs/cli",

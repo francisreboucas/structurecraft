@@ -106,6 +106,8 @@ pub struct Scene2D<'a> {
     pub tool: Tool,
     /// First point of a two-click placement, in world coordinates.
     pub pending: Option<[f64; 3]>,
+    /// A brace pattern and the corners of its panel picked so far (model points).
+    pub brace: Option<(crate::bracing::BracePattern, &'a [[f64; 3]])>,
     pub diagram: Diagram,
     pub results: Option<&'a AnalysisResults>,
     pub legend: &'a Legend,
@@ -527,6 +529,14 @@ fn items(model: &Model, frame: Frame) -> Vec<Item<'_>> {
     out
 }
 
+/// The grid's crossings a view uses: in a plan, those of the lines on its level.
+fn nodes_in(model: &Model, frame: Frame) -> Vec<app_api::core_bim::GridNode> {
+    match frame {
+        Frame::Plan { z } => model.grid_nodes_at(z),
+        Frame::Elev { .. } => model.grid_nodes(),
+    }
+}
+
 /// Snap candidates in view coordinates: grid intersections (plans), grid × level
 /// intersections (elevations) and the ends of the members shown.
 fn snap_points(model: &Model, frame: Frame) -> Vec<[f64; 2]> {
@@ -534,8 +544,10 @@ fn snap_points(model: &Model, frame: Frame) -> Vec<[f64; 2]> {
     match frame {
         Frame::Plan { .. } => {
             // every crossing of the grid (free lines and arcs included) and the free lines' ends
-            pts.extend(model.grid_nodes().into_iter().map(|n| n.at));
-            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+            pts.extend(nodes_in(model, frame).into_iter().map(|n| n.at));
+            for g in model.grids.values().filter(|g| {
+                g.shape.is_some() && matches!(frame, Frame::Plan { z } if model.grid_shows_at(g, z))
+            }) {
                 if let Some(p) = g.curve().points() {
                     pts.push(p[0]);
                     pts.push(p[p.len() - 1]);
@@ -961,8 +973,9 @@ fn diagrams_2d(painter: &egui::Painter, sc: &Screen, its: &[Item], scene: &Scene
     }
 }
 
-fn bubble(painter: &egui::Painter, c: Pos2, name: &str) {
-    painter.circle(c, 11.0, BG_2D, Stroke::new(1.3, GRID));
+/// A grid bubble ringed in the line's colour.
+fn bubble_in(painter: &egui::Painter, c: Pos2, name: &str, ring: Color32) {
+    painter.circle(c, 11.0, BG_2D, Stroke::new(1.3, ring));
     painter.text(
         c,
         Align2::CENTER_CENTER,
@@ -1067,50 +1080,57 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     let margin = 1.5;
     let font = FontId::proportional(11.0);
 
-    // ---- grid lines (dash-dot) with bubbles and spacing
-    let dash = |a: Pos2, b: Pos2, color: Color32| {
-        painter.extend(Shape::dashed_line(
-            &[a, b],
-            Stroke::new(1.0, color),
-            14.0,
-            5.0,
-        ));
+    // ---- grid lines with bubbles and spacing
+    // each line in its own colour and line type
+    let styled = |g: &GridLine, pts: &[Pos2]| {
+        let c = crate::gridstyle::color(&g.look, GRID);
+        crate::gridstyle::draw(&painter, pts, c, 1.0, g.look.pattern);
+        c
     };
     match frame {
-        Frame::Plan { .. } => {
-            let xs = model.grid_lines(GridDirection::X);
-            let ys = model.grid_lines(GridDirection::Y);
+        Frame::Plan { z } => {
+            // only the lines that show on this level
+            let on = |g: &&GridLine| model.grid_shows_at(g, z);
+            let xs: Vec<&GridLine> = model
+                .grid_lines(GridDirection::X)
+                .into_iter()
+                .filter(on)
+                .collect();
+            let ys: Vec<&GridLine> = model
+                .grid_lines(GridDirection::Y)
+                .into_iter()
+                .filter(on)
+                .collect();
             for g in &xs {
                 let a = sc.pos([g.offset, min[1] - margin]);
                 let b = sc.pos([g.offset, max[1] + margin]);
-                dash(a, b, GRID);
-                bubble(&painter, b - Vec2::new(0.0, 13.0), &g.name);
-                bubble(&painter, a + Vec2::new(0.0, 13.0), &g.name);
+                let c = styled(g, &[a, b]);
+                bubble_in(&painter, b - Vec2::new(0.0, 13.0), &g.name, c);
+                bubble_in(&painter, a + Vec2::new(0.0, 13.0), &g.name, c);
             }
             for g in &ys {
                 let a = sc.pos([min[0] - margin, g.offset]);
                 let b = sc.pos([max[0] + margin, g.offset]);
-                dash(a, b, GRID);
-                bubble(&painter, a - Vec2::new(13.0, 0.0), &g.name);
-                bubble(&painter, b + Vec2::new(13.0, 0.0), &g.name);
+                let c = styled(g, &[a, b]);
+                bubble_in(&painter, a - Vec2::new(13.0, 0.0), &g.name, c);
+                bubble_in(&painter, b + Vec2::new(13.0, 0.0), &g.name, c);
             }
             spacing(&painter, &sc, scene.fmt, &xs, true, max[1] + margin, &font);
             spacing(&painter, &sc, scene.fmt, &ys, false, min[0] - margin, &font);
-            // free lines and arcs: dash-dot, a bubble past the end
-            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+            // free lines and arcs, a bubble past the end
+            for g in model
+                .grids
+                .values()
+                .filter(|g| g.shape.is_some() && model.grid_shows_at(g, z))
+            {
                 let Some(pts) = g.curve().points() else {
                     continue;
                 };
                 let screen: Vec<Pos2> = pts.iter().map(|p| sc.pos(*p)).collect();
-                painter.extend(Shape::dashed_line(
-                    &screen,
-                    Stroke::new(1.0, GRID),
-                    14.0,
-                    5.0,
-                ));
+                let c = styled(g, &screen);
                 let (end, prev) = (screen[screen.len() - 1], screen[screen.len() - 2]);
                 let dir = (end - prev).normalized();
-                bubble(&painter, end + dir * 13.0, &g.name);
+                bubble_in(&painter, end + dir * 13.0, &g.name, c);
             }
         }
         Frame::Elev { dir, .. } => {
@@ -1122,10 +1142,27 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             let bottom = min[1] - margin * 0.5;
             let lines = model.grid_lines(cross);
             for g in &lines {
-                let a = sc.pos([g.offset, bottom]);
-                let b = sc.pos([g.offset, top]);
-                dash(a, b, GRID);
-                bubble(&painter, b - Vec2::new(0.0, 13.0), &g.name);
+                // between its levels, when it has them
+                let (lo, hi) = model.grid_span(g);
+                let (z0, z1) = (
+                    if lo.is_finite() {
+                        (lo - margin * 0.5).max(bottom)
+                    } else {
+                        bottom
+                    },
+                    if hi.is_finite() {
+                        (hi + margin).min(top)
+                    } else {
+                        top
+                    },
+                );
+                if z1 <= z0 {
+                    continue;
+                }
+                let a = sc.pos([g.offset, z0]);
+                let b = sc.pos([g.offset, z1]);
+                let c = styled(g, &[a, b]);
+                bubble_in(&painter, b - Vec2::new(0.0, 13.0), &g.name, c);
             }
             spacing(&painter, &sc, scene.fmt, &lines, true, top, &font);
             let mut levels: Vec<&Level> = model.levels.values().collect();
@@ -1431,7 +1468,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         ) && scene.align.is_none()
             && scene.grid_tool.is_none();
     if plan && (placing_grid || scene.grid_tool.is_some()) {
-        for n in model.grid_nodes() {
+        for n in nodes_in(model, frame) {
             painter.circle_stroke(sc.pos(n.at), 3.5, Stroke::new(1.2, GRID));
         }
     }
@@ -1470,6 +1507,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                         direction: d,
                         offset,
                         shape: None,
+                        look: Default::default(),
                     }
                     .curve(),
                 };
@@ -1497,7 +1535,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             let r = Rect::from_two_pos(a, b);
             painter.rect_filled(r, 0.0, SNAP.gamma_multiply(0.08));
             painter.rect_stroke(r, 0.0, Stroke::new(1.0, SNAP), egui::StrokeKind::Inside);
-            for n in model.grid_nodes() {
+            for n in nodes_in(model, frame) {
                 let c = sc.pos(n.at);
                 if r.contains(c) {
                     painter.circle_filled(c, 4.0, SNAP);
@@ -1510,8 +1548,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         {
             let r = Rect::from_two_pos(a, b);
             out.grid_window = Some(
-                model
-                    .grid_nodes()
+                nodes_in(model, frame)
                     .into_iter()
                     .map(|n| n.at)
                     .filter(|p| r.contains(sc.pos(*p)))
@@ -1697,7 +1734,16 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 [c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)],
                 Stroke::new(1.0, SNAP),
             );
-            if let Some(start) = scene.pending
+            if let Some((pattern, pts)) = scene.brace {
+                crate::bracing::draw_preview(
+                    &painter,
+                    &|p| Some(sc.pos(frame.to_view(p))),
+                    pattern,
+                    pts,
+                    Some(frame.to_world(v)),
+                    SNAP,
+                );
+            } else if let Some(start) = scene.pending
                 && kind != MemberKind::Column
             {
                 let a = frame.to_view(start);

@@ -12,6 +12,24 @@ use core_bim::{
 };
 use serde::{Deserialize, Serialize};
 
+/// The look of a grid line as a command gives it: levels by name or id.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GridLookInput {
+    /// The grid the line belongs to ("Main grid").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Colour, sRGB 0-255 (none: the theme's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub pattern: core_bim::LinePattern,
+    /// Lowest and highest level the line shows on (none: no limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
@@ -332,6 +350,9 @@ pub enum Command {
         direction: GridDirection,
         /// Coordinate across the line (m).
         offset: f64,
+        /// Its grid, colour, line type and levels (none: dash-dot, every level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<GridLookInput>,
     },
     DeleteGridLine {
         grid: String,
@@ -342,6 +363,9 @@ pub enum Command {
     CreateGridCurve {
         name: String,
         shape: core_bim::GridShape,
+        /// Its grid, colour, line type and levels (none: dash-dot, every level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<GridLookInput>,
     },
     /// A reference drawing under a level's plan (DXF/DWG underlay). Its geometry comes in
     /// the drawing's own frame, in metres; `offset` and `rotation` place it on the plan. The
@@ -1511,6 +1535,7 @@ pub fn sector_grid_commands(
                 start: center,
                 end: [center[0] + outer * r.cos(), center[1] + outer * r.sin()],
             },
+            look: None,
         });
     }
     if angles.len() > 1 {
@@ -1523,6 +1548,7 @@ pub fn sector_grid_commands(
                     start_angle: a0,
                     end_angle: a1,
                 },
+                look: None,
             });
         }
     }
@@ -1538,6 +1564,7 @@ pub fn grid_commands(x: &str, y: &str) -> Result<Vec<Command>, String> {
                 name: grid_name(dir, i),
                 direction: dir,
                 offset,
+                look: None,
             });
         }
     }

@@ -50,8 +50,30 @@ impl StructureApp {
             (_, _, false) => "ui.tool.hint_start",
             (_, _, true) => "ui.tool.hint_end",
         };
+        // a brace pattern counts the panel's corners instead
+        let pattern = (kind == MemberKind::Brace)
+            .then(|| self.placing.settings(kind, family, ws).brace_pattern)
+            .filter(|p| *p != crate::bracing::BracePattern::Single);
+        let hint = match pattern {
+            Some(_) if matches!(self.view_kind, ViewKind::Plan(_)) => {
+                t("ui.err.brace_in_elevation")
+            }
+            Some(_) => {
+                let n = if self.pending.is_some() {
+                    self.brace_pts.len()
+                } else {
+                    0
+                };
+                tra(
+                    l,
+                    "ui.place.hint_brace_panel",
+                    &[("n", &(n + 1).to_string())],
+                )
+            }
+            None => t(hint),
+        };
         panel_header(ui, icon, &t(title_key), &t("ui.place.subtitle"), "");
-        hint_card(ui, &t(hint));
+        hint_card(ui, &hint);
 
         // ---- preset: load, save, save as, delete
         let names = self.placing.preset_names(kind, family);
@@ -143,6 +165,8 @@ impl StructureApp {
         let next_prefix = self.placing.settings(kind, family, ws).mark_prefix.clone();
         let next = self.next_place_mark(kind, &next_prefix);
         let mut finish = false;
+        // a new brace pattern starts over the points picked so far
+        let mut restart = false;
         let mut pick_profile: Option<String> = None;
         let mut pick_material: Option<String> = None;
         let st = self.placing.settings(kind, family, ws);
@@ -250,6 +274,26 @@ impl StructureApp {
                         true,
                         false,
                         |ui| {
+                            if kind == MemberKind::Brace {
+                                label(ui, &t("ui.place.brace_pattern"));
+                                let before = st.brace_pattern;
+                                egui::ComboBox::from_id_salt("place-brace-pattern")
+                                    .width(value_width(ui))
+                                    .selected_text(t(st.brace_pattern.key()))
+                                    .show_ui(ui, |ui| {
+                                        for p in crate::bracing::BracePattern::ALL {
+                                            ui.selectable_value(
+                                                &mut st.brace_pattern,
+                                                p,
+                                                t(p.key()),
+                                            );
+                                        }
+                                    });
+                                if st.brace_pattern != before {
+                                    restart = true;
+                                }
+                                ui.end_row();
+                            }
                             label(ui, &t("ui.props.rotation"));
                             if with_button(ui, "+90°", "+90°", |ui, w| {
                                 ui.add_sized(
@@ -357,6 +401,10 @@ impl StructureApp {
                 }
             });
 
+        if restart {
+            self.pending = None;
+            self.brace_pts.clear();
+        }
         if let Some(n) = load {
             self.placing.load_preset(kind, family, &n, ws);
         }

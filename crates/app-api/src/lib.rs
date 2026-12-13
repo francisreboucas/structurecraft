@@ -26,8 +26,8 @@ pub use deliverables::{
 pub use environment::{resolver, workspace};
 
 pub use command::{
-    COMMANDS, Command, CommandSpec, DetailingPatch, LoadCaseField, Nbr8681Patch, command_schema,
-    grid_commands, grid_name, parse_spacing, sector_grid_commands,
+    COMMANDS, Command, CommandSpec, DetailingPatch, GridLookInput, LoadCaseField, Nbr8681Patch,
+    command_schema, grid_commands, grid_name, parse_spacing, sector_grid_commands,
 };
 pub use error::ApiError;
 pub use session::{

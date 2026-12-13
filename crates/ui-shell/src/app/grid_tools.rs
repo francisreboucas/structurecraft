@@ -192,6 +192,7 @@ impl StructureApp {
                 name: fresh_names(&mut used, |i| app_api::grid_name(direction, i), 1).remove(0),
                 direction,
                 offset,
+                look: None,
             },
             GridMade::Shape(shape) => {
                 let letter = if matches!(shape, GridShape::Arc { .. }) {
@@ -202,6 +203,7 @@ impl StructureApp {
                 Command::CreateGridCurve {
                     name: fresh_names(&mut used, |i| format!("{letter}{}", i + 1), 1).remove(0),
                     shape,
+                    look: None,
                 }
             }
         };
@@ -485,6 +487,7 @@ impl StructureApp {
                             name,
                             direction: dir,
                             offset,
+                            look: None,
                         });
                     }
                 }
@@ -500,6 +503,7 @@ impl StructureApp {
                     cmds.push(Command::CreateGridCurve {
                         name,
                         shape: GridShape::Line { start, end },
+                        look: None,
                     });
                 }
                 if self.run(&tr(l, "ui.intent.grid"), cmds) {

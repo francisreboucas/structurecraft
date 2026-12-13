@@ -30,6 +30,7 @@ mod backstage;
 mod chrome;
 mod dialog;
 mod grid_tools;
+mod grid_wizard;
 mod home;
 mod menus;
 mod panels;
@@ -38,6 +39,7 @@ mod preferences;
 mod section_preview;
 mod settings;
 mod table;
+pub(crate) mod truss_wizard;
 mod underlays;
 mod windows;
 pub mod workspace;
@@ -72,23 +74,6 @@ const COMPONENTS_SEEN_KEY: &str = "panels.components.v1";
 
 /// How many status messages the log under the status bar keeps.
 const LOG_MAX: usize = 50;
-
-/// Grid window: spacing text per direction.
-struct GridForm {
-    open: bool,
-    x: String,
-    y: String,
-}
-
-impl Default for GridForm {
-    fn default() -> Self {
-        Self {
-            open: false,
-            x: "0 3*6".into(),
-            y: "0 2*5".into(),
-        }
-    }
-}
 
 #[derive(Default)]
 struct LevelForm {
@@ -247,6 +232,8 @@ pub struct StructureApp {
     grid_tool: Option<grid_tools::GridToolState>,
     /// The sector (radial) grid wizard.
     sector_form: grid_tools::SectorForm,
+    /// The truss wizard.
+    truss_form: truss_wizard::TrussForm,
     /// Grid lines from a DXF/DWG: the layers read, waiting for the user's choice.
     grid_dxf: Option<grid_tools::GridDxf>,
     /// Align tool on a reference drawing: the drawing and the points picked so far.
@@ -344,8 +331,10 @@ pub struct StructureApp {
     tool: Tool,
     /// First point of a two-click placement.
     pending: Option<[f64; 3]>,
+    /// Corners of the panel a brace pattern fills, picked so far (valid while `pending` is set).
+    brace_pts: Vec<[f64; 3]>,
     hover: Option<[f64; 3]>,
-    grid_form: GridForm,
+    grid_form: grid_wizard::GridForm,
     /// Every selected element; `selected` is the primary one (last clicked).
     multi: BTreeSet<Id>,
     /// Tab to return to when the selection is cleared (contextual Selection tab).
@@ -470,6 +459,7 @@ impl StructureApp {
             align: None,
             grid_tool: None,
             sector_form: Default::default(),
+            truss_form: Default::default(),
             grid_dxf: None,
             underlay_buf: (None, String::new(), [0.0; 3]),
             level_buf: (None, String::new(), 0.0, 0.0),
@@ -532,8 +522,9 @@ impl StructureApp {
             cam2d: Cam2D::default(),
             tool: Tool::Select,
             pending: None,
+            brace_pts: Vec::new(),
             hover: None,
-            grid_form: GridForm::default(),
+            grid_form: Default::default(),
             multi: BTreeSet::new(),
             tab_before_selection: None,
             results: None,

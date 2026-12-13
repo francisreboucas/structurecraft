@@ -17,8 +17,13 @@ impl StructureApp {
                 } else {
                     vec![]
                 },
+                brace: self.brace_preview(),
             }),
             _ => None,
+        };
+        let brace2d = match self.view_kind {
+            ViewKind::ThreeD | ViewKind::Plan(_) => None,
+            _ => self.brace_preview(),
         };
         let fmt = self.fmt();
         let s = self.session.as_ref().expect("checked");
@@ -41,6 +46,7 @@ impl StructureApp {
                 fmt: &fmt,
                 tool: self.tool,
                 pending: self.pending,
+                brace: brace2d.as_ref().map(|(p, pts)| (*p, pts.as_slice())),
                 diagram: self.view.diagram,
                 results: self.results.as_deref(),
                 legend: &legend,
@@ -200,6 +206,18 @@ impl StructureApp {
         if let Some(c) = out.clicked {
             let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             self.select(c, additive);
+        }
+        if let Some(ids) = out.window {
+            // Ctrl/Shift adds what the window caught to the selection
+            if ui.input(|i| i.modifiers.command || i.modifiers.shift) {
+                let primary = self.selected;
+                let mut all = self.multi.clone();
+                all.extend(ids);
+                self.select_many(all);
+                self.selected = primary.or(self.selected);
+            } else {
+                self.select_many(ids);
+            }
         }
         if out.fit_requested {
             self.fit();

@@ -26,6 +26,50 @@ pub enum GridShape {
     },
 }
 
+/// How a grid line is drawn.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LinePattern {
+    /// Long dash, short gap (the drafting convention for axes).
+    #[default]
+    DashDot,
+    Dashed,
+    Dotted,
+    Solid,
+}
+
+/// The look of a grid line and where it shows. The default is a line of no named grid, in
+/// the theme's colour, dash-dot, on every level.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GridLook {
+    /// The grid the line belongs to ("Main grid"), shared by the lines made together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Colour (sRGB); `None`: the theme's grid colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "is_dash_dot")]
+    pub pattern: LinePattern,
+    /// The lowest and the highest level the line shows on (`None`: no limit that way). A
+    /// level that no longer exists sets no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_level: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level: Option<Id>,
+}
+
+fn is_dash_dot(p: &LinePattern) -> bool {
+    *p == LinePattern::DashDot
+}
+
+impl GridLook {
+    pub fn is_default(&self) -> bool {
+        *self == GridLook::default()
+    }
+}
+
 /// A grid line as plan geometry: what intersections and drawing need.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GridCurve {
@@ -283,8 +327,36 @@ fn circle_circle(c1: [f64; 2], r1: f64, c2: [f64; 2], r2: f64) -> Vec<[f64; 2]> 
 impl Model {
     /// The crossings of the grid lines, each once, with every line through it; sorted by Y
     /// then X.
+    /// The elevations a grid line shows between (m): its base and top levels' (`±∞` where it
+    /// has no limit, or the level is gone).
+    pub fn grid_span(&self, g: &GridLine) -> (f64, f64) {
+        let z = |l: Option<Id>, none: f64| {
+            l.and_then(|id| self.levels.get(&id))
+                .map_or(none, |l| l.elevation)
+        };
+        (
+            z(g.look.base_level, f64::NEG_INFINITY),
+            z(g.look.top_level, f64::INFINITY),
+        )
+    }
+
+    /// Whether a grid line shows on a level at elevation `z` (m).
+    pub fn grid_shows_at(&self, g: &GridLine, z: f64) -> bool {
+        let (lo, hi) = self.grid_span(g);
+        z >= lo - 0.02 && z <= hi + 0.02
+    }
+
+    /// The crossings of the grid lines that show on a level at elevation `z` (m).
+    pub fn grid_nodes_at(&self, z: f64) -> Vec<GridNode> {
+        self.nodes_of(self.grids.values().filter(|g| self.grid_shows_at(g, z)))
+    }
+
     pub fn grid_nodes(&self) -> Vec<GridNode> {
-        let lines: Vec<(Id, GridCurve)> = self.grids.values().map(|g| (g.id, g.curve())).collect();
+        self.nodes_of(self.grids.values())
+    }
+
+    fn nodes_of<'a>(&self, grids: impl Iterator<Item = &'a GridLine>) -> Vec<GridNode> {
+        let lines: Vec<(Id, GridCurve)> = grids.map(|g| (g.id, g.curve())).collect();
         let mut nodes: Vec<GridNode> = Vec::new();
         for (i, (a, ca)) in lines.iter().enumerate() {
             for (b, cb) in &lines[i + 1..] {
@@ -343,6 +415,7 @@ mod tests {
             direction,
             offset,
             shape: None,
+            look: Default::default(),
         };
         let id = g.id;
         m.grids.insert(id, g);
@@ -356,6 +429,7 @@ mod tests {
             direction: GridDirection::X,
             offset: 0.0,
             shape: Some(shape),
+            look: Default::default(),
         };
         let id = g.id;
         m.grids.insert(id, g);
@@ -364,6 +438,55 @@ mod tests {
 
     fn close(a: [f64; 2], b: [f64; 2]) -> bool {
         (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6
+    }
+
+    #[test]
+    fn lines_show_between_their_levels() {
+        let mut m = Model::new("t", "en-US");
+        let lv = |m: &mut Model, name: &str, z: f64| {
+            let l = crate::Level {
+                id: Id::new(),
+                name: name.into(),
+                elevation: z,
+            };
+            let id = l.id;
+            m.levels.insert(id, l);
+            id
+        };
+        let (l0, l1, l2) = (
+            lv(&mut m, "T", 0.0),
+            lv(&mut m, "1", 3.0),
+            lv(&mut m, "2", 6.0),
+        );
+        axis(&mut m, "1", GridDirection::X, 0.0);
+        axis(&mut m, "A", GridDirection::Y, 0.0);
+        // B shows from level 1 up to level 2 only
+        let b = axis(&mut m, "B", GridDirection::Y, 5.0);
+        m.grids.get_mut(&b).unwrap().look = GridLook {
+            base_level: Some(l1),
+            top_level: Some(l2),
+            ..Default::default()
+        };
+        assert_eq!(m.grid_nodes_at(0.0).len(), 1);
+        assert_eq!(m.grid_nodes_at(3.0).len(), 2);
+        assert_eq!(m.grid_nodes_at(6.0).len(), 2);
+        assert_eq!(m.grid_nodes().len(), 2);
+        // a level that is gone sets no limit
+        m.levels.remove(&l1);
+        assert_eq!(m.grid_nodes_at(0.0).len(), 2);
+        let _ = l0;
+    }
+
+    #[test]
+    fn the_default_look_is_not_written() {
+        let mut m = Model::new("t", "en-US");
+        let id = axis(&mut m, "1", GridDirection::X, 0.0);
+        let plain = ron::to_string(&m.grids[&id]).unwrap();
+        assert!(!plain.contains("look"), "{plain}");
+        m.grids.get_mut(&id).unwrap().look.color = Some([1, 2, 3]);
+        let text = ron::to_string(&m.grids[&id]).unwrap();
+        let back: GridLine = ron::from_str(&text).unwrap();
+        assert_eq!(back.look.color, Some([1, 2, 3]));
     }
 
     #[test]

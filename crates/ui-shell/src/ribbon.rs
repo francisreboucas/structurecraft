@@ -796,56 +796,48 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
-    let launched = group(
-        ui,
-        &t("ui.ribbon.group.levels"),
-        Some(Action::Grids),
-        |ui| {
-            // the grid tools: a menu under the Axes button
-            let r = big_ex(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false, true);
-            egui::Popup::menu(&r).show(|ui| {
-                use crate::view2d::GridTool as G;
-                ui.set_min_width(240.0);
-                for (key, action) in [
-                    ("ui.grid.tool.line", Action::GridTool(G::Line)),
-                    ("ui.grid.tool.parallel", Action::GridTool(G::Parallel)),
-                    (
-                        "ui.grid.tool.perpendicular",
-                        Action::GridTool(G::Perpendicular),
-                    ),
-                    ("ui.grid.tool.rectangular", Action::Grids),
-                    ("ui.grid.tool.sector", Action::SectorGrid),
-                    ("ui.grid.tool.arc", Action::GridTool(G::Arc)),
-                    ("ui.grid.tool.dxf", Action::GridFromDxf),
-                ] {
-                    if ui.button(t(key)).clicked() {
-                        *out = Some(action);
-                        ui.close();
-                    }
-                }
-            });
-            fire(
-                big(
-                    ui,
-                    Icon::Level,
-                    Some(Badge::New),
-                    &t("ui.rb.level"),
-                    s,
-                    false,
+    group(ui, &t("ui.ribbon.group.levels"), None, |ui| {
+        // the grid tools: a menu under the Axes button
+        let r = big_ex(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false, true);
+        egui::Popup::menu(&r).show(|ui| {
+            use crate::view2d::GridTool as G;
+            ui.set_min_width(240.0);
+            for (key, action) in [
+                ("ui.grid.tool.line", Action::GridTool(G::Line)),
+                ("ui.grid.tool.parallel", Action::GridTool(G::Parallel)),
+                (
+                    "ui.grid.tool.perpendicular",
+                    Action::GridTool(G::Perpendicular),
                 ),
-                Action::Level,
-                out,
-            );
-            fire(
-                big(ui, Icon::PlanView, None, &t("ui.rb.underlay"), s, false),
-                Action::ImportUnderlay,
-                out,
-            );
-        },
-    );
-    if launched.is_some() {
-        *out = launched;
-    }
+                ("ui.grid.tool.rectangular", Action::Grids),
+                ("ui.grid.tool.sector", Action::SectorGrid),
+                ("ui.grid.tool.arc", Action::GridTool(G::Arc)),
+                ("ui.grid.tool.dxf", Action::GridFromDxf),
+            ] {
+                if ui.button(t(key)).clicked() {
+                    *out = Some(action);
+                    ui.close();
+                }
+            }
+        });
+        fire(
+            big(
+                ui,
+                Icon::Level,
+                Some(Badge::New),
+                &t("ui.rb.level"),
+                s,
+                false,
+            ),
+            Action::Level,
+            out,
+        );
+        fire(
+            big(ui, Icon::PlanView, None, &t("ui.rb.underlay"), s, false),
+            Action::ImportUnderlay,
+            out,
+        );
+    });
     material_group(ui, st, MaterialFamily::Steel, out);
     material_group(ui, st, MaterialFamily::Concrete, out);
     group(ui, &t("ui.ribbon.group.types"), None, |ui| {
@@ -958,6 +950,13 @@ fn material_group(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Opt
             fire(
                 big(ui, icon, None, &t(key), s, false),
                 Action::Member(kind, family),
+                out,
+            );
+        }
+        if family == MaterialFamily::Steel {
+            fire(
+                big(ui, Icon::Truss, None, &t("ui.rb.truss"), s, false),
+                Action::Truss,
                 out,
             );
         }

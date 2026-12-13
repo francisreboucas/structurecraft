@@ -36,6 +36,8 @@ pub(crate) struct PlaceSettings {
     pub base_offset: f64,
     pub top_level: Option<String>,
     pub top_offset: f64,
+    /// Braces: one between two clicks, or an X, K, V or A in a panel of four clicked corners.
+    pub brace_pattern: crate::bracing::BracePattern,
 }
 
 impl Default for PlaceSettings {
@@ -52,6 +54,7 @@ impl Default for PlaceSettings {
             base_offset: 0.0,
             top_level: None,
             top_offset: 0.0,
+            brace_pattern: crate::bracing::BracePattern::Single,
         }
     }
 }
@@ -392,6 +395,9 @@ impl StructureApp {
             (MemberKind::Brace, ViewKind::Plan(_)) => {
                 return self.error(tr(self.locale, "ui.err.brace_in_elevation"));
             }
+            (MemberKind::Brace, _) if s.brace_pattern != crate::bracing::BracePattern::Single => {
+                return self.brace_panel_point(p, &m, &levels, &s, family);
+            }
             (MemberKind::Wall, _) => {
                 // a wall's base line takes two clicks on a level; it rises like a column
                 let q = [p[0], p[1], p[2]];
@@ -500,6 +506,110 @@ impl StructureApp {
             // beams chain: the end point starts the next one (Esc stops)
             self.pending = Some(end);
         }
+    }
+
+    /// A corner of the panel a brace pattern fills. `pending` holds a point while the corners
+    /// are being picked, so whatever cancels a pending point (Esc, another tool) drops them too.
+    fn brace_panel_point(
+        &mut self,
+        p: [f64; 3],
+        m: &Model,
+        levels: &[app_api::core_bim::Level],
+        s: &PlaceSettings,
+        family: MaterialFamily,
+    ) {
+        if self.pending.is_none() {
+            self.brace_pts.clear();
+        }
+        if self
+            .brace_pts
+            .iter()
+            .any(|q| (0..3).map(|i| (q[i] - p[i]).powi(2)).sum::<f64>() < 1e-6)
+        {
+            return;
+        }
+        self.brace_pts.push(p);
+        self.pending = Some(p);
+        if self.brace_pts.len() < 4 {
+            return;
+        }
+        let pts = [
+            self.brace_pts[0],
+            self.brace_pts[1],
+            self.brace_pts[2],
+            self.brace_pts[3],
+        ];
+        let braces = match crate::bracing::braces(s.brace_pattern, &pts) {
+            Ok(b) => b,
+            Err(key) => {
+                // the last corner does not close a panel: pick it again
+                self.brace_pts.pop();
+                self.pending = self.brace_pts.last().copied();
+                return self.error(tr(self.locale, key));
+            }
+        };
+        let ws = self.ws();
+        let mut marks = ws.marks;
+        let prefix = s.mark_prefix.trim();
+        if !prefix.is_empty() {
+            marks[2] = prefix;
+        }
+        let names = next_marks(m, MemberKind::Brace, marks, braces.len());
+        let base_z = pts.iter().map(|q| q[2]).fold(f64::INFINITY, f64::min);
+        let level = levels
+            .iter()
+            .rev()
+            .find(|l| l.elevation <= base_z + 0.02)
+            .map(|l| l.name.clone());
+        let cmds: Vec<Command> = braces
+            .iter()
+            .zip(&names)
+            .map(|((start, end), name)| Command::CreateMember {
+                member_type: None,
+                kind: MemberKind::Brace,
+                start: *start,
+                end: *end,
+                material: s.grade.clone(),
+                section: s.section(family),
+                name: Some(name.clone()),
+                level: level.clone(),
+                rotation: s.rotation,
+                releases: s.pinned.then_some(app_api::core_bim::Releases::PINNED),
+            })
+            .collect();
+        let intent = tra(
+            self.locale,
+            "ui.intent.brace_panel",
+            &[("elements", &names.join(", "))],
+        );
+        self.run(&intent, cmds);
+        self.brace_pts.clear();
+        self.pending = None;
+    }
+
+    /// The brace pattern of the active tool and the corners picked so far, for the previews
+    /// (`None` unless a brace tool with a pattern is active).
+    pub(crate) fn brace_preview(
+        &mut self,
+    ) -> Option<(crate::bracing::BracePattern, Vec<[f64; 3]>)> {
+        let Tool::Place(MemberKind::Brace) = self.tool else {
+            return None;
+        };
+        let ws = self.ws();
+        let family = self.place_family();
+        let pattern = self
+            .placing
+            .settings(MemberKind::Brace, family, ws)
+            .brace_pattern;
+        if pattern == crate::bracing::BracePattern::Single {
+            return None;
+        }
+        let pts = if self.pending.is_some() {
+            self.brace_pts.clone()
+        } else {
+            vec![]
+        };
+        Some((pattern, pts))
     }
 
     /// Where a column clicked on each level goes, for the 3D preview: (level elevation, base z,

@@ -10,11 +10,15 @@
 //! logic here — that is what keeps parity with the CLI and MCP.
 
 pub mod app;
+pub mod bracing;
 pub mod commands;
+pub mod gridgen;
+pub mod gridstyle;
 pub mod icons;
 pub mod ribbon;
 pub mod theme;
 pub mod title_bar;
+pub mod truss;
 pub mod view2d;
 pub mod view3d;
 pub mod viewport;

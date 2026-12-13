@@ -53,6 +53,8 @@ pub enum Action {
     /// Open the building window (RFC 0013): *New building* until the building is set up,
     /// then *Edit building*.
     Building,
+    /// Open the truss wizard (the Steel group).
+    Truss,
     /// Place a member of this kind and material (the Steel and Concrete groups of the Model tab).
     Member(MemberKind, MaterialFamily),
     /// Show a foundation tool (the Concrete group); it acts on the selection.
@@ -356,6 +358,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Member(MK::Brace, MF::Steel), "ui.action.steel_brace")
             .icon(Icon::Brace)
             .keys(&[key(Key::D)])
+            .model("create_member"),
+        cmd(A::Truss, "ui.action.truss")
+            .icon(Icon::Truss)
             .model("create_member"),
         cmd(A::Member(MK::Beam, MF::Concrete), "ui.action.concrete_beam")
             .icon(Icon::ConcreteBeam)

@@ -118,6 +118,10 @@ pub struct GridLine {
     /// Files of format 16 and older have only orthogonal axes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<crate::GridShape>,
+    /// The grid it belongs to, its colour, its line type and the levels it shows on.
+    /// Files of format 17 and older have none (every line on every level, dash-dot).
+    #[serde(default, skip_serializing_if = "crate::GridLook::is_default")]
+    pub look: crate::GridLook,
 }
 
 /// A member type: what members of one kind share (material and section), edited in one place.

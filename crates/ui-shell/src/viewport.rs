@@ -318,6 +318,8 @@ pub struct PlaceTool {
     /// For columns: (level elevation, base z, top z): where a click on each level puts the
     /// column, with the tool's level ties and offsets.
     pub column_spans: Vec<(f64, f64, f64)>,
+    /// A brace pattern and the corners of its panel picked so far.
+    pub brace: Option<(crate::bracing::BracePattern, Vec<[f64; 3]>)>,
 }
 
 #[derive(Default, Clone)]
@@ -343,6 +345,8 @@ pub struct ViewportOutput {
     /// Placement: the snapped point under the pointer, and the one clicked.
     pub hover: Option<[f64; 3]>,
     pub point: Option<[f64; 3]>,
+    /// Elements caught by a selection window (left drag on empty space).
+    pub window: Option<BTreeSet<Id>>,
 }
 
 /// A grip being dragged in the 3D view: the node, the member ends at it and the plane of the
@@ -534,26 +538,40 @@ pub fn show(
                 }
             }
         }
+        // each line on the levels it shows on, in its colour (fainter above the lowest
+        // level) and line type; its bubbles on the lowest of them
+        let mut bubbled: std::collections::HashSet<Id> = std::collections::HashSet::new();
         for (k, &z) in guides.zs.iter().enumerate() {
-            let col = if k == 0 { GRID } else { GRID_UPPER };
-            // free lines and arcs (any direction): their polyline on the level
-            for g in model.grids.values().filter(|g| g.shape.is_some()) {
-                let Some(pts) = g.curve().points() else {
+            for g in model.grids.values() {
+                if !model.grid_shows_at(g, z) {
                     continue;
-                };
-                for w in pts.windows(2) {
-                    line(
-                        V3::new(w[0][0], w[0][1], z),
-                        V3::new(w[1][0], w[1][1], z),
-                        Stroke::new(1.0, col),
-                        12.0,
-                        5.0,
-                    );
                 }
-                if k == 0
-                    && let Some((c, _)) =
-                        pr.project(V3::new(pts[pts.len() - 1][0], pts[pts.len() - 1][1], z))
-                {
+                let base = if k == 0 { GRID } else { GRID_UPPER };
+                let col = match g.look.color {
+                    Some(_) if k > 0 => crate::gridstyle::color(&g.look, base).gamma_multiply(0.55),
+                    _ => crate::gridstyle::color(&g.look, base),
+                };
+                let pts: Vec<V3> = match g.curve().points() {
+                    Some(p) => p.iter().map(|q| V3::new(q[0], q[1], z)).collect(),
+                    None => {
+                        let (a, b) = guides.line(g.direction, g.offset, z);
+                        vec![a, b]
+                    }
+                };
+                let screen: Option<Vec<Pos2>> =
+                    pts.iter().map(|p| pr.project(*p).map(|q| q.0)).collect();
+                let Some(screen) = screen else { continue };
+                crate::gridstyle::draw(&painter, &screen, col, 1.0, g.look.pattern);
+                if !bubbled.insert(g.id) {
+                    continue;
+                }
+                // free lines: one bubble past the end; axes: one at each end
+                let ends: Vec<Pos2> = if g.shape.is_some() {
+                    vec![screen[screen.len() - 1]]
+                } else {
+                    vec![screen[0], screen[screen.len() - 1]]
+                };
+                for c in ends {
                     painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
                     painter.text(
                         c,
@@ -562,24 +580,6 @@ pub fn show(
                         FontId::proportional(11.0),
                         INK,
                     );
-                }
-            }
-            for g in model.grids.values().filter(|g| g.shape.is_none()) {
-                let (a, b) = guides.line(g.direction, g.offset, z);
-                line(a, b, Stroke::new(1.0, col), 12.0, 5.0);
-                if k == 0
-                    && let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b))
-                {
-                    for c in [pa, pb] {
-                        painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
-                        painter.text(
-                            c,
-                            Align2::CENTER_CENTER,
-                            &g.name,
-                            FontId::proportional(11.0),
-                            INK,
-                        );
-                    }
                 }
             }
         }
@@ -618,6 +618,7 @@ pub fn show(
     }
 
     // ---- connections without pieces to draw: a diamond near the connected end
+    let mut markers: Vec<(Id, Pos2)> = vec![];
     for e in model.elements.values() {
         let app_api::core_bim::ElementKind::Connection {
             members, params, ..
@@ -646,6 +647,7 @@ pub fn show(
             app_api::steel_domain::connection::MemberEnd::End => 1.0 - inset,
         };
         if let Some((p, _)) = pr.project(a.add(b.sub(a).mul(t))) {
+            markers.push((e.id, p));
             let selected = scene.selection.contains(&e.id);
             let r = if selected { 7.0 } else { 5.0 };
             let fill = scene
@@ -1221,6 +1223,42 @@ pub fn show(
         }
     }
 
+    // ---- selection window: a left drag that starts away from the grips. Left to right
+    // catches the elements wholly inside; right to left (crossing) those it touches.
+    let window_id = resp.id.with("window3d");
+    if scene.place.is_none() && grip.is_none() && resp.drag_started_by(PointerButton::Primary) {
+        let start = ui
+            .input(|i| i.pointer.press_origin())
+            .or_else(|| resp.interact_pointer_pos());
+        ui.data_mut(|d| d.insert_temp(window_id, start));
+    }
+    let window_start = ui.data(|d| d.get_temp::<Option<Pos2>>(window_id)).flatten();
+    if let Some(a) = window_start {
+        if let Some(b) = pointer {
+            let r = Rect::from_two_pos(a, b);
+            let crossing = b.x < a.x;
+            painter.rect_filled(r, 0.0, SELECTED.gamma_multiply(0.08));
+            if crossing {
+                let c = [
+                    r.left_top(),
+                    r.right_top(),
+                    r.right_bottom(),
+                    r.left_bottom(),
+                    r.left_top(),
+                ];
+                painter.extend(Shape::dashed_line(&c, Stroke::new(1.0, SELECTED), 6.0, 4.0));
+            } else {
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, SELECTED), egui::StrokeKind::Inside);
+            }
+            if resp.drag_stopped() {
+                out.window = Some(window_select(model, &pr, &markers, r, crossing));
+            }
+        }
+        if resp.drag_stopped() || !resp.dragged() {
+            ui.data_mut(|d| d.remove::<Option<Pos2>>(window_id));
+        }
+    }
+
     // ---- click selection: the member whose projected axis is closest to the cursor
     // (a right click without dragging asks for the context menu of that member)
     let secondary = resp.clicked_by(PointerButton::Secondary);
@@ -1266,6 +1304,100 @@ pub fn show(
     }
     out.response = Some(resp);
     out
+}
+
+/// The points of an element a selection window looks at, and whether they close a polygon
+/// (slabs and plates). Connections are left to their markers.
+fn window_points(e: &app_api::core_bim::Element) -> (Vec<V3>, bool) {
+    use app_api::core_bim::ElementKind as K;
+    let v = |p: &app_api::core_bim::Point3| V3::new(p.x, p.y, p.z);
+    match &e.kind {
+        K::Member { axis, .. } | K::StripFooting { axis, .. } => {
+            (vec![v(&axis.start), v(&axis.end)], false)
+        }
+        K::Slab { outline, .. } | K::Plate { outline, .. } => {
+            (outline.iter().map(v).collect(), true)
+        }
+        K::Footing { position, .. } | K::PileCap { position, .. } => (vec![v(position)], false),
+        K::Pile {
+            position, length, ..
+        } => {
+            let top = v(position);
+            (vec![top, top.sub(V3::new(0.0, 0.0, *length))], false)
+        }
+        _ => (vec![], false),
+    }
+}
+
+fn segment_hits_rect(a: Pos2, b: Pos2, r: Rect) -> bool {
+    if r.contains(a) || r.contains(b) {
+        return true;
+    }
+    let cross = |p: Pos2, q: Pos2, u: Pos2, w: Pos2| {
+        let d = |o: Pos2, x: Pos2, y: Pos2| (x - o).x * (y - o).y - (x - o).y * (y - o).x;
+        let (d1, d2) = (d(p, q, u), d(p, q, w));
+        let (d3, d4) = (d(u, w, p), d(u, w, q));
+        d1 * d2 < 0.0 && d3 * d4 < 0.0
+    };
+    let c = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+    ];
+    (0..4).any(|i| cross(a, b, c[i], c[(i + 1) % 4]))
+}
+
+fn polygon_contains(poly: &[Pos2], p: Pos2) -> bool {
+    let mut inside = false;
+    let mut j = poly.len().wrapping_sub(1);
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// The elements a selection window catches: wholly inside it, or (`crossing`) touching it.
+/// An element with a point behind the camera is never wholly inside.
+fn window_select(
+    model: &Model,
+    pr: &Projector,
+    markers: &[(Id, Pos2)],
+    r: Rect,
+    crossing: bool,
+) -> BTreeSet<Id> {
+    let mut ids = BTreeSet::new();
+    for e in model.elements.values() {
+        let (pts, closed) = window_points(e);
+        if pts.is_empty() {
+            continue;
+        }
+        let proj: Vec<Option<Pos2>> = pts.iter().map(|p| pr.project(*p).map(|q| q.0)).collect();
+        let hit = if crossing {
+            let s: Vec<Pos2> = proj.iter().flatten().copied().collect();
+            let n = s.len();
+            let edges = if closed { n } else { n.saturating_sub(1) };
+            s.iter().any(|p| r.contains(*p))
+                || (0..edges).any(|i| segment_hits_rect(s[i], s[(i + 1) % n], r))
+                || (closed && n >= 3 && polygon_contains(&s, r.center()))
+        } else {
+            proj.iter().all(|p| p.is_some_and(|p| r.contains(p)))
+        };
+        if hit {
+            ids.insert(e.id);
+        }
+    }
+    ids.extend(
+        markers
+            .iter()
+            .filter(|(_, p)| r.contains(*p))
+            .map(|(id, _)| *id),
+    );
+    ids
 }
 
 /// The grid guides of the 3D view: the levels' elevations (0 without levels), the grid
@@ -1398,6 +1530,17 @@ fn draw_placement(painter: &egui::Painter, pr: &Projector, tool: &PlaceTool, h: 
             );
         }
     };
+    if let Some((pattern, pts)) = &tool.brace {
+        crate::bracing::draw_preview(
+            painter,
+            &|p| pr.project(V3::new(p[0], p[1], p[2])).map(|q| q.0),
+            *pattern,
+            pts,
+            Some([h.x, h.y, h.z]),
+            SNAP,
+        );
+        return;
+    }
     match (tool.kind, tool.pending) {
         (MemberKind::Column, _) => {
             if let Some((_, zb, zt)) = tool
@@ -2059,6 +2202,7 @@ mod tests {
                 name: n.into(),
                 direction: d,
                 offset: o,
+                look: None,
             });
         }
         s.execute(

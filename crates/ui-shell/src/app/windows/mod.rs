@@ -18,10 +18,12 @@ impl StructureApp {
         self.case_edit_window(ctx);
         self.combo_window(ctx);
         self.new_window(ctx);
+        self.environments_window(ctx);
         self.palette_window(ctx);
         self.report_window(ctx);
         self.grid_window(ctx);
         self.sector_window(ctx);
+        self.truss_window(ctx);
         self.grid_dxf_window(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
@@ -44,8 +46,10 @@ impl StructureApp {
             || self.case_form.case.is_some()
             || self.combo_form.open
             || self.new_form.open
+            || self.home.envs_open
             || self.grid_form.open
             || self.sector_form.open
+            || self.truss_form.open
             || self.grid_dxf.is_some()
             || self.help_open
             || self.about_open

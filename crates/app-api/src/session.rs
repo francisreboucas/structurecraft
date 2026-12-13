@@ -2757,7 +2757,9 @@ impl Session {
                 name,
                 direction,
                 offset,
+                look,
             } => {
+                let look = grid_look(m, look.as_ref())?;
                 if name.trim().is_empty() {
                     return Err("grid name must not be empty".into());
                 }
@@ -2774,10 +2776,12 @@ impl Session {
                         direction: *direction,
                         offset: *offset,
                         shape: None,
+                        look,
                     }),
                 }]
             }
-            Command::CreateGridCurve { name, shape } => {
+            Command::CreateGridCurve { name, shape, look } => {
+                let look = grid_look(m, look.as_ref())?;
                 if name.trim().is_empty() {
                     return Err("grid name must not be empty".into());
                 }
@@ -2792,6 +2796,7 @@ impl Session {
                         direction: GridDirection::X,
                         offset: 0.0,
                         shape: Some(*shape),
+                        look,
                     }),
                 }]
             }
@@ -4713,6 +4718,36 @@ fn check_underlay_geometry(
     Ok(())
 }
 
+/// A grid line's look from a command: its levels resolved, the base not above the top.
+fn grid_look(m: &Model, look: Option<&crate::GridLookInput>) -> Result<core_bim::GridLook, String> {
+    let Some(l) = look else {
+        return Ok(core_bim::GridLook::default());
+    };
+    let level = |r: &Option<String>| -> Result<Option<Id>, String> {
+        r.as_deref()
+            .map(|r| m.resolve_level(r).map_err(|e| e.to_string()))
+            .transpose()
+    };
+    let (base, top) = (level(&l.base_level)?, level(&l.top_level)?);
+    if let (Some(b), Some(t)) = (base, top)
+        && m.levels[&b].elevation > m.levels[&t].elevation + 1e-9
+    {
+        return Err("a grid's base level must not be above its top level".into());
+    }
+    Ok(core_bim::GridLook {
+        group: l
+            .group
+            .as_deref()
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(String::from),
+        color: l.color,
+        pattern: l.pattern,
+        base_level: base,
+        top_level: top,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5168,6 +5203,7 @@ mod tests {
                 start: [-1.0, 3.0],
                 end: [12.0, 3.0],
             },
+            look: None,
         });
         s.execute(&cmds, &h).unwrap();
         let m = s.model();
@@ -5183,6 +5219,7 @@ mod tests {
                         start: [0.0, 0.0],
                         end: [1.0, 1.0]
                     },
+                    look: None,
                 }],
                 &h
             )
@@ -5198,6 +5235,7 @@ mod tests {
                         start_angle: 0.0,
                         end_angle: 90.0
                     },
+                    look: None,
                 }],
                 &h
             )

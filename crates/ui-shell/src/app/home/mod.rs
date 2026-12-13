@@ -7,6 +7,7 @@
 //! Ctrl+Shift+H (Esc goes back). It never reads a project file: what it shows comes from
 //! [`store`], probed on a worker thread.
 
+pub(crate) mod environments;
 pub(crate) mod store;
 
 use std::collections::HashMap;
@@ -56,11 +57,11 @@ pub(crate) const EXAMPLES: &[(&str, &str, &[&str])] = &[
 pub(crate) const STORAGE_KEY: &str = "home.v1";
 
 const SIDE_WIDTH: f32 = 240.0;
+/// The main column stops growing past this, so the cards stay together on wide screens.
+const MAX_WIDTH: f32 = 1240.0;
 /// A recent project's card: thumbnail size (3:2) and the text under it.
 const CARD: egui::Vec2 = egui::vec2(208.0, 139.0);
 const CARD_TEXT: f32 = 70.0;
-/// A card of the Start row.
-const START: egui::Vec2 = egui::vec2(132.0, 88.0);
 const GAP: f32 = 16.0;
 /// How long a probe of the recent files stays fresh while Home is shown.
 const PROBE_EVERY: Duration = Duration::from_secs(10);
@@ -126,7 +127,9 @@ pub(crate) struct HomeState {
     /// Example thumbnails, rendered once each.
     example_thumbs: HashMap<usize, Option<egui::TextureHandle>>,
     /// What the last environment action did (a folder made, or why not).
-    env_note: Option<(String, bool)>,
+    pub env_note: Option<(String, bool)>,
+    /// The window of the standards and libraries is open.
+    pub envs_open: bool,
 }
 
 impl HomeState {
@@ -172,10 +175,8 @@ enum Do {
     PickTemplates,
     HideSteps,
     List(bool),
-    /// The environment new projects are made in.
-    Environment(String),
-    /// Makes an environment of one's own based on this one (RFC 0014 §3).
-    BasedOn(String),
+    /// Opens the window of the standards and libraries (environments).
+    Environments,
 }
 
 impl StructureApp {
@@ -399,24 +400,7 @@ impl StructureApp {
                 }
             }
             Do::HideSteps => self.home.prefs.steps_hidden = true,
-            Do::Environment(id) => self.new_workspace = id,
-            Do::BasedOn(from) => {
-                let l = self.locale;
-                self.home.env_note = Some(match based_on(&from) {
-                    Ok(dir) => {
-                        reveal(&dir);
-                        (
-                            tra(
-                                l,
-                                "ui.home.env_made",
-                                &[("dir", &dir.display().to_string())],
-                            ),
-                            false,
-                        )
-                    }
-                    Err(e) => (e, true),
-                });
-            }
+            Do::Environments => self.home.envs_open = true,
             Do::List(on) => self.home.prefs.list = on,
         }
     }
@@ -427,40 +411,45 @@ impl StructureApp {
         let l = self.locale;
         let t = crate::theme::of(ui);
         let mut todo = None;
-        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.spacing_mut().item_spacing.y = 8.0;
         if self.session.is_some() {
             let label = tr(l, "ui.home.back");
-            if side_button(ui, None, &label, Some("Esc")).clicked() {
+            if side_button(ui, None, &label, Some("Esc"), false).clicked() {
                 todo = Some(Do::Back);
             }
             ui.add_space(14.0);
         }
-        caption(ui, &tr(l, "ui.home.project"));
         let short = |a: &Action| {
             commands::get(a)
                 .and_then(|s| s.shortcut_text(ui.ctx()))
                 .unwrap_or_default()
         };
         let (new_key, open_key) = (short(&Action::New), short(&Action::Open));
-        if side_button(ui, Some(Icon::New), &tr(l, "ui.home.new"), Some(&new_key)).clicked() {
+        // the one thing most people come here for, then the other way in
+        if side_button(
+            ui,
+            Some(Icon::New),
+            &tr(l, "ui.home.new"),
+            Some(&new_key),
+            true,
+        )
+        .clicked()
+        {
             todo = Some(Do::New(None));
         }
         if side_button(
             ui,
             Some(Icon::Open),
-            &tr(l, "ui.action.open"),
+            &tr(l, "ui.home.open"),
             Some(&open_key),
+            false,
         )
         .clicked()
         {
             todo = Some(Do::Run(Action::Open));
         }
-        ui.add_space(18.0);
-        if let Some(d) = self.home_environments(ui) {
-            todo = Some(d);
-        }
         if !self.home.prefs.steps_hidden {
-            ui.add_space(18.0);
+            ui.add_space(22.0);
             let steps = self.home.prefs.steps;
             ui.horizontal(|ui| {
                 caption(ui, &tr(l, "ui.home.steps"));
@@ -500,57 +489,14 @@ impl StructureApp {
                     todo = Some(Do::Run(a));
                 }
             }
-        });
-        todo
-    }
-
-    /// The environments new projects can be made in (RFC 0014 §7): each with its origin, the
-    /// folders that were refused with why, and the *Blank* and *Based on…* actions.
-    fn home_environments(&mut self, ui: &mut Ui) -> Option<Do> {
-        use app_api::environment::files::{self, Origin};
-        let l = self.locale;
-        let t = crate::theme::of(ui);
-        let mut todo = None;
-        caption(ui, &tr(l, "ui.home.environments"));
-        for w in app_api::workspace::all() {
-            let origin = match &w.environment.origin {
-                Origin::BuiltIn => tr(l, "ui.home.env_builtin"),
-                Origin::Folder(_) => tr(l, "ui.home.env_folder"),
-                Origin::Plugin(pkg, _) => tra(l, "ui.home.env_plugin", &[("id", pkg)]),
-                Origin::Snapshot => tr(l, "ui.home.env_snapshot"),
-            };
-            let on = self.new_workspace == w.id;
-            let r = ui
-                .selectable_label(on, w.title_in(l.tag()))
-                .on_hover_text(format!(
-                    "{} · {} · {}",
-                    w.id, origin, w.environment.spec.status
-                ));
-            if r.clicked() {
-                todo = Some(Do::Environment(w.id.to_string()));
-            }
-        }
-        for (dir, refusals) in files::refused() {
-            let why: Vec<String> = refusals.iter().map(|r| r.to_string()).collect();
-            ui.label(
-                RichText::new(tra(l, "ui.home.env_refused", &[("dir", dir)]))
-                    .small()
-                    .color(t.warn),
-            )
-            .on_hover_text(why.join("\n"));
-        }
-        ui.horizontal(|ui| {
-            if ui.small_button(tr(l, "ui.home.env_blank")).clicked() {
-                todo = Some(Do::Environment("blank".into()));
-            }
-            if ui.small_button(tr(l, "ui.home.env_based_on")).clicked() {
-                todo = Some(Do::BasedOn(self.new_workspace.clone()));
+            // the standards new projects can follow: looked after here, chosen in New project
+            if nav_row(ui, Some(Icon::Material), &tr(l, "ui.envs.open"))
+                .on_hover_text(tr(l, "ui.envs.open_tip"))
+                .clicked()
+            {
+                todo = Some(Do::Environments);
             }
         });
-        if let Some((note, bad)) = &self.home.env_note {
-            let c = if *bad { t.warn } else { t.text_faint };
-            ui.label(RichText::new(note).small().color(c));
-        }
         todo
     }
 
@@ -564,78 +510,174 @@ impl StructureApp {
             .id_salt("home-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // the early-stage notice, until the codes are complete
-                egui::Frame::new()
-                    .fill(t.accent_soft)
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(tr(l, "ui.about.early")).color(t.text));
+                // one readable column, centred on wide screens
+                let w = ui.available_width().min(MAX_WIDTH);
+                let pad = ((ui.available_width() - w) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        if let Some(d) = self.home_column(ui, t) {
+                            todo = Some(d);
+                        }
                     });
-                ui.add_space(18.0);
-                section_bar(
-                    ui,
-                    &tr(l, "ui.home.start"),
-                    Some(&tr(l, "ui.home.start_hint")),
-                );
-                if let Some(d) = self.start_row(ui) {
-                    todo = Some(d);
-                }
-                ui.add_space(22.0);
-                if let Some(d) = self.recent_section(ui) {
-                    todo = Some(d);
-                }
-                ui.add_space(16.0);
-                ui.label(RichText::new(tr(l, "ui.welcome.drop")).color(t.text_faint));
+                });
             });
+        let _ = l;
         todo
     }
 
-    /// Blank project, the office templates and the examples.
-    fn start_row(&mut self, ui: &mut Ui) -> Option<Do> {
+    fn home_column(&mut self, ui: &mut Ui, t: &crate::theme::Tokens) -> Option<Do> {
         let l = self.locale;
         let mut todo = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
-            let r = start_card(
-                ui,
-                StartPic::Icon(Icon::New),
-                &tr(l, "ui.home.blank"),
-                None,
-                true,
+        let first_time = self.recent.is_empty();
+        if first_time {
+            // nothing to come back to yet: say what this is and the two ways in
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(tr(l, "ui.home.welcome"))
+                    .size(26.0)
+                    .strong()
+                    .color(t.text),
             );
-            if r.on_hover_text(tr(l, "ui.home.blank_tip")).clicked() {
-                todo = Some(Do::New(None));
-            }
-            let tag = tr(l, "ui.home.template");
-            if self.home.prefs.templates_dir.is_none() {
-                let r = start_card(
-                    ui,
-                    StartPic::Icon(Icon::Open),
-                    &tr(l, "ui.home.templates_pick"),
-                    Some(&tag),
-                    true,
-                );
-                if r.on_hover_text(tr(l, "ui.home.templates_tip")).clicked() {
-                    todo = Some(Do::PickTemplates);
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(tr(l, "ui.welcome.tagline"))
+                    .size(14.5)
+                    .color(t.text_weak),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if crate::app::dialog::primary_button(ui, &tr(l, "ui.home.new"), true).clicked() {
+                    todo = Some(Do::New(None));
                 }
+                if crate::app::dialog::secondary_button(ui, &tr(l, "ui.home.open")).clicked() {
+                    todo = Some(Do::Run(Action::Open));
+                }
+                ui.label(
+                    RichText::new(tr(l, "ui.welcome.drop"))
+                        .small()
+                        .color(t.text_faint),
+                );
+            });
+            ui.add_space(18.0);
+        }
+        // the early-stage notice, until the codes are complete
+        egui::Frame::new()
+            .fill(t.accent_soft)
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(tr(l, "ui.about.early")).color(t.text));
+            });
+        ui.add_space(20.0);
+        if !first_time {
+            if let Some(d) = self.recent_section(ui) {
+                todo = Some(d);
+            }
+            ui.add_space(26.0);
+        }
+        section_bar(
+            ui,
+            &tr(l, "ui.home.start"),
+            Some(&tr(l, "ui.home.start_hint")),
+        );
+        if let Some(d) = self.start_row(ui) {
+            todo = Some(d);
+        }
+        ui.add_space(26.0);
+        section_bar(
+            ui,
+            &tr(l, "ui.home.examples"),
+            Some(&tr(l, "ui.home.examples_hint")),
+        );
+        if let Some(d) = self.examples_row(ui) {
+            todo = Some(d);
+        }
+        if !first_time {
+            ui.add_space(18.0);
+            ui.label(RichText::new(tr(l, "ui.welcome.drop")).color(t.text_faint));
+        }
+        ui.add_space(12.0);
+        todo
+    }
+
+    /// A blank project and the office's templates as compact tiles; the templates folder as
+    /// a quiet link at the end of the row.
+    fn start_row(&mut self, ui: &mut Ui) -> Option<Do> {
+        let l = self.locale;
+        let t = crate::theme::of(ui);
+        let mut todo = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+            if start_tile(
+                ui,
+                Icon::New,
+                &tr(l, "ui.home.blank"),
+                &tr(l, "ui.home.blank_desc"),
+                true,
+            )
+            .clicked()
+            {
+                todo = Some(Do::New(None));
             }
             for p in self.home.templates.clone() {
                 let name = p
                     .file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let r = start_card(ui, StartPic::Icon(Icon::Report), &name, Some(&tag), true);
-                if r.on_hover_text(tr(l, "ui.home.template_tip")).clicked() {
+                if start_tile(
+                    ui,
+                    Icon::Report,
+                    &name,
+                    &tr(l, "ui.home.template_desc"),
+                    false,
+                )
+                .on_hover_text(tr(l, "ui.home.template_tip"))
+                .clicked()
+                {
                     todo = Some(Do::New(Some(p)));
                 }
             }
-            let tag = tr(l, "ui.home.example");
+            // the office templates: set up once, then they show as tiles here
+            ui.vertical(|ui| {
+                ui.add_space(14.0);
+                let key = if self.home.prefs.templates_dir.is_none() {
+                    "ui.home.templates_pick"
+                } else {
+                    "ui.home.templates_change"
+                };
+                if ui
+                    .link(RichText::new(tr(l, key)).small())
+                    .on_hover_text(tr(l, "ui.home.templates_tip"))
+                    .clicked()
+                {
+                    todo = Some(Do::PickTemplates);
+                }
+                if let Some(d) = &self.home.prefs.templates_dir {
+                    ui.label(
+                        RichText::new(d.display().to_string())
+                            .small()
+                            .color(t.text_faint),
+                    );
+                }
+            });
+        });
+        todo
+    }
+
+    /// The examples, each with what it shows; they open unsaved.
+    fn examples_row(&mut self, ui: &mut Ui) -> Option<Do> {
+        let l = self.locale;
+        let mut todo = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
             for (i, (_, key, _)) in EXAMPLES.iter().enumerate() {
                 let tex = self.example_thumb(ui.ctx(), i);
                 let pic = tex.map_or(StartPic::Icon(Icon::Example), StartPic::Image);
-                let r = start_card(ui, pic, &tr(l, key), Some(&tag), false);
+                let desc = tr(l, &key.replace("ui.home.ex.", "ui.home.exd."));
+                let r = home_card(ui, pic, &tr(l, key), &desc, None, false);
                 if r.on_hover_text(tr(l, "ui.home.example_tip")).clicked() {
                     todo = Some(Do::Example(i));
                 }
@@ -677,7 +719,7 @@ impl StructureApp {
         ui.painter().text(
             egui::pos2(bar.left() + 14.0, bar.center().y),
             egui::Align2::LEFT_CENTER,
-            tr(l, "ui.home.recent").to_uppercase(),
+            tr(l, "ui.home.continue").to_uppercase(),
             egui::FontId::proportional(12.5),
             t.text,
         );
@@ -1087,7 +1129,7 @@ impl StructureApp {
 /// Makes an environment of one's own based on `from` in the user's environments folder, under
 /// the first free id `<from>-office`, `<from>-office-2`…: an independent copy to edit as text
 /// (served from the next start).
-fn based_on(from: &str) -> Result<PathBuf, String> {
+pub(crate) fn based_on(from: &str) -> Result<PathBuf, String> {
     use app_api::environment::files;
     let src = files::find(from).ok_or_else(|| format!("unknown environment '{from}'"))?;
     let dir = files::user_dir().ok_or("no configuration folder found: set STCAD_HOME")?;
@@ -1188,7 +1230,7 @@ fn civil(days: u64) -> (i64, u32, u32) {
 }
 
 /// Shows `path` in the system's file manager.
-fn reveal(path: &Path) {
+pub(crate) fn reveal(path: &Path) {
     #[cfg(target_os = "windows")]
     let r = std::process::Command::new("explorer")
         .arg(format!("/select,{}", path.display()))
@@ -1231,14 +1273,30 @@ fn caption(ui: &mut Ui, text: &str) {
 }
 
 /// A bordered button of the sidebar: icon, label and its shortcut at the right.
-fn side_button(ui: &mut Ui, icon: Option<Icon>, label: &str, key: Option<&str>) -> egui::Response {
+/// The `primary` one is filled with the accent colour: the screen's main action.
+fn side_button(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    key: Option<&str>,
+    primary: bool,
+) -> egui::Response {
     let t = crate::theme::of(ui);
+    let h = if primary { 40.0 } else { 34.0 };
     let (rect, r) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
     let p = ui.painter();
-    p.rect_filled(rect, 6.0, if r.hovered() { t.hover } else { t.bg_panel });
-    let border = if r.hovered() {
+    let (fill, ink) = match (primary, r.hovered()) {
+        (true, false) => (t.accent, egui::Color32::WHITE),
+        (true, true) => (t.accent.gamma_multiply(0.88), egui::Color32::WHITE),
+        (false, true) => (t.hover, t.text),
+        (false, false) => (t.bg_panel, t.text),
+    };
+    p.rect_filled(rect, 6.0, fill);
+    let border = if primary {
+        fill
+    } else if r.hovered() {
         t.border_strong
     } else {
         t.border
@@ -1250,15 +1308,13 @@ fn side_button(ui: &mut Ui, icon: Option<Icon>, label: &str, key: Option<&str>) 
         egui::StrokeKind::Inside,
     );
     let c = egui::pos2(rect.left() + 18.0, rect.center().y);
+    let mut tones = icons::Tones::of(ui.visuals(), true, false);
+    if primary {
+        tones.ink = ink;
+        tones.tint = ink;
+    }
     match icon {
-        Some(icon) => icons::paint(
-            p,
-            c,
-            icon,
-            icons::IconSize::Small,
-            icons::Tones::of(ui.visuals(), true, false),
-            None,
-        ),
+        Some(icon) => icons::paint(p, c, icon, icons::IconSize::Small, tones, None),
         None => {
             // the back arrow
             let s = egui::Stroke::new(1.6, t.text);
@@ -1271,8 +1327,8 @@ fn side_button(ui: &mut Ui, icon: Option<Icon>, label: &str, key: Option<&str>) 
         egui::pos2(rect.left() + 36.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(14.0),
-        t.text,
+        egui::FontId::proportional(if primary { 14.5 } else { 14.0 }),
+        ink,
     );
     if let Some(k) = key.filter(|k| !k.is_empty()) {
         p.text(
@@ -1280,7 +1336,11 @@ fn side_button(ui: &mut Ui, icon: Option<Icon>, label: &str, key: Option<&str>) 
             egui::Align2::RIGHT_CENTER,
             k,
             egui::FontId::proportional(11.0),
-            t.text_faint,
+            if primary {
+                ink.gamma_multiply(0.75)
+            } else {
+                t.text_faint
+            },
         );
     }
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1432,19 +1492,91 @@ fn paint_chips(ui: &Ui, area: egui::Rect, chips: &[(String, Tone)]) {
     }
 }
 
-/// A card of the Start row: a picture, its label and a small tag under it.
-fn start_card(
+/// A compact way to start: an icon on the left, a name and one line on the right.
+/// `primary`: drawn with the accent, as the first choice.
+fn start_tile(ui: &mut Ui, icon: Icon, label: &str, desc: &str, primary: bool) -> egui::Response {
+    let t = crate::theme::of(ui);
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(340.0, 64.0), egui::Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{label}. {desc}"))
+    });
+    let hovered = r.hovered();
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, if hovered { t.accent_soft } else { t.bg_input });
+    p.rect_stroke(
+        rect,
+        8.0,
+        egui::Stroke::new(
+            if hovered || primary { 1.5 } else { 1.0 },
+            if hovered || primary {
+                t.accent
+            } else {
+                t.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let badge = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 32.0, rect.center().y),
+        egui::vec2(40.0, 40.0),
+    );
+    p.rect_filled(badge, 8.0, if primary { t.accent } else { t.bg_faint });
+    let mut tones = icons::Tones::of(ui.visuals(), true, false);
+    if primary {
+        tones.ink = egui::Color32::WHITE;
+        tones.tint = egui::Color32::WHITE;
+    }
+    icons::paint(
+        p,
+        badge.center(),
+        icon,
+        icons::IconSize::Medium,
+        tones,
+        None,
+    );
+    let x = badge.right() + 12.0;
+    let clip = egui::Rect::from_min_max(
+        egui::pos2(x, rect.top()),
+        egui::pos2(rect.right() - 10.0, rect.bottom()),
+    );
+    let p = p.with_clip_rect(clip);
+    p.text(
+        egui::pos2(x, rect.top() + 14.0),
+        egui::Align2::LEFT_TOP,
+        label,
+        egui::FontId::proportional(14.0),
+        if hovered { t.accent } else { t.text },
+    );
+    let mut job = egui::text::LayoutJob::simple(
+        desc.to_string(),
+        egui::FontId::proportional(11.5),
+        t.text_weak,
+        clip.width(),
+    );
+    job.wrap.max_rows = 1;
+    let g = p.layout_job(job);
+    p.galley(egui::pos2(x, rect.top() + 34.0), g, t.text_weak);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A card to start from: a picture, its name, one line on what it is and a small tag.
+/// `dashed`: a blank start (a dashed frame around an icon).
+fn home_card(
     ui: &mut Ui,
     pic: StartPic,
     label: &str,
+    desc: &str,
     tag: Option<&str>,
     dashed: bool,
 ) -> egui::Response {
     let t = crate::theme::of(ui);
-    let size = egui::vec2(START.x, START.y + 40.0);
+    let size = egui::vec2(CARD.x, CARD.y + 62.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-    let pic_rect = egui::Rect::from_min_size(rect.min, START);
+    r.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{label}. {desc}"))
+    });
+    let pic_rect = egui::Rect::from_min_size(rect.min, CARD);
+    let hovered = r.hovered();
     match pic {
         StartPic::Image(tex) => {
             paint_backdrop(ui, pic_rect, false);
@@ -1453,7 +1585,12 @@ fn start_card(
                 .image(tex.id(), pic_rect.shrink(1.0), uv, egui::Color32::WHITE);
         }
         StartPic::Icon(icon) => {
-            ui.painter().rect_filled(pic_rect, 4.0, t.bg_faint);
+            let fill = if hovered && dashed {
+                t.accent_soft
+            } else {
+                t.bg_faint
+            };
+            ui.painter().rect_filled(pic_rect, 6.0, fill);
             icons::paint(
                 ui.painter(),
                 pic_rect.center(),
@@ -1464,15 +1601,14 @@ fn start_card(
             );
         }
     }
-    let hovered = r.hovered();
     let stroke = egui::Stroke::new(
         if hovered { 1.5 } else { 1.0 },
         if hovered {
             t.accent
         } else if dashed {
-            t.border
-        } else {
             t.border_strong
+        } else {
+            t.border
         },
     );
     if dashed && !hovered {
@@ -1487,24 +1623,37 @@ fn start_card(
             .extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 4.0));
     } else {
         ui.painter()
-            .rect_stroke(pic_rect, 4.0, stroke, egui::StrokeKind::Inside);
+            .rect_stroke(pic_rect, 6.0, stroke, egui::StrokeKind::Inside);
     }
-    let clip = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), pic_rect.bottom() + 5.0),
-        egui::vec2(START.x, 36.0),
+    // name, what it is (two lines at most), tag
+    let text = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 2.0, pic_rect.bottom() + 6.0),
+        egui::vec2(CARD.x - 4.0, 56.0),
     );
-    let g =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), t.text);
-    ui.painter()
-        .with_clip_rect(clip)
-        .galley(clip.min, g, t.text);
+    let p = ui.painter().with_clip_rect(text);
+    let name = p.layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(13.5),
+        if hovered { t.accent } else { t.text },
+    );
+    let name_h = name.size().y;
+    p.galley(text.min, name, t.text);
+    let mut job = egui::text::LayoutJob::simple(
+        desc.to_string(),
+        egui::FontId::proportional(11.5),
+        t.text_weak,
+        text.width(),
+    );
+    job.wrap.max_rows = 2;
+    let d = p.layout_job(job);
+    let d_h = d.size().y;
+    p.galley(text.min + egui::vec2(0.0, name_h + 2.0), d, t.text_weak);
     if let Some(tag) = tag {
-        ui.painter().text(
-            egui::pos2(clip.left(), clip.top() + 24.0),
-            egui::Align2::LEFT_CENTER,
+        p.text(
+            egui::pos2(text.left(), text.top() + name_h + d_h + 5.0),
+            egui::Align2::LEFT_TOP,
             tag,
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(10.5),
             t.text_faint,
         );
     }

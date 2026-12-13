@@ -41,7 +41,7 @@ pub use element::{
 };
 pub use error::BimError;
 pub use geom::{Line3, Point3, Tolerance};
-pub use grid::{GridCurve, GridNode, GridShape};
+pub use grid::{GridCurve, GridLook, GridNode, GridShape, LinePattern};
 pub use loads::{
     Approach, Combination, CombinationSettings, ExceptionalCompanions, ImposedDisplacement,
     LimitState, LoadCase, LoadCategory, LoadDirection, LoadNature, MemberLoad, MemberLoadKind,

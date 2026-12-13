@@ -664,13 +664,14 @@ impl StructureApp {
             Action::ImportUnderlay => self.import_underlay(None),
             Action::GridTool(t) => self.start_grid_tool(t),
             Action::SectorGrid => self.sector_form.open = true,
+            Action::Truss => self.open_truss(),
             Action::GridFromDxf => self.grid_from_dxf(),
             Action::Member(kind, family) => {
                 self.found_tool = None;
                 self.member_action(kind, family)
             }
             Action::Foundation(kind) => self.foundation_action(kind),
-            Action::Grids => self.grid_form.open = true,
+            Action::Grids => self.open_grid_wizard(),
             Action::Building => self.open_building(),
             Action::ThreeD => self.set_view(ViewKind::ThreeD),
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),

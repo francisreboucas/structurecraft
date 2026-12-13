@@ -1065,6 +1065,7 @@ impl StructureApp {
         };
         let mut ws_choice = self.new_workspace.clone();
         let mut quick = false;
+        let mut manage = false;
         let f = &mut self.new_form;
         let choice = dialog::show(ctx, &spec, |ui| {
             let r = dialog::field(ui, &t("ui.props.name"), None, |ui| {
@@ -1122,75 +1123,127 @@ impl StructureApp {
                 };
             }
             dialog::section(ui, &t("ui.new.region"));
+            ui.add(
+                egui::Label::new(
+                    RichText::new(t("ui.new.region_hint"))
+                        .small()
+                        .color(tk.text_weak),
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
             let gap = 10.0;
-            let margin = 10.0;
+            let margin = 12.0;
             // two equal columns spanning the dialog body
             let card_w = ((ui.available_width() - gap) / 2.0 - 2.0 * margin).floor();
-            let cards = app_api::workspace::all();
+            let all = app_api::workspace::all();
+            let (blank, cards): (Vec<_>, Vec<_>) = all.iter().partition(|w| w.id == "blank");
+            let mut card =
+                |ui: &mut Ui, w: &app_api::workspace::Workspace, width: f32, tall: bool| {
+                    let on = ws_choice == w.id;
+                    let frame = egui::Frame::new()
+                        .inner_margin(egui::Margin::same(margin as i8))
+                        .corner_radius(8)
+                        .fill(if on {
+                            tk.accent.gamma_multiply(0.12)
+                        } else {
+                            tk.bg_input
+                        })
+                        .stroke(egui::Stroke::new(
+                            if on { 1.5 } else { 1.0 },
+                            if on { tk.accent } else { tk.border },
+                        ));
+                    let r = frame
+                        .show(ui, |ui| {
+                            ui.set_width(width);
+                            if tall {
+                                ui.set_min_height(92.0);
+                            }
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    // a radio mark, so the cards read as one choice
+                                    let (rc, _) = ui.allocate_exact_size(
+                                        egui::vec2(14.0, 14.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_stroke(
+                                        rc.center(),
+                                        6.0,
+                                        egui::Stroke::new(
+                                            1.3,
+                                            if on { tk.accent } else { tk.border_strong },
+                                        ),
+                                    );
+                                    if on {
+                                        ui.painter().circle_filled(rc.center(), 3.2, tk.accent);
+                                    }
+                                    ui.label(
+                                        RichText::new(w.title_in(l.tag())).strong().color(tk.text),
+                                    );
+                                });
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(w.description_in(l.tag()))
+                                            .small()
+                                            .color(tk.text_weak),
+                                    )
+                                    .wrap(),
+                                );
+                                if w.id != "blank" {
+                                    let mut facts = format!(
+                                        "{}  ·  {}",
+                                        crate::app::home::environments::codes_text(w, l),
+                                        crate::app::home::environments::units_text(w, l)
+                                    );
+                                    if !matches!(
+                                        w.environment.origin,
+                                        app_api::environment::files::Origin::BuiltIn
+                                    ) {
+                                        facts.push_str(&format!(
+                                            "  ·  {}",
+                                            crate::app::home::environments::origin_text(w, l)
+                                        ));
+                                    }
+                                    ui.label(RichText::new(facts).small().color(if on {
+                                        tk.accent
+                                    } else {
+                                        tk.text_faint
+                                    }));
+                                }
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if r.clicked() {
+                        ws_choice = w.id.to_string();
+                    }
+                    if r.double_clicked() {
+                        ws_choice = w.id.to_string();
+                        quick = true;
+                    }
+                };
             for pair in cards.chunks(2) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for w in pair {
-                        let on = ws_choice == w.id;
-                        let frame = egui::Frame::new()
-                            .inner_margin(egui::Margin::same(margin as i8))
-                            .corner_radius(8)
-                            .fill(if on {
-                                tk.accent.gamma_multiply(0.14)
-                            } else {
-                                tk.bg_input
-                            })
-                            .stroke(egui::Stroke::new(
-                                if on { 1.5 } else { 1.0 },
-                                if on { tk.accent } else { tk.border },
-                            ));
-                        let r = frame
-                            .show(ui, |ui| {
-                                ui.set_width(card_w);
-                                ui.set_min_height(86.0);
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(w.title_in(l.tag())).strong().color(tk.text),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(w.description_in(l.tag()))
-                                                .small()
-                                                .color(tk.text_weak),
-                                        )
-                                        .wrap(),
-                                    );
-                                    let codes = if w.codes.is_empty() {
-                                        tr(l, "ui.ws.planned")
-                                    } else {
-                                        w.codes
-                                            .iter()
-                                            .map(|c| {
-                                                c.split(':').next().unwrap_or(c).to_uppercase()
-                                            })
-                                            .collect::<Vec<_>>()
-                                            .join(" · ")
-                                    };
-                                    ui.label(RichText::new(codes).small().color(if on {
-                                        tk.accent
-                                    } else {
-                                        tk.text_weak
-                                    }));
-                                });
-                            })
-                            .response
-                            .interact(egui::Sense::click())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if r.clicked() {
-                            ws_choice = w.id.to_string();
-                        }
-                        if r.double_clicked() {
-                            ws_choice = w.id.to_string();
-                            quick = true;
-                        }
+                        card(ui, w, card_w, true);
                     }
                 });
                 ui.add_space(gap - ui.spacing().item_spacing.y);
+            }
+            // no standards: for modelling and analysis only, apart from the rest
+            if let Some(w) = blank.first() {
+                ui.add_space(2.0);
+                card(ui, w, ui.available_width() - 2.0 * margin, false);
+            }
+            ui.add_space(6.0);
+            if ui
+                .link(RichText::new(t("ui.new.manage")).small())
+                .on_hover_text(t("ui.envs.open_tip"))
+                .clicked()
+            {
+                manage = true;
             }
             Footer {
                 primary: t("ui.new.submit"),
@@ -1199,12 +1252,15 @@ impl StructureApp {
                 } else {
                     Ok(())
                 },
-                note: Some(t("ui.new.note")),
+                note: None,
                 cancel: Some(t("ui.cancel")),
                 danger: false,
             }
         });
         self.new_workspace = ws_choice;
+        if manage {
+            self.home.envs_open = true;
+        }
         let choice = if quick && !self.new_form.name.trim().is_empty() {
             Choice::Primary
         } else {
@@ -1225,193 +1281,6 @@ impl StructureApp {
     }
 
     // ------------------------------------------------------------------ grid
-
-    pub(crate) fn grid_window(&mut self, ctx: &egui::Context) {
-        if !self.grid_form.open {
-            return;
-        }
-        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
-            return;
-        };
-        let l = self.locale;
-        let t = |k: &str| tr(l, k);
-        let fmt = self.fmt();
-        let mut delete = None;
-        let title = t("ui.grid.title");
-        let subtitle = t("ui.grid.subtitle");
-        let spec = Spec {
-            id: "grid-dialog",
-            title: &title,
-            subtitle: &subtitle,
-            width: 560.0,
-            modal: true,
-        };
-        let f = &mut self.grid_form;
-        let choice = dialog::show(ctx, &spec, |ui| {
-            let tk = crate::theme::of(ui);
-            let mut parsed: Vec<Result<Vec<f64>, String>> = Vec::new();
-            for (key, text, dir) in [
-                ("ui.grid.x", &mut f.x, GridDirection::X),
-                ("ui.grid.y", &mut f.y, GridDirection::Y),
-            ] {
-                let p = app_api::parse_spacing(text).map_err(|e| e.to_string());
-                let hint = match &p {
-                    Ok(v) if !v.is_empty() => Some(format!(
-                        "{}…{} · {} · {}",
-                        app_api::grid_name(dir, 0),
-                        app_api::grid_name(dir, v.len() - 1),
-                        tra(l, "ui.grid.count", &[("n", &v.len().to_string())]),
-                        fmt.quantity(Quantity::Length, v.last().copied().unwrap_or(0.0)),
-                    )),
-                    Ok(_) => None,
-                    Err(_) => None,
-                };
-                dialog::field(ui, &t(key), hint.as_deref(), |ui| {
-                    let mut edit = egui::TextEdit::singleline(text)
-                        .hint_text("0 3*6 4.5")
-                        .font(egui::TextStyle::Monospace)
-                        .margin(egui::Margin::symmetric(8, 6))
-                        .desired_width(f32::INFINITY);
-                    if p.is_err() {
-                        edit = edit.background_color(tk.error.gamma_multiply(0.15));
-                    }
-                    ui.add(edit);
-                });
-                if let Err(e) = &p {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(e).small().color(tk.error));
-                    });
-                }
-                parsed.push(p);
-            }
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t("ui.grid.help")).small().color(tk.text_weak));
-            });
-            // live preview of the new grid lines, to scale
-            dialog::section(ui, &t("ui.grid.preview"));
-            grid_preview(
-                ui,
-                parsed.first().and_then(|p| p.as_ref().ok()),
-                parsed.get(1).and_then(|p| p.as_ref().ok()),
-            );
-            if !m.grids.is_empty() {
-                dialog::section(ui, &t("ui.grid.existing"));
-                for d in [GridDirection::X, GridDirection::Y] {
-                    ui.horizontal_wrapped(|ui| {
-                        for g in m.grid_lines(d) {
-                            let text = format!(
-                                "{}  {}  ×",
-                                g.name,
-                                fmt.quantity(Quantity::Length, g.offset)
-                            );
-                            if ui
-                                .add(egui::Button::new(text).corner_radius(12))
-                                .on_hover_text(t("ui.grid.delete_hint"))
-                                .clicked()
-                            {
-                                delete = Some(g.name.clone());
-                            }
-                        }
-                    });
-                }
-            }
-            let ready = match (&parsed[0], &parsed[1]) {
-                (Err(e), _) | (_, Err(e)) => Err(e.clone()),
-                (Ok(x), Ok(y)) if x.is_empty() && y.is_empty() => Err(t("ui.grid.err.empty")),
-                _ => Ok(()),
-            };
-            Footer {
-                primary: t("ui.grid.create"),
-                ready,
-                note: None,
-                cancel: Some(t("ui.close")),
-                danger: false,
-            }
-        });
-        if let Some(name) = delete {
-            let intent = tra(l, "ui.intent.delete_grid", &[("name", &name)]);
-            self.run(&intent, vec![Command::DeleteGridLine { grid: name }]);
-        }
-        match choice {
-            Choice::Cancel => self.grid_form.open = false,
-            Choice::Primary => match app_api::grid_commands(&self.grid_form.x, &self.grid_form.y) {
-                Ok(cmds) if !cmds.is_empty() => {
-                    if self.run(&tr(l, "ui.intent.grid"), cmds) {
-                        self.grid_form.open = false;
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => self.error(e),
-            },
-            Choice::Stay => {}
-        }
-    }
-}
-
-/// Plan sketch of the grid lines being created (X lines vertical, Y lines horizontal).
-fn grid_preview(ui: &mut Ui, xs: Option<&Vec<f64>>, ys: Option<&Vec<f64>>) {
-    let tk = crate::theme::of(ui);
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 170.0), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 8.0, tk.bg_input);
-    p.rect_stroke(
-        rect,
-        8.0,
-        egui::Stroke::new(1.0, tk.border),
-        egui::StrokeKind::Inside,
-    );
-    let xs: &[f64] = xs.map_or(&[], |v| v.as_slice());
-    let ys: &[f64] = ys.map_or(&[], |v| v.as_slice());
-    let span = |v: &[f64]| v.last().copied().unwrap_or(0.0) - v.first().copied().unwrap_or(0.0);
-    let (sx, sy) = (span(xs).max(1.0), span(ys).max(1.0));
-    let inner = rect.shrink2(egui::vec2(40.0, 30.0));
-    let k = (inner.width() / sx as f32).min(inner.height() / sy as f32);
-    let origin = egui::pos2(
-        inner.center().x - sx as f32 * k / 2.0,
-        inner.center().y + sy as f32 * k / 2.0,
-    );
-    let x0 = xs.first().copied().unwrap_or(0.0);
-    let y0 = ys.first().copied().unwrap_or(0.0);
-    let (top, bottom) = (origin.y - sy as f32 * k - 12.0, origin.y + 12.0);
-    let (left, right) = (origin.x - 12.0, origin.x + sx as f32 * k + 12.0);
-    let line = egui::Stroke::new(1.0, crate::theme::scene::GRID);
-    let font = egui::FontId::proportional(10.5);
-    for (i, x) in xs.iter().enumerate() {
-        let px = origin.x + (*x - x0) as f32 * k;
-        p.line_segment([egui::pos2(px, top), egui::pos2(px, bottom)], line);
-        let c = egui::pos2(px, top - 9.0);
-        p.circle_stroke(c, 8.0, line);
-        p.text(
-            c,
-            egui::Align2::CENTER_CENTER,
-            app_api::grid_name(GridDirection::X, i),
-            font.clone(),
-            tk.text,
-        );
-    }
-    for (i, y) in ys.iter().enumerate() {
-        let py = origin.y - (*y - y0) as f32 * k;
-        p.line_segment([egui::pos2(left, py), egui::pos2(right, py)], line);
-        let c = egui::pos2(left - 9.0, py);
-        p.circle_stroke(c, 8.0, line);
-        p.text(
-            c,
-            egui::Align2::CENTER_CENTER,
-            app_api::grid_name(GridDirection::Y, i),
-            font.clone(),
-            tk.text,
-        );
-    }
-    if xs.is_empty() && ys.is_empty() {
-        p.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "—",
-            font,
-            tk.text_weak,
-        );
-    }
 }
 
 /// A polygon typed as "x,y x,y …" in user length units (`k` from SI), in m; at least three

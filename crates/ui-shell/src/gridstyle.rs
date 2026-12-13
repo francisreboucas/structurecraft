@@ -5,6 +5,32 @@ use app_api::core_bim::{GridLook, LinePattern};
 use egui::{Color32, Painter, Pos2, Shape, Stroke};
 
 /// The line's colour, or `default` when it has none.
+/// A grid crossing's name, from its lines: the numbered (X) ones first, then the lettered
+/// (Y) ones, then the free lines, as engineers write it ("2/B").
+pub fn node_name(model: &app_api::core_bim::Model, node: &app_api::core_bim::GridNode) -> String {
+    use app_api::core_bim::GridDirection;
+    let mut lines: Vec<(u8, &str)> = node
+        .lines
+        .iter()
+        .filter_map(|id| model.grids.get(id))
+        .map(|g| {
+            let rank = match (g.shape.is_some(), g.direction) {
+                (false, GridDirection::X) => 0,
+                (false, GridDirection::Y) => 1,
+                (true, _) => 2,
+            };
+            (rank, g.name.as_str())
+        })
+        .collect();
+    lines.sort();
+    lines.dedup_by(|a, b| a.1 == b.1);
+    lines.iter().map(|l| l.1).collect::<Vec<_>>().join("/")
+}
+
+/// How near (px) the pointer must come to a grid crossing for it to take the snap, ahead of
+/// every other point: the crossings are the main reference of every view.
+pub const NODE_SNAP_PX: f32 = 18.0;
+
 pub fn color(look: &GridLook, default: Color32) -> Color32 {
     look.color
         .map_or(default, |[r, g, b]| Color32::from_rgb(r, g, b))

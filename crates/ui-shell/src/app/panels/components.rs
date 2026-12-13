@@ -1033,6 +1033,7 @@ impl StructureApp {
             .get("at")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or(MemberEnd::End);
+        self.roof_tool = None;
         self.comp_tool = Some(ComponentTool {
             item,
             spec,

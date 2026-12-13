@@ -691,8 +691,8 @@ fn is_normal(d: &PanelLoadDirection) -> bool {
     *d == PanelLoadDirection::Normal
 }
 
-/// A load on a slab or a wall (RFC 0008). `points` are panel coordinates in metres: `[x, y]`
-/// in plan for a slab, `[s, z]` for a wall (`s` along its base line from its start, `z` the
+/// A load on a slab, a wall (RFC 0008) or a roof (RFC 0015). `points` are panel coordinates in
+/// metres: `[x, y]` in plan for a slab or a roof, `[s, z]` for a wall (`s` along its base line from its start, `z` the
 /// elevation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PanelLoad {
@@ -721,6 +721,10 @@ pub struct PanelLoad {
     /// minus the −z face for a wall.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dt_t: f64,
+    /// On a roof (RFC 0015): a load in a global direction given per plan area or plan length
+    /// (the roof live load), turned by the roof into its sloped area.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub projected: bool,
 }
 
 impl PanelLoad {
@@ -740,6 +744,7 @@ impl PanelLoad {
             z0: None,
             dt: 0.0,
             dt_t: 0.0,
+            projected: false,
         }
     }
 

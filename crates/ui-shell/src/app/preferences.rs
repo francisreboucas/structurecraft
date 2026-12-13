@@ -161,13 +161,15 @@ impl StructureApp {
         }
         let mut out = Out::Stay;
         let section = dialog.section;
-        let r = egui::Modal::new(egui::Id::new("preferences"))
+        let id = egui::Id::new("preferences");
+        let r = egui::Modal::new(id)
+            .area(dialog::movable_area(ctx, id))
             .frame(frame)
             .backdrop_color(crate::theme::overlay::BACKDROP)
             .show(ctx, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                settings::sidebar_layout(ui, &t("ui.pref.title"), HEIGHT, |ui, pane| {
+                settings::sidebar_layout(ui, id, &t("ui.pref.title"), HEIGHT, |ui, pane| {
                     if pane == Pane::Sidebar {
                         for s in Section::ALL {
                             if settings::nav_item(ui, s.icon(), &t(s.label()), dialog.section == s)

@@ -908,6 +908,7 @@ fn loads_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             false,
             Action::SupportDisplacement,
         )];
+        entries.push((Icon::Roof, t("ui.rb.roof_wind"), s, false, Action::RoofWind));
         if st.nbr8681 {
             entries.push((
                 Icon::Combinations,
@@ -947,6 +948,20 @@ fn material_group(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Opt
     };
     group(ui, &t(caption), None, |ui| {
         for &(icon, key, kind) in kinds {
+            if kind == MemberKind::Brace {
+                // the bracing patterns: a menu under the button, so they are found
+                let r = big_ex(ui, icon, None, &t(key), s, false, true);
+                egui::Popup::menu(&r).show(|ui| {
+                    ui.set_min_width(240.0);
+                    for p in crate::bracing::BracePattern::ALL {
+                        if ui.button(t(p.key())).clicked() {
+                            *out = Some(Action::Brace(p));
+                            ui.close();
+                        }
+                    }
+                });
+                continue;
+            }
             fire(
                 big(ui, icon, None, &t(key), s, false),
                 Action::Member(kind, family),
@@ -957,6 +972,11 @@ fn material_group(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Opt
             fire(
                 big(ui, Icon::Truss, None, &t("ui.rb.truss"), s, false),
                 Action::Truss,
+                out,
+            );
+            fire(
+                big(ui, Icon::Roof, None, &t("ui.rb.roof"), s, false),
+                Action::Roof,
                 out,
             );
         }
@@ -1250,32 +1270,38 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         );
     });
     group(ui, &t("ui.ribbon.group.display"), None, |ui| {
-        checks(
-            ui,
-            vec![
-                (t("ui.view.grid"), s, st.view.show_grid, Action::ToggleGrid),
-                (
-                    t("ui.view.loads"),
-                    s,
-                    st.view.show_loads,
-                    Action::ToggleLoads,
-                ),
-                (
-                    t("ui.view.labels"),
-                    s,
-                    st.view.show_labels,
-                    Action::ToggleLabels,
-                ),
-                (t("ui.view.detailed"), s, st.detailed, Action::ToggleDetail),
-                (
-                    t("ui.view.rebar"),
-                    s,
-                    st.view.show_rebar,
-                    Action::ToggleRebar,
-                ),
-            ],
-            out,
-        );
+        let mut rows = vec![
+            (t("ui.view.grid"), s, st.view.show_grid, Action::ToggleGrid),
+            (
+                t("ui.view.loads"),
+                s,
+                st.view.show_loads,
+                Action::ToggleLoads,
+            ),
+            (
+                t("ui.view.labels"),
+                s,
+                st.view.show_labels,
+                Action::ToggleLabels,
+            ),
+            (t("ui.view.detailed"), s, st.detailed, Action::ToggleDetail),
+            (
+                t("ui.view.rebar"),
+                s,
+                st.view.show_rebar,
+                Action::ToggleRebar,
+            ),
+            (
+                t("ui.view.connections"),
+                s,
+                st.view.show_connections,
+                Action::ToggleConnections,
+            ),
+        ];
+        // three rows a column, as the ribbon's height holds
+        let rest = rows.split_off(3);
+        checks(ui, rows, out);
+        checks(ui, rest, out);
         color_menu(ui, st, out);
         fire(
             big(

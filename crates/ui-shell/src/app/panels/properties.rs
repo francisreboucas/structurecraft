@@ -634,6 +634,11 @@ impl StructureApp {
     }
 
     pub(crate) fn properties(&mut self, ui: &mut Ui) {
+        // the roof tool shows its span and what to click
+        if self.roof_tool.is_some() && matches!(self.tool, Tool::Place(_)) && self.session.is_some()
+        {
+            return self.roof_settings(ui);
+        }
         // a component tool shows its picks and parameters
         if self.comp_tool.is_some() && self.session.is_some() {
             return self.component_settings(ui);
@@ -745,6 +750,7 @@ impl StructureApp {
 
         let mut open_type = false;
         let mut assign = false;
+        let mut open_panel: Option<Id> = None;
         let mut cmds: Vec<(String, Command)> = vec![];
         if self.rename_buf.0 != Some(id) {
             self.rename_buf = (Some(id), e.name.clone().unwrap_or_default());
@@ -1415,9 +1421,93 @@ impl StructureApp {
                     }
                 }
 
+                // ---- roof (RFC 0015): how it spans, its slope and area, a load
+                if let ElementKind::Roof { outline, span } = &e.kind {
+                    let cat = tr(l, "ui.roof.title");
+                    if filter.shows(&cat, &[]) {
+                        category(ui, "roof", &cat, true, filter.active(), |ui| {
+                            label(ui, &tr(l, "ui.roof.span"));
+                            let current = super::SpanChoice::of(*span);
+                            let mut chosen = current;
+                            egui::ComboBox::from_id_salt("roof-span-props")
+                                .width(value_width(ui))
+                                .selected_text(match current {
+                                    Some(c) => tr(
+                                        l,
+                                        super::SpanChoice::ALL
+                                            .iter()
+                                            .find(|x| x.0 == c)
+                                            .map_or("", |x| x.1),
+                                    ),
+                                    None => tr(l, "ui.roof.span.custom"),
+                                })
+                                .show_ui(ui, |ui| {
+                                    for (c, k) in super::SpanChoice::ALL {
+                                        ui.selectable_value(&mut chosen, Some(c), tr(l, k));
+                                    }
+                                });
+                            if chosen != current
+                                && let Some(c) = chosen
+                            {
+                                cmds.push((
+                                    tra(l, "ui.intent.roof_span", &[("element", &e.label())]),
+                                    Command::SetRoof {
+                                        element: id.to_string(),
+                                        outline: None,
+                                        span: Some(c.span()),
+                                    },
+                                ));
+                            }
+                            ui.end_row();
+                            if let Some(plane) = app_api::core_bim::RoofPlane::of(outline) {
+                                let plan: Vec<[f64; 2]> =
+                                    outline.iter().map(|p| [p.x, p.y]).collect();
+                                let n = plan.len();
+                                let area = (0..n)
+                                    .map(|i| {
+                                        let (a, b) = (plan[i], plan[(i + 1) % n]);
+                                        a[0] * b[1] - b[0] * a[1]
+                                    })
+                                    .sum::<f64>()
+                                    .abs()
+                                    / 2.0;
+                                label(ui, &tr(l, "ui.roof.slope"));
+                                value(
+                                    ui,
+                                    format!(
+                                        "{}° · {} %",
+                                        f.number(plane.slope().to_degrees(), 1),
+                                        f.number(plane.gx.hypot(plane.gy) * 100.0, 1)
+                                    ),
+                                );
+                                ui.end_row();
+                                label(ui, &tr(l, "ui.roof.area"));
+                                value(
+                                    ui,
+                                    tra(
+                                        l,
+                                        "ui.roof.area_value",
+                                        &[
+                                            ("area", &f.number(area * plane.stretch(), 2)),
+                                            ("plan", &f.number(area, 2)),
+                                        ],
+                                    ),
+                                );
+                                ui.end_row();
+                            }
+                            label(ui, "");
+                            if ui.button(tr(l, "ui.roof.add_load")).clicked() {
+                                open_panel = Some(id);
+                            }
+                            ui.end_row();
+                        });
+                    }
+                }
+
                 // ---- loads
                 let cat = tr(l, "ui.props.loads");
-                if (e.axis().is_some() || matches!(e.kind, ElementKind::Slab { .. }))
+                if (e.axis().is_some()
+                    || matches!(e.kind, ElementKind::Slab { .. } | ElementKind::Roof { .. }))
                     && filter.shows(&cat, &[])
                 {
                     category(ui, "loads", &cat, false, filter.active(), |ui| {
@@ -1501,6 +1591,9 @@ impl StructureApp {
 
         for (intent, c) in cmds {
             self.run(&intent, vec![c]);
+        }
+        if let Some(id) = open_panel {
+            self.open_panel_form(id);
         }
         let ctx = ui.ctx().clone();
         if assign {

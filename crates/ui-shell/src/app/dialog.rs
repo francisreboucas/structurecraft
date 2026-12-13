@@ -125,7 +125,9 @@ pub(crate) fn show(
         footer_ready = footer.ready.clone();
     };
     let top = if spec.modal {
-        let r = egui::Modal::new(egui::Id::new(spec.id))
+        let id = egui::Id::new(spec.id);
+        let r = egui::Modal::new(id)
+            .area(movable_area(ctx, id))
             .frame(frame(ctx))
             .backdrop_color(crate::theme::overlay::BACKDROP)
             .show(ctx, content);
@@ -137,7 +139,13 @@ pub(crate) fn show(
             .resizable(false)
             .collapsible(false)
             .frame(frame(ctx))
-            .default_pos(ctx.content_rect().left_top() + egui::vec2(320.0, 190.0))
+            // moved by its header like the modal dialogs, from where it opens
+            .movable(false)
+            .current_pos(
+                ctx.content_rect().left_top()
+                    + egui::vec2(320.0, 190.0)
+                    + drag_offset(ctx, egui::Id::new(spec.id)),
+            )
             .show(ctx, content);
         // a modal dialog over it takes the keyboard
         ctx.memory(|m| m.top_modal_layer()).is_none()
@@ -161,10 +169,53 @@ pub(crate) fn show(
     choice
 }
 
-/// Title, muted subtitle, close button, and a line under them. Returns true when × was clicked.
+/// Where dialog `id` was dragged to, from where it opens; it opens there again (zero) when it
+/// was not shown the frame before.
+pub(crate) fn drag_offset(ctx: &egui::Context, id: egui::Id) -> egui::Vec2 {
+    let now = ctx.cumulative_frame_nr();
+    match ctx.data(|d| d.get_temp::<(egui::Vec2, u64)>(id.with("drag"))) {
+        Some((v, seen)) if seen + 1 >= now => v,
+        _ => egui::Vec2::ZERO,
+    }
+}
+
+/// The area of modal dialog `id`: centred, then wherever it was dragged.
+pub(crate) fn movable_area(ctx: &egui::Context, id: egui::Id) -> egui::Area {
+    egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, drag_offset(ctx, id))
+}
+
+/// Lets dialog `id` be dragged by `rect`, as a window by its title bar. Call it every frame
+/// the dialog shows, before the widgets on `rect` (they keep their clicks).
+pub(crate) fn drag_handle(ui: &mut Ui, id: egui::Id, rect: egui::Rect) {
+    let r = ui.interact(rect, id.with("drag-handle"), egui::Sense::drag());
+    if r.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    } else if r.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    let ctx = ui.ctx().clone();
+    let mut offset = drag_offset(&ctx, id);
+    if r.dragged() {
+        // the title stays on the screen
+        let half = ctx.content_rect().size() / 2.0;
+        let room = egui::vec2(60.0, 40.0);
+        offset = (offset + r.drag_delta()).clamp(-half + room, half - room);
+    }
+    let now = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(id.with("drag"), (offset, now)));
+}
+
+/// Title, muted subtitle, close button, and a line under them; the dialog is dragged by it.
+/// Returns true when × was clicked.
 fn header(ui: &mut Ui, spec: &Spec) -> bool {
     let t = crate::theme::of(ui);
     let mut close = false;
+    // the handle is last frame's header (its height is known once laid out)
+    let id = egui::Id::new(spec.id);
+    let rect_key = id.with("header-rect");
+    let last = ui.data(|d| d.get_temp::<egui::Rect>(rect_key));
+    let guess = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), 48.0));
+    drag_handle(ui, id, last.unwrap_or(guess));
     let shown = egui::Frame::new()
         .inner_margin(egui::Margin {
             left: PAD,
@@ -194,6 +245,7 @@ fn header(ui: &mut Ui, spec: &Spec) -> bool {
             });
         });
     let r = shown.response.rect;
+    ui.data_mut(|d| d.insert_temp(rect_key, r));
     ui.painter()
         .hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, t.border));
     close

@@ -271,6 +271,8 @@ pub struct ViewOptions {
     pub show_grid: bool,
     /// Draw the bars of concrete elements, the concrete see-through (RFC 0011 §8).
     pub show_rebar: bool,
+    /// Draw the connections: their plates and bolts, or the marker of those without pieces.
+    pub show_connections: bool,
 }
 
 impl Default for ViewOptions {
@@ -282,7 +284,52 @@ impl Default for ViewOptions {
             show_labels: true,
             show_grid: true,
             show_rebar: false,
+            show_connections: true,
         }
+    }
+}
+
+/// Members shorter than this on screen (px) carry no hinge rings and no name, unless selected:
+/// they show as one zooms in.
+const HINGE_MIN_PX: f32 = 160.0;
+const LABEL_MIN_PX: f32 = 36.0;
+/// How near (px) a click must land to a connection's marker to pick it.
+const CONNECTION_PICK_PX: f32 = 9.0;
+
+/// The spots the texts over the view already hold: a text that would cover another is left
+/// out, so names and load values never pile up into an unreadable heap. The first placed wins.
+#[derive(Default)]
+struct FreeSpots(std::cell::RefCell<Vec<Rect>>);
+
+impl FreeSpots {
+    /// Takes `r` if nothing placed is there (with a small gap).
+    fn take(&self, r: Rect) -> bool {
+        let mut v = self.0.borrow_mut();
+        let around = r.expand(2.0);
+        if v.iter().any(|o| o.intersects(around)) {
+            return false;
+        }
+        v.push(r);
+        true
+    }
+
+    /// `painter.text`, unless the spot is taken.
+    fn text(
+        &self,
+        painter: &egui::Painter,
+        pos: Pos2,
+        align: Align2,
+        text: impl ToString,
+        font: FontId,
+        color: Color32,
+    ) -> bool {
+        let g = painter.layout_no_wrap(text.to_string(), font, color);
+        let r = align.anchor_size(pos, g.size());
+        if !self.take(r) {
+            return false;
+        }
+        painter.galley(r.min, g, color);
+        true
     }
 }
 
@@ -320,6 +367,8 @@ pub struct PlaceTool {
     pub column_spans: Vec<(f64, f64, f64)>,
     /// A brace pattern and the corners of its panel picked so far.
     pub brace: Option<(crate::bracing::BracePattern, Vec<[f64; 3]>)>,
+    /// The roof tool's corners so far (RFC 0015).
+    pub roof: Option<Vec<[f64; 3]>>,
 }
 
 #[derive(Default, Clone)]
@@ -595,8 +644,11 @@ pub fn show(
         );
     }
 
-    // ---- hinges: a ring near each released end
-    for e in model.elements.values() {
+    // ---- hinges: a ring near each released end. Each stands for the connection at that end
+    // (when the model has one): a click on it selects the connection, and they hide with it.
+    let end_connections = connections_by_end(model);
+    let mut markers: Vec<(Id, Pos2)> = vec![];
+    for e in model.elements.values().filter(|_| opts.show_connections) {
         let (Some(axis), rel) = (e.axis(), e.releases()) else {
             continue;
         };
@@ -605,21 +657,36 @@ pub fn show(
         }
         let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
         let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
+        // a ring on a member a few pixels long only adds noise: they show as one zooms in
+        let on_screen = match (pr.project(a), pr.project(b)) {
+            (Some((pa, _)), Some((pb, _))) => pa.distance(pb),
+            _ => 0.0,
+        };
+        if on_screen < HINGE_MIN_PX && !scene.selection.contains(&e.id) {
+            continue;
+        }
         let l = b.sub(a).len().max(1e-9);
         let inset = (0.25 / l).min(0.2);
-        for (end, t) in [(rel.start, inset), (rel.end, 1.0 - inset)] {
+        for (k, end, t) in [(0usize, rel.start, inset), (1, rel.end, 1.0 - inset)] {
             if end.is_rigid() {
                 continue;
             }
             if let Some((p, _)) = pr.project(a.add(b.sub(a).mul(t))) {
-                painter.circle(p, 4.5, NODE_FILL, Stroke::new(1.6, INK));
+                let conn = end_connections.get(&(e.id, k)).copied();
+                if let Some(c) = conn {
+                    markers.push((c, p));
+                }
+                if conn.is_some_and(|c| scene.selection.contains(&c)) {
+                    painter.circle(p, 6.5, SELECTED, Stroke::new(2.0, INK));
+                } else {
+                    painter.circle(p, 4.5, NODE_FILL, Stroke::new(1.6, INK));
+                }
             }
         }
     }
 
     // ---- connections without pieces to draw: a diamond near the connected end
-    let mut markers: Vec<(Id, Pos2)> = vec![];
-    for e in model.elements.values() {
+    for e in model.elements.values().filter(|_| opts.show_connections) {
         let app_api::core_bim::ElementKind::Connection {
             members, params, ..
         } = &e.kind
@@ -787,6 +854,8 @@ pub fn show(
 
     // ---- loads and marks
     let shown = scene.ghost.unwrap_or(model);
+    // texts over the view take a free spot or are left out, so they never pile up
+    let free = FreeSpots::default();
     if opts.show_loads {
         let case_color = |case: &str| match case {
             "G" => LOAD_DEAD,
@@ -812,7 +881,8 @@ pub fn show(
             let unit = V3::new(u[0], u[1], u[2]);
             let s = Stroke::new(1.2, col);
             let text = |p: Pos2, label: String| {
-                painter.text(
+                free.text(
+                    &painter,
                     p + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
                     format!("{} {label}", l.case),
@@ -886,7 +956,8 @@ pub fn show(
                 MemberLoadKind::Temperature => {
                     // a small "ΔT" at mid-member
                     if let Some((p, _)) = pr.project(at(length / 2.0)) {
-                        painter.text(
+                        free.text(
+                            &painter,
                             p + Vec2::new(0.0, -4.0),
                             Align2::CENTER_BOTTOM,
                             "ΔT",
@@ -910,7 +981,15 @@ pub fn show(
                 ElementKind::Slab { outline, .. } => (outline.first().map(|p| p.z), None),
                 _ => (None, WallFrame::of(e)),
             };
+            // a roof (RFC 0015): plan points on its plane, `normal` pressing on its top face
+            let roof = match &e.kind {
+                ElementKind::Roof { outline, .. } => app_api::core_bim::RoofPlane::of(outline),
+                _ => None,
+            };
             let to3 = |p: [f64; 2]| -> V3 {
+                if let Some(r) = roof {
+                    return V3::new(p[0], p[1], r.z(p[0], p[1]));
+                }
                 match (slab_z, wall) {
                     (Some(z), _) => V3::new(p[0], p[1], z),
                     (_, Some(w)) => {
@@ -921,6 +1000,10 @@ pub fn show(
                 }
             };
             let normal = match wall {
+                _ if roof.is_some() => {
+                    let n = roof.map(|r| r.normal).unwrap_or([0.0, 0.0, 1.0]);
+                    V3::new(-n[0], -n[1], -n[2])
+                }
                 Some(w) => {
                     let n = w.normal();
                     V3::new(n[0], n[1], n[2])
@@ -938,7 +1021,8 @@ pub fn show(
             let col = case_color(&l.case);
             let s = Stroke::new(1.2, col);
             let text = |p: Pos2, label: String| {
-                painter.text(
+                free.text(
+                    &painter,
                     p + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
                     format!("{} {label}", l.case),
@@ -1086,7 +1170,8 @@ pub fn show(
                 }
                 PanelLoadKind::Temperature => {
                     if let Some((p, _)) = pr.project(to3(centre)) {
-                        painter.text(
+                        free.text(
+                            &painter,
                             p + Vec2::new(0.0, -4.0),
                             Align2::CENTER_BOTTOM,
                             format!("{} ΔT", l.case),
@@ -1131,7 +1216,8 @@ pub fn show(
             if m.len() > 0.0
                 && let Some(p) = moment_arc(&painter, &pr, at, m.norm(), col)
             {
-                painter.text(
+                free.text(
+                    &painter,
                     p + Vec2::new(0.0, -3.0),
                     Align2::CENTER_BOTTOM,
                     format!(
@@ -1150,7 +1236,8 @@ pub fn show(
                 (pr.project(at.sub(f.norm().mul(1.2))), pr.project(at))
             {
                 painter.arrow(p, q - p, Stroke::new(2.2, col));
-                painter.text(
+                free.text(
+                    &painter,
                     p + Vec2::new(0.0, -4.0),
                     Align2::CENTER_BOTTOM,
                     format!(
@@ -1167,6 +1254,8 @@ pub fn show(
     if opts.show_labels {
         // a component is labelled once, by its mark, on its first member
         let mut labelled: BTreeSet<String> = BTreeSet::new();
+        // (selected, depth, where, name)
+        let mut wanted: Vec<(bool, f64, Pos2, String)> = vec![];
         for e in shown.elements.values() {
             let (Some(axis), Some(name)) = (e.axis(), e.name.as_ref()) else {
                 continue;
@@ -1178,15 +1267,27 @@ pub fn show(
                 Some(c) => c,
                 None => name.clone(),
             };
-            let name = &name;
-            let m = V3::new(
-                (axis.start.x + axis.end.x) / 2.0,
-                (axis.start.y + axis.end.y) / 2.0,
-                (axis.start.z + axis.end.z) / 2.0,
-            );
-            if let Some((p, _)) = pr.project(m) {
-                let galley = painter.layout_no_wrap(name.clone(), FontId::proportional(12.0), INK);
-                let r = Rect::from_center_size(p, galley.size() + Vec2::new(8.0, 2.0));
+            let a = V3::new(axis.start.x, axis.start.y, axis.start.z);
+            let b = V3::new(axis.end.x, axis.end.y, axis.end.z);
+            let selected = scene.selection.contains(&e.id);
+            let (Some((pa, _)), Some((pb, _)), Some((p, depth))) = (
+                pr.project(a),
+                pr.project(b),
+                pr.project(a.add(b.sub(a).mul(0.5))),
+            ) else {
+                continue;
+            };
+            // a member too short on screen to carry a name is left for the zoom
+            if pa.distance(pb) < LABEL_MIN_PX && !selected {
+                continue;
+            }
+            wanted.push((selected, depth, p, name));
+        }
+        wanted.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.total_cmp(&y.1)));
+        for (_, _, p, name) in wanted {
+            let galley = painter.layout_no_wrap(name, FontId::proportional(12.0), INK);
+            let r = Rect::from_center_size(p, galley.size() + Vec2::new(8.0, 2.0));
+            if free.take(r) {
                 painter.rect_filled(r, 3.0, LABEL_BG);
                 painter.galley(r.min + Vec2::new(4.0, 1.0), galley, INK);
             }
@@ -1213,9 +1314,27 @@ pub fn show(
         let hover = resp
             .hover_pos()
             .and_then(|pos| snap_to_guides(&pr, model, &guides, pos));
-        if let Some(h) = hover {
+        // the grid's crossings, the main reference points, show while placing
+        for (p, _) in level_nodes(model, &guides) {
+            if let Some((s, _)) = pr.project(p) {
+                painter.circle_stroke(s, 3.0, Stroke::new(1.0, GRID.gamma_multiply(0.8)));
+            }
+        }
+        if let Some((h, node)) = hover {
             out.hover = Some([h.x, h.y, h.z]);
-            draw_placement(&painter, &pr, tool, h, scene.fmt);
+            let on_node = node.is_some();
+            if let (Some(name), Some((s, _))) = (node, pr.project(h)) {
+                crate::view2d::node_mark(&painter, s, &name);
+            }
+            draw_placement(&painter, &pr, tool, h, on_node, scene.fmt);
+            if let Some(pts) = &tool.roof {
+                crate::view2d::roof_outline_preview(
+                    &painter,
+                    &|p| pr.project(V3::new(p[0], p[1], p[2])).map(|s| s.0),
+                    pts,
+                    Some([h.x, h.y, h.z]),
+                );
+            }
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         }
         if resp.clicked_by(PointerButton::Primary) {
@@ -1296,6 +1415,15 @@ pub fn show(
                 best = Some((0.0, 0.0, id));
             }
         }
+        // a connection's marker is drawn over everything: within reach it takes the click
+        if let Some((id, _)) = markers
+            .iter()
+            .map(|(id, p)| (*id, p.distance(pos)))
+            .filter(|(_, d)| *d <= CONNECTION_PICK_PX)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        {
+            best = Some((0.0, 0.0, id));
+        }
         if secondary {
             out.context = Some(best.map(|b| b.2));
         } else {
@@ -1304,6 +1432,32 @@ pub fn show(
     }
     out.response = Some(resp);
     out
+}
+
+/// Each connection by the member end it sits at: (its first member, 0 start / 1 end).
+fn connections_by_end(model: &Model) -> std::collections::HashMap<(Id, usize), Id> {
+    use app_api::steel_domain::connection::{ConnectionSpec, MemberEnd};
+    let mut map = std::collections::HashMap::new();
+    for e in model.elements.values() {
+        let app_api::core_bim::ElementKind::Connection {
+            members, params, ..
+        } = &e.kind
+        else {
+            continue;
+        };
+        let (Some(m), Ok(spec)) = (members.first(), ConnectionSpec::from_params(params)) else {
+            continue;
+        };
+        let Some(axis) = model.elements.get(m).and_then(|m| m.axis()) else {
+            continue;
+        };
+        let k = match spec.end(axis.start.z, axis.end.z) {
+            MemberEnd::Start => 0,
+            MemberEnd::End => 1,
+        };
+        map.entry((*m, k)).or_insert(e.id);
+    }
+    map
 }
 
 /// The points of an element a selection window looks at, and whether they close a polygon
@@ -1315,7 +1469,7 @@ fn window_points(e: &app_api::core_bim::Element) -> (Vec<V3>, bool) {
         K::Member { axis, .. } | K::StripFooting { axis, .. } => {
             (vec![v(&axis.start), v(&axis.end)], false)
         }
-        K::Slab { outline, .. } | K::Plate { outline, .. } => {
+        K::Slab { outline, .. } | K::Plate { outline, .. } | K::Roof { outline, .. } => {
             (outline.iter().map(v).collect(), true)
         }
         K::Footing { position, .. } | K::PileCap { position, .. } => (vec![v(position)], false),
@@ -1453,18 +1607,38 @@ impl Guides {
 const SNAP_POINT_PX: f32 = 14.0;
 const SNAP_LINE_PX: f32 = 8.0;
 
-/// The point the pointer snaps to: a grid crossing on a level or a member end (the nearest
-/// within 14 px), else a point along a grid line on a level (within 8 px, rounded to 5 cm along
-/// it). Nothing away from the guides: in 3D a free point has no depth.
-fn snap_to_guides(pr: &Projector, model: &Model, g: &Guides, pos: Pos2) -> Option<V3> {
-    let mut points: Vec<V3> = vec![];
+/// The grid's crossings on every level (each line only between its levels), with their names.
+fn level_nodes(model: &Model, g: &Guides) -> Vec<(V3, String)> {
+    let mut v = vec![];
     for &z in &g.zs {
-        for &x in &g.gx {
-            for &y in &g.gy {
-                points.push(V3::new(x, y, z));
-            }
+        for n in model.grid_nodes_at(z) {
+            let name = crate::gridstyle::node_name(model, &n);
+            v.push((V3::new(n.at[0], n.at[1], z), name));
         }
     }
+    v
+}
+
+/// The point the pointer snaps to, and the grid crossing's name when it is one. The grid's
+/// crossings on the levels come first (within 18 px they win over any nearer point); then a
+/// member end (the nearest within 14 px); else a point along a grid line on a level (within
+/// 8 px, rounded to 5 cm along it). Nothing away from the guides: in 3D a free point has no
+/// depth.
+fn snap_to_guides(
+    pr: &Projector,
+    model: &Model,
+    g: &Guides,
+    pos: Pos2,
+) -> Option<(V3, Option<String>)> {
+    let node = level_nodes(model, g)
+        .into_iter()
+        .filter_map(|(p, n)| pr.project(p).map(|(s, d)| (p, n, s.distance(pos), d)))
+        .filter(|(.., px, _)| *px <= crate::gridstyle::NODE_SNAP_PX)
+        .min_by(|a, b| a.2.total_cmp(&b.2).then(a.3.total_cmp(&b.3)));
+    if let Some((p, name, ..)) = node {
+        return Some((p, Some(name)));
+    }
+    let mut points: Vec<V3> = vec![];
     for e in model.elements.values() {
         if let Some(a) = e.axis() {
             points.push(V3::new(a.start.x, a.start.y, a.start.z));
@@ -1477,7 +1651,7 @@ fn snap_to_guides(pr: &Projector, model: &Model, g: &Guides, pos: Pos2) -> Optio
         .filter(|(_, px, _)| *px <= SNAP_POINT_PX)
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
     if let Some((p, _, _)) = best {
-        return Some(p);
+        return Some((p, None));
     }
     // along a grid line: the point of the line closest to the pointer's ray
     let (o, d) = pr.ray(pos);
@@ -1507,17 +1681,27 @@ fn snap_to_guides(pr: &Projector, model: &Model, g: &Guides, pos: Pos2) -> Optio
             }
         }
     }
-    found.map(|(_, p)| p)
+    found.map(|(_, p)| (p, None))
 }
 
 /// The snapped point and what the next click would place: a column's axis between its levels,
 /// or the line from the first point of a beam or brace, with its length.
-fn draw_placement(painter: &egui::Painter, pr: &Projector, tool: &PlaceTool, h: V3, f: &Formatter) {
+fn draw_placement(
+    painter: &egui::Painter,
+    pr: &Projector,
+    tool: &PlaceTool,
+    h: V3,
+    on_node: bool,
+    f: &Formatter,
+) {
     let Some((c, _)) = pr.project(h) else { return };
-    let thin = Stroke::new(1.0, SNAP);
-    painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
-    painter.line_segment([c - Vec2::new(10.0, 0.0), c + Vec2::new(10.0, 0.0)], thin);
-    painter.line_segment([c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)], thin);
+    // a grid crossing has its own target (see `view2d::node_mark`)
+    if !on_node {
+        let thin = Stroke::new(1.0, SNAP);
+        painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+        painter.line_segment([c - Vec2::new(10.0, 0.0), c + Vec2::new(10.0, 0.0)], thin);
+        painter.line_segment([c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)], thin);
+    }
     let segment = |a: V3, b: V3| {
         if let (Some((pa, _)), Some((pb, _))) = (pr.project(a), pr.project(b)) {
             painter.line_segment([pa, pb], Stroke::new(2.0, SNAP));
@@ -2220,12 +2404,13 @@ mod tests {
         // a crossing of the upper level
         let c = V3::new(6.0, 5.0, 3.0);
         let (at, _) = pr.project(c).unwrap();
-        let hit = snap_to_guides(&pr, m, &g, at + Vec2::new(3.0, 2.0)).unwrap();
+        let (hit, name) = snap_to_guides(&pr, m, &g, at + Vec2::new(3.0, 2.0)).unwrap();
+        assert!(name.is_some(), "a crossing is named");
         assert!(hit.sub(c).len() < 1e-9, "{hit:?}");
         // along grid line 1 on the upper level, halfway between A and B
         let mid = V3::new(0.0, 2.5, 3.0);
         let (at, _) = pr.project(mid).unwrap();
-        let hit = snap_to_guides(&pr, m, &g, at).unwrap();
+        let (hit, _) = snap_to_guides(&pr, m, &g, at).unwrap();
         assert!(hit.x.abs() < 1e-9 && (hit.z - 3.0).abs() < 1e-9, "{hit:?}");
         assert!((hit.y - 2.5).abs() <= 0.05 + 1e-9, "{hit:?}");
         assert!(((hit.y * 20.0).round() - hit.y * 20.0).abs() < 1e-9);

@@ -24,6 +24,7 @@ pub mod colors {
     pub const SITE_WELD: [u8; 3] = [95, 40, 30];
     pub const ANCHOR: [u8; 3] = [95, 100, 110];
     pub const PANEL: [u8; 3] = [208, 214, 220];
+    pub const ROOF: [u8; 3] = [120, 160, 200];
     /// Reinforcement by role (RFC 0011 §8): main bars, top bars, stirrups and ties, starter
     /// bars, mesh.
     pub const REBAR_MAIN: [u8; 3] = [196, 64, 52];
@@ -87,6 +88,7 @@ pub fn category(e: &Element) -> Category {
         }
         ElementKind::Plate { .. } => Category::Plate,
         ElementKind::Connection { .. } => Category::Connection,
+        ElementKind::Roof { .. } => Category::Roof,
     }
 }
 
@@ -536,6 +538,21 @@ pub fn element_solids(model: &Model, e: &Element) -> Vec<Solid> {
     match &e.kind {
         ElementKind::Member { .. } => member_solid(model, e).into_iter().collect(),
         ElementKind::Connection { .. } => connection_solids(model, e),
+        ElementKind::Roof { outline, .. } => {
+            // a thin see-through sheet on the roof's plane, its top face upward
+            let mut pts: Vec<DVec3> = outline.iter().map(|p| DVec3::new(p.x, p.y, p.z)).collect();
+            let plan: Vec<DVec2> = pts.iter().map(|p| DVec2::new(p.x, p.y)).collect();
+            let area2: f64 = (0..plan.len())
+                .map(|i| plan[i].perp_dot(plan[(i + 1) % plan.len()]))
+                .sum();
+            if area2 < 0.0 {
+                pts.reverse();
+            }
+            let mut s = Solid::new(e.id, Category::Roof, colors::ROOF);
+            s.transparency = 0.6;
+            plate_prism(&mut s, &pts, 0.02);
+            vec![s]
+        }
         ElementKind::Plate { outline, thickness } => {
             let color = if crate::component_parts::cladding_panel(e).is_some() {
                 colors::PANEL
@@ -938,7 +955,9 @@ mod tests {
                     DVec3::new(axis.start.x, axis.start.y, axis.start.z),
                     DVec3::new(axis.end.x, axis.end.y, axis.end.z),
                 ],
-                ElementKind::Plate { outline, .. } | ElementKind::Slab { outline, .. } => {
+                ElementKind::Plate { outline, .. }
+                | ElementKind::Slab { outline, .. }
+                | ElementKind::Roof { outline, .. } => {
                     outline.iter().map(|p| DVec3::new(p.x, p.y, p.z)).collect()
                 }
                 ElementKind::Footing { position, .. }

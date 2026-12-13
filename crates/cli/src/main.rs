@@ -2130,6 +2130,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 z0: *z0,
                 dt: *dt,
                 dt_t: *dt_t,
+                projected: false,
             };
             let value = q.map_or_else(String::new, |v| format!(" {v} {unit}"));
             run_commands(

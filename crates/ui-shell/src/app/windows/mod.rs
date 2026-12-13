@@ -8,6 +8,7 @@ mod forms;
 mod levels;
 pub(crate) mod pickers;
 pub(crate) mod types;
+pub(crate) mod wind;
 
 impl StructureApp {
     pub(crate) fn windows(&mut self, ctx: &egui::Context) {
@@ -17,6 +18,7 @@ impl StructureApp {
         self.imposed_window(ctx);
         self.case_edit_window(ctx);
         self.combo_window(ctx);
+        self.wind_window(ctx);
         self.new_window(ctx);
         self.environments_window(ctx);
         self.palette_window(ctx);

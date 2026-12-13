@@ -26,6 +26,7 @@ pub enum Icon {
     Column,
     Brace,
     Truss,
+    Roof,
     Wall,
     /// The members of the Steel and Concrete groups: the material shows in the drawing.
     SteelBeam,
@@ -82,7 +83,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 62] = [
+    pub const ALL: [Icon; 63] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -95,6 +96,7 @@ impl Icon {
         Icon::Column,
         Icon::Brace,
         Icon::Truss,
+        Icon::Roof,
         Icon::Wall,
         Icon::SteelBeam,
         Icon::SteelColumn,
@@ -166,6 +168,7 @@ impl Icon {
             Icon::Column => svg!("column"),
             Icon::Brace => svg!("brace"),
             Icon::Truss => svg!("truss"),
+            Icon::Roof => svg!("roof"),
             Icon::Wall => svg!("wall"),
             Icon::SteelBeam => svg!("steel-beam"),
             Icon::SteelColumn => svg!("steel-column"),

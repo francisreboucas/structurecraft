@@ -492,7 +492,9 @@ impl StructureApp {
             && self.session.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            if self.pending.is_some() {
+            if self.roof_tool.is_some() {
+                self.close_roof_tool();
+            } else if self.pending.is_some() {
                 self.pending = None;
             } else if self.found_tool.is_some() {
                 self.found_tool = None;
@@ -665,6 +667,11 @@ impl StructureApp {
             Action::GridTool(t) => self.start_grid_tool(t),
             Action::SectorGrid => self.sector_form.open = true,
             Action::Truss => self.open_truss(),
+            Action::Roof => self.open_roof_tool(),
+            Action::Brace(p) => {
+                self.found_tool = None;
+                self.brace_action(p);
+            }
             Action::GridFromDxf => self.grid_from_dxf(),
             Action::Member(kind, family) => {
                 self.found_tool = None;
@@ -679,6 +686,7 @@ impl StructureApp {
             Action::Load => self.open_load_form(),
             Action::SupportDisplacement => self.open_imposed_form(),
             Action::CombinationSettings => self.open_combo_settings(),
+            Action::RoofWind => self.open_roof_wind(),
             Action::ShowAnalysis => self.request_panel(PanelOp::Show(Panel::Analysis)),
             Action::ShowChecks(code) => {
                 self.request_panel(PanelOp::Show(Panel::Checks));
@@ -770,6 +778,7 @@ impl StructureApp {
             Action::ToggleLoads => self.view.show_loads = !self.view.show_loads,
             Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
             Action::ToggleRebar => self.view.show_rebar = !self.view.show_rebar,
+            Action::ToggleConnections => self.view.show_connections = !self.view.show_connections,
             Action::ToggleDetail => {
                 use app_api::core_bim::LevelOfDetail;
                 let next = match self

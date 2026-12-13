@@ -17,6 +17,8 @@ pub enum Category {
     Plate,
     Connection,
     Panel,
+    /// A roof (RFC 0015): a load panel, drawn see-through.
+    Roof,
     /// Reinforcing bars of a concrete element (RFC 0011 §8).
     Rebar,
     Other,

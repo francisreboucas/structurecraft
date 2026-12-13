@@ -37,7 +37,7 @@ pub use document::{
 };
 pub use element::{
     Element, ElementKind, EndRelease, Id, MaterialFamily, MaterialRef, MemberKind, Releases,
-    SectionRef,
+    RoofSpan, SectionRef,
 };
 pub use error::BimError;
 pub use geom::{Line3, Point3, Tolerance};
@@ -50,7 +50,7 @@ pub use loads::{
 };
 pub use model::{
     Entity, EntityKey, EnvironmentSnapshot, GridDirection, GridLine, Issue, Level, MemberType,
-    Model, Op, ProjectInfo, Severity, WallFrame, on_panel, panel_outline,
+    Model, Op, ProjectInfo, RoofPlane, Severity, WallFrame, on_panel, panel_outline,
 };
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};

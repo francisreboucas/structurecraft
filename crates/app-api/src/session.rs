@@ -1083,7 +1083,9 @@ impl Session {
                 ElementKind::Member { axis, .. } => {
                     *axis = Line3::new(map_p(&axis.start), map_p(&axis.end));
                 }
-                ElementKind::Slab { outline, .. } | ElementKind::Plate { outline, .. } => {
+                ElementKind::Slab { outline, .. }
+                | ElementKind::Plate { outline, .. }
+                | ElementKind::Roof { outline, .. } => {
                     for p in outline.iter_mut() {
                         *p = map_p(p);
                     }
@@ -1905,6 +1907,98 @@ impl Session {
                     }),
                 }]
             }
+            Command::CreateRoof {
+                outline,
+                span,
+                material,
+                name,
+                level,
+            } => {
+                let grade = material
+                    .clone()
+                    .or_else(|| crate::building::steel_grade(m))
+                    .unwrap_or_else(|| "A36".to_string());
+                let mat = Self::material_ref(&grade)
+                    .ok_or_else(|| format!("'{grade}' is not a known material"))?;
+                let pts = check_roof(outline, span)?;
+                let lid = level
+                    .as_deref()
+                    .map(|l| m.resolve_level(l).map_err(|e| e.to_string()))
+                    .transpose()?;
+                if let Some(n) = name
+                    && m.elements.values().any(|e| e.name.as_deref() == Some(n))
+                {
+                    return Err(format!("an element named '{n}' already exists"));
+                }
+                vec![Op::Insert {
+                    after: Entity::Element(Element {
+                        member_type: None,
+                        id: Id::new(),
+                        name: name.clone(),
+                        level: lid,
+                        material: mat,
+                        kind: ElementKind::Roof {
+                            outline: pts,
+                            span: *span,
+                        },
+                        ext: Default::default(),
+                    }),
+                }]
+            }
+            Command::SetRoof {
+                element,
+                outline,
+                span,
+            } => {
+                let before = el(element)?;
+                let mut after = before.clone();
+                let ElementKind::Roof {
+                    outline: o,
+                    span: s,
+                } = &mut after.kind
+                else {
+                    return Err(format!("{} is not a roof", before.label()));
+                };
+                if let Some(sp) = span {
+                    *s = *sp;
+                }
+                let current: Vec<[f64; 3]> = o.iter().map(|p| [p.x, p.y, p.z]).collect();
+                *o = check_roof(outline.as_ref().unwrap_or(&current), s)?;
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
+                }]
+            }
+            Command::GenerateRoofWind { cases, cpi, roofs } => {
+                let ids: Vec<Id> = roofs
+                    .iter()
+                    .map(|r| {
+                        let e = el(r)?;
+                        match e.kind {
+                            ElementKind::Roof { .. } => Ok(e.id),
+                            _ => Err(format!("{} is not a roof", e.label())),
+                        }
+                    })
+                    .collect::<Result<_, String>>()?;
+                let wind = crate::wind::roof_wind(m, cases, cpi, &ids)?;
+                let on = |id: &Id| {
+                    ids.contains(id)
+                        || (ids.is_empty()
+                            && matches!(m.elements[id].kind, ElementKind::Roof { .. }))
+                };
+                let mut ops: Vec<Op> = m
+                    .panel_loads
+                    .values()
+                    .filter(|l| cases.contains_key(&l.case) && on(&l.element))
+                    .map(|l| Op::Delete {
+                        before: Entity::PanelLoad(l.clone()),
+                    })
+                    .collect();
+                ops.extend(wind.loads.into_iter().map(|l| Op::Insert {
+                    after: Entity::PanelLoad(l),
+                }));
+                ops
+            }
             Command::SetPlateThickness { element, thickness } => {
                 let before = el(element)?;
                 let mut after = before.clone();
@@ -2445,6 +2539,7 @@ impl Session {
                 z0,
                 dt,
                 dt_t,
+                projected,
             } => {
                 let e = el(element)?;
                 if !m.load_cases.contains_key(case) {
@@ -2460,6 +2555,7 @@ impl Session {
                         z0: *z0,
                         dt: dt.unwrap_or(0.0),
                         dt_t: dt_t.unwrap_or(0.0),
+                        projected: *projected,
                         ..core_bim::PanelLoad::new(e.id, case, *kind, q.unwrap_or(0.0))
                     },
                     (q.is_some(), dt.is_some() || dt_t.is_some()),
@@ -3725,6 +3821,7 @@ impl Session {
                     ElementKind::Pile { .. } => "pile".into(),
                     ElementKind::Plate { .. } => "plate".into(),
                     ElementKind::Connection { template, .. } => format!("connection:{template}"),
+                    ElementKind::Roof { .. } => "roof".into(),
                 },
                 material: e.material.grade.clone(),
                 section: e.section().map(|s| s.to_string()),
@@ -4516,6 +4613,43 @@ fn panel_load_shape(kind: core_bim::PanelLoadKind) -> &'static str {
 /// Checks a panel load on element `e` (RFC 0008): a slab or a wall; the fields of its kind
 /// (`given` says whether `q` and a temperature were typed); the number of points, on the
 /// panel; a polygon with an area; a direction a slab takes. Returns the load to insert.
+/// A roof's outline as points, checked (RFC 0015): finite, at least three points, a plane
+/// polygon (within 1 cm) with some area in plan and a slope under 80°; a one-way span with a
+/// direction.
+fn check_roof(outline: &[[f64; 3]], span: &core_bim::RoofSpan) -> Result<Vec<Point3>, String> {
+    if outline.len() < 3 || outline.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("a roof outline needs at least 3 finite points [x, y, z]".into());
+    }
+    let pts: Vec<Point3> = outline
+        .iter()
+        .map(|p| Point3::new(p[0], p[1], p[2]))
+        .collect();
+    let n = pts.len();
+    let area = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    if area < 0.01 {
+        return Err("a roof outline needs some area in plan (it cannot be vertical)".into());
+    }
+    if core_bim::RoofPlane::of(&pts).is_none() {
+        return Err(
+            "a roof outline must be a plane polygon (its points within 1 cm of one plane) sloping less than 80°"
+                .into(),
+        );
+    }
+    if let core_bim::RoofSpan::OneWay(d) = span
+        && !(d[0].is_finite() && d[1].is_finite() && d[0].hypot(d[1]) > 1e-9)
+    {
+        return Err("a one-way span needs a plan direction [dx, dy]".into());
+    }
+    Ok(pts)
+}
+
 fn check_panel_load(
     e: &Element,
     l: core_bim::PanelLoad,
@@ -4524,9 +4658,21 @@ fn check_panel_load(
     use core_bim::{PanelLoadDirection as D, PanelLoadKind::*};
     let shape = panel_load_shape(l.kind);
     let slab = matches!(e.kind, ElementKind::Slab { .. });
+    let roof = matches!(e.kind, ElementKind::Roof { .. });
+    if roof && matches!(l.kind, Hydrostatic | Temperature) {
+        return Err(format!(
+            "a roof takes point, line and pressure loads, not {}",
+            l.kind.name()
+        ));
+    }
+    if l.projected && !(roof && l.direction != D::Normal) {
+        return Err(
+            "projected applies to a roof's loads in a global direction (gravity, x, y, z)".into(),
+        );
+    }
     let Some(outline) = core_bim::panel_outline(e) else {
         return Err(format!(
-            "{} is not a slab or a wall: panel loads go on slabs and walls (loads on beams, columns and braces with add_member_load)",
+            "{} is not a slab, a wall or a roof: panel loads go on slabs, walls and roofs (loads on beams, columns and braces with add_member_load)",
             e.label()
         ));
     };
@@ -4606,8 +4752,8 @@ fn check_panel_load(
                     [hi[0].max(q[0]), hi[1].max(q[1])],
                 )
             });
-        let coords = if slab {
-            "points are [x, y] in plan inside the slab's outline"
+        let coords = if slab || roof {
+            "points are [x, y] in plan inside the outline"
         } else {
             "points are [s, z]: s along the wall's base line from its start, z the elevation"
         };
@@ -5939,6 +6085,159 @@ mod tests {
     /// cladding over two beams (a panel listed by area and mass, its weight on the beams).
     /// The frame still analyses; deleting a component removes its parts, connections and
     /// loads, and delete + create in one batch edits it under the same mark.
+    /// A sloped roof over two purlins (RFC 0015): its loads reach them whole at analysis, a
+    /// projected live load per plan area and the roofing per sloped area; a roof refuses a
+    /// hydrostatic load and an outline that is not plane.
+    #[test]
+    fn roof_loads_reach_the_purlins() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let purlin = |name: &str, y: f64, z: f64| {
+            serde_json::from_value::<Command>(serde_json::json!({"op": "create_member",
+                "kind": "beam", "start": [0, y, z], "end": [6, y, z], "material": "A572-50",
+                "section": {"type": "catalog", "designation": "W150x13"}, "name": name}))
+            .unwrap()
+        };
+        let cmd = |v: serde_json::Value| serde_json::from_value::<Command>(v).unwrap();
+        // rises 1.5 m over 4 m in plan: sloped width 4.272 m
+        s.execute(
+            &[
+                purlin("T1", 0.0, 3.0),
+                purlin("T2", 4.0, 4.5),
+                cmd(serde_json::json!({"op": "create_roof", "name": "TE1",
+                    "outline": [[0, 0, 3], [6, 0, 3], [6, 4, 4.5], [0, 4, 4.5]],
+                    "span": {"one_way": [0, 1]}})),
+                cmd(
+                    serde_json::json!({"op": "add_panel_load", "element": "TE1", "case": "Q",
+                    "direction": "gravity", "projected": true, "q": 250}),
+                ),
+                cmd(
+                    serde_json::json!({"op": "add_panel_load", "element": "TE1", "case": "G",
+                    "direction": "gravity", "q": 100}),
+                ),
+            ],
+            &h,
+        )
+        .unwrap();
+        let m = s.model();
+        let am = analysis_engine::derive(m, &DomainResolver, &Tolerance::default());
+        let loads = analysis_engine::collect_loads(m, &am, false);
+        assert!(loads.warnings.is_empty(), "{:?}", loads.warnings);
+        let total = |case: &str| -> f64 {
+            loads
+                .member
+                .iter()
+                .filter(|a| a.case == case && a.direction == core_bim::LoadDirection::Z)
+                .map(|a| match a.kind {
+                    analysis_engine::ActionKind::Distributed { a, b, q1, q2 } => {
+                        (q1 + q2) / 2.0 * (b - a)
+                    }
+                    _ => 0.0,
+                })
+                .sum()
+        };
+        assert!((total("Q") + 250.0 * 24.0).abs() < 1e-6, "{}", total("Q"));
+        let sloped = 6.0 * 4.0f64.hypot(1.5);
+        assert!((total("G") + 100.0 * sloped).abs() < 1e-6, "{}", total("G"));
+        // refused: hydrostatic on a roof, projected on a normal load, a twisted outline
+        for (v, needle) in [
+            (
+                serde_json::json!({"op": "add_panel_load", "element": "TE1", "case": "Q",
+                    "kind": "hydrostatic", "gamma": 10000, "z0": 4}),
+                "a roof takes",
+            ),
+            (
+                serde_json::json!({"op": "add_panel_load", "element": "TE1", "case": "Q",
+                    "projected": true, "q": 100}),
+                "projected applies",
+            ),
+            (
+                serde_json::json!({"op": "create_roof",
+                    "outline": [[0, 0, 3], [6, 0, 3], [6, 4, 4.5], [0, 4, 3.2]]}),
+                "plane polygon",
+            ),
+        ] {
+            let err = s.execute(&[cmd(v)], &h).unwrap_err().to_string();
+            assert!(err.contains(needle), "{err}");
+        }
+    }
+
+    /// Wind on a two-pitch roof (RFC 0015 phase 2): across the ridge the windward pitch takes
+    /// EF and the leeward GH, along it each pitch is split into EG and FH halves; the net
+    /// pressure is (Ce − Ci)·q with the worse Ci, and a second run replaces the first.
+    #[test]
+    fn roof_wind_follows_the_zones() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        let cmd = |v: serde_json::Value| serde_json::from_value::<Command>(v).unwrap();
+        s.execute(
+            &[
+                cmd(
+                    serde_json::json!({"op": "set_building", "settings": {"actions":
+                    {"wind": {"speed": 35, "terrain": 3, "class": "B"}}}}),
+                ),
+                cmd(serde_json::json!({"op": "create_member", "kind": "column",
+                    "start": [0, 0, 0], "end": [0, 0, 6], "material": "A572-50",
+                    "section": {"type": "catalog", "designation": "W150x13"}, "name": "C1"})),
+                cmd(serde_json::json!({"op": "create_load_case", "id": "W1",
+                    "nature": "variable"})),
+                cmd(serde_json::json!({"op": "create_load_case", "id": "W2",
+                    "nature": "variable"})),
+                cmd(serde_json::json!({"op": "create_roof", "name": "TA",
+                    "outline": [[0, 0, 6], [20, 0, 6], [20, 5, 7.5], [0, 5, 7.5]]})),
+                cmd(serde_json::json!({"op": "create_roof", "name": "TB",
+                    "outline": [[0, 5, 7.5], [20, 5, 7.5], [20, 10, 6], [0, 10, 6]]})),
+            ],
+            &h,
+        )
+        .unwrap();
+        let wind_cmd = cmd(serde_json::json!({"op": "generate_roof_wind",
+            "cases": {"W1": 90, "W2": 0}}));
+        s.execute(std::slice::from_ref(&wind_cmd), &h).unwrap();
+        let m = s.model();
+        let id = |n: &str| m.resolve(n).unwrap();
+        let cases: std::collections::BTreeMap<String, f64> =
+            [("W1".to_string(), 90.0), ("W2".to_string(), 0.0)].into();
+        let w = crate::wind::roof_wind(m, &cases, &[0.2, -0.3], &[]).unwrap();
+        let table = crate::wind::WindTable::of(m).unwrap();
+        assert!((w.h_over_b - 0.6).abs() < 1e-9 && (w.z - 7.5).abs() < 1e-9);
+        let s2 = table.s2(3, core_bim::WindClass::B, 7.5);
+        assert!((w.q - 0.613 * (35.0 * s2).powi(2)).abs() < 1e-6, "{}", w.q);
+        let ce = table.roof_coefficients(1.5f64.atan2(5.0).to_degrees(), 0.6);
+        let zone = |roof: &str, case: &str| -> Vec<&'static str> {
+            w.faces
+                .iter()
+                .filter(|f| f.roof == id(roof) && f.case == case)
+                .map(|f| f.zone)
+                .collect()
+        };
+        assert_eq!(zone("TA", "W1"), ["EF"]);
+        assert_eq!(zone("TB", "W1"), ["GH"]);
+        assert_eq!(zone("TA", "W2"), ["EG", "FH"]);
+        let ef = w.faces.iter().find(|f| f.zone == "EF").unwrap();
+        assert!((ef.cpe - ce[0]).abs() < 1e-12 && ef.cpi == 0.2);
+        assert!((ef.q - (ce[0] - 0.2) * w.q).abs() < 1e-9);
+        // in the model: 2 loads in W1, 4 in W2 (halves of 10 m), normal pressures
+        let loads: Vec<_> = m.panel_loads.values().collect();
+        assert_eq!(loads.len(), 6);
+        let half = loads
+            .iter()
+            .find(|l| l.case == "W2" && l.element == id("TA") && !l.points.is_empty())
+            .unwrap();
+        assert!(
+            half.points.iter().all(|p| p[0] <= 10.0 + 1e-9)
+                || half.points.iter().all(|p| p[0] >= 10.0 - 1e-9)
+        );
+        assert!(
+            loads
+                .iter()
+                .all(|l| l.direction == core_bim::PanelLoadDirection::Normal)
+        );
+        // again: replaced, not added
+        s.execute(&[wind_cmd], &h).unwrap();
+        assert_eq!(s.model().panel_loads.len(), 6);
+    }
+
     #[test]
     fn components_build_tagged_parts() {
         use crate::components::{self, ComponentSpec};
@@ -6793,7 +7092,11 @@ mod tests {
         };
         let slab = |extra| on("L1A", extra);
         let wall = |extra| on("PAR1", extra);
-        refused(&mut s, on("B1", json!({"q": 1000})), "not a slab or a wall");
+        refused(
+            &mut s,
+            on("B1", json!({"q": 1000})),
+            "not a slab, a wall or a roof",
+        );
         refused(
             &mut s,
             slab(json!({"kind": "point", "points": [[1, 1]]})),
@@ -6947,6 +7250,7 @@ mod tests {
             z0: None,
             dt: 0.0,
             dt_t: 0.0,
+            projected: false,
         };
         m.imposed_displacements.insert(d.id, d.clone());
         m.panel_loads.insert(p.id, p.clone());

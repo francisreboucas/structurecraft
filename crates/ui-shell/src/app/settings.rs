@@ -31,12 +31,19 @@ pub(crate) enum Pane {
 /// A body made of a sidebar of pages under `title` beside the page, both `height` tall.
 pub(crate) fn sidebar_layout(
     ui: &mut Ui,
+    id: egui::Id,
     title: &str,
     height: f32,
     mut pane: impl FnMut(&mut Ui, Pane),
 ) {
     let t = theme::of(ui);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    // the strip along the top (the titles) moves the dialog, as a window's title bar
+    crate::app::dialog::drag_handle(
+        ui,
+        id,
+        Rect::from_min_size(rect.min, vec2(rect.width(), 44.0)),
+    );
     let side = Rect::from_min_max(rect.min, pos2(rect.left() + SIDEBAR_WIDTH, rect.bottom()));
     let page_rect = Rect::from_min_max(pos2(side.right(), rect.top()), rect.max);
     ui.painter().rect_filled(

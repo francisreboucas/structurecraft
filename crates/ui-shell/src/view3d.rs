@@ -29,6 +29,8 @@ pub struct Frame<'a> {
     pub errors: &'a BTreeSet<Id>,
     /// Draw the reinforcement, the concrete see-through (RFC 0011 §8).
     pub rebar: bool,
+    /// Draw the connections' plates and bolts.
+    pub connections: bool,
 }
 
 /// The renderer and the meshes uploaded to it.
@@ -74,7 +76,7 @@ impl View3D {
     /// The geometry of the frame: the model's solids, or with a preview the proposal's and the
     /// model's elements it deletes.
     fn geometry_key(f: &Frame) -> u64 {
-        hash((f.model_key, f.ghost.map(|g| g.1), f.rebar))
+        hash((f.model_key, f.ghost.map(|g| g.1), f.rebar, f.connections))
     }
 
     fn build_geometry(f: &Frame) -> ModelGeometry {
@@ -85,7 +87,7 @@ impl View3D {
                 app_api::model_solids::build(m)
             }
         };
-        match f.ghost {
+        let mut geom = match f.ghost {
             None => build(f.model),
             Some((g, _)) => {
                 let mut geom = build(g);
@@ -97,7 +99,12 @@ impl View3D {
                 }
                 geom
             }
+        };
+        if !f.connections {
+            geom.solids
+                .retain(|s| s.category != solids::Category::Connection);
         }
+        geom
     }
 
     /// Each element's look: its material colours, the utilization ramp, or a preview's

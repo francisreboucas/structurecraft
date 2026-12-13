@@ -1,0 +1,74 @@
+# Wind on roofs (RFC 0015 phase 2): the tables of ABNT NBR 6123:1988 that the roof wind
+# generator reads. They are data, so that an office can check them and replace them.
+#
+# CHECK THESE VALUES AGAINST YOUR COPY OF ABNT NBR 6123 BEFORE RELYING ON THEM: they were
+# typed from secondary sources and have not been verified against the standard.
+
+kind = "wind"
+standard = "ABNT NBR 6123:1988"
+verified = false
+
+# S2 = b · Fr · (z/10)^p (NBR 6123 §5.3, Table 1): one row per terrain category I to V, one
+# column per class A, B, C. Fr is the gust factor, given for category II.
+[s2]
+fr = [1.00, 0.98, 0.95]
+b = [
+    [1.10, 1.11, 1.12],
+    [1.00, 1.00, 1.00],
+    [0.94, 0.94, 0.93],
+    [0.86, 0.85, 0.84],
+    [0.74, 0.73, 0.71],
+]
+p = [
+    [0.060, 0.065, 0.070],
+    [0.085, 0.090, 0.100],
+    [0.100, 0.105, 0.115],
+    [0.120, 0.125, 0.135],
+    [0.150, 0.160, 0.175],
+]
+
+# External pressure coefficients Ce of symmetric two-pitch roofs on rectangular buildings
+# (NBR 6123 Table 5), by the ratio h/b (eave height over the smaller plan side): each band
+# holds up to `h_over_b`. A row is [slope (degrees), EF, GH, EG, FH]: EF on the windward pitch
+# and GH on the leeward one when the wind crosses the ridge (90°); EG on the windward half and
+# FH on the leeward half of both pitches when it runs along the ridge (0°). Between two rows
+# the generator interpolates linearly; a negative value is a suction.
+[[roof]]
+h_over_b = 0.5
+rows = [
+    [0, -0.8, -0.4, -0.8, -0.4],
+    [5, -0.9, -0.4, -0.8, -0.4],
+    [10, -1.2, -0.4, -0.8, -0.6],
+    [15, -1.0, -0.4, -0.8, -0.6],
+    [20, -0.4, -0.4, -0.7, -0.6],
+    [30, 0.0, -0.4, -0.7, -0.6],
+    [45, 0.3, -0.5, -0.7, -0.6],
+    [60, 0.7, -0.6, -0.7, -0.6],
+]
+
+[[roof]]
+h_over_b = 1.5
+rows = [
+    [0, -0.8, -0.6, -1.0, -0.6],
+    [5, -0.9, -0.6, -0.9, -0.6],
+    [10, -1.1, -0.6, -0.8, -0.6],
+    [15, -1.0, -0.6, -0.8, -0.6],
+    [20, -0.7, -0.5, -0.8, -0.6],
+    [30, -0.2, -0.5, -0.8, -0.8],
+    [45, 0.2, -0.5, -0.8, -0.8],
+    [60, 0.6, -0.5, -0.8, -0.8],
+]
+
+[[roof]]
+h_over_b = 6.0
+rows = [
+    [0, -0.8, -0.6, -0.9, -0.7],
+    [5, -0.8, -0.6, -0.8, -0.8],
+    [10, -0.8, -0.6, -0.8, -0.8],
+    [15, -0.8, -0.6, -0.8, -0.8],
+    [20, -0.8, -0.6, -0.8, -0.8],
+    [30, -1.0, -0.5, -0.8, -0.7],
+    [40, -0.2, -0.5, -0.8, -0.7],
+    [50, 0.2, -0.5, -0.8, -0.7],
+    [60, 0.5, -0.5, -0.8, -0.7],
+]

@@ -149,6 +149,9 @@ struct PanelForm {
     z0: f64,
     /// Temperature: uniform change and gradient through the thickness (user units).
     dt: [f64; 2],
+    /// On a roof (RFC 0015): 0 gravity on the sloped area, 1 gravity on the plan projection,
+    /// 2 normal to the roof (wind).
+    roof_dir: u8,
     /// Stay open after applying.
     keep_open: bool,
 }
@@ -279,6 +282,8 @@ pub struct StructureApp {
     comps: panels::ComponentsState,
     /// The active component tool (its settings replace the properties panel).
     comp_tool: Option<panels::ComponentTool>,
+    /// The roof tool (RFC 0015): the corners picked so far.
+    roof_tool: Option<panels::RoofTool>,
     /// The active foundation tool of the Concrete group, and the settings of those tools.
     found_tool: Option<panels::FoundationTool>,
     found_settings: Option<panels::FoundationSettings>,
@@ -299,6 +304,7 @@ pub struct StructureApp {
     case_form: windows::cases::CaseEditForm,
     /// The combination settings dialog (NBR 8681).
     combo_form: windows::cases::ComboForm,
+    wind_form: windows::wind::WindForm,
     new_form: NewProjectForm,
     palette: Palette,
     /// Proposal being previewed in the viewport.
@@ -482,6 +488,7 @@ impl StructureApp {
             placing: placing::Placing::load(get(placing::STORAGE_KEY)),
             comps: Default::default(),
             comp_tool: None,
+            roof_tool: None,
             found_tool: None,
             found_settings: None,
             render_state: cc.wgpu_render_state.clone(),
@@ -497,6 +504,7 @@ impl StructureApp {
             imposed_form: ImposedForm::default(),
             case_form: Default::default(),
             combo_form: Default::default(),
+            wind_form: Default::default(),
             new_form: NewProjectForm::default(),
             palette: Palette::default(),
             ghost: None,

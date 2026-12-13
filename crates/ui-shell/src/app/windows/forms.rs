@@ -551,9 +551,14 @@ impl StructureApp {
             .element
             .and_then(|id| m.elements.get(&id))
             .cloned();
-        let slab = element
+        let roof = element
             .as_ref()
-            .is_some_and(|e| matches!(e.kind, ElementKind::Slab { .. }));
+            .is_some_and(|e| matches!(e.kind, ElementKind::Roof { .. }));
+        // a roof's panel coordinates are plan [x, y], as a slab's
+        let slab = roof
+            || element
+                .as_ref()
+                .is_some_and(|e| matches!(e.kind, ElementKind::Slab { .. }));
         let wall = element.as_ref().and_then(WallFrame::of);
         let title = t("ui.pload.title");
         let target = element.as_ref().map_or_else(|| "—".into(), |e| e.label());
@@ -637,9 +642,11 @@ impl StructureApp {
                 }
             });
             // a slab takes no hydrostatic load here: its uniform pressure is a pressure
+            // a roof takes point, line and pressure loads (RFC 0015)
             let kinds: Vec<PanelLoadKind> = PanelLoadKind::ALL
                 .into_iter()
                 .filter(|k| !(slab && *k == PanelLoadKind::Hydrostatic))
+                .filter(|k| !(roof && *k == PanelLoadKind::Temperature))
                 .collect();
             if !kinds.contains(&f.kind) {
                 f.kind = PanelLoadKind::Pressure;
@@ -658,6 +665,35 @@ impl StructureApp {
                         }
                     });
             });
+            if roof {
+                dialog::field(
+                    ui,
+                    &t("ui.pload.roof_dir"),
+                    Some(&t(match f.roof_dir {
+                        0 => "ui.pload.roof_dir.sloped_hint",
+                        1 => "ui.pload.roof_dir.projected_hint",
+                        _ => "ui.pload.roof_dir.normal_hint",
+                    })),
+                    |ui| {
+                        egui::ComboBox::from_id_salt("proofdir")
+                            .width(260.0)
+                            .selected_text(t(match f.roof_dir {
+                                0 => "ui.pload.roof_dir.sloped",
+                                1 => "ui.pload.roof_dir.projected",
+                                _ => "ui.pload.roof_dir.normal",
+                            }))
+                            .show_ui(ui, |ui| {
+                                for (v, k) in [
+                                    (0u8, "ui.pload.roof_dir.sloped"),
+                                    (1, "ui.pload.roof_dir.projected"),
+                                    (2, "ui.pload.roof_dir.normal"),
+                                ] {
+                                    ui.selectable_value(&mut f.roof_dir, v, t(k));
+                                }
+                            });
+                    },
+                );
+            }
             let mut problem: Option<String> = None;
             let value = |ui: &mut Ui, v: &mut f64, unit: &str| {
                 ui.add_sized(
@@ -842,11 +878,20 @@ impl StructureApp {
                         (None, vec![], None, None, nonzero(f.dt[0]), nonzero(f.dt[1]))
                     }
                 };
+                // on a roof: gravity per sloped or plan area, or normal to it
+                let on_roof = m
+                    .elements
+                    .get(&el)
+                    .is_some_and(|e| matches!(e.kind, ElementKind::Roof { .. }));
+                let (direction, projected) = match (on_roof, f.roof_dir) {
+                    (false, _) | (true, 2) => (Default::default(), false),
+                    (true, d) => (app_api::core_bim::PanelLoadDirection::Gravity, d == 1),
+                };
                 let cmd = Command::AddPanelLoad {
                     element: el.to_string(),
                     case: f.case.clone(),
                     kind: f.kind,
-                    direction: Default::default(),
+                    direction,
                     q,
                     q2: None,
                     points,
@@ -854,6 +899,7 @@ impl StructureApp {
                     z0,
                     dt,
                     dt_t,
+                    projected,
                 };
                 if self.run(&intent, vec![cmd]) {
                     self.panel_form.open = keep;
@@ -1511,6 +1557,7 @@ mod tests {
             z0: Some(f.z0),
             dt: None,
             dt_t: None,
+            projected: false,
         };
         assert!(app.run("water", vec![cmd]));
         assert_eq!(app.session.as_ref().unwrap().model().panel_loads.len(), 1);

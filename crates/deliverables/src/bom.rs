@@ -375,6 +375,8 @@ pub fn material_list(model: &Model) -> MaterialList {
                     .entry((e.material.grade.clone(), "piles".into()))
                     .or_default() += std::f64::consts::PI * diameter * diameter / 4.0 * length;
             }
+            // a roof is a load panel: the roofing is not listed (RFC 0015)
+            ElementKind::Roof { .. } => {}
             ElementKind::Connection { params, .. } => {
                 use steel_domain::connection::ConnectionSpec;
                 let Ok(spec) = ConnectionSpec::from_params(params) else {

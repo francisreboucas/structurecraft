@@ -746,6 +746,7 @@ fn kind_key(e: &app_api::core_bim::Element) -> &'static str {
         (_, ElementKind::StripFooting { .. }) => "ui.kind.strip_footing",
         (_, ElementKind::PileCap { .. }) => "ui.kind.pile_cap",
         (_, ElementKind::Pile { .. }) => "ui.kind.pile",
+        (_, ElementKind::Roof { .. }) => "ui.kind.roof",
         _ => "ui.kind.other",
     }
 }
@@ -760,6 +761,7 @@ fn kind_icon(e: &app_api::core_bim::Element) -> Icon {
         (_, ElementKind::Footing { .. }) => Icon::Footing,
         (_, ElementKind::StripFooting { .. }) => Icon::StripFooting,
         (_, ElementKind::PileCap { .. } | ElementKind::Pile { .. }) => Icon::PileCap,
+        (_, ElementKind::Roof { .. }) => Icon::Roof,
         _ => Icon::Material,
     }
 }

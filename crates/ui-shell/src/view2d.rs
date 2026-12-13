@@ -108,6 +108,8 @@ pub struct Scene2D<'a> {
     pub pending: Option<[f64; 3]>,
     /// A brace pattern and the corners of its panel picked so far (model points).
     pub brace: Option<(crate::bracing::BracePattern, &'a [[f64; 3]])>,
+    /// The roof tool's corners so far (RFC 0015).
+    pub roof: Option<&'a [[f64; 3]]>,
     pub diagram: Diagram,
     pub results: Option<&'a AnalysisResults>,
     pub legend: &'a Legend,
@@ -534,6 +536,45 @@ fn nodes_in(model: &Model, frame: Frame) -> Vec<app_api::core_bim::GridNode> {
     match frame {
         Frame::Plan { z } => model.grid_nodes_at(z),
         Frame::Elev { .. } => model.grid_nodes(),
+    }
+}
+
+/// The grid's crossings of a view, with their names: the main reference points. In a plan,
+/// the crossings of the lines on its level; in an elevation, where each crossing line meets a
+/// level, both lines being there.
+fn ref_nodes(model: &Model, frame: Frame) -> Vec<([f64; 2], String)> {
+    match frame {
+        Frame::Plan { .. } => nodes_in(model, frame)
+            .into_iter()
+            .map(|n| {
+                let name = crate::gridstyle::node_name(model, &n);
+                (n.at, name)
+            })
+            .collect(),
+        Frame::Elev { dir, offset } => {
+            let own = model
+                .grid_lines(dir)
+                .into_iter()
+                .find(|g| (g.offset - offset).abs() < 1e-9);
+            let cross = match dir {
+                GridDirection::X => GridDirection::Y,
+                GridDirection::Y => GridDirection::X,
+            };
+            let mut v = vec![];
+            for g in model.grid_lines(cross) {
+                for l in model.levels.values() {
+                    let z = l.elevation;
+                    if model.grid_shows_at(g, z) && own.is_none_or(|o| model.grid_shows_at(o, z)) {
+                        let name = match own {
+                            Some(o) => format!("{}/{} · {}", o.name, g.name, l.name),
+                            None => format!("{} · {}", g.name, l.name),
+                        };
+                        v.push(([g.offset, z], name));
+                    }
+                }
+            }
+            v
+        }
     }
 }
 
@@ -1326,6 +1367,44 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
+    // ---- roofs of this level (plans): dashed outline, its mark and slope
+    if let (Frame::Plan { z }, ViewKind::Plan(lid)) = (frame, scene.kind) {
+        for e in model.elements.values() {
+            let app_api::core_bim::ElementKind::Roof { outline, .. } = &e.kind else {
+                continue;
+            };
+            if e.level != Some(lid) {
+                continue;
+            }
+            let pts: Vec<Pos2> = outline
+                .iter()
+                .map(|p| sc.pos(frame.to_view([p.x, p.y, z])))
+                .collect();
+            if pts.len() < 3 {
+                continue;
+            }
+            let color = if scene.selection.contains(&e.id) {
+                SELECTED
+            } else {
+                ROOF_2D
+            };
+            let mut ring = pts.clone();
+            ring.push(pts[0]);
+            painter.extend(Shape::dashed_line(&ring, Stroke::new(1.4, color), 8.0, 4.0));
+            let c = pts.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / pts.len() as f32;
+            let slope = app_api::core_bim::RoofPlane::of(outline)
+                .map(|pl| format!(" · {:.0}%", pl.gx.hypot(pl.gy) * 100.0))
+                .unwrap_or_default();
+            painter.text(
+                c.to_pos2(),
+                Align2::CENTER_CENTER,
+                format!("{}{slope}", e.label()),
+                font.clone(),
+                color,
+            );
+        }
+    }
+
     // ---- members
     let its = items(model, frame);
     let mut hits: Vec<(Id, Pos2, Pos2)> = vec![];
@@ -1439,7 +1518,20 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     } else {
         vec![]
     };
+    let nodes = ref_nodes(model, frame);
+    // the grid's crossings come first: within reach they win over any nearer point
+    let node_at = |p: Pos2| -> Option<&([f64; 2], String)> {
+        nodes
+            .iter()
+            .map(|n| (n, sc.pos(n.0).distance(p)))
+            .filter(|(_, d)| *d < crate::gridstyle::NODE_SNAP_PX)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| n)
+    };
     let snap_at = |p: Pos2| -> [f64; 2] {
+        if let Some(n) = node_at(p) {
+            return n.0;
+        }
         let near = snap_points(model, frame)
             .into_iter()
             .chain(underlay_snaps.iter().copied())
@@ -1455,6 +1547,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     };
     let snapped: Option<[f64; 2]> = pointer.map(snap_at);
+    let snapped_node: Option<&String> = pointer.and_then(node_at).map(|n| &n.1);
     if let Some(v) = snapped {
         out.hover = Some(frame.to_world(v));
     }
@@ -1467,9 +1560,10 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             Tool::Place(MemberKind::Column | MemberKind::Beam)
         ) && scene.align.is_none()
             && scene.grid_tool.is_none();
-    if plan && (placing_grid || scene.grid_tool.is_some()) {
-        for n in nodes_in(model, frame) {
-            painter.circle_stroke(sc.pos(n.at), 3.5, Stroke::new(1.2, GRID));
+    // every placing tool shows them, in plans and elevations alike
+    if matches!(scene.tool, Tool::Place(_)) || (plan && scene.grid_tool.is_some()) {
+        for n in &nodes {
+            painter.circle_stroke(sc.pos(n.0), 3.5, Stroke::new(1.2, GRID));
         }
     }
     // ---- grid tools: the base line, the points picked and the line the next click makes
@@ -1725,15 +1819,27 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     if let Tool::Place(kind) = scene.tool {
         if let Some(v) = snapped {
             let c = sc.pos(v);
-            painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
-            painter.line_segment(
-                [c - Vec2::new(10.0, 0.0), c + Vec2::new(10.0, 0.0)],
-                Stroke::new(1.0, SNAP),
-            );
-            painter.line_segment(
-                [c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)],
-                Stroke::new(1.0, SNAP),
-            );
+            if let Some(name) = snapped_node {
+                node_mark(&painter, c, name);
+            } else {
+                painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+                painter.line_segment(
+                    [c - Vec2::new(10.0, 0.0), c + Vec2::new(10.0, 0.0)],
+                    Stroke::new(1.0, SNAP),
+                );
+                painter.line_segment(
+                    [c - Vec2::new(0.0, 10.0), c + Vec2::new(0.0, 10.0)],
+                    Stroke::new(1.0, SNAP),
+                );
+            }
+            if let Some(pts) = scene.roof {
+                roof_outline_preview(
+                    &painter,
+                    &|p| Some(sc.pos(frame.to_view(p))),
+                    pts,
+                    Some(frame.to_world(v)),
+                );
+            }
             if let Some((pattern, pts)) = scene.brace {
                 crate::bracing::draw_preview(
                     &painter,
@@ -1840,6 +1946,67 @@ fn spacing(
             )
         };
         painter.text(p, align, text, font.clone(), GRID);
+    }
+}
+
+/// The target of a grid crossing the pointer has snapped to, unlike the ordinary snap's
+/// circle: a diamond with a dot, crosshairs reaching past it and the crossing's name ("2/B").
+pub(crate) fn node_mark(painter: &egui::Painter, c: Pos2, name: &str) {
+    let ink = NODE_TARGET;
+    let r = 9.0;
+    let diamond = vec![
+        c + Vec2::new(0.0, -r),
+        c + Vec2::new(r, 0.0),
+        c + Vec2::new(0.0, r),
+        c + Vec2::new(-r, 0.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        diamond,
+        ink.gamma_multiply(0.18),
+        Stroke::new(2.0, ink),
+    ));
+    painter.circle_filled(c, 2.5, ink);
+    let thin = Stroke::new(1.2, ink);
+    for d in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+        painter.line_segment([c + d * (r + 3.0), c + d * (r + 11.0)], thin);
+    }
+    let g = painter.layout_no_wrap(name.to_string(), FontId::proportional(12.0), Color32::BLACK);
+    let b = Rect::from_min_size(c + Vec2::new(14.0, -30.0), g.size() + Vec2::new(10.0, 4.0));
+    painter.rect_filled(b, 3.0, ink);
+    painter.galley(b.min + Vec2::new(5.0, 2.0), g, Color32::BLACK);
+}
+
+/// The roof tool's outline so far: its sides, the first corner marked (a click on it closes
+/// the outline) and, dashed, the side that would close it from the pointer.
+pub(crate) fn roof_outline_preview(
+    painter: &egui::Painter,
+    to_screen: &dyn Fn([f64; 3]) -> Option<Pos2>,
+    pts: &[[f64; 3]],
+    hover: Option<[f64; 3]>,
+) {
+    let screen: Vec<Pos2> = pts.iter().filter_map(|p| to_screen(*p)).collect();
+    if screen.len() != pts.len() {
+        return;
+    }
+    let stroke = Stroke::new(2.0, SNAP);
+    for w in screen.windows(2) {
+        painter.line_segment([w[0], w[1]], stroke);
+    }
+    for c in &screen {
+        painter.circle_filled(*c, 3.0, SNAP);
+    }
+    if let Some(first) = screen.first() {
+        painter.circle_stroke(*first, 7.0, Stroke::new(1.5, SNAP));
+        if screen.len() >= 2
+            && let Some(h) = hover.and_then(to_screen)
+        {
+            painter.extend(Shape::dashed_line(
+                &[h, *first],
+                Stroke::new(1.0, SNAP),
+                6.0,
+                4.0,
+            ));
+        }
     }
 }
 

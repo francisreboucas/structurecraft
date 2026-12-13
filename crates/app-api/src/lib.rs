@@ -17,6 +17,7 @@ pub mod report;
 pub mod scripting;
 pub mod session;
 pub mod underlay_import;
+pub mod wind;
 
 // The deliverables and the environment live in their own crates (below this one); their
 // modules keep the paths they had here.

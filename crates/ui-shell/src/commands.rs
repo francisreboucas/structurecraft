@@ -55,8 +55,12 @@ pub enum Action {
     Building,
     /// Open the truss wizard (the Steel group).
     Truss,
+    /// The roof tool (RFC 0015).
+    Roof,
     /// Place a member of this kind and material (the Steel and Concrete groups of the Model tab).
     Member(MemberKind, MaterialFamily),
+    /// The steel brace tool in one pattern (single, X, K, V or inverted V).
+    Brace(crate::bracing::BracePattern),
     /// Show a foundation tool (the Concrete group); it acts on the selection.
     Foundation(Foundation),
     Load,
@@ -65,6 +69,8 @@ pub enum Action {
     SupportDisplacement,
     /// Open the load combination settings (NBR 8681 workspace).
     CombinationSettings,
+    /// Open the roof wind dialog (RFC 0015 phase 2).
+    RoofWind,
     ShowAnalysis,
     /// Checks tab, filtered by design code (`None`: all codes).
     ShowChecks(Option<&'static str>),
@@ -83,6 +89,7 @@ pub enum Action {
     ToggleDetail,
     /// Show or hide the reinforcement in the 3D view (RFC 0011 §8).
     ToggleRebar,
+    ToggleConnections,
     Language(Locale),
     Units(UnitSystem),
     Theme(ThemePreference),
@@ -362,6 +369,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Truss, "ui.action.truss")
             .icon(Icon::Truss)
             .model("create_member"),
+        cmd(A::Roof, "ui.action.roof")
+            .icon(Icon::Roof)
+            .model("create_roof"),
         cmd(A::Member(MK::Beam, MF::Concrete), "ui.action.concrete_beam")
             .icon(Icon::ConcreteBeam)
             .keys(&[shift(Key::B)])
@@ -402,6 +412,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::CombinationSettings, "ui.action.combination_settings")
             .icon(Icon::Combinations)
             .model("set_combination_settings"),
+        cmd(A::RoofWind, "ui.action.roof_wind")
+            .icon(Icon::Roof)
+            .model("generate_roof_wind"),
         // selection
         cmd(A::SelectSimilar, "ui.cmd.select_similar")
             .icon(Icon::SelectSimilar)
@@ -460,6 +473,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
         cmd(A::ToggleDetail, "ui.cmd.toggle_detail").icon(Icon::Labels),
         cmd(A::ToggleRebar, "ui.cmd.toggle_rebar").icon(Icon::Labels),
+        cmd(A::ToggleConnections, "ui.cmd.toggle_connections").icon(Icon::Labels),
         // preferences
         cmd(A::Theme(ThemePreference::Dark), "ui.cmd.theme_dark")
             .icon(Icon::Theme)

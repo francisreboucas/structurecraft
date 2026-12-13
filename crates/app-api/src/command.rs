@@ -210,6 +210,9 @@ pub enum Command {
     /// N/m³, `z0` m required; over a polygon or the whole panel: water, or soil with γ·K and
     /// p0 = K·surcharge) or `temperature` (`dt` uniform change and `dt_t` gradient through the
     /// thickness, K: top minus bottom for a slab, the +z face minus the −z face for a wall).
+    /// A roof (RFC 0015) takes `point`, `line` and `pressure` in plan `[x, y]`; `normal` presses
+    /// on its top face, perpendicular to it (a wind suction is negative), and `projected` gives
+    /// a global load per plan area.
     /// `direction`: `normal` (default; downward on a slab, the wall's local z, to the left of
     /// its base line looking from start to end) or the global `gravity`, `x`, `y`, `z`; a slab
     /// takes only `normal`, `gravity` and `z`. A hydrostatic load on a slab is the uniform
@@ -245,6 +248,10 @@ pub enum Command {
         /// Temperature: gradient through the thickness (K).
         #[serde(default)]
         dt_t: Option<f64>,
+        /// On a roof: a load in a global direction given per plan area or plan length (the roof
+        /// live load), turned into the roof's sloped area (RFC 0015).
+        #[serde(default)]
+        projected: bool,
     },
     /// Concentrated load at a joint (member end): global force (N) and moment (N·m).
     AddNodalLoad {
@@ -548,6 +555,47 @@ pub enum Command {
         #[serde(default)]
         level: Option<String>,
     },
+    /// A roof (RFC 0015): a load panel, not analysed itself, whose panel loads go to the members
+    /// that hold it (those whose ends lie within 0.30 m of its plane, under its outline).
+    /// `outline` is a plane polygon [[x, y, z], …] (m), not vertical; `span` is `"two_way"`
+    /// (default: each point to the nearest member) or `{"one_way": [dx, dy]}` (the roofing spans
+    /// along that plan direction, to the member either side). `material` is the roofing's
+    /// grade (default the building's steel). Example: `{"op": "create_roof", "outline": [[0, 0,
+    /// 9], [12, 0, 9], [12, 6, 10.5], [0, 6, 10.5]], "span": {"one_way": [0, 1]}}`.
+    CreateRoof {
+        outline: Vec<[f64; 3]>,
+        #[serde(default)]
+        span: core_bim::RoofSpan,
+        #[serde(default)]
+        material: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+    },
+    /// Changes a roof's outline or span (RFC 0015).
+    SetRoof {
+        element: String,
+        #[serde(default)]
+        outline: Option<Vec<[f64; 3]>>,
+        #[serde(default)]
+        span: Option<core_bim::RoofSpan>,
+    },
+    /// Wind on the roofs (RFC 0015 phase 2, NBR 6123): from the building's wind data, the
+    /// dynamic pressure at the top of the roofs; each roof face takes, per case, the external
+    /// coefficient of its zone (EF/GH across the ridge, EG/FH along it, from the slope and h/b of
+    /// the environment's `wind.toml`) minus the internal one of `cpi` that is worse for it
+    /// (default `[0.2, -0.3]`), as a normal pressure. `cases` maps each wind case to the
+    /// direction the wind blows towards, degrees counter-clockwise from +X in plan. It replaces
+    /// every panel load the roofs (`roofs`, default all) had in those cases. Example: `{"op":
+    /// "generate_roof_wind", "cases": {"W1": 0, "W2": 90}}`.
+    GenerateRoofWind {
+        cases: std::collections::BTreeMap<String, f64>,
+        #[serde(default = "default_cpi")]
+        cpi: Vec<f64>,
+        #[serde(default)]
+        roofs: Vec<String>,
+    },
     /// Changes a plate's thickness (m).
     SetPlateThickness {
         element: String,
@@ -683,6 +731,9 @@ impl Command {
             Command::CreatePileCap { .. } => "create_pile_cap",
             Command::CreatePile { .. } => "create_pile",
             Command::CreatePlate { .. } => "create_plate",
+            Command::CreateRoof { .. } => "create_roof",
+            Command::SetRoof { .. } => "set_roof",
+            Command::GenerateRoofWind { .. } => "generate_roof_wind",
             Command::SetPlateThickness { .. } => "set_plate_thickness",
             Command::CreateComponent { .. } => "create_component",
             Command::DeleteComponent { .. } => "delete_component",
@@ -1074,6 +1125,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.create_slab",
         mutating: true,
         aliases: &["laje", "lajes", "piso", "slab", "floor slab", "deck"],
+    },
+    CommandSpec {
+        id: "create_roof",
+        title_key: "cmd.create_roof",
+        mutating: true,
+        aliases: &[
+            "telhado",
+            "cobertura",
+            "painel de cobertura",
+            "roof",
+            "roof panel",
+        ],
+    },
+    CommandSpec {
+        id: "set_roof",
+        title_key: "cmd.set_roof",
+        mutating: true,
+        aliases: &["editar telhado", "vão do telhado", "edit roof"],
+    },
+    CommandSpec {
+        id: "generate_roof_wind",
+        title_key: "cmd.generate_roof_wind",
+        mutating: true,
+        aliases: &["vento no telhado", "vento", "nbr 6123", "roof wind", "wind"],
     },
     CommandSpec {
         id: "create_plate",
@@ -1569,6 +1644,12 @@ pub fn grid_commands(x: &str, y: &str) -> Result<Vec<Command>, String> {
         }
     }
     Ok(out)
+}
+
+/// The internal pressure coefficients a roof wind considers by default (NBR 6123 §6.2.5: two
+/// opposite faces equally permeable, the others not).
+fn default_cpi() -> Vec<f64> {
+    vec![0.2, -0.3]
 }
 
 #[cfg(test)]

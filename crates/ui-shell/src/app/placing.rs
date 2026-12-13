@@ -346,11 +346,25 @@ impl StructureApp {
             return;
         }
         let ws = self.ws();
+        self.roof_tool = None;
         self.placing.family = Some(family);
         self.placing.settings(kind, family, ws);
         self.tool = Tool::Place(kind);
         self.pending = None;
         self.request_panel(PanelOp::Show(Panel::Properties));
+    }
+
+    /// The steel brace tool, ready to place braces in `pattern`.
+    pub(crate) fn brace_action(&mut self, pattern: crate::bracing::BracePattern) {
+        if self.session.is_none() {
+            return;
+        }
+        let ws = self.ws();
+        self.placing
+            .settings(MemberKind::Brace, MaterialFamily::Steel, ws)
+            .brace_pattern = pattern;
+        self.brace_pts.clear();
+        self.member_action(MemberKind::Brace, MaterialFamily::Steel);
     }
 
     /// The material of the active placement tool.
@@ -360,6 +374,9 @@ impl StructureApp {
 
     /// A placement click at a snapped world point.
     pub(crate) fn place_point(&mut self, p: [f64; 3]) {
+        if self.roof_tool.is_some() {
+            return self.roof_point(p);
+        }
         if self.comp_tool.is_some() {
             return self.component_point(p);
         }

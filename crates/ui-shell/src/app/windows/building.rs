@@ -187,13 +187,15 @@ impl StructureApp {
         } else {
             "ui.building.edit_title"
         });
-        let r = egui::Modal::new(egui::Id::new("building"))
+        let id = egui::Id::new("building");
+        let r = egui::Modal::new(id)
+            .area(dialog::movable_area(ctx, id))
             .frame(frame)
             .backdrop_color(crate::theme::overlay::BACKDROP)
             .show(ctx, |ui| {
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 0.0;
-                settings::sidebar_layout(ui, &title, HEIGHT, |ui, pane| {
+                settings::sidebar_layout(ui, id, &title, HEIGHT, |ui, pane| {
                     if pane == Pane::Sidebar {
                         for (i, p) in pages.iter().enumerate() {
                             let label = if d.new {

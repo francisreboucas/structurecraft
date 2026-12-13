@@ -149,6 +149,32 @@ pub enum ElementKind {
         members: Vec<Id>,
         params: BTreeMap<String, serde_json::Value>,
     },
+    /// Roof (RFC 0015): a load panel, not analysed itself. `outline` is a plane polygon, not
+    /// vertical; its panel loads go to the members that hold it, along `span`.
+    Roof {
+        outline: Vec<Point3>,
+        #[serde(default, skip_serializing_if = "RoofSpan::is_two_way")]
+        span: RoofSpan,
+    },
+}
+
+/// How a roof takes its loads to its members (RFC 0015).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofSpan {
+    /// Every point goes to the nearest member: the 45° envelope of a bay bounded by beams,
+    /// half the spacing either side of parallel purlins.
+    #[default]
+    TwoWay,
+    /// The roofing spans along a plan direction `[dx, dy]`: a point goes along it to the
+    /// member on either side, shared by the lever rule.
+    OneWay([f64; 2]),
+}
+
+impl RoofSpan {
+    pub fn is_two_way(&self) -> bool {
+        *self == RoofSpan::TwoWay
+    }
 }
 
 fn is_zero(v: &f64) -> bool {

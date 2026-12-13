@@ -18,6 +18,7 @@ impl StructureApp {
                     vec![]
                 },
                 brace: self.brace_preview(),
+                roof: self.roof_preview(),
             }),
             _ => None,
         };
@@ -25,6 +26,7 @@ impl StructureApp {
             ViewKind::ThreeD | ViewKind::Plan(_) => None,
             _ => self.brace_preview(),
         };
+        let roof2d = self.roof_preview();
         let fmt = self.fmt();
         let s = self.session.as_ref().expect("checked");
         let model = self.visible.as_ref().map_or(s.model(), |v| &v.2);
@@ -47,6 +49,7 @@ impl StructureApp {
                 tool: self.tool,
                 pending: self.pending,
                 brace: brace2d.as_ref().map(|(p, pts)| (*p, pts.as_slice())),
+                roof: roof2d.as_deref(),
                 diagram: self.view.diagram,
                 results: self.results.as_deref(),
                 legend: &legend,
@@ -187,6 +190,7 @@ impl StructureApp {
                 utilization: &self.utilization,
                 errors: &self.errors,
                 rebar: self.view.show_rebar,
+                connections: self.view.show_connections,
             },
             pixels_per_point: ui.ctx().pixels_per_point(),
         };

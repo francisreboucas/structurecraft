@@ -91,9 +91,20 @@ impl StructureApp {
                     "ui.status.first_point"
                 };
                 ui.separator();
-                ui.label(
-                    RichText::new(format!("{}: {}", tr(l, kind_key), tr(l, step))).color(t.tool),
-                );
+                let text = match &self.roof_tool {
+                    // the roof tool counts its corners
+                    Some(r) => format!(
+                        "{}: {}",
+                        tr(l, "ui.roof.title"),
+                        tra(
+                            l,
+                            "ui.status.roof",
+                            &[("n", &(r.points.len() + 1).to_string())]
+                        )
+                    ),
+                    None => format!("{}: {}", tr(l, kind_key), tr(l, step)),
+                };
+                ui.label(RichText::new(text).color(t.tool));
             }
             if let Some(p) = self.hover {
                 let f = self.fmt();

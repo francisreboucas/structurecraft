@@ -404,6 +404,10 @@ pub mod scene {
     pub const LEVEL_LABEL: Color32 = Color32::from_rgb(140, 170, 200);
     pub const LEVEL_2D: Color32 = Color32::from_rgb(110, 170, 150);
     pub const SNAP: Color32 = Color32::from_rgb(80, 220, 255);
+    /// Roofs (RFC 0015) in plans: their outline and mark.
+    pub const ROOF_2D: Color32 = Color32::from_rgb(120, 170, 220);
+    /// The target of a snapped grid crossing, apart from the ordinary snap.
+    pub const NODE_TARGET: Color32 = Color32::from_rgb(255, 152, 0);
     /// Lines of a level's reference drawing (DXF/DWG) whose layer has no colour of its own.
     pub const UNDERLAY: Color32 = Color32::from_rgb(170, 176, 186);
 

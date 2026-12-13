@@ -681,6 +681,14 @@ impl Model {
                         ));
                     }
                 }
+                ElementKind::Roof { outline, .. } if RoofPlane::of(outline).is_none() => {
+                    out.push(Issue::new(
+                        Error,
+                        "issue.bad_area",
+                        Some(e.id),
+                        &[("element", e.label())],
+                    ));
+                }
                 ElementKind::Connection { members, .. } => {
                     for m in members {
                         if !self.elements.contains_key(m) {
@@ -869,7 +877,7 @@ impl Model {
 /// and top). Other elements have no panel.
 pub fn on_panel(e: &Element, p: [f64; 2], tol: &Tolerance) -> bool {
     match &e.kind {
-        ElementKind::Slab { outline, .. } => {
+        ElementKind::Slab { outline, .. } | ElementKind::Roof { outline, .. } => {
             let pts: Vec<(f64, f64)> = outline.iter().map(|q| (q.x, q.y)).collect();
             in_polygon(&pts, p, tol.length)
         }
@@ -951,7 +959,9 @@ impl WallFrame {
 /// rectangle `[s, z]` (RFC 0008); `None` for other elements.
 pub fn panel_outline(e: &Element) -> Option<Vec<[f64; 2]>> {
     match &e.kind {
-        ElementKind::Slab { outline, .. } => Some(outline.iter().map(|p| [p.x, p.y]).collect()),
+        ElementKind::Slab { outline, .. } | ElementKind::Roof { outline, .. } => {
+            Some(outline.iter().map(|p| [p.x, p.y]).collect())
+        }
         _ => WallFrame::of(e).map(|w| {
             vec![
                 [0.0, w.base],
@@ -960,6 +970,86 @@ pub fn panel_outline(e: &Element) -> Option<Vec<[f64; 2]>> {
                 [0.0, w.top],
             ]
         }),
+    }
+}
+
+/// The plane of a roof (RFC 0015): `z = z0 + gx·(x − x0) + gy·(y − y0)`, with its upward unit
+/// normal. Panel coordinates of a roof are plan `[x, y]`; the plane gives their elevation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoofPlane {
+    pub origin: Point3,
+    /// Slopes dz/dx and dz/dy.
+    pub gx: f64,
+    pub gy: f64,
+    /// Upward unit normal.
+    pub normal: [f64; 3],
+}
+
+impl RoofPlane {
+    /// The plane of a polygon (Newell's normal, through its centroid); `None` when it has fewer
+    /// than three points, no area in plan, or is vertical (slope 80° or more), or when a point
+    /// lies off the plane by more than 1 cm.
+    pub fn of(outline: &[Point3]) -> Option<RoofPlane> {
+        let n = outline.len();
+        if n < 3 {
+            return None;
+        }
+        let mut nv = [0.0f64; 3];
+        for i in 0..n {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            nv[0] += (a.y - b.y) * (a.z + b.z);
+            nv[1] += (a.z - b.z) * (a.x + b.x);
+            nv[2] += (a.x - b.x) * (a.y + b.y);
+        }
+        let len = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+        if len < 1e-9 {
+            return None;
+        }
+        let mut u = [nv[0] / len, nv[1] / len, nv[2] / len];
+        if u[2] < 0.0 {
+            u = [-u[0], -u[1], -u[2]];
+        }
+        // slope under 80°: cos 80° ≈ 0.1736
+        if u[2] < 0.1736 {
+            return None;
+        }
+        let c = outline
+            .iter()
+            .fold([0.0; 3], |s, p| [s[0] + p.x, s[1] + p.y, s[2] + p.z]);
+        let origin = Point3::new(c[0] / n as f64, c[1] / n as f64, c[2] / n as f64);
+        let plane = RoofPlane {
+            origin,
+            gx: -u[0] / u[2],
+            gy: -u[1] / u[2],
+            normal: u,
+        };
+        if outline
+            .iter()
+            .any(|p| (plane.z(p.x, p.y) - p.z).abs() > 0.01)
+        {
+            return None;
+        }
+        Some(plane)
+    }
+
+    /// Elevation of the plane at plan point (x, y).
+    pub fn z(&self, x: f64, y: f64) -> f64 {
+        self.origin.z + self.gx * (x - self.origin.x) + self.gy * (y - self.origin.y)
+    }
+
+    /// Slope from the horizontal (rad).
+    pub fn slope(&self) -> f64 {
+        self.normal[2].clamp(-1.0, 1.0).acos()
+    }
+
+    /// Surface area per unit plan area (1 / cos slope).
+    pub fn stretch(&self) -> f64 {
+        1.0 / self.normal[2]
+    }
+
+    /// Signed distance of a point from the plane, along the normal (positive above).
+    pub fn distance(&self, p: Point3) -> f64 {
+        (p.z - self.z(p.x, p.y)) * self.normal[2]
     }
 }
 
@@ -1086,6 +1176,7 @@ mod tests {
             z0: None,
             dt: 0.0,
             dt_t: 0.0,
+            projected: false,
         };
         let settle = |p: Point3| ImposedDisplacement {
             id: Id::new(),

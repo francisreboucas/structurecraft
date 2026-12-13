@@ -11,6 +11,7 @@
 pub mod dynamics;
 pub mod frame3d;
 pub mod grillage;
+pub mod roof;
 mod sparse;
 
 use std::collections::{BTreeMap, HashMap};
@@ -794,6 +795,39 @@ fn panel_loads(model: &Model, am: &AnalyticalModel, set: &mut LoadSet) {
                 ));
             }
         };
+        if let ElementKind::Roof { .. } = e.kind {
+            // a load panel (RFC 0015): its load goes to the members that hold it
+            let Some(r) = roof::Roof::of(e, am) else {
+                set.warnings.push(format!(
+                    "{label}: the roof's outline is not a plane polygon; its {kind} load in case {} was ignored",
+                    l.case
+                ));
+                continue;
+            };
+            if r.supports.is_empty() {
+                set.warnings.push(format!(
+                    "{label}: no member holds the roof (members whose ends lie within {:.2} m of its plane, under it); its {kind} load in case {} was ignored",
+                    roof::SUPPORT_GAP,
+                    l.case
+                ));
+                continue;
+            }
+            let shared = r.share(l);
+            if shared.cantilever {
+                set.warnings.push(format!(
+                    "{label}: part of its {kind} load in case {} has a member on one side only along the span and went to it whole",
+                    l.case
+                ));
+            }
+            if shared.fallback {
+                set.warnings.push(format!(
+                    "{label}: part of its {kind} load in case {} meets no member along the span and went to the nearest",
+                    l.case
+                ));
+            }
+            set.member.extend(shared.actions);
+            continue;
+        }
         if let ElementKind::Slab { .. } = e.kind {
             let Some(g) = am.slabs.iter().find(|g| g.element == l.element) else {
                 set.warnings.push(format!(
@@ -831,7 +865,7 @@ fn panel_loads(model: &Model, am: &AnalyticalModel, set: &mut LoadSet) {
         }
         let Some(w) = WallFrame::of(e) else {
             set.warnings.push(format!(
-                "{label}: not a slab or a wall; its {kind} load in case {} was ignored",
+                "{label}: not a slab, a wall or a roof; its {kind} load in case {} was ignored",
                 l.case
             ));
             continue;

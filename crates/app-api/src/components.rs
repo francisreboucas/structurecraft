@@ -2188,6 +2188,7 @@ fn water_tank(
         z0: None,
         dt: None,
         dt_t: None,
+        projected: false,
     };
     let hydro = |element: &str, points: Vec<[f64; 2]>| Command::AddPanelLoad {
         element: element.to_string(),
@@ -2201,6 +2202,7 @@ fn water_tank(
         z0: Some(zs),
         dt: None,
         dt_t: None,
+        projected: false,
     };
     // where the water stands: the tank's own bottom, or the slab already there
     let floor = if *base_slab {

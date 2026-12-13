@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 
 - **Roofs ([RFC 0015](docs/rfcs/0015-roof.md)).** A roof is a load panel, as in Tekla Structural Designer: a plane polygon (not vertical) that is not analysed itself and whose loads go to the members that hold it (`ElementKind::Roof`, `.stcad` format 19; commands `create_roof` and `set_roof`). At each analysis its panel loads go to the members whose two ends lie within 0.30 m of its plane and run under its outline: *two-way*, each point to the nearest member (shares at 45° in bays between beams); *one-way* along a plan direction, to the member either side by the lever rule (purlins). The force of every load is kept exactly; each member gets at most 24 distributed pieces. Loads on a roof press normal to it (positive on the top face, a suction negative) or act in a global direction, per sloped area or, with the new `PanelLoad::projected`, per plan area (the roof live load); hydrostatic and temperature loads are refused. A roof with no member under it, or loads outside them, warns. In the app, *Model › Steel › Roof* picks the corners (grid crossings and member ends snap; a click on the first corner or Enter closes it), or *Roof over the selection* takes the hull of the selected members' ends; the roof is drawn see-through in 3D, dashed with its mark and slope in its level's plan, listed under Roofs in the tree, and its properties give the span, slope, sloped and plan area and *Add load*, whose dialog offers gravity per roof area, gravity per plan area and normal to the roof.
@@ -210,6 +212,7 @@ The first release.
 - The results panel showed such a column with its shear but no moment: its M+ and M− columns are the strong-axis moments. It now also lists the weak-axis moment (`m_minor`).
 - The properties panel no longer spills past its right edge in a narrow window: its two columns share the panel's width, long values and labels wrap, rows of several controls (the type picker and its *Edit* button, coordinates, rotation) wrap inside their cell, and the property grids start afresh when the panel's width changes (egui grids never shrink a column).
 
-[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/francisreboucas/structurecraft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/francisreboucas/structurecraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/francisreboucas/structurecraft/releases/tag/v0.1.0

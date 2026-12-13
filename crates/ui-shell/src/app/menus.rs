@@ -202,6 +202,56 @@ impl StructureApp {
     }
 
     /// Menu of a level row in the navigator.
+    /// Context menu of a reference drawing (navigator).
+    pub(crate) fn underlay_menu(&mut self, ui: &mut Ui, id: Id) {
+        let l = self.locale;
+        let Some(u) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.model().underlays.get(&id))
+            .cloned()
+        else {
+            return;
+        };
+        if ui.button(tr(l, "ui.menu.open_plan")).clicked() {
+            ui.close();
+            self.set_view(ViewKind::Plan(u.level));
+            self.pick_underlay(id);
+        }
+        if ui
+            .add_enabled(!u.locked, egui::Button::new(tr(l, "ui.underlay.align")))
+            .clicked()
+        {
+            ui.close();
+            self.start_align(id);
+        }
+        if ui.button(tr(l, "ui.underlay.reload")).clicked() {
+            ui.close();
+            self.reload_underlay(id);
+        }
+        let lock = if u.locked {
+            "ui.underlay.unlock"
+        } else {
+            "ui.underlay.lock"
+        };
+        if ui.button(tr(l, lock)).clicked() {
+            ui.close();
+            self.edit_underlay(
+                id,
+                super::underlays::Patch {
+                    locked: Some(!u.locked),
+                    ..Default::default()
+                }
+                .cmd(id),
+            );
+        }
+        ui.separator();
+        if ui.button(tr(l, "ui.underlay.delete")).clicked() {
+            ui.close();
+            self.delete_underlay(id);
+        }
+    }
+
     pub(crate) fn level_menu(&mut self, ui: &mut Ui, level: Option<Id>) {
         let l = self.locale;
         if let Some(lid) = level {
@@ -211,6 +261,10 @@ impl StructureApp {
             {
                 ui.close();
                 self.set_view(ViewKind::Plan(lid));
+            }
+            if ui.button(tr(l, "ui.action.import_underlay")).clicked() {
+                ui.close();
+                self.import_underlay(Some(lid));
             }
             ui.separator();
         }

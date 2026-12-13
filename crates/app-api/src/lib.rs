@@ -16,6 +16,7 @@ pub mod plugins;
 pub mod report;
 pub mod scripting;
 pub mod session;
+pub mod underlay_import;
 
 // The deliverables and the environment live in their own crates (below this one); their
 // modules keep the paths they had here.
@@ -26,7 +27,7 @@ pub use environment::{resolver, workspace};
 
 pub use command::{
     COMMANDS, Command, CommandSpec, DetailingPatch, LoadCaseField, Nbr8681Patch, command_schema,
-    grid_commands, grid_name, parse_spacing,
+    grid_commands, grid_name, parse_spacing, sector_grid_commands,
 };
 pub use error::ApiError;
 pub use session::{

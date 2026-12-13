@@ -12,7 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 use crate::theme::scene::*;
 use app_api::PropertyResolver;
 use app_api::core_bim::{
-    Element, GridDirection, GridLine, Id, Level, MaterialFamily, MemberKind, Model,
+    Element, GridCurve, GridDirection, GridLine, GridShape, Id, Level, MaterialFamily, MemberKind,
+    Model, Underlay,
 };
 use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
@@ -43,6 +44,8 @@ pub struct Cam2D {
     pub fitted: Option<ViewKind>,
     /// Direct edit in progress (grip or body drag).
     pub drag: Option<Drag>,
+    /// Corner where a window over the grid crossings started (placement tools, screen).
+    pub window: Option<Pos2>,
 }
 
 /// A direct edit being dragged: what moves, from where (snapped, view coordinates) and
@@ -61,6 +64,8 @@ pub enum Moving {
     Ends(Vec<(Id, usize)>),
     /// Whole members (translation).
     Members(Vec<Id>),
+    /// A level's reference drawing (translation of its placement).
+    Underlay(Id),
 }
 
 impl Default for Cam2D {
@@ -70,6 +75,7 @@ impl Default for Cam2D {
             scale: 40.0,
             fitted: None,
             drag: None,
+            window: None,
         }
     }
 }
@@ -103,6 +109,137 @@ pub struct Scene2D<'a> {
     pub diagram: Diagram,
     pub results: Option<&'a AnalysisResults>,
     pub legend: &'a Legend,
+    /// The reference drawing selected (from the navigator or a click), if any.
+    pub underlay: Option<Id>,
+    /// Align tool on a reference drawing: the points picked so far (from, to, from, to).
+    pub align: Option<(Id, &'a [[f64; 2]])>,
+    /// A grid tool and what it has picked so far.
+    pub grid_tool: Option<GridToolView<'a>>,
+}
+
+/// The grid tools that work by clicking in a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridTool {
+    /// Two points.
+    Line,
+    /// A grid line, then a point the new line goes through.
+    Parallel,
+    /// A grid line, then a point: the new line runs from the line to the point, square to it.
+    Perpendicular,
+    /// The centre, the start (radius and start angle), the end angle (counter-clockwise).
+    Arc,
+}
+
+/// A grid tool as the view draws it.
+#[derive(Debug, Clone, Copy)]
+pub struct GridToolView<'a> {
+    pub tool: GridTool,
+    pub points: &'a [[f64; 2]],
+    pub line: Option<Id>,
+}
+
+/// A click of a grid tool: the point (snapped) and the grid line under the pointer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridPick {
+    pub point: [f64; 2],
+    pub line: Option<Id>,
+}
+
+/// What a grid tool makes: a free line or arc, or an orthogonal axis (parallel to one).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GridMade {
+    Shape(GridShape),
+    Axis(GridDirection, f64),
+}
+
+/// The grid line a tool makes with the points picked, the base line and `p` as the last
+/// point (the pointer for the preview, the click for the command); `None` until it has
+/// enough, or when the points make nothing (two at the same place).
+pub fn grid_tool_result(
+    model: &Model,
+    tool: GridTool,
+    points: &[[f64; 2]],
+    line: Option<Id>,
+    p: [f64; 2],
+) -> Option<GridMade> {
+    let dist = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let base = line.and_then(|id| model.grids.get(&id));
+    let made = match tool {
+        GridTool::Line => {
+            let a = *points.first()?;
+            GridMade::Shape(GridShape::Line { start: a, end: p })
+        }
+        GridTool::Parallel => match (base?.shape, base?.curve()) {
+            (None, _) => GridMade::Axis(
+                base?.direction,
+                match base?.direction {
+                    GridDirection::X => p[0],
+                    GridDirection::Y => p[1],
+                },
+            ),
+            (Some(GridShape::Line { start, end }), GridCurve::Line { dir, .. }) => {
+                // shifted square to the line onto the point
+                let n = [-dir[1], dir[0]];
+                let k = (p[0] - start[0]) * n[0] + (p[1] - start[1]) * n[1];
+                GridMade::Shape(GridShape::Line {
+                    start: [start[0] + n[0] * k, start[1] + n[1] * k],
+                    end: [end[0] + n[0] * k, end[1] + n[1] * k],
+                })
+            }
+            (
+                Some(GridShape::Arc {
+                    center,
+                    start_angle,
+                    end_angle,
+                    ..
+                }),
+                _,
+            ) => GridMade::Shape(GridShape::Arc {
+                center,
+                radius: dist(center, p),
+                start_angle,
+                end_angle,
+            }),
+            _ => return None,
+        },
+        GridTool::Perpendicular => {
+            let foot = match base?.curve() {
+                GridCurve::Line { point, dir, .. } => {
+                    let t = (p[0] - point[0]) * dir[0] + (p[1] - point[1]) * dir[1];
+                    [point[0] + dir[0] * t, point[1] + dir[1] * t]
+                }
+                GridCurve::Arc { center, radius, .. } => {
+                    let d = dist(center, p).max(1e-9);
+                    [
+                        center[0] + (p[0] - center[0]) / d * radius,
+                        center[1] + (p[1] - center[1]) / d * radius,
+                    ]
+                }
+            };
+            GridMade::Shape(GridShape::Line {
+                start: foot,
+                end: p,
+            })
+        }
+        GridTool::Arc => {
+            let (c, s) = (*points.first()?, *points.get(1)?);
+            let a0 = (s[1] - c[1]).atan2(s[0] - c[0]).to_degrees();
+            let mut a1 = (p[1] - c[1]).atan2(p[0] - c[0]).to_degrees();
+            while a1 <= a0 + 1e-6 {
+                a1 += 360.0;
+            }
+            GridMade::Shape(GridShape::Arc {
+                center: c,
+                radius: dist(c, s),
+                start_angle: a0,
+                end_angle: a1,
+            })
+        }
+    };
+    match made {
+        GridMade::Shape(s) if s.validate().is_err() => None,
+        m => Some(m),
+    }
 }
 
 #[derive(Default)]
@@ -120,6 +257,18 @@ pub struct Output2D {
     pub context: Option<Option<Id>>,
     /// The view's response, to attach the context menu to.
     pub response: Option<egui::Response>,
+    /// A click on a reference drawing's line (no element under the pointer).
+    pub underlay_clicked: Option<Id>,
+    /// A reference drawing dragged to a new offset (m).
+    pub underlay_moved: Option<(Id, [f64; 2])>,
+    /// A point picked by the align tool (plan, m, snapped).
+    pub align_point: Option<[f64; 2]>,
+    /// A click of the active grid tool.
+    pub grid_pick: Option<GridPick>,
+    /// Grid crossings caught by a window of the column or beam tool (plan, m).
+    pub grid_window: Option<Vec<[f64; 2]>>,
+    /// Ctrl+click on a grid line with the beam tool: beams all along it.
+    pub grid_line: Option<Id>,
 }
 
 /// New axis of a member: (element, start, end) in world coordinates.
@@ -205,10 +354,17 @@ impl Frame {
         match kind {
             ViewKind::ThreeD => None,
             ViewKind::Plan(l) => model.levels.get(&l).map(|l| Frame::Plan { z: l.elevation }),
-            ViewKind::Elevation(g) => model.grids.get(&g).map(|g| Frame::Elev {
-                dir: g.direction,
-                offset: g.offset,
-            }),
+            // elevations are along the orthogonal axes only
+            ViewKind::Elevation(g) => {
+                model
+                    .grids
+                    .get(&g)
+                    .filter(|g| g.shape.is_none())
+                    .map(|g| Frame::Elev {
+                        dir: g.direction,
+                        offset: g.offset,
+                    })
+            }
         }
     }
 
@@ -377,9 +533,12 @@ fn snap_points(model: &Model, frame: Frame) -> Vec<[f64; 2]> {
     let mut pts = vec![];
     match frame {
         Frame::Plan { .. } => {
-            for x in model.grid_lines(GridDirection::X) {
-                for y in model.grid_lines(GridDirection::Y) {
-                    pts.push([x.offset, y.offset]);
+            // every crossing of the grid (free lines and arcs included) and the free lines' ends
+            pts.extend(model.grid_nodes().into_iter().map(|n| n.at));
+            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+                if let Some(p) = g.curve().points() {
+                    pts.push(p[0]);
+                    pts.push(p[p.len() - 1]);
                 }
             }
         }
@@ -412,6 +571,9 @@ fn extent(model: &Model, frame: Frame) -> Option<([f64; 2], [f64; 2])> {
     let mut pts = snap_points(model, frame);
     match frame {
         Frame::Plan { .. } => {
+            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+                pts.extend(g.curve().points().unwrap_or_default());
+            }
             for e in model.elements.values().filter_map(|e| e.axis()) {
                 pts.push([e.start.x, e.start.y]);
                 pts.push([e.end.x, e.end.y]);
@@ -437,7 +599,14 @@ pub fn fit(cam: &mut Cam2D, model: &Model, kind: ViewKind, rect: Rect) {
     let Some(frame) = Frame::of(model, kind) else {
         return;
     };
-    let (min, max) = extent(model, frame).unwrap_or(([-5.0, -5.0], [5.0, 5.0]));
+    // a plan also fits its reference drawings
+    let (min, max) = match (extent(model, frame), underlays_extent(model, kind)) {
+        (Some(a), Some(b)) => (
+            [a.0[0].min(b.0[0]), a.0[1].min(b.0[1])],
+            [a.1[0].max(b.1[0]), a.1[1].max(b.1[1])],
+        ),
+        (a, b) => a.or(b).unwrap_or(([-5.0, -5.0], [5.0, 5.0])),
+    };
     // the grid and level lines run 1.5 m past the content (see `show`)
     let span = [
         (max[0] - min[0]).max(1.0) + 3.5,
@@ -491,8 +660,152 @@ fn dragged_axes(model: &Model, frame: Frame, drag: &Drag) -> Vec<AxisEdit> {
                 }
             }
         }
+        Moving::Underlay(_) => {}
     }
     out
+}
+
+/// The reference drawings a view shows: in a plan, the visible ones of its level.
+fn plan_underlays(model: &Model, kind: ViewKind) -> Vec<&Underlay> {
+    match kind {
+        ViewKind::Plan(level) => model
+            .underlays
+            .values()
+            .filter(|u| u.level == level && u.visible)
+            .collect(),
+        _ => vec![],
+    }
+}
+
+/// Draws a reference drawing shifted by `delta` (m): its layers' lines, faded by its
+/// opacity, and its texts large enough to read. `tint` replaces the colours (selection,
+/// drag preview).
+fn draw_underlay(
+    painter: &egui::Painter,
+    sc: &Screen,
+    u: &Underlay,
+    delta: [f64; 2],
+    tint: Option<Color32>,
+) {
+    let clip = sc.rect.expand(4.0);
+    let alpha = u.opacity.clamp(0.0, 1.0) as f32;
+    for layer in u.layers.iter().filter(|l| l.visible) {
+        let base = tint.unwrap_or_else(|| {
+            layer
+                .color
+                .map_or(UNDERLAY, |[r, g, b]| Color32::from_rgb(r, g, b))
+        });
+        let stroke = Stroke::new(1.0, base.gamma_multiply(alpha));
+        for pl in &layer.polylines {
+            let pts: Vec<Pos2> = pl
+                .iter()
+                .map(|p| {
+                    let m = u.to_model(*p);
+                    sc.pos([m[0] + delta[0], m[1] + delta[1]])
+                })
+                .collect();
+            // lines wholly off screen cost nothing to skip
+            if !Rect::from_points(&pts).intersects(clip) {
+                continue;
+            }
+            painter.add(Shape::line(pts, stroke));
+        }
+        for t in &layer.texts {
+            let size = (t.height * sc.cam.scale) as f32;
+            if !(6.0..=200.0).contains(&size) {
+                continue;
+            }
+            let m = u.to_model(t.at);
+            let at = sc.pos([m[0] + delta[0], m[1] + delta[1]]);
+            if !clip.contains(at) {
+                continue;
+            }
+            let galley = painter.layout_no_wrap(
+                t.text.clone(),
+                FontId::proportional(size),
+                base.gamma_multiply(alpha),
+            );
+            // the insertion point is the text's lower left corner
+            let angle = -((t.rotation + u.rotation).to_radians() as f32);
+            let up = Vec2::new(angle.sin(), -angle.cos()) * -galley.size().y;
+            painter.add(
+                egui::epaint::TextShape::new(at + up, galley, base.gamma_multiply(alpha))
+                    .with_angle(angle),
+            );
+        }
+    }
+}
+
+/// Draws a grid curve (an orthogonal axis across the whole view).
+fn draw_grid_curve(painter: &egui::Painter, sc: &Screen, c: &GridCurve, stroke: Stroke) {
+    let pts: Vec<Pos2> = match c.points() {
+        Some(p) => p.iter().map(|p| sc.pos(*p)).collect(),
+        None => {
+            let GridCurve::Line { point, dir, .. } = *c else {
+                return;
+            };
+            let far = (sc.rect.width() + sc.rect.height()) as f64 / sc.cam.scale;
+            let mid = sc.view(sc.rect.center());
+            let t = (mid[0] - point[0]) * dir[0] + (mid[1] - point[1]) * dir[1];
+            [t - far, t + far]
+                .iter()
+                .map(|t| sc.pos(c.at(*t)))
+                .collect()
+        }
+    };
+    painter.add(Shape::line(pts, stroke));
+}
+
+/// The grid line within 6 px of `p`, the nearest one.
+fn grid_hit(model: &Model, sc: &Screen, p: Pos2) -> Option<Id> {
+    model
+        .grids
+        .values()
+        .map(|g| {
+            let c = g.curve();
+            let d = match c.points() {
+                Some(pts) => pts
+                    .windows(2)
+                    .map(|w| seg_dist(p, sc.pos(w[0]), sc.pos(w[1])))
+                    .fold(f32::INFINITY, f32::min),
+                None => {
+                    let v = sc.view(p);
+                    let GridCurve::Line { point, dir, .. } = c else {
+                        return (g.id, f32::INFINITY);
+                    };
+                    let off = ((v[0] - point[0]) * dir[1] - (v[1] - point[1]) * dir[0]).abs();
+                    (off * sc.cam.scale) as f32
+                }
+            };
+            (g.id, d)
+        })
+        .filter(|(_, d)| *d < 6.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|x| x.0)
+}
+
+/// Distance (px) from `p` to the nearest visible line of a reference drawing.
+fn underlay_distance(sc: &Screen, u: &Underlay, p: Pos2) -> f32 {
+    let mut best = f32::INFINITY;
+    for pl in u.model_polylines() {
+        for w in pl.windows(2) {
+            best = best.min(seg_dist(p, sc.pos(w[0]), sc.pos(w[1])));
+        }
+    }
+    best
+}
+
+/// Extent of the reference drawings of a plan (m).
+fn underlays_extent(model: &Model, kind: ViewKind) -> Option<([f64; 2], [f64; 2])> {
+    plan_underlays(model, kind)
+        .into_iter()
+        .filter_map(|u| u.extent())
+        .reduce(|a, b| {
+            (
+                [a.0[0].min(b.0[0]), a.0[1].min(b.0[1])],
+                [a.1[0].max(b.1[0]), a.1[1].max(b.1[1])],
+            )
+        })
 }
 
 /// Grips of the selected members in a view: (view point, ends it moves).
@@ -728,6 +1041,28 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     };
     painter.rect_filled(rect, 0.0, BG_2D);
 
+    // ---- reference drawings of the level (plans), under everything; the selected one in
+    // the selection colour, the one being dragged where it goes
+    let underlays = plan_underlays(model, scene.kind);
+    let dragging_underlay = match cam.drag.as_ref().map(|d| &d.moving) {
+        Some(Moving::Underlay(id)) => Some(*id),
+        _ => None,
+    };
+    for u in &underlays {
+        let selected = scene.underlay == Some(u.id) || scene.align.is_some_and(|a| a.0 == u.id);
+        if dragging_underlay == Some(u.id) {
+            draw_underlay(
+                &painter,
+                &sc,
+                u,
+                [0.0, 0.0],
+                Some(UNDERLAY.gamma_multiply(0.4)),
+            );
+        } else {
+            draw_underlay(&painter, &sc, u, [0.0, 0.0], selected.then_some(SELECTED));
+        }
+    }
+
     let (min, max) = extent(model, frame).unwrap_or(([-5.0, -5.0], [5.0, 5.0]));
     let margin = 1.5;
     let font = FontId::proportional(11.0);
@@ -761,6 +1096,22 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             }
             spacing(&painter, &sc, scene.fmt, &xs, true, max[1] + margin, &font);
             spacing(&painter, &sc, scene.fmt, &ys, false, min[0] - margin, &font);
+            // free lines and arcs: dash-dot, a bubble past the end
+            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+                let Some(pts) = g.curve().points() else {
+                    continue;
+                };
+                let screen: Vec<Pos2> = pts.iter().map(|p| sc.pos(*p)).collect();
+                painter.extend(Shape::dashed_line(
+                    &screen,
+                    Stroke::new(1.0, GRID),
+                    14.0,
+                    5.0,
+                ));
+                let (end, prev) = (screen[screen.len() - 1], screen[screen.len() - 2]);
+                let dir = (end - prev).normalized();
+                bubble(&painter, end + dir * 13.0, &g.name);
+            }
         }
         Frame::Elev { dir, .. } => {
             let cross = match dir {
@@ -1045,9 +1396,16 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
 
     // ---- snapping and placement
     let pointer = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
+    // the reference drawings' vertices and midpoints snap too (computed only under the pointer)
+    let underlay_snaps: Vec<[f64; 2]> = if pointer.is_some() {
+        underlays.iter().flat_map(|u| u.snap_points()).collect()
+    } else {
+        vec![]
+    };
     let snap_at = |p: Pos2| -> [f64; 2] {
         let near = snap_points(model, frame)
             .into_iter()
+            .chain(underlay_snaps.iter().copied())
             .map(|v| (v, sc.pos(v).distance(p)))
             .filter(|(_, d)| *d < 12.0)
             .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -1063,8 +1421,140 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     if let Some(v) = snapped {
         out.hover = Some(frame.to_world(v));
     }
+    // ---- the grid's crossings are reference points: shown while placing columns or beams,
+    // or while a grid tool is on (plans)
+    let plan = matches!(frame, Frame::Plan { .. });
+    let placing_grid =
+        plan && matches!(
+            scene.tool,
+            Tool::Place(MemberKind::Column | MemberKind::Beam)
+        ) && scene.align.is_none()
+            && scene.grid_tool.is_none();
+    if plan && (placing_grid || scene.grid_tool.is_some()) {
+        for n in model.grid_nodes() {
+            painter.circle_stroke(sc.pos(n.at), 3.5, Stroke::new(1.2, GRID));
+        }
+    }
+    // ---- grid tools: the base line, the points picked and the line the next click makes
+    if let Some(gt) = scene.grid_tool
+        && plan
+    {
+        let needs_line = matches!(gt.tool, GridTool::Parallel | GridTool::Perpendicular);
+        if let Some(id) = gt.line
+            && let Some(g) = model.grids.get(&id)
+        {
+            draw_grid_curve(&painter, &sc, &g.curve(), Stroke::new(2.0, SELECTED));
+        } else if needs_line
+            && let Some(p) = pointer
+            && let Some(id) = grid_hit(model, &sc, p)
+        {
+            draw_grid_curve(
+                &painter,
+                &sc,
+                &model.grids[&id].curve(),
+                Stroke::new(2.0, SNAP),
+            );
+        }
+        for p in gt.points {
+            painter.circle_stroke(sc.pos(*p), 5.0, Stroke::new(1.5, SELECTED));
+        }
+        if let Some(v) = snapped {
+            let c = sc.pos(v);
+            painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+            if let Some(made) = grid_tool_result(model, gt.tool, gt.points, gt.line, v) {
+                let curve = match made {
+                    GridMade::Shape(s) => s.curve(),
+                    GridMade::Axis(d, offset) => GridLine {
+                        id: Id::new(),
+                        name: String::new(),
+                        direction: d,
+                        offset,
+                        shape: None,
+                    }
+                    .curve(),
+                };
+                draw_grid_curve(&painter, &sc, &curve, Stroke::new(1.5, SNAP));
+            }
+        }
+        if resp.clicked_by(PointerButton::Primary)
+            && let (Some(v), Some(p)) = (snapped, resp.interact_pointer_pos())
+        {
+            out.grid_pick = Some(GridPick {
+                point: v,
+                line: grid_hit(model, &sc, p),
+            });
+        }
+    }
+    // ---- placing on the grid: a window catches the crossings inside it; with the beam tool,
+    // Ctrl+click on a grid line runs beams all along it
+    if placing_grid {
+        if resp.drag_started_by(PointerButton::Primary) {
+            cam.window = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| resp.interact_pointer_pos());
+        }
+        if let (Some(a), Some(b)) = (cam.window, pointer) {
+            let r = Rect::from_two_pos(a, b);
+            painter.rect_filled(r, 0.0, SNAP.gamma_multiply(0.08));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, SNAP), egui::StrokeKind::Inside);
+            for n in model.grid_nodes() {
+                let c = sc.pos(n.at);
+                if r.contains(c) {
+                    painter.circle_filled(c, 4.0, SNAP);
+                }
+            }
+        }
+        if resp.drag_stopped()
+            && let Some(a) = cam.window.take()
+            && let Some(b) = pointer
+        {
+            let r = Rect::from_two_pos(a, b);
+            out.grid_window = Some(
+                model
+                    .grid_nodes()
+                    .into_iter()
+                    .map(|n| n.at)
+                    .filter(|p| r.contains(sc.pos(*p)))
+                    .collect(),
+            );
+        }
+        if scene.tool == Tool::Place(MemberKind::Beam)
+            && resp.clicked_by(PointerButton::Primary)
+            && ui.input(|i| i.modifiers.command)
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            out.grid_line = grid_hit(model, &sc, p);
+        }
+    }
     // ---- direct editing: grips on the selection, drag a grip or a member
-    if scene.tool == Tool::Select {
+    // ---- align tool: clicks pick from → to pairs (snapped); arrows show the pairs so far
+    if let Some((_, picked)) = scene.align {
+        let pts: Vec<Pos2> = picked.iter().map(|p| sc.pos(*p)).collect();
+        for pair in pts.chunks(2) {
+            painter.circle_stroke(pair[0], 5.0, Stroke::new(1.5, SELECTED));
+            if let Some(to) = pair.get(1) {
+                painter.arrow(pair[0], *to - pair[0], Stroke::new(1.5, SNAP));
+                painter.circle_filled(*to, 3.5, SNAP);
+            }
+        }
+        if let Some(v) = snapped {
+            let c = sc.pos(v);
+            painter.circle_stroke(c, 6.0, Stroke::new(1.5, SNAP));
+            if pts.len() % 2 == 1 {
+                let from = pts[pts.len() - 1];
+                painter.extend(Shape::dashed_line(
+                    &[from, c],
+                    Stroke::new(1.5, SNAP),
+                    6.0,
+                    4.0,
+                ));
+            }
+        }
+        if resp.clicked_by(PointerButton::Primary) {
+            out.align_point = snapped;
+        }
+    }
+    if scene.tool == Tool::Select && scene.align.is_none() && scene.grid_tool.is_none() {
         let alone = ui.input(|i| i.modifiers.alt);
         let gs = grips(model, frame, &its, scene.selection, alone);
         for (p, _) in &gs {
@@ -1118,10 +1608,31 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                     anchor: at,
                     current: at,
                 });
+            } else if let Some(u) = underlays
+                .iter()
+                .find(|u| scene.underlay == Some(u.id) && !u.locked)
+                && underlay_distance(&sc, u, press) < 8.0
+            {
+                // the selected drawing, grabbed on one of its lines
+                cam.drag = Some(Drag {
+                    moving: Moving::Underlay(u.id),
+                    anchor: at,
+                    current: at,
+                });
             }
         }
         if let (Some(drag), Some(at)) = (cam.drag.as_mut(), snapped) {
             drag.current = at;
+        }
+        if let Some(drag) = &cam.drag
+            && let Moving::Underlay(id) = drag.moving
+            && let Some(u) = underlays.iter().find(|u| u.id == id)
+        {
+            let delta = [
+                drag.current[0] - drag.anchor[0],
+                drag.current[1] - drag.anchor[1],
+            ];
+            draw_underlay(&painter, &sc, u, delta, Some(SNAP));
         }
         if let Some(drag) = &cam.drag {
             for (_, s3, e3) in dragged_axes(model, frame, drag) {
@@ -1158,7 +1669,19 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             && let Some(drag) = cam.drag.take()
             && drag.current != drag.anchor
         {
-            out.edit = Some(dragged_axes(model, frame, &drag));
+            if let Moving::Underlay(id) = drag.moving {
+                if let Some(u) = model.underlays.get(&id) {
+                    out.underlay_moved = Some((
+                        id,
+                        [
+                            u.offset[0] + drag.current[0] - drag.anchor[0],
+                            u.offset[1] + drag.current[1] - drag.anchor[1],
+                        ],
+                    ));
+                }
+            } else {
+                out.edit = Some(dragged_axes(model, frame, &drag));
+            }
         }
     }
 
@@ -1190,12 +1713,18 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 );
             }
         }
-        if resp.clicked_by(PointerButton::Primary) {
+        if resp.clicked_by(PointerButton::Primary)
+            && out.grid_line.is_none()
+            && !(placing_grid && ui.input(|i| i.modifiers.command))
+        {
             out.point = snapped.map(|v| frame.to_world(v));
         }
     }
     let secondary = resp.clicked_by(PointerButton::Secondary);
-    if ((resp.clicked_by(PointerButton::Primary) && !matches!(scene.tool, Tool::Place(_)))
+    if ((resp.clicked_by(PointerButton::Primary)
+        && !matches!(scene.tool, Tool::Place(_))
+        && scene.align.is_none()
+        && scene.grid_tool.is_none())
         || secondary)
         && out.clicked.is_none()
         && let Some(p) = resp.interact_pointer_pos()
@@ -1216,6 +1745,16 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             out.context = Some(best.map(|b| b.0));
         } else {
             out.clicked = Some(best.map(|b| b.0));
+            // no element there: an unlocked reference drawing whose line is under the pointer
+            if best.is_none() {
+                out.underlay_clicked = underlays
+                    .iter()
+                    .filter(|u| !u.locked)
+                    .map(|u| (u.id, underlay_distance(&sc, u, p)))
+                    .filter(|(_, d)| *d < 6.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|x| x.0);
+            }
         }
     }
     draw_legend(

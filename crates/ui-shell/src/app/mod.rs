@@ -29,6 +29,7 @@ mod actions;
 mod backstage;
 mod chrome;
 mod dialog;
+mod grid_tools;
 mod home;
 mod menus;
 mod panels;
@@ -37,6 +38,7 @@ mod preferences;
 mod section_preview;
 mod settings;
 mod table;
+mod underlays;
 mod windows;
 pub mod workspace;
 
@@ -237,6 +239,20 @@ pub struct StructureApp {
     ribbon_collapsed: bool,
     /// How the navigator groups elements.
     nav_group: panels::NavGroup,
+    /// The project tree object whose properties show while no element is selected.
+    tree_node: panels::TreeNode,
+    /// Name, origin X and Y and rotation being edited in a reference drawing's properties.
+    underlay_buf: (Option<Id>, String, [f64; 3]),
+    /// The grid tool on, with what it has picked so far.
+    grid_tool: Option<grid_tools::GridToolState>,
+    /// The sector (radial) grid wizard.
+    sector_form: grid_tools::SectorForm,
+    /// Grid lines from a DXF/DWG: the layers read, waiting for the user's choice.
+    grid_dxf: Option<grid_tools::GridDxf>,
+    /// Align tool on a reference drawing: the drawing and the points picked so far.
+    align: Option<(Id, Vec<[f64; 2]>)>,
+    /// Name, elevation and height being edited in a level's properties.
+    level_buf: (Option<Id>, String, f64, f64),
     /// Element the navigator should scroll to next frame (selected elsewhere).
     nav_scroll_to: Option<Id>,
     /// Primary selection the navigator last saw.
@@ -276,7 +292,7 @@ pub struct StructureApp {
     comps: panels::ComponentsState,
     /// The active component tool (its settings replace the properties panel).
     comp_tool: Option<panels::ComponentTool>,
-    /// The active foundation tool of the Concrete tab, and the settings of those tools.
+    /// The active foundation tool of the Concrete group, and the settings of those tools.
     found_tool: Option<panels::FoundationTool>,
     found_settings: Option<panels::FoundationSettings>,
     /// The wgpu device and queue (render3d draws the 3D view and the thumbnails with them).
@@ -450,6 +466,13 @@ impl StructureApp {
                 .collect(),
             ribbon_collapsed: get("ribbon_collapsed").as_deref() == Some("1"),
             nav_group: Default::default(),
+            tree_node: Default::default(),
+            align: None,
+            grid_tool: None,
+            sector_form: Default::default(),
+            grid_dxf: None,
+            underlay_buf: (None, String::new(), [0.0; 3]),
+            level_buf: (None, String::new(), 0.0, 0.0),
             nav_scroll_to: None,
             nav_seen: None,
             props_filter: String::new(),
@@ -959,6 +982,20 @@ fn next_mark(m: &Model, kind: MemberKind, marks: [&str; 3]) -> String {
         .map(|i| format!("{prefix}{i}"))
         .find(|n| !used.contains(n))
         .expect("infinite")
+}
+
+/// `n` new marks for members of a kind, none of them used yet.
+fn next_marks(m: &Model, kind: MemberKind, marks: [&str; 3], n: usize) -> Vec<String> {
+    let first = next_mark(m, kind, marks);
+    let prefix = first
+        .trim_end_matches(|c: char| c.is_ascii_digit())
+        .to_string();
+    let used: BTreeSet<String> = m.elements.values().filter_map(|e| e.name.clone()).collect();
+    (1..)
+        .map(|i| format!("{prefix}{i}"))
+        .filter(|n| !used.contains(n))
+        .take(n)
+        .collect()
 }
 
 fn ratio_bar(ui: &mut Ui, u: f64, width: f32) {

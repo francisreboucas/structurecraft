@@ -1388,7 +1388,8 @@ pub fn ifc(model: &Model, generator: &str) -> String {
     if !model.grids.is_empty() {
         let mut ax_lists: [Vec<String>; 2] = [vec![], vec![]];
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for g in model.grids.values() {
+        // free lines and arcs are not IFC grid axes here: only the orthogonal grid is written
+        for g in model.grids.values().filter(|g| g.shape.is_none()) {
             let i = match g.direction {
                 GridDirection::X => 0,
                 GridDirection::Y => 1,
@@ -1690,7 +1691,7 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
         .flat_map(|a| [to_view(p3(&a.start)), to_view(p3(&a.end))])
         .collect();
     let (elo, ehi) = bounds(&pts);
-    for g in model.grids.values() {
+    for g in model.grids.values().filter(|g| g.shape.is_none()) {
         let v = match (view, g.direction) {
             (DxfView::Plan(_), GridDirection::X) => [g.offset, elo[1].min(ehi[1])],
             (DxfView::Plan(_), GridDirection::Y) => [elo[0].min(ehi[0]), g.offset],
@@ -1707,8 +1708,24 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
     let m = 1.5;
     let r = 0.3;
 
+    // free grid lines and arcs (plans): their polyline, a bubble at the end
+    if matches!(view, DxfView::Plan(_)) {
+        for g in model.grids.values().filter(|g| g.shape.is_some()) {
+            let Some(pts) = g.curve().points() else {
+                continue;
+            };
+            for w in pts.windows(2) {
+                d.line("GRID", w[0], w[1]);
+            }
+            let (end, prev) = (pts[pts.len() - 1], pts[pts.len() - 2]);
+            let dir = unit([end[0] - prev[0], end[1] - prev[1], 0.0]);
+            let c = [end[0] + dir[0] * r, end[1] + dir[1] * r];
+            d.circle("GRID", c, r);
+            d.text("TEXT", c, r * 0.9, &g.name, true);
+        }
+    }
     // grid lines with bubbles
-    for g in model.grids.values() {
+    for g in model.grids.values().filter(|g| g.shape.is_none()) {
         let (a, b) = match (view, g.direction) {
             (DxfView::Plan(_), GridDirection::X) => ([g.offset, lo[1] - m], [g.offset, hi[1] + m]),
             (DxfView::Plan(_), GridDirection::Y) => ([lo[0] - m, g.offset], [hi[0] + m, g.offset]),

@@ -8,7 +8,7 @@
 use core_bim::{
     Approach, ExceptionalCompanions, GridDirection, LoadCategory, LoadDirection, LoadNature,
     MemberKind, MemberLoadKind, PanelLoadDirection, PanelLoadKind, Releases, SectionRef,
-    SpecialCompanions, TwinRule,
+    SpecialCompanions, TwinRule, UnderlayLayer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -336,6 +336,69 @@ pub enum Command {
     DeleteGridLine {
         grid: String,
     },
+    /// A free grid line: a straight segment in any direction or an arc (m, degrees
+    /// counter-clockwise). Its crossings with the other grid lines are reference points for
+    /// columns and beam ends. Use [`sector_grid_commands`] for a whole radial grid.
+    CreateGridCurve {
+        name: String,
+        shape: core_bim::GridShape,
+    },
+    /// A reference drawing under a level's plan (DXF/DWG underlay). Its geometry comes in
+    /// the drawing's own frame, in metres; `offset` and `rotation` place it on the plan. The
+    /// apps read the file with `underlay_import::read` and send its layers here.
+    CreateUnderlay {
+        level: String,
+        name: String,
+        /// The file it was read from (kept to reload a revision).
+        source: String,
+        /// "dxf" or "dwg".
+        format: String,
+        /// Metres per drawing unit used at import.
+        unit_scale: f64,
+        layers: Vec<UnderlayLayer>,
+        #[serde(default)]
+        offset: [f64; 2],
+        /// Degrees, counter-clockwise.
+        #[serde(default)]
+        rotation: f64,
+    },
+    /// Edits a reference drawing; absent fields are kept. `layers_visible` shows or hides
+    /// layers by name; `layers` (with `source`) replaces the geometry, to reload a revision.
+    SetUnderlay {
+        underlay: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        level: Option<String>,
+        #[serde(default)]
+        offset: Option<[f64; 2]>,
+        #[serde(default)]
+        rotation: Option<f64>,
+        #[serde(default)]
+        opacity: Option<f64>,
+        #[serde(default)]
+        visible: Option<bool>,
+        #[serde(default)]
+        locked: Option<bool>,
+        #[serde(default)]
+        layers_visible: std::collections::BTreeMap<String, bool>,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default)]
+        unit_scale: Option<f64>,
+        #[serde(default)]
+        layers: Option<Vec<UnderlayLayer>>,
+    },
+    /// Moves (one pair) or moves and turns (two pairs) a reference drawing so that the plan
+    /// points `from` (where they are now, m) land on `to`.
+    AlignUnderlay {
+        underlay: String,
+        from: Vec<[f64; 2]>,
+        to: Vec<[f64; 2]>,
+    },
+    DeleteUnderlay {
+        underlay: String,
+    },
     /// Namespaced domain data (e.g. "concrete.reinforcement").
     SetExtension {
         element: String,
@@ -583,6 +646,11 @@ impl Command {
             Command::SetExtension { .. } => "set_extension",
             Command::CreateGridLine { .. } => "create_grid_line",
             Command::DeleteGridLine { .. } => "delete_grid_line",
+            Command::CreateGridCurve { .. } => "create_grid_curve",
+            Command::CreateUnderlay { .. } => "create_underlay",
+            Command::SetUnderlay { .. } => "set_underlay",
+            Command::AlignUnderlay { .. } => "align_underlay",
+            Command::DeleteUnderlay { .. } => "delete_underlay",
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
@@ -1240,6 +1308,70 @@ pub const COMMANDS: &[CommandSpec] = &[
         aliases: &["apagar eixo", "remover eixo", "delete axis", "remove grid"],
     },
     CommandSpec {
+        id: "create_grid_curve",
+        title_key: "cmd.create_grid_curve",
+        mutating: true,
+        aliases: &[
+            "eixo inclinado",
+            "eixo em arco",
+            "malha polar",
+            "eixo paralelo",
+            "eixo perpendicular",
+            "skew grid",
+            "arc grid",
+            "radial grid",
+            "sector grid",
+        ],
+    },
+    CommandSpec {
+        id: "create_underlay",
+        title_key: "cmd.create_underlay",
+        mutating: true,
+        aliases: &[
+            "importar dwg",
+            "importar dxf",
+            "desenho de referência",
+            "arquitetura",
+            "xref",
+            "underlay",
+            "import dwg",
+            "import dxf",
+        ],
+    },
+    CommandSpec {
+        id: "set_underlay",
+        title_key: "cmd.set_underlay",
+        mutating: true,
+        aliases: &[
+            "mover desenho",
+            "camadas do desenho",
+            "move underlay",
+            "underlay layers",
+        ],
+    },
+    CommandSpec {
+        id: "align_underlay",
+        title_key: "cmd.align_underlay",
+        mutating: true,
+        aliases: &[
+            "alinhar desenho",
+            "alinhar dwg",
+            "align underlay",
+            "align drawing",
+        ],
+    },
+    CommandSpec {
+        id: "delete_underlay",
+        title_key: "cmd.delete_underlay",
+        mutating: true,
+        aliases: &[
+            "excluir desenho",
+            "remover dwg",
+            "delete underlay",
+            "remove drawing",
+        ],
+    },
+    CommandSpec {
         id: "analyze",
         title_key: "cmd.analyze",
         mutating: false,
@@ -1347,6 +1479,54 @@ pub fn grid_name(direction: GridDirection, index: usize) -> String {
             s
         }
     }
+}
+
+/// Commands creating a radial grid: a line from `center` at each angle (degrees, counter-
+/// clockwise from +X) out to the largest radius, and an arc at each radius spanning the first
+/// to the last angle (a full circle when they are 360° apart). Lines are named S1, S2…, arcs
+/// R1, R2… after `prefix`.
+pub fn sector_grid_commands(
+    prefix: &str,
+    center: [f64; 2],
+    radii: &[f64],
+    angles: &[f64],
+) -> Result<Vec<Command>, String> {
+    if radii.is_empty() || angles.is_empty() {
+        return Err("a sector grid needs at least one radius and one angle".into());
+    }
+    if radii.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
+        return Err("radii must be positive".into());
+    }
+    let outer = radii.iter().copied().fold(0.0, f64::max);
+    let (a0, a1) = (angles[0], angles[angles.len() - 1]);
+    let full = (a1 - a0 - 360.0).abs() < 1e-9;
+    let mut out = vec![];
+    // a full circle repeats its first line at 360°
+    let n = if full { angles.len() - 1 } else { angles.len() };
+    for (i, a) in angles.iter().take(n).enumerate() {
+        let r = a.to_radians();
+        out.push(Command::CreateGridCurve {
+            name: format!("{prefix}S{}", i + 1),
+            shape: core_bim::GridShape::Line {
+                start: center,
+                end: [center[0] + outer * r.cos(), center[1] + outer * r.sin()],
+            },
+        });
+    }
+    if angles.len() > 1 {
+        for (i, radius) in radii.iter().enumerate() {
+            out.push(Command::CreateGridCurve {
+                name: format!("{prefix}R{}", i + 1),
+                shape: core_bim::GridShape::Arc {
+                    center,
+                    radius: *radius,
+                    start_angle: a0,
+                    end_angle: a1,
+                },
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Commands creating a grid from spacing text in both directions (empty text: none).

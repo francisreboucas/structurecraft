@@ -1,4 +1,4 @@
-//! The foundation tools of the Concrete tab (RFC 0006): Footing, Strip footing and Pile cap.
+//! The foundation tools of the Concrete group (Model tab) (RFC 0006): Footing, Strip footing and Pile cap.
 //! They work on the selection: pick the columns (or the walls, for a strip footing), set the
 //! sizes in the side panel and Apply; one foundation is made under each of them. Nothing opens
 //! in front of the model.

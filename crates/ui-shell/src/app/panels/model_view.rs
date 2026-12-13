@@ -44,8 +44,67 @@ impl StructureApp {
                 diagram: self.view.diagram,
                 results: self.results.as_deref(),
                 legend: &legend,
+                underlay: match self.tree_node {
+                    panels::TreeNode::Underlay(id) if self.multi.is_empty() => Some(id),
+                    _ => None,
+                },
+                align: self.align.as_ref().map(|(id, pts)| (*id, pts.as_slice())),
+                grid_tool: self.grid_tool.as_ref().map(|g| view2d::GridToolView {
+                    tool: g.tool,
+                    points: &g.points,
+                    line: g.line,
+                }),
             };
             let out = view2d::show(ui, &mut self.cam2d, &scene);
+            // the align tool: Enter applies the pairs picked so far, Esc leaves it
+            if self.align.is_some() {
+                let (enter, esc) = ui.input_mut(|i| {
+                    (
+                        i.consume_key(Modifiers::NONE, Key::Enter),
+                        i.consume_key(Modifiers::NONE, Key::Escape),
+                    )
+                });
+                if esc {
+                    self.align = None;
+                } else if enter {
+                    self.finish_align();
+                }
+            }
+            if let Some(p) = out.align_point {
+                self.align_point(p);
+            }
+            // a grid tool: Esc steps back (the points, the base line), then leaves it
+            if self.grid_tool.is_some()
+                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            {
+                if let Some(g) = self.grid_tool.as_mut()
+                    && (!g.points.is_empty() || g.line.is_some())
+                {
+                    g.points.clear();
+                    g.line = None;
+                } else {
+                    self.grid_tool = None;
+                }
+            }
+            if let Some(p) = out.grid_pick {
+                self.grid_pick(p);
+            }
+            if let Some(nodes) = out.grid_window {
+                self.place_at_nodes(nodes);
+            }
+            if let Some(id) = out.grid_line {
+                self.beams_on_grid_line(id);
+            }
+            if let Some((id, offset)) = out.underlay_moved {
+                self.edit_underlay(
+                    id,
+                    underlays::Patch {
+                        offset: Some(offset),
+                        ..Default::default()
+                    }
+                    .cmd(id),
+                );
+            }
             if let Some(edits) = out.edit {
                 self.apply_axes(edits);
             }
@@ -53,6 +112,13 @@ impl StructureApp {
             if let Some(c) = out.clicked {
                 let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 self.select(c, additive);
+                // empty space drops a picked drawing too
+                if c.is_none() && matches!(self.tree_node, panels::TreeNode::Underlay(_)) {
+                    self.tree_node = panels::TreeNode::Project;
+                }
+            }
+            if let Some(id) = out.underlay_clicked {
+                self.pick_underlay(id);
             }
             if let Some(p) = out.point {
                 self.place_point(p);

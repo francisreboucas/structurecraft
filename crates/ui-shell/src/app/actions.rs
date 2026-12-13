@@ -285,6 +285,9 @@ impl StructureApp {
     }
 
     pub(crate) fn action_delete(&mut self) {
+        if let Some(id) = self.underlay_selected() {
+            return self.delete_underlay(id);
+        }
         let Some(m) = self.session.as_ref().map(|s| s.model()) else {
             return;
         };
@@ -458,7 +461,11 @@ impl StructureApp {
     pub(crate) fn cmd_context(&self) -> commands::Context {
         commands::Context {
             has_project: self.session.is_some(),
-            selection: self.multi.len(),
+            // a reference drawing picked in the navigator or the plan counts as a selection
+            selection: self
+                .multi
+                .len()
+                .max(usize::from(self.underlay_selected().is_some())),
             hidden: self.hidden.len(),
         }
     }
@@ -654,6 +661,10 @@ impl StructureApp {
             Action::LevelUp => self.step_view(true),
             Action::LevelDown => self.step_view(false),
             Action::Level => self.open_level_form(),
+            Action::ImportUnderlay => self.import_underlay(None),
+            Action::GridTool(t) => self.start_grid_tool(t),
+            Action::SectorGrid => self.sector_form.open = true,
+            Action::GridFromDxf => self.grid_from_dxf(),
             Action::Member(kind, family) => {
                 self.found_tool = None;
                 self.member_action(kind, family)

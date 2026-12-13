@@ -17,7 +17,7 @@ use crate::icons::Icon;
 use crate::viewport::{ColorMode, Diagram, View};
 
 /// Something the user asked for, from any surface (ribbon, palette, shortcut, context menu).
-/// A foundation of the Concrete tab (RFC 0006), made under the selected columns or walls.
+/// A foundation of the Concrete group (RFC 0006), made under the selected columns or walls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Foundation {
     Footing,
@@ -41,12 +41,21 @@ pub enum Action {
     Delete,
     Palette,
     Level,
+    /// A grid tool that works by clicking in a plan (line, parallel, perpendicular, arc).
+    GridTool(crate::view2d::GridTool),
+    /// Open the sector (radial) grid wizard.
+    SectorGrid,
+    /// Grid lines from the straight lines of a DXF/DWG layer.
+    GridFromDxf,
+    /// Import a DXF or DWG as the reference drawing of a level (the current plan's, or the
+    /// one selected in the navigator).
+    ImportUnderlay,
     /// Open the building window (RFC 0013): *New building* until the building is set up,
     /// then *Edit building*.
     Building,
-    /// Place a member of this kind and material (the Steel and Concrete tabs).
+    /// Place a member of this kind and material (the Steel and Concrete groups of the Model tab).
     Member(MemberKind, MaterialFamily),
-    /// Show a foundation tool (the Concrete tab); it acts on the selection.
+    /// Show a foundation tool (the Concrete group); it acts on the selection.
     Foundation(Foundation),
     Load,
     /// Open the support displacement dialog (RFC 0008: settlements and rotations of column
@@ -310,12 +319,38 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .icon(Icon::Level)
             .model("create_level"),
         cmd(A::Grids, "ui.cmd.grids").icon(Icon::Axes),
+        cmd(
+            A::GridTool(crate::view2d::GridTool::Line),
+            "ui.grid.tool.line",
+        )
+        .icon(Icon::Axes)
+        .model("create_grid_curve"),
+        cmd(
+            A::GridTool(crate::view2d::GridTool::Parallel),
+            "ui.grid.tool.parallel",
+        )
+        .icon(Icon::Axes),
+        cmd(
+            A::GridTool(crate::view2d::GridTool::Perpendicular),
+            "ui.grid.tool.perpendicular",
+        )
+        .icon(Icon::Axes),
+        cmd(
+            A::GridTool(crate::view2d::GridTool::Arc),
+            "ui.grid.tool.arc",
+        )
+        .icon(Icon::Axes),
+        cmd(A::SectorGrid, "ui.grid.tool.sector").icon(Icon::Axes),
+        cmd(A::GridFromDxf, "ui.grid.tool.dxf").icon(Icon::Axes),
+        cmd(A::ImportUnderlay, "ui.action.import_underlay")
+            .icon(Icon::PlanView)
+            .model("create_underlay"),
         cmd(A::Member(MK::Beam, MF::Steel), "ui.action.steel_beam")
-            .icon(Icon::Beam)
+            .icon(Icon::SteelBeam)
             .keys(&[key(Key::B)])
             .model("create_member"),
         cmd(A::Member(MK::Column, MF::Steel), "ui.action.steel_column")
-            .icon(Icon::Column)
+            .icon(Icon::SteelColumn)
             .keys(&[key(Key::C)])
             .model("create_member"),
         cmd(A::Member(MK::Brace, MF::Steel), "ui.action.steel_brace")
@@ -323,14 +358,14 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .keys(&[key(Key::D)])
             .model("create_member"),
         cmd(A::Member(MK::Beam, MF::Concrete), "ui.action.concrete_beam")
-            .icon(Icon::Beam)
+            .icon(Icon::ConcreteBeam)
             .keys(&[shift(Key::B)])
             .model("create_member"),
         cmd(
             A::Member(MK::Column, MF::Concrete),
             "ui.action.concrete_column",
         )
-        .icon(Icon::Column)
+        .icon(Icon::ConcreteColumn)
         .keys(&[shift(Key::C)])
         .model("create_member"),
         cmd(A::Member(MK::Wall, MF::Concrete), "ui.action.concrete_wall")

@@ -536,7 +536,35 @@ pub fn show(
         }
         for (k, &z) in guides.zs.iter().enumerate() {
             let col = if k == 0 { GRID } else { GRID_UPPER };
-            for g in model.grids.values() {
+            // free lines and arcs (any direction): their polyline on the level
+            for g in model.grids.values().filter(|g| g.shape.is_some()) {
+                let Some(pts) = g.curve().points() else {
+                    continue;
+                };
+                for w in pts.windows(2) {
+                    line(
+                        V3::new(w[0][0], w[0][1], z),
+                        V3::new(w[1][0], w[1][1], z),
+                        Stroke::new(1.0, col),
+                        12.0,
+                        5.0,
+                    );
+                }
+                if k == 0
+                    && let Some((c, _)) =
+                        pr.project(V3::new(pts[pts.len() - 1][0], pts[pts.len() - 1][1], z))
+                {
+                    painter.circle(c, 10.0, BG_3D, Stroke::new(1.2, col));
+                    painter.text(
+                        c,
+                        Align2::CENTER_CENTER,
+                        &g.name,
+                        FontId::proportional(11.0),
+                        INK,
+                    );
+                }
+            }
+            for g in model.grids.values().filter(|g| g.shape.is_none()) {
                 let (a, b) = guides.line(g.direction, g.offset, z);
                 line(a, b, Stroke::new(1.0, col), 12.0, 5.0);
                 if k == 0
@@ -1257,7 +1285,7 @@ impl Guides {
             let mut v: Vec<f64> = model
                 .grids
                 .values()
-                .filter(|g| g.direction == d)
+                .filter(|g| g.shape.is_none() && g.direction == d)
                 .map(|g| g.offset)
                 .collect();
             v.sort_by(f64::total_cmp);
@@ -1323,7 +1351,7 @@ fn snap_to_guides(pr: &Projector, model: &Model, g: &Guides, pos: Pos2) -> Optio
     let (o, d) = pr.ray(pos);
     let mut found: Option<(f32, V3)> = None;
     for &z in &g.zs {
-        for gl in model.grids.values() {
+        for gl in model.grids.values().filter(|gl| gl.shape.is_none()) {
             let (a, b) = g.line(gl.direction, gl.offset, z);
             let u = b.sub(a);
             let w0 = o.sub(a);

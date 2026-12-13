@@ -1,4 +1,4 @@
-//! Placement tools (Tekla style): clicking Beam, Column or Brace on the Steel or Concrete tab
+//! Placement tools (Tekla style): clicking Beam, Column or Brace in the Steel or Concrete group
 //! starts the tool and the side panel shows its settings — section, material, rotation, the
 //! levels it is tied to, end releases — instead of a dialog in front of the model. Each tool
 //! (kind × material) keeps its own settings and named presets ("standard" and the ones the
@@ -336,7 +336,7 @@ fn column_span(
 }
 
 impl StructureApp {
-    /// Member buttons of the Steel and Concrete tabs: start the placement tool and show its
+    /// Member buttons of the Steel and Concrete groups: start the placement tool and show its
     /// settings in the side panel. The command carries the material.
     pub(crate) fn member_action(&mut self, kind: MemberKind, family: MaterialFamily) {
         if self.session.is_none() {
@@ -543,6 +543,111 @@ impl StructureApp {
             return next_mark(s.model(), MemberKind::Column, marks);
         }
         next_mark(s.model(), kind, marks)
+    }
+}
+
+impl StructureApp {
+    /// Places members on the grid in one undoable step: a column of the active tool at each
+    /// plan point, or a beam on each segment between grid crossings. Points and segments that
+    /// already hold such a member are skipped.
+    pub(crate) fn place_on_grid(
+        &mut self,
+        points: Vec<[f64; 2]>,
+        segments: Vec<([f64; 2], [f64; 2])>,
+    ) {
+        let l = self.locale;
+        let ws = self.ws();
+        let Tool::Place(kind) = self.tool else { return };
+        let ViewKind::Plan(level_id) = self.view_kind else {
+            return;
+        };
+        let family = self.place_family();
+        let Some(m) = self.session.as_ref().map(|s| s.model().clone()) else {
+            return;
+        };
+        let s = self.placing.settings(kind, family, ws).clone();
+        let mut levels: Vec<_> = m.levels.values().cloned().collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation));
+        let Some(i) = levels.iter().position(|lv| lv.id == level_id) else {
+            return;
+        };
+        // the ends of each new member (world, m)
+        let mut axes: Vec<([f64; 3], [f64; 3])> = Vec::new();
+        match kind {
+            MemberKind::Column => {
+                let (zb, zt) = match column_span(&levels, i, &s) {
+                    Ok(span) => span,
+                    Err(key) => return self.error(tr(l, key)),
+                };
+                for p in points {
+                    axes.push(([p[0], p[1], zb], [p[0], p[1], zt]));
+                }
+            }
+            MemberKind::Beam => {
+                let z = s
+                    .top_level
+                    .as_ref()
+                    .and_then(|n| levels.iter().find(|lv| &lv.name == n))
+                    .map_or(levels[i].elevation, |lv| lv.elevation)
+                    + s.top_offset;
+                for (a, b) in segments {
+                    axes.push(([a[0], a[1], z], [b[0], b[1], z]));
+                }
+            }
+            _ => return self.error(tr(l, "ui.grid.place_kinds")),
+        }
+        // members already there (same ends, either way round) are not doubled
+        let same = |p: [f64; 3], q: &app_api::core_bim::Point3| {
+            (p[0] - q.x).abs() < 1e-3 && (p[1] - q.y).abs() < 1e-3 && (p[2] - q.z).abs() < 1e-3
+        };
+        axes.retain(|(a, b)| {
+            !m.elements.values().any(|e| {
+                e.member_kind() == Some(kind)
+                    && e.axis().is_some_and(|ax| {
+                        (same(*a, &ax.start) && same(*b, &ax.end))
+                            || (same(*a, &ax.end) && same(*b, &ax.start))
+                    })
+            })
+        });
+        if axes.is_empty() {
+            return self.info(tr(l, "ui.grid.place_none"));
+        }
+        let mut marks = ws.marks;
+        let prefix = s.mark_prefix.trim();
+        if !prefix.is_empty() {
+            marks[if kind == MemberKind::Beam { 0 } else { 1 }] = prefix;
+        }
+        let names = next_marks(&m, kind, marks, axes.len());
+        let cmds: Vec<Command> = axes
+            .iter()
+            .zip(&names)
+            .map(|((start, end), name)| {
+                let base_z = start[2].min(end[2]);
+                let level = levels
+                    .iter()
+                    .rev()
+                    .find(|lv| lv.elevation <= base_z + 0.02)
+                    .map(|lv| lv.name.clone());
+                Command::CreateMember {
+                    member_type: None,
+                    kind,
+                    start: *start,
+                    end: *end,
+                    material: s.grade.clone(),
+                    section: s.section(family),
+                    name: Some(name.clone()),
+                    level,
+                    rotation: s.rotation,
+                    releases: s.pinned.then_some(app_api::core_bim::Releases::PINNED),
+                }
+            })
+            .collect();
+        let n = cmds.len().to_string();
+        let intent = tra(l, "ui.intent.grid_members", &[("n", &n)]);
+        if self.run(&intent, cmds) {
+            self.pending = None;
+            self.info(tra(l, "ui.grid.placed", &[("n", &n)]));
+        }
     }
 }
 

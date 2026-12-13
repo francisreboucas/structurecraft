@@ -32,9 +32,12 @@ impl StructureApp {
             (_, MemberKind::Wall) => "ui.place.concrete_wall",
             (MaterialFamily::Concrete, _) => "ui.place.concrete_beam",
         };
+        let concrete = family == MaterialFamily::Concrete;
         let icon = match kind {
-            MemberKind::Beam => Icon::Beam,
-            MemberKind::Column => Icon::Column,
+            MemberKind::Beam if concrete => Icon::ConcreteBeam,
+            MemberKind::Beam => Icon::SteelBeam,
+            MemberKind::Column if concrete => Icon::ConcreteColumn,
+            MemberKind::Column => Icon::SteelColumn,
             MemberKind::Brace => Icon::Brace,
             MemberKind::Wall => Icon::Wall,
         };

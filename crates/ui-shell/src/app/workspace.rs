@@ -24,7 +24,10 @@ use super::*;
 pub enum Panel {
     /// The model view (3D or 2D); the central document, never closed.
     Viewport,
+    /// The project tree: views, levels, grid lines, elements and load cases.
     Navigator,
+    /// Former Views panel, now a branch of the navigator. Kept so that saved layouts naming it
+    /// still load (`load` drops it); never shown.
     Views,
     Properties,
     Checks,
@@ -48,9 +51,8 @@ enum Home {
 
 impl Panel {
     /// The panels people can show and hide, in the order of the ribbon and of Ctrl+1…8.
-    pub const TOGGLABLE: [Panel; 10] = [
+    pub const TOGGLABLE: [Panel; 9] = [
         Panel::Navigator,
-        Panel::Views,
         Panel::Properties,
         Panel::Checks,
         Panel::Analysis,
@@ -131,8 +133,7 @@ impl Layout {
         let t = d.main_surface_mut();
         match self {
             Layout::Modeling => {
-                let [view, left] =
-                    t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
+                let [view, left] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator]);
                 let [view, right] =
                     t.split_right(view, 0.78, vec![P::Properties, P::Proposals, P::Components]);
                 t[left].set_tab_bar_hidden(true);
@@ -144,8 +145,7 @@ impl Layout {
                 );
             }
             Layout::Analysis => {
-                let [view, left] =
-                    t.split_left(NodeIndex::root(), 0.16, vec![P::Navigator, P::Views]);
+                let [view, left] = t.split_left(NodeIndex::root(), 0.16, vec![P::Navigator]);
                 let [view, right] = t.split_right(view, 0.8, vec![P::Properties, P::Components]);
                 t[left].set_tab_bar_hidden(true);
                 t[right].set_tab_bar_hidden(true);
@@ -153,8 +153,7 @@ impl Layout {
                 t.split_right(bottom, 0.5, vec![P::Analysis, P::History]);
             }
             Layout::Review => {
-                let [view, left] =
-                    t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator, P::Views]);
+                let [view, left] = t.split_left(NodeIndex::root(), 0.18, vec![P::Navigator]);
                 let [view, right] =
                     t.split_right(view, 0.68, vec![P::Proposals, P::Properties, P::Components]);
                 t[left].set_tab_bar_hidden(true);
@@ -212,7 +211,11 @@ pub fn save(dock: &DockState<Panel>) -> Option<String> {
 
 /// Saved layout, if it parses and still has the viewport.
 pub fn load(json: &str) -> Option<DockState<Panel>> {
-    let d: DockState<Panel> = serde_json::from_str(json).ok()?;
+    let mut d: DockState<Panel> = serde_json::from_str(json).ok()?;
+    // the Views panel became a branch of the navigator's tree
+    while let Some(path) = d.find_tab(&Panel::Views) {
+        d.remove_tab(path);
+    }
     d.find_tab(&Panel::Viewport).is_some().then_some(d)
 }
 
@@ -643,7 +646,8 @@ impl Tabs<'_> {
             .show(ui, |ui| match tab {
                 Panel::Viewport => {}
                 Panel::Navigator => app.navigator(ui),
-                Panel::Views => app.views_panel(ui),
+                // folded into the navigator's tree; dropped from saved layouts on load
+                Panel::Views => {}
                 Panel::Properties => app.properties(ui),
                 Panel::Checks => app.checks_tab(ui),
                 Panel::Analysis => app.analysis_tab(ui),

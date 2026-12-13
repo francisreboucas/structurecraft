@@ -15,11 +15,13 @@ pub mod document;
 pub mod element;
 pub mod error;
 pub mod geom;
+pub mod grid;
 pub mod loads;
 pub mod model;
 pub mod parametric;
 pub mod section;
 pub mod tx;
+pub mod underlay;
 
 pub use building::{
     Actions, BuildingSettings, CorrosionProtection, Corrosivity, DefaultJoint, DesignCriteria,
@@ -39,6 +41,7 @@ pub use element::{
 };
 pub use error::BimError;
 pub use geom::{Line3, Point3, Tolerance};
+pub use grid::{GridCurve, GridNode, GridShape};
 pub use loads::{
     Approach, Combination, CombinationSettings, ExceptionalCompanions, ImposedDisplacement,
     LimitState, LoadCase, LoadCategory, LoadDirection, LoadNature, MemberLoad, MemberLoadKind,
@@ -52,3 +55,4 @@ pub use model::{
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};
 pub use tx::{Author, Origin, Transaction, TxKind, TxMeta, now_ms};
+pub use underlay::{Underlay, UnderlayLayer, UnderlayText};

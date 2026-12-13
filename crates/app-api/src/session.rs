@@ -164,8 +164,11 @@ pub struct ModelSummary {
     pub locale: String,
     pub revision: u64,
     pub levels: Vec<(String, f64)>,
-    /// Grid lines as (name, direction, offset in m), X lines first.
+    /// Orthogonal grid lines as (name, direction, offset in m), X lines first.
     pub grids: Vec<(String, String, f64)>,
+    /// Free grid lines (any direction, arcs) with their shape.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub free_grids: Vec<(String, core_bim::GridShape)>,
     pub element_counts: BTreeMap<String, usize>,
     pub load_cases: Vec<String>,
     /// Each load case with its nature, NBR 8681 category and overrides (RFC 0007).
@@ -1449,9 +1452,19 @@ impl Session {
                         users.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
                     ));
                 }
-                vec![Op::Delete {
+                // its reference drawings go with it
+                let mut ops: Vec<Op> = m
+                    .underlays
+                    .values()
+                    .filter(|u| u.level == id)
+                    .map(|u| Op::Delete {
+                        before: Entity::Underlay(u.clone()),
+                    })
+                    .collect();
+                ops.push(Op::Delete {
                     before: Entity::Level(m.levels[&id].clone()),
-                }]
+                });
+                ops
             }
             Command::CreateMember {
                 kind,
@@ -2760,6 +2773,25 @@ impl Session {
                         name: name.clone(),
                         direction: *direction,
                         offset: *offset,
+                        shape: None,
+                    }),
+                }]
+            }
+            Command::CreateGridCurve { name, shape } => {
+                if name.trim().is_empty() {
+                    return Err("grid name must not be empty".into());
+                }
+                if m.grids.values().any(|g| &g.name == name) {
+                    return Err(format!("grid line '{name}' already exists"));
+                }
+                shape.validate()?;
+                vec![Op::Insert {
+                    after: Entity::Grid(GridLine {
+                        id: Id::new(),
+                        name: name.clone(),
+                        direction: GridDirection::X,
+                        offset: 0.0,
+                        shape: Some(*shape),
                     }),
                 }]
             }
@@ -2767,6 +2799,146 @@ impl Session {
                 let id = m.resolve_grid(grid).map_err(|e| e.to_string())?;
                 vec![Op::Delete {
                     before: Entity::Grid(m.grids[&id].clone()),
+                }]
+            }
+            Command::CreateUnderlay {
+                level,
+                name,
+                source,
+                format,
+                unit_scale,
+                layers,
+                offset,
+                rotation,
+            } => {
+                let level = m.resolve_level(level).map_err(|e| e.to_string())?;
+                if name.trim().is_empty() {
+                    return Err("underlay name must not be empty".into());
+                }
+                check_underlay_geometry(*unit_scale, layers, *offset, *rotation)?;
+                vec![Op::Insert {
+                    after: Entity::Underlay(core_bim::Underlay {
+                        id: Id::new(),
+                        level,
+                        name: name.trim().to_string(),
+                        source: source.clone(),
+                        format: format.to_lowercase(),
+                        unit_scale: *unit_scale,
+                        offset: *offset,
+                        rotation: core_bim::underlay::normalize_deg(*rotation),
+                        opacity: 0.6,
+                        visible: true,
+                        locked: false,
+                        layers: layers.clone(),
+                    }),
+                }]
+            }
+            Command::SetUnderlay {
+                underlay,
+                name,
+                level,
+                offset,
+                rotation,
+                opacity,
+                visible,
+                locked,
+                layers_visible,
+                source,
+                unit_scale,
+                layers,
+            } => {
+                let id = m.resolve_underlay(underlay).map_err(|e| e.to_string())?;
+                let before = m.underlays[&id].clone();
+                let mut u = before.clone();
+                if let Some(n) = name {
+                    if n.trim().is_empty() {
+                        return Err("underlay name must not be empty".into());
+                    }
+                    u.name = n.trim().to_string();
+                }
+                if let Some(l) = level {
+                    u.level = m.resolve_level(l).map_err(|e| e.to_string())?;
+                }
+                if let Some(o) = offset {
+                    u.offset = *o;
+                }
+                if let Some(r) = rotation {
+                    u.rotation = core_bim::underlay::normalize_deg(*r);
+                }
+                if let Some(o) = opacity {
+                    if !(0.0..=1.0).contains(o) {
+                        return Err("opacity must be between 0 and 1".into());
+                    }
+                    u.opacity = *o;
+                }
+                if let Some(v) = visible {
+                    u.visible = *v;
+                }
+                if let Some(k) = locked {
+                    u.locked = *k;
+                }
+                if let Some(s) = source {
+                    u.source = s.clone();
+                }
+                if let Some(k) = unit_scale {
+                    u.unit_scale = *k;
+                }
+                if let Some(ls) = layers {
+                    // a reload keeps the layers' visibility by name
+                    let shown: BTreeMap<&str, bool> = u
+                        .layers
+                        .iter()
+                        .map(|l| (l.name.as_str(), l.visible))
+                        .collect();
+                    let mut ls = ls.clone();
+                    for l in &mut ls {
+                        if let Some(v) = shown.get(l.name.as_str()) {
+                            l.visible = *v;
+                        }
+                    }
+                    u.layers = ls;
+                }
+                for (layer, v) in layers_visible {
+                    let l = u
+                        .layers
+                        .iter_mut()
+                        .find(|l| &l.name == layer)
+                        .ok_or_else(|| format!("underlay '{}' has no layer '{layer}'", u.name))?;
+                    l.visible = *v;
+                }
+                check_underlay_geometry(u.unit_scale, &u.layers, u.offset, u.rotation)?;
+                if u == before {
+                    return Err("nothing to change".into());
+                }
+                vec![Op::Update {
+                    before: Entity::Underlay(before),
+                    after: Entity::Underlay(u),
+                }]
+            }
+            Command::AlignUnderlay { underlay, from, to } => {
+                let id = m.resolve_underlay(underlay).map_err(|e| e.to_string())?;
+                let before = m.underlays[&id].clone();
+                if from.is_empty() || from.len() != to.len() || from.len() > 2 {
+                    return Err("align takes one or two pairs of points (from → to)".into());
+                }
+                if from.iter().chain(to).flatten().any(|v| !v.is_finite()) {
+                    return Err("points must be finite".into());
+                }
+                let (offset, rotation) = before
+                    .aligned(from, to)
+                    .ok_or("align takes one or two pairs of points")?;
+                let mut u = before.clone();
+                u.offset = offset;
+                u.rotation = rotation;
+                vec![Op::Update {
+                    before: Entity::Underlay(before),
+                    after: Entity::Underlay(u),
+                }]
+            }
+            Command::DeleteUnderlay { underlay } => {
+                let id = m.resolve_underlay(underlay).map_err(|e| e.to_string())?;
+                vec![Op::Delete {
+                    before: Entity::Underlay(m.underlays[&id].clone()),
                 }]
             }
             Command::SetExtension {
@@ -3008,7 +3180,31 @@ impl Session {
     fn describe(m: &Model, e: &Entity) -> String {
         match e {
             Entity::Level(l) => format!("level {} @ {:.3} m", l.name, l.elevation),
-            Entity::Grid(g) => format!("grid {} ({:?} = {:.3} m)", g.name, g.direction, g.offset),
+            Entity::Grid(g) => match g.shape {
+                Some(core_bim::GridShape::Line { start, end }) => format!(
+                    "grid {} (line {:.3}, {:.3} → {:.3}, {:.3} m)",
+                    g.name, start[0], start[1], end[0], end[1]
+                ),
+                Some(core_bim::GridShape::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                }) => format!(
+                    "grid {} (arc r = {:.3} m about {:.3}, {:.3}, {:.1}°…{:.1}°)",
+                    g.name, radius, center[0], center[1], start_angle, end_angle
+                ),
+                None => format!("grid {} ({:?} = {:.3} m)", g.name, g.direction, g.offset),
+            },
+            Entity::Underlay(u) => format!(
+                "underlay {} on {} ({} primitives, at {:.3}, {:.3} m, {:.1}°)",
+                u.name,
+                m.levels.get(&u.level).map_or("?", |l| l.name.as_str()),
+                u.primitive_count(),
+                u.offset[0],
+                u.offset[1],
+                u.rotation
+            ),
             Entity::MemberType(t) => format!(
                 "type {} ({}, {} {})",
                 t.name,
@@ -3614,6 +3810,11 @@ impl Session {
                         g.offset,
                     )
                 })
+                .collect(),
+            free_grids: m
+                .grids
+                .values()
+                .filter_map(|g| g.shape.map(|s| (g.name.clone(), s)))
                 .collect(),
             element_counts,
             load_cases: m.load_cases.keys().cloned().collect(),
@@ -4477,6 +4678,41 @@ fn check_plate_outline(pts: &[core_bim::Point3]) -> Result<(), String> {
     Ok(())
 }
 
+/// The geometry and placement of a reference drawing must be finite, with a positive scale.
+fn check_underlay_geometry(
+    unit_scale: f64,
+    layers: &[core_bim::UnderlayLayer],
+    offset: [f64; 2],
+    rotation: f64,
+) -> Result<(), String> {
+    if !(unit_scale.is_finite() && unit_scale > 0.0) {
+        return Err("unit_scale must be a positive number".into());
+    }
+    if !(offset.iter().all(|v| v.is_finite()) && rotation.is_finite()) {
+        return Err("offset and rotation must be finite".into());
+    }
+    let finite = layers.iter().all(|l| {
+        l.polylines
+            .iter()
+            .flatten()
+            .flatten()
+            .all(|v| v.is_finite())
+            && l.texts.iter().all(|t| {
+                t.at.iter().all(|v| v.is_finite()) && t.height.is_finite() && t.rotation.is_finite()
+            })
+    });
+    if !finite {
+        return Err("the drawing has coordinates that are not finite".into());
+    }
+    if layers
+        .iter()
+        .all(|l| l.polylines.is_empty() && l.texts.is_empty())
+    {
+        return Err("the drawing has nothing to show".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4796,6 +5032,208 @@ mod tests {
         // L2 has no elements: it goes
         s.execute(&[del("L2")], &h).unwrap();
         assert!(s.model().resolve_level("L2").is_err());
+    }
+
+    fn underlay_cmd(level: &str) -> Command {
+        Command::CreateUnderlay {
+            level: level.into(),
+            name: "Arquitetura".into(),
+            source: "C:/obra/arq.dxf".into(),
+            format: "DXF".into(),
+            unit_scale: 0.001,
+            layers: vec![
+                core_bim::UnderlayLayer {
+                    name: "PAREDES".into(),
+                    visible: true,
+                    color: None,
+                    polylines: vec![vec![[0.0, 0.0], [4.0, 0.0]]],
+                    texts: vec![],
+                },
+                core_bim::UnderlayLayer {
+                    name: "MOBILIA".into(),
+                    visible: true,
+                    color: None,
+                    polylines: vec![vec![[1.0, 1.0], [2.0, 1.0]]],
+                    texts: vec![],
+                },
+            ],
+            offset: [0.0, 0.0],
+            rotation: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_level_holds_reference_drawings_that_move_align_and_go_with_it() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "underlay");
+        s.execute(
+            &[Command::CreateLevel {
+                name: "L1".into(),
+                elevation: 3.0,
+            }],
+            &h,
+        )
+        .unwrap();
+        assert!(s.execute(&[underlay_cmd("nope")], &h).is_err());
+        s.execute(&[underlay_cmd("L1")], &h).unwrap();
+        let m = s.model();
+        let u = m.underlays.values().next().unwrap().clone();
+        assert_eq!(
+            (u.format.as_str(), u.visible, u.locked),
+            ("dxf", true, false)
+        );
+        assert_eq!(u.level, m.resolve_level("L1").unwrap());
+        // move, hide a layer, lock
+        s.execute(
+            &[Command::SetUnderlay {
+                underlay: "Arquitetura".into(),
+                name: None,
+                level: None,
+                offset: Some([10.0, 5.0]),
+                rotation: None,
+                opacity: Some(0.3),
+                visible: None,
+                locked: Some(true),
+                layers_visible: [("MOBILIA".to_string(), false)].into(),
+                source: None,
+                unit_scale: None,
+                layers: None,
+            }],
+            &h,
+        )
+        .unwrap();
+        let u = s.model().underlays[&u.id].clone();
+        assert_eq!(u.offset, [10.0, 5.0]);
+        assert!(u.locked && !u.layers[1].visible && u.opacity == 0.3);
+        // the end of the wall, now at (14, 5), onto (20, 0); then a quarter turn about it
+        s.execute(
+            &[Command::AlignUnderlay {
+                underlay: "Arquitetura".into(),
+                from: vec![[14.0, 5.0], [10.0, 5.0]],
+                to: vec![[20.0, 0.0], [20.0, -4.0]],
+            }],
+            &h,
+        )
+        .unwrap();
+        let u = s.model().underlays[&u.id].clone();
+        let end = u.to_model([4.0, 0.0]);
+        let start = u.to_model([0.0, 0.0]);
+        assert!(
+            (end[0] - 20.0).abs() < 1e-9 && end[1].abs() < 1e-9,
+            "{end:?}"
+        );
+        assert!((start[0] - 20.0).abs() < 1e-9 && (start[1] + 4.0).abs() < 1e-9);
+        // bad edits are refused
+        let bad = Command::SetUnderlay {
+            underlay: "Arquitetura".into(),
+            name: None,
+            level: None,
+            offset: None,
+            rotation: None,
+            opacity: Some(2.0),
+            visible: None,
+            locked: None,
+            layers_visible: Default::default(),
+            source: None,
+            unit_scale: None,
+            layers: None,
+        };
+        assert!(s.execute(&[bad], &h).is_err());
+        // deleting the level takes its drawings along, and undo brings both back
+        s.execute(&[Command::DeleteLevel { level: "L1".into() }], &h)
+            .unwrap();
+        assert!(s.model().underlays.is_empty() && s.model().levels.is_empty());
+        s.undo(&h).unwrap();
+        assert_eq!(s.model().underlays.len(), 1);
+        s.execute(
+            &[Command::DeleteUnderlay {
+                underlay: "Arquitetura".into(),
+            }],
+            &h,
+        )
+        .unwrap();
+        assert!(s.model().underlays.is_empty());
+    }
+
+    #[test]
+    fn free_and_sector_grids_cross_where_columns_go() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "grid");
+        let mut cmds =
+            crate::sector_grid_commands("", [0.0, 0.0], &[5.0, 10.0], &[0.0, 45.0, 90.0]).unwrap();
+        assert_eq!(cmds.len(), 5);
+        cmds.push(Command::CreateGridCurve {
+            name: "D".into(),
+            shape: core_bim::GridShape::Line {
+                start: [-1.0, 3.0],
+                end: [12.0, 3.0],
+            },
+        });
+        s.execute(&cmds, &h).unwrap();
+        let m = s.model();
+        // the centre, 3 rays × 2 arcs, and D (y = 3) across the 45° and 90° rays and each arc
+        let nodes = m.grid_nodes();
+        assert_eq!(nodes.len(), 1 + 6 + 4, "{nodes:?}");
+        // the same name twice, a degenerate arc: refused
+        assert!(
+            s.execute(
+                &[Command::CreateGridCurve {
+                    name: "D".into(),
+                    shape: core_bim::GridShape::Line {
+                        start: [0.0, 0.0],
+                        end: [1.0, 1.0]
+                    },
+                }],
+                &h
+            )
+            .is_err()
+        );
+        assert!(
+            s.execute(
+                &[Command::CreateGridCurve {
+                    name: "Z".into(),
+                    shape: core_bim::GridShape::Arc {
+                        center: [0.0, 0.0],
+                        radius: 0.0,
+                        start_angle: 0.0,
+                        end_angle: 90.0
+                    },
+                }],
+                &h
+            )
+            .is_err()
+        );
+        // a full circle: 0…360° makes 4 rays, not 5
+        let full =
+            crate::sector_grid_commands("P", [0.0, 0.0], &[4.0], &[0.0, 90.0, 180.0, 270.0, 360.0])
+                .unwrap();
+        assert_eq!(full.len(), 4 + 1);
+    }
+
+    #[test]
+    fn reference_drawings_survive_save_and_load() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Gui, "underlay");
+        s.execute(
+            &[
+                Command::CreateLevel {
+                    name: "L1".into(),
+                    elevation: 0.0,
+                },
+                underlay_cmd("L1"),
+            ],
+            &h,
+        )
+        .unwrap();
+        let json = serde_json::to_string(s.model()).unwrap();
+        let back: Model = serde_json::from_str(&json).unwrap();
+        assert_eq!(&back.underlays, &s.model().underlays);
+        // a model without drawings is written as before
+        assert!(
+            !serde_json::to_string(&Model::new("x", "en-US"))
+                .unwrap()
+                .contains("underlays")
+        );
     }
 
     fn type_of(s: &Session, mark: &str) -> core_bim::MemberType {

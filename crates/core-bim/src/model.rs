@@ -88,6 +88,10 @@ pub struct Model {
     /// snapshot when they are saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<EnvironmentSnapshot>,
+    /// Reference drawings (DXF/DWG) laid under the levels' plans. Files of format 15 and
+    /// older have none, and models without any are written as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub underlays: BTreeMap<Id, crate::Underlay>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -110,6 +114,10 @@ pub struct GridLine {
     pub direction: GridDirection,
     /// Coordinate across the line (m): X for `X` lines, Y for `Y` lines.
     pub offset: f64,
+    /// A free line (any direction, or an arc): then `direction` and `offset` are not used.
+    /// Files of format 16 and older have only orthogonal axes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<crate::GridShape>,
 }
 
 /// A member type: what members of one kind share (material and section), edited in one place.
@@ -151,6 +159,8 @@ pub enum Entity {
     Building(crate::BuildingSettings),
     /// The environment the project carries (RFC 0014): inserted, then updated.
     Environment(EnvironmentSnapshot),
+    /// A level's reference drawing.
+    Underlay(crate::Underlay),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -170,6 +180,7 @@ pub enum EntityKey {
     ProjectInfo,
     Building,
     Environment,
+    Underlay(Id),
 }
 
 impl fmt::Display for EntityKey {
@@ -191,6 +202,7 @@ impl fmt::Display for EntityKey {
             EntityKey::ProjectInfo => write!(f, "project_info"),
             EntityKey::Building => write!(f, "building"),
             EntityKey::Environment => write!(f, "environment"),
+            EntityKey::Underlay(id) => write!(f, "underlay:{}", id.short()),
         }
     }
 }
@@ -212,6 +224,7 @@ impl Entity {
             Entity::ProjectInfo(_) => EntityKey::ProjectInfo,
             Entity::Building(_) => EntityKey::Building,
             Entity::Environment(_) => EntityKey::Environment,
+            Entity::Underlay(u) => EntityKey::Underlay(u.id),
         }
     }
 }
@@ -312,6 +325,7 @@ impl Model {
             detailing: crate::DetailingSettings::default(),
             building: None,
             environment: None,
+            underlays: BTreeMap::new(),
         }
     }
 
@@ -337,6 +351,7 @@ impl Model {
             EntityKey::ProjectInfo => Some(Entity::ProjectInfo(self.info.clone())),
             EntityKey::Building => self.building.clone().map(Entity::Building),
             EntityKey::Environment => self.environment.clone().map(Entity::Environment),
+            EntityKey::Underlay(id) => self.underlays.get(id).cloned().map(Entity::Underlay),
         }
     }
 
@@ -374,6 +389,9 @@ impl Model {
             Entity::ProjectInfo(i) => self.info = i,
             Entity::Building(b) => self.building = Some(b),
             Entity::Environment(e) => self.environment = Some(e),
+            Entity::Underlay(u) => {
+                self.underlays.insert(u.id, u);
+            }
         }
     }
 
@@ -417,6 +435,9 @@ impl Model {
             EntityKey::ProjectInfo => {}
             EntityKey::Building => self.building = None,
             EntityKey::Environment => self.environment = None,
+            EntityKey::Underlay(id) => {
+                self.underlays.remove(id);
+            }
         }
     }
 
@@ -522,9 +543,27 @@ impl Model {
             .ok_or_else(|| BimError::UnknownRef(r.to_string()))
     }
 
-    /// Grid lines of one direction sorted by offset.
+    /// A reference drawing by UUID, short id or name.
+    pub fn resolve_underlay(&self, r: &str) -> Result<Id, BimError> {
+        if let Ok(id) = r.parse::<Id>()
+            && self.underlays.contains_key(&id)
+        {
+            return Ok(id);
+        }
+        self.underlays
+            .values()
+            .find(|u| u.name == r || u.id.short() == r)
+            .map(|u| u.id)
+            .ok_or_else(|| BimError::UnknownRef(r.to_string()))
+    }
+
+    /// Orthogonal grid lines of one direction sorted by offset (free lines are left out).
     pub fn grid_lines(&self, dir: GridDirection) -> Vec<&GridLine> {
-        let mut v: Vec<_> = self.grids.values().filter(|g| g.direction == dir).collect();
+        let mut v: Vec<_> = self
+            .grids
+            .values()
+            .filter(|g| g.shape.is_none() && g.direction == dir)
+            .collect();
         v.sort_by(|a, b| a.offset.total_cmp(&b.offset));
         v
     }

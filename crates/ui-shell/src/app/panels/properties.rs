@@ -657,7 +657,7 @@ impl StructureApp {
         let f = self.fmt();
         let l = self.locale;
         let Some(e) = self.selected.and_then(|id| m.elements.get(&id)).cloned() else {
-            return self.project_properties(ui);
+            return self.node_properties(ui);
         };
         let id = e.id;
         let (kind_key, icon) = kind_of(&e);
@@ -1508,6 +1508,587 @@ impl StructureApp {
         }
         if open_type {
             self.dispatch(&ctx, Action::TypeProperties);
+        }
+    }
+}
+
+impl StructureApp {
+    /// Nothing selected: the project tree's current object (a level, a grid line or a load
+    /// case), or the project when there is none or it is gone.
+    fn node_properties(&mut self, ui: &mut Ui) {
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        match self.tree_node.clone() {
+            TreeNode::Level(id) if m.levels.contains_key(&id) => self.level_properties(ui, id),
+            TreeNode::Grid(id) if m.grids.contains_key(&id) => self.grid_properties(ui, id),
+            TreeNode::LoadCase(c) if m.load_cases.contains_key(&c) => self.case_properties(ui, &c),
+            TreeNode::Underlay(id) if m.underlays.contains_key(&id) => {
+                self.underlay_properties(ui, id)
+            }
+            _ => self.project_properties(ui),
+        }
+    }
+
+    /// A level: name, elevation and height up to the next level, edited in place.
+    fn level_properties(&mut self, ui: &mut Ui, id: Id) {
+        let l = self.locale;
+        let (lu, lk) = self.unit(Quantity::Length);
+        let lu = lu.to_string();
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(lv) = m.levels.get(&id).cloned() else {
+            return;
+        };
+        let mut sorted: Vec<_> = m.levels.values().map(|x| x.elevation).collect();
+        sorted.sort_by(f64::total_cmp);
+        let below = sorted.iter().copied().rfind(|e| *e < lv.elevation);
+        let above = sorted.iter().copied().find(|e| *e > lv.elevation);
+        let n_elements = m.elements.values().filter(|e| e.level == Some(id)).count();
+        if self.level_buf.0 != Some(id) {
+            self.level_buf = (
+                Some(id),
+                lv.name.clone(),
+                lv.elevation * lk,
+                above.map_or(0.0, |a| (a - lv.elevation) * lk),
+            );
+        }
+        let f = self.fmt();
+        self.props_header(
+            ui,
+            Icon::Level,
+            &lv.name,
+            &format!(
+                "{} · {}",
+                tr(l, "ui.props.level"),
+                f.quantity(Quantity::Length, lv.elevation)
+            ),
+            "",
+        );
+        let filter = Filter(self.props_filter.trim().to_lowercase());
+        let mut cmd: Option<Command> = None;
+        let mut act: Option<Action> = None;
+        let mut go: Option<ViewKind> = None;
+        // levels must stay apart; the command refuses anything else and says why
+        const GAP: f64 = 0.01;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let cat = tr(l, "ui.props.cat.identity");
+                let f_name = tr(l, "ui.props.name");
+                if filter.shows(&cat, &[&f_name]) {
+                    category(ui, "level-identity", &cat, true, filter.active(), |ui| {
+                        label(ui, &f_name);
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.level_buf.1)
+                                .desired_width(value_width(ui)),
+                        );
+                        let n = self.level_buf.1.trim().to_string();
+                        if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                            self.level_buf.1 = lv.name.clone();
+                            r.surrender_focus();
+                        } else if r.lost_focus() && !n.is_empty() && n != lv.name {
+                            cmd = Some(Command::SetLevel {
+                                level: id.to_string(),
+                                name: Some(n),
+                                elevation: None,
+                                height: None,
+                            });
+                        }
+                        ui.end_row();
+                    });
+                }
+                let cat = tr(l, "ui.props.cat.geometry");
+                let (f_elev, f_height) = (tr(l, "ui.props.elevation"), tr(l, "ui.levels.height"));
+                if filter.shows(&cat, &[&f_elev, &f_height]) {
+                    category(ui, "level-geometry", &cat, true, filter.active(), |ui| {
+                        if filter.row(&cat, &f_elev) {
+                            label(ui, &f_elev);
+                            let lo = below.map_or(-1e6, |b| b + GAP) * lk;
+                            let hi = above.map_or(1e6, |a| a - GAP) * lk;
+                            let r = number(
+                                ui,
+                                egui::DragValue::new(&mut self.level_buf.2)
+                                    .range(lo..=hi)
+                                    .speed(0.01 * lk)
+                                    .suffix(format!(" {lu}")),
+                            );
+                            if (r.drag_stopped() || r.lost_focus())
+                                && (self.level_buf.2 / lk - lv.elevation).abs() > 1e-9
+                            {
+                                cmd = Some(Command::SetLevel {
+                                    level: id.to_string(),
+                                    name: None,
+                                    elevation: Some(self.level_buf.2 / lk),
+                                    height: None,
+                                });
+                            }
+                            ui.end_row();
+                        }
+                        if let Some(a) = above
+                            && filter.row(&cat, &f_height)
+                        {
+                            label(ui, &f_height);
+                            let r = number(
+                                ui,
+                                egui::DragValue::new(&mut self.level_buf.3)
+                                    .range(GAP * lk..=1e6)
+                                    .speed(0.01 * lk)
+                                    .suffix(format!(" {lu}")),
+                            );
+                            if (r.drag_stopped() || r.lost_focus())
+                                && (self.level_buf.3 / lk - (a - lv.elevation)).abs() > 1e-9
+                            {
+                                cmd = Some(Command::SetLevel {
+                                    level: id.to_string(),
+                                    name: None,
+                                    elevation: None,
+                                    height: Some(self.level_buf.3 / lk),
+                                });
+                            }
+                            ui.end_row();
+                        }
+                    });
+                }
+                let cat = tr(l, "ui.props.cat.contents");
+                let f_el = tr(l, "ui.tree.elements");
+                if filter.shows(&cat, &[&f_el]) {
+                    category(ui, "level-contents", &cat, true, filter.active(), |ui| {
+                        label(ui, &f_el);
+                        value(ui, n_elements.to_string());
+                        ui.end_row();
+                    });
+                }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(tr(l, "ui.menu.open_plan")).clicked() {
+                        go = Some(ViewKind::Plan(id));
+                    }
+                    if ui.button(tr(l, "ui.rb.level")).clicked() {
+                        act = Some(Action::Level);
+                    }
+                });
+            });
+        if let Some(c) = cmd {
+            let intent = tra(l, "ui.intent.level_edit", &[("name", &lv.name)]);
+            // the fields read the model again next frame
+            self.level_buf.0 = None;
+            self.run(&intent, vec![c]);
+        }
+        if let Some(k) = go {
+            self.set_view(k);
+        }
+        if let Some(a) = act {
+            let ctx = ui.ctx().clone();
+            self.dispatch(&ctx, a);
+        }
+    }
+
+    /// A grid line: name, direction and position; edited in the Axes window.
+    fn grid_properties(&mut self, ui: &mut Ui, id: Id) {
+        let l = self.locale;
+        let Some(s) = &self.session else { return };
+        let Some(g) = s.model().grids.get(&id).cloned() else {
+            return;
+        };
+        let f = self.fmt();
+        let axis = match g.direction {
+            GridDirection::X => "X",
+            GridDirection::Y => "Y",
+        };
+        let title = tra(l, "ui.tree.axis", &[("name", &g.name)]);
+        let position = format!("{axis} = {}", f.quantity(Quantity::Length, g.offset));
+        self.props_header(ui, Icon::Axes, &title, &position, "");
+        let filter = Filter(self.props_filter.trim().to_lowercase());
+        let mut act: Option<Action> = None;
+        let mut go: Option<ViewKind> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let cat = tr(l, "ui.props.cat.identity");
+                let rows = [
+                    (tr(l, "ui.props.name"), g.name.clone()),
+                    (tr(l, "ui.props.direction"), axis.to_string()),
+                    (tr(l, "ui.props.position"), position.clone()),
+                ];
+                let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+                if filter.shows(&cat, &names) {
+                    category(ui, "grid-identity", &cat, true, filter.active(), |ui| {
+                        for (k, v) in &rows {
+                            if filter.row(&cat, k) {
+                                label(ui, k);
+                                value(ui, v.clone());
+                                ui.end_row();
+                            }
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                hint_card(ui, &tr(l, "ui.props.grid_hint"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(tr(l, "ui.menu.open_elevation")).clicked() {
+                        go = Some(ViewKind::Elevation(id));
+                    }
+                    if ui.button(tr(l, "ui.rb.axes")).clicked() {
+                        act = Some(Action::Grids);
+                    }
+                });
+            });
+        if let Some(k) = go {
+            self.set_view(k);
+        }
+        if let Some(a) = act {
+            let ctx = ui.ctx().clone();
+            self.dispatch(&ctx, a);
+        }
+    }
+
+    /// A load case: nature, description, NBR 8681 category and how many loads it holds.
+    fn case_properties(&mut self, ui: &mut Ui, case: &str) {
+        let l = self.locale;
+        let editable = self.nbr8681();
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(c) = m.load_cases.get(case).cloned() else {
+            return;
+        };
+        let n = m.member_loads.values().filter(|ld| ld.case == c.id).count()
+            + m.nodal_loads.values().filter(|ld| ld.case == c.id).count()
+            + m.panel_loads.values().filter(|ld| ld.case == c.id).count();
+        let nature = tr(l, &format!("ui.nature.{}", c.nature.id()));
+        self.props_header(ui, Icon::Load, &c.id, &nature, &c.description);
+        let filter = Filter(self.props_filter.trim().to_lowercase());
+        let mut edit = false;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let cat = tr(l, "ui.props.cat.identity");
+                let mut rows = vec![
+                    (tr(l, "ui.props.name"), c.id.clone()),
+                    (tr(l, "report.nature"), nature.clone()),
+                ];
+                if !c.description.is_empty() {
+                    rows.push((tr(l, "ui.props.description"), c.description.clone()));
+                }
+                if let Some(cat) = c.category {
+                    rows.push((tr(l, "ui.case.category"), format!("{cat:?}")));
+                }
+                rows.push((tr(l, "ui.props.loads"), n.to_string()));
+                let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+                if filter.shows(&cat, &names) {
+                    category(ui, "case-identity", &cat, true, filter.active(), |ui| {
+                        for (k, v) in &rows {
+                            if filter.row(&cat, k) {
+                                label(ui, k);
+                                value(ui, v.clone());
+                                ui.end_row();
+                            }
+                        }
+                    });
+                }
+                if editable {
+                    ui.add_space(6.0);
+                    if ui.button(tr(l, "ui.case.edit")).clicked() {
+                        edit = true;
+                    }
+                }
+            });
+        if edit {
+            self.open_case_edit(case);
+        }
+    }
+
+    /// A reference drawing: name, level, file, units, placement, opacity, layers; and the
+    /// align, reload and delete commands.
+    fn underlay_properties(&mut self, ui: &mut Ui, id: Id) {
+        use super::underlays::{Patch as P, UNITS, unit_name};
+        let l = self.locale;
+        let (lu, lk) = self.unit(Quantity::Length);
+        let lu = lu.to_string();
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(u) = m.underlays.get(&id).cloned() else {
+            return;
+        };
+        let mut levels: Vec<(Id, String)> = m
+            .levels
+            .values()
+            .map(|lv| (lv.id, lv.name.clone()))
+            .collect();
+        levels.sort_by(|a, b| a.1.cmp(&b.1));
+        let level_name = m
+            .levels
+            .get(&u.level)
+            .map_or("—".to_string(), |lv| lv.name.clone());
+        if self.underlay_buf.0 != Some(id) {
+            self.underlay_buf = (
+                Some(id),
+                u.name.clone(),
+                [u.offset[0] * lk, u.offset[1] * lk, u.rotation],
+            );
+        }
+        self.props_header(
+            ui,
+            Icon::PlanView,
+            &u.name,
+            &format!("{} · {level_name}", tr(l, "ui.underlay.kind")),
+            &u.source,
+        );
+        let filter = Filter(self.props_filter.trim().to_lowercase());
+        let mut change: Option<P> = None;
+        let mut act: Option<u8> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // ---- identity: name, level, file, format, units
+                let cat = tr(l, "ui.props.cat.identity");
+                let f = [
+                    tr(l, "ui.props.name"),
+                    tr(l, "ui.props.level"),
+                    tr(l, "ui.underlay.source"),
+                    tr(l, "ui.underlay.format"),
+                    tr(l, "ui.underlay.units"),
+                    tr(l, "ui.underlay.primitives"),
+                ];
+                let names: Vec<&str> = f.iter().map(String::as_str).collect();
+                if filter.shows(&cat, &names) {
+                    category(ui, "underlay-identity", &cat, true, filter.active(), |ui| {
+                        if filter.row(&cat, &f[0]) {
+                            label(ui, &f[0]);
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.underlay_buf.1)
+                                    .desired_width(value_width(ui)),
+                            );
+                            let n = self.underlay_buf.1.trim().to_string();
+                            if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                                self.underlay_buf.1 = u.name.clone();
+                                r.surrender_focus();
+                            } else if r.lost_focus() && !n.is_empty() && n != u.name {
+                                change = Some(P {
+                                    name: Some(n),
+                                    ..Default::default()
+                                });
+                            }
+                            ui.end_row();
+                        }
+                        if filter.row(&cat, &f[1]) {
+                            label(ui, &f[1]);
+                            egui::ComboBox::from_id_salt("underlay-level")
+                                .width(value_width(ui))
+                                .selected_text(&level_name)
+                                .show_ui(ui, |ui| {
+                                    for (lid, name) in &levels {
+                                        if ui.selectable_label(*lid == u.level, name).clicked()
+                                            && *lid != u.level
+                                        {
+                                            change = Some(P {
+                                                level: Some(lid.to_string()),
+                                                ..Default::default()
+                                            });
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                        }
+                        if filter.row(&cat, &f[2]) {
+                            label(ui, &f[2]);
+                            let file = std::path::Path::new(&u.source)
+                                .file_name()
+                                .map_or(u.source.clone(), |n| n.to_string_lossy().to_string());
+                            ui.add(egui::Label::new(file).truncate())
+                                .on_hover_text(&u.source);
+                            ui.end_row();
+                        }
+                        if filter.row(&cat, &f[3]) {
+                            label(ui, &f[3]);
+                            value(ui, u.format.to_uppercase());
+                            ui.end_row();
+                        }
+                        if filter.row(&cat, &f[4]) {
+                            label(ui, &f[4]);
+                            // new units scale the geometry about the drawing's origin
+                            egui::ComboBox::from_id_salt("underlay-units")
+                                .width(value_width(ui))
+                                .selected_text(unit_name(u.unit_scale))
+                                .show_ui(ui, |ui| {
+                                    for (k, name) in UNITS {
+                                        let on = (k - u.unit_scale).abs() < 1e-12;
+                                        if ui.selectable_label(on, name).clicked() && !on {
+                                            let r = k / u.unit_scale;
+                                            let mut layers = u.layers.clone();
+                                            for layer in &mut layers {
+                                                for p in layer.polylines.iter_mut().flatten() {
+                                                    *p = [p[0] * r, p[1] * r];
+                                                }
+                                                for t in &mut layer.texts {
+                                                    t.at = [t.at[0] * r, t.at[1] * r];
+                                                    t.height *= r;
+                                                }
+                                            }
+                                            change = Some(P {
+                                                unit_scale: Some(k),
+                                                layers: Some(layers),
+                                                ..Default::default()
+                                            });
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                        }
+                        if filter.row(&cat, &f[5]) {
+                            label(ui, &f[5]);
+                            value(ui, u.primitive_count().to_string());
+                            ui.end_row();
+                        }
+                    });
+                }
+                // ---- placement: origin, rotation, opacity, shown, locked
+                let cat = tr(l, "ui.underlay.cat.placement");
+                let f = [
+                    tr(l, "ui.underlay.offset_x"),
+                    tr(l, "ui.underlay.offset_y"),
+                    tr(l, "ui.underlay.rotation"),
+                    tr(l, "ui.underlay.opacity"),
+                    tr(l, "ui.underlay.visible"),
+                    tr(l, "ui.underlay.locked"),
+                ];
+                let names: Vec<&str> = f.iter().map(String::as_str).collect();
+                if filter.shows(&cat, &names) {
+                    category(
+                        ui,
+                        "underlay-placement",
+                        &cat,
+                        true,
+                        filter.active(),
+                        |ui| {
+                            for (k, field) in f.iter().take(3).enumerate() {
+                                if !filter.row(&cat, field) {
+                                    continue;
+                                }
+                                label(ui, field);
+                                let (suffix, speed) = if k == 2 {
+                                    ("°".to_string(), 0.5)
+                                } else {
+                                    (format!(" {lu}"), 0.05 * lk)
+                                };
+                                let r = number(
+                                    ui,
+                                    egui::DragValue::new(&mut self.underlay_buf.2[k])
+                                        .speed(speed)
+                                        .suffix(suffix),
+                                );
+                                if r.drag_stopped() || r.lost_focus() {
+                                    let b = self.underlay_buf.2;
+                                    let offset = [b[0] / lk, b[1] / lk];
+                                    if (offset[0] - u.offset[0]).abs() > 1e-9
+                                        || (offset[1] - u.offset[1]).abs() > 1e-9
+                                    {
+                                        change = Some(P {
+                                            offset: Some(offset),
+                                            ..Default::default()
+                                        });
+                                    } else if (b[2] - u.rotation).abs() > 1e-9 {
+                                        change = Some(P {
+                                            rotation: Some(b[2]),
+                                            ..Default::default()
+                                        });
+                                    }
+                                }
+                                ui.end_row();
+                            }
+                            if filter.row(&cat, &f[3]) {
+                                label(ui, &f[3]);
+                                let mut o = u.opacity;
+                                let r = ui.add(
+                                    egui::Slider::new(&mut o, 0.05..=1.0)
+                                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+                                );
+                                if (r.drag_stopped() || (r.changed() && !r.dragged()))
+                                    && (o - u.opacity).abs() > 1e-6
+                                {
+                                    change = Some(P {
+                                        opacity: Some(o),
+                                        ..Default::default()
+                                    });
+                                }
+                                ui.end_row();
+                            }
+                            for (k, on) in [(4, u.visible), (5, u.locked)] {
+                                if !filter.row(&cat, &f[k]) {
+                                    continue;
+                                }
+                                label(ui, &f[k]);
+                                let mut v = on;
+                                if ui.checkbox(&mut v, "").changed() {
+                                    change = Some(if k == 4 {
+                                        P {
+                                            visible: Some(v),
+                                            ..Default::default()
+                                        }
+                                    } else {
+                                        P {
+                                            locked: Some(v),
+                                            ..Default::default()
+                                        }
+                                    });
+                                }
+                                ui.end_row();
+                            }
+                        },
+                    );
+                }
+                // ---- layers: shown or hidden one by one
+                let cat = tr(l, "ui.underlay.layers");
+                let layer_names: Vec<&str> = u.layers.iter().map(|x| x.name.as_str()).collect();
+                if filter.shows(&cat, &layer_names) {
+                    category(ui, "underlay-layers", &cat, false, filter.active(), |ui| {
+                        for layer in &u.layers {
+                            if !filter.row(&cat, &layer.name) {
+                                continue;
+                            }
+                            let mut v = layer.visible;
+                            let text = match layer.color {
+                                Some([r, g, b]) => RichText::new(&layer.name)
+                                    .color(egui::Color32::from_rgb(r, g, b)),
+                                None => RichText::new(&layer.name),
+                            };
+                            if ui.checkbox(&mut v, text).changed() {
+                                change = Some(P {
+                                    layers_visible: [(layer.name.clone(), v)].into(),
+                                    ..Default::default()
+                                });
+                            }
+                            value(ui, (layer.polylines.len() + layer.texts.len()).to_string());
+                            ui.end_row();
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(!u.locked, egui::Button::new(tr(l, "ui.underlay.align")))
+                        .on_hover_text(tr(l, "ui.underlay.align_hint"))
+                        .clicked()
+                    {
+                        act = Some(0);
+                    }
+                    if ui.button(tr(l, "ui.underlay.reload")).clicked() {
+                        act = Some(1);
+                    }
+                    if ui.button(tr(l, "ui.underlay.delete")).clicked() {
+                        act = Some(2);
+                    }
+                });
+            });
+        if let Some(c) = change {
+            // the fields read the model again next frame
+            self.underlay_buf.0 = None;
+            self.edit_underlay(id, c.cmd(id));
+        }
+        match act {
+            Some(0) => self.start_align(id),
+            Some(1) => self.reload_underlay(id),
+            Some(2) => self.delete_underlay(id),
+            _ => {}
         }
     }
 }

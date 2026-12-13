@@ -404,6 +404,8 @@ pub mod scene {
     pub const LEVEL_LABEL: Color32 = Color32::from_rgb(140, 170, 200);
     pub const LEVEL_2D: Color32 = Color32::from_rgb(110, 170, 150);
     pub const SNAP: Color32 = Color32::from_rgb(80, 220, 255);
+    /// Lines of a level's reference drawing (DXF/DWG) whose layer has no colour of its own.
+    pub const UNDERLAY: Color32 = Color32::from_rgb(170, 176, 186);
 
     /// Utilization ratio bands: > 1.0, > 0.9, > 0.7, the rest.
     pub const UTIL_FAIL: Color32 = Color32::from_rgb(214, 50, 48);

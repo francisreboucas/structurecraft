@@ -21,6 +21,8 @@ impl StructureApp {
         self.palette_window(ctx);
         self.report_window(ctx);
         self.grid_window(ctx);
+        self.sector_window(ctx);
+        self.grid_dxf_window(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
         self.preferences_window(ctx);
@@ -43,6 +45,8 @@ impl StructureApp {
             || self.combo_form.open
             || self.new_form.open
             || self.grid_form.open
+            || self.sector_form.open
+            || self.grid_dxf.is_some()
             || self.help_open
             || self.about_open
             || self.connect_open

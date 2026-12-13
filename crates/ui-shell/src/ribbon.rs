@@ -30,11 +30,10 @@ use crate::viewport::{ColorMode, Diagram, View, ViewOptions};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
+    /// Building, levels, steel and concrete members, types and editing.
     Model,
-    /// Steel members (like the Steel tab of Tekla or ProStructures).
-    Steel,
-    /// Concrete members.
-    Concrete,
+    /// Loads, support displacements and combinations.
+    Loads,
     Analyze,
     View,
     Collaborate,
@@ -673,8 +672,7 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
         ui.add_space(6.0);
         for (tb, key, count) in [
             (Tab::Model, "ui.ribbon.tab.model", 0),
-            (Tab::Steel, "ui.ribbon.tab.steel", 0),
-            (Tab::Concrete, "ui.ribbon.tab.concrete", 0),
+            (Tab::Loads, "ui.ribbon.tab.loads", 0),
             (Tab::Analyze, "ui.ribbon.tab.analyze", 0),
             (Tab::View, "ui.ribbon.tab.view", 0),
             (Tab::Collaborate, "ui.ribbon.tab.collaborate", st.proposals),
@@ -733,8 +731,7 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 ui.add_space(4.0);
                 match tab {
                     Tab::Model => model_tab(ui, st, &mut out),
-                    Tab::Steel => material_tab(ui, st, MaterialFamily::Steel, &mut out),
-                    Tab::Concrete => material_tab(ui, st, MaterialFamily::Concrete, &mut out),
+                    Tab::Loads => loads_tab(ui, st, &mut out),
                     Tab::Analyze => analyze_tab(ui, st, &mut out),
                     Tab::View => view_tab(ui, st, &mut out),
                     Tab::Collaborate => collaborate_tab(ui, st, &mut out),
@@ -804,11 +801,29 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         &t("ui.ribbon.group.levels"),
         Some(Action::Grids),
         |ui| {
-            fire(
-                big(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false),
-                Action::Grids,
-                out,
-            );
+            // the grid tools: a menu under the Axes button
+            let r = big_ex(ui, Icon::Axes, None, &t("ui.rb.axes"), s, false, true);
+            egui::Popup::menu(&r).show(|ui| {
+                use crate::view2d::GridTool as G;
+                ui.set_min_width(240.0);
+                for (key, action) in [
+                    ("ui.grid.tool.line", Action::GridTool(G::Line)),
+                    ("ui.grid.tool.parallel", Action::GridTool(G::Parallel)),
+                    (
+                        "ui.grid.tool.perpendicular",
+                        Action::GridTool(G::Perpendicular),
+                    ),
+                    ("ui.grid.tool.rectangular", Action::Grids),
+                    ("ui.grid.tool.sector", Action::SectorGrid),
+                    ("ui.grid.tool.arc", Action::GridTool(G::Arc)),
+                    ("ui.grid.tool.dxf", Action::GridFromDxf),
+                ] {
+                    if ui.button(t(key)).clicked() {
+                        *out = Some(action);
+                        ui.close();
+                    }
+                }
+            });
             fire(
                 big(
                     ui,
@@ -821,34 +836,24 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 Action::Level,
                 out,
             );
+            fire(
+                big(ui, Icon::PlanView, None, &t("ui.rb.underlay"), s, false),
+                Action::ImportUnderlay,
+                out,
+            );
         },
     );
     if launched.is_some() {
         *out = launched;
     }
-    group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
+    material_group(ui, st, MaterialFamily::Steel, out);
+    material_group(ui, st, MaterialFamily::Concrete, out);
+    group(ui, &t("ui.ribbon.group.types"), None, |ui| {
         fire(
-            big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
-            Action::Load,
+            big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
+            Action::TypeProperties,
             out,
         );
-        let mut entries = vec![(
-            Icon::Load,
-            t("ui.rb.support_displacement"),
-            s,
-            false,
-            Action::SupportDisplacement,
-        )];
-        if st.nbr8681 {
-            entries.push((
-                Icon::Combinations,
-                t("ui.rb.combination_settings"),
-                s,
-                false,
-                Action::CombinationSettings,
-            ));
-        }
-        stack(ui, entries, out);
     });
     group(ui, &t("ui.ribbon.group.edit"), None, |ui| {
         fire(
@@ -893,25 +898,62 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     });
 }
 
-/// The Steel or Concrete tab: the members of that material, then its types. Each tab places
-/// only its own material, so a click never lands a member in the other one.
-fn material_tab(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Option<Action>) {
+/// The Loads tab: line loads, support displacements and the combination settings.
+fn loads_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     let l = st.locale;
     let t = |k: &str| tr(l, k);
     let s = st.has_session;
-    let kinds: &[(Icon, &str, MemberKind)] = match family {
-        MaterialFamily::Steel => &[
-            (Icon::Beam, "ui.rb.beam", MemberKind::Beam),
-            (Icon::Column, "ui.rb.column", MemberKind::Column),
-            (Icon::Brace, "ui.rb.brace", MemberKind::Brace),
-        ],
-        MaterialFamily::Concrete => &[
-            (Icon::Beam, "ui.rb.beam", MemberKind::Beam),
-            (Icon::Column, "ui.rb.column", MemberKind::Column),
-            (Icon::Wall, "ui.rb.wall", MemberKind::Wall),
-        ],
+    group(ui, &t("ui.ribbon.group.loads"), None, |ui| {
+        fire(
+            big(ui, Icon::Load, None, &t("ui.rb.load"), s, false),
+            Action::Load,
+            out,
+        );
+        let mut entries = vec![(
+            Icon::Load,
+            t("ui.rb.support_displacement"),
+            s,
+            false,
+            Action::SupportDisplacement,
+        )];
+        if st.nbr8681 {
+            entries.push((
+                Icon::Combinations,
+                t("ui.rb.combination_settings"),
+                s,
+                false,
+                Action::CombinationSettings,
+            ));
+        }
+        stack(ui, entries, out);
+    });
+}
+
+/// One material's group on the Model tab: its members and, for concrete, the foundations.
+/// Each group places only its own material, so a click never lands a member in the other one.
+fn material_group(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let s = st.has_session;
+    let (caption, kinds): (&str, &[(Icon, &str, MemberKind)]) = match family {
+        MaterialFamily::Steel => (
+            "ui.ribbon.group.steel",
+            &[
+                (Icon::SteelBeam, "ui.rb.beam", MemberKind::Beam),
+                (Icon::SteelColumn, "ui.rb.column", MemberKind::Column),
+                (Icon::Brace, "ui.rb.brace", MemberKind::Brace),
+            ],
+        ),
+        MaterialFamily::Concrete => (
+            "ui.ribbon.group.concrete",
+            &[
+                (Icon::ConcreteBeam, "ui.rb.beam", MemberKind::Beam),
+                (Icon::ConcreteColumn, "ui.rb.column", MemberKind::Column),
+                (Icon::Wall, "ui.rb.wall", MemberKind::Wall),
+            ],
+        ),
     };
-    group(ui, &t("ui.ribbon.group.members"), None, |ui| {
+    group(ui, &t(caption), None, |ui| {
         for &(icon, key, kind) in kinds {
             fire(
                 big(ui, icon, None, &t(key), s, false),
@@ -919,29 +961,21 @@ fn material_tab(ui: &mut Ui, st: &State, family: MaterialFamily, out: &mut Optio
                 out,
             );
         }
-    });
-    if family == MaterialFamily::Concrete {
-        use crate::commands::Foundation as F;
-        group(ui, &t("ui.ribbon.group.foundations"), None, |ui| {
-            for (icon, key, kind) in [
-                (Icon::Footing, "ui.rb.footing", F::Footing),
-                (Icon::StripFooting, "ui.rb.strip_footing", F::StripFooting),
-                (Icon::PileCap, "ui.rb.pile_cap", F::PileCap),
-            ] {
-                fire(
-                    big(ui, icon, None, &t(key), s, false),
-                    Action::Foundation(kind),
-                    out,
-                );
-            }
-        });
-    }
-    group(ui, &t("ui.ribbon.group.types"), None, |ui| {
-        fire(
-            big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
-            Action::TypeProperties,
-            out,
-        );
+        if family == MaterialFamily::Concrete {
+            use crate::commands::Foundation as F;
+            stack(
+                ui,
+                [
+                    (Icon::Footing, "ui.rb.footing", F::Footing),
+                    (Icon::StripFooting, "ui.rb.strip_footing", F::StripFooting),
+                    (Icon::PileCap, "ui.rb.pile_cap", F::PileCap),
+                ]
+                .into_iter()
+                .map(|(icon, key, kind)| (icon, t(key), s, false, Action::Foundation(kind)))
+                .collect(),
+                out,
+            );
+        }
     });
 }
 

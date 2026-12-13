@@ -2284,3 +2284,4 @@ ui.wind.unverified = Tabelas de { $standard } não conferidas: confira environme
 ui.wind.err.repeated = Um caso aparece duas vezes
 ui.wind.generate = Gerar cargas
 ui.wind.replaces = Substitui as cargas de painel dos telhados nesses casos
+ui.wind.tables = Coeficientes da { $standard }, Tabelas 1 e 5. Com o vento ao longo da cumeeira: E/G na borda de barlavento, F/H até o meio, I/J na metade de sotavento.

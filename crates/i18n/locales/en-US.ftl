@@ -2285,3 +2285,4 @@ ui.wind.unverified = { $standard } tables not checked: check environments/brazil
 ui.wind.err.repeated = A case is listed twice
 ui.wind.generate = Generate loads
 ui.wind.replaces = Replaces the roofs' panel loads in these cases
+ui.wind.tables = Coefficients of { $standard }, Tables 1 and 5. With the wind along the ridge: E/G at the windward end, F/H to the middle, I/J on the leeward half.

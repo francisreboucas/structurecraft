@@ -31,6 +31,8 @@ pub struct WindTable {
 
 #[derive(Debug, Clone, Deserialize)]
 struct S2 {
+    /// Gradient height z_g of each category (m): the formula holds up to it.
+    zg: [f64; 5],
     fr: [f64; 3],
     b: [[f64; 3]; 5],
     p: [[f64; 3]; 5],
@@ -74,7 +76,8 @@ impl WindTable {
         WindTable::parse(text).ok()
     }
 
-    /// S2 = b · Fr · (z/10)^p at height `z` (m) above the ground.
+    /// S2 = b · Fr · (z/10)^p at height `z` (m) above the ground (NBR 6123 §5.3.3): held at
+    /// its value at z_g above z_g, and in category V constant up to 10 m.
     pub fn s2(&self, terrain: u8, class: WindClass, z: f64) -> f64 {
         let c = (terrain.clamp(1, 5) - 1) as usize;
         let k = match class {
@@ -82,7 +85,9 @@ impl WindTable {
             WindClass::B => 1,
             WindClass::C => 2,
         };
-        self.s2.b[c][k] * self.s2.fr[k] * (z.max(0.0) / 10.0).powf(self.s2.p[c][k])
+        let low = if c == 4 { 10.0 } else { 0.0 };
+        let z = z.clamp(low, self.s2.zg[c].max(low));
+        self.s2.b[c][k] * self.s2.fr[k] * (z / 10.0).powf(self.s2.p[c][k])
     }
 
     /// [EF, GH, EG, FH] for a roof sloped `slope` degrees on a building of ratio `h_over_b`.
@@ -113,7 +118,7 @@ impl WindTable {
 pub struct FaceWind {
     pub roof: Id,
     pub case: String,
-    /// "EF", "GH", "EG" or "FH".
+    /// "EF", "GH", "EG", "FH" or "IJ" (NBR 6123 Table 5).
     pub zone: &'static str,
     pub cpe: f64,
     pub cpi: f64,
@@ -137,7 +142,7 @@ pub struct RoofWind {
     pub loads: Vec<PanelLoad>,
 }
 
-/// The wind on `roofs` (every roof when empty) for each case: case → the direction the wind
+/// The wind on `roofs` (every roof when empty) for each case (see [`FaceWind::zone`]): case → the direction the wind
 /// blows towards, degrees counter-clockwise from +X in plan (0 blows along +X). `cpi` lists the
 /// internal coefficients to consider (none: 0); each face takes the worse of them.
 pub fn roof_wind(
@@ -211,7 +216,8 @@ pub fn roof_wind(
         }
     }
     let b = (hi[0] - lo[0]).min(hi[1] - lo[1]).max(0.1);
-    let h_over_b = (low - ground).max(0.0) / b;
+    let h = (low - ground).max(0.0);
+    let h_over_b = h / b;
     let z = (top - ground).max(0.0);
     let s2 = table.s2(terrain, class, z);
     let vk = v0 * wind.s1.unwrap_or(1.0) * s2 * wind.s3.unwrap_or(1.0);
@@ -236,11 +242,22 @@ pub fn roof_wind(
     for (case, angle) in cases {
         let w = [angle.to_radians().cos(), angle.to_radians().sin()];
         let along = |p: &[f64; 2]| p[0] * w[0] + p[1] * w[1];
-        // the middle of the roofs along the wind: E and G before it, F and H after
+        let across = |p: &[f64; 2]| -p[0] * w[1] + p[1] * w[0];
+        // NBR 6123 Table 5 with the wind along the ridge: from the windward end, E and G over
+        // max(b/3, a/4) but at most 2h, F and H to the middle, I and J beyond it (note d)
         let (a0, a1) = pts().fold((f64::MAX, f64::MIN), |(a, b), p| {
             (a.min(along(p)), b.max(along(p)))
         });
+        let (c0, c1) = pts().fold((f64::MAX, f64::MIN), |(a, b), p| {
+            (a.min(across(p)), b.max(across(p)))
+        });
+        let (len, wide) = (a1 - a0, (c1 - c0).max(1e-9));
         let mid = (a0 + a1) / 2.0;
+        let edge = a0 + (wide / 3.0).max(len / 4.0).min(2.0 * h).min(len / 2.0);
+        let ij = |fh: f64| {
+            let u = (len / wide - 1.0).clamp(0.0, 1.0);
+            fh + (-0.2 - fh) * u
+        };
         for (id, plan, plane, _) in &faces {
             let slope = plane.slope().to_degrees();
             let ce = table.roof_coefficients(slope, h_over_b);
@@ -257,12 +274,18 @@ pub fn roof_wind(
                         vec![("GH", ce[1], vec![])]
                     }
                 } else {
-                    // along the ridge (or flat): the windward half EG, the leeward half FH
-                    let front = clip(plan, |p| mid - along(p));
+                    // along the ridge (or flat): EG at the windward end, FH to the middle,
+                    // IJ on the leeward half
+                    let front = clip(plan, |p| edge - along(p));
+                    let middle = clip(&clip(plan, |p| along(p) - edge), |p| mid - along(p));
                     let back = clip(plan, |p| along(p) - mid);
                     let whole = |part: &Vec<[f64; 2]>| (area(part) - area(plan)).abs() < 1e-9;
                     let mut v = vec![];
-                    for (zone, c, part) in [("EG", ce[2], front), ("FH", ce[3], back)] {
+                    for (zone, c, part) in [
+                        ("EG", ce[2], front),
+                        ("FH", ce[3], middle),
+                        ("IJ", ij(ce[3]), back),
+                    ] {
                         if area(&part) > 1e-6 {
                             let part = if whole(&part) { vec![] } else { part };
                             v.push((zone, c, part));
@@ -341,8 +364,15 @@ mod tests {
     #[test]
     fn the_tables_read_and_interpolate() {
         let t = table();
-        assert!(!t.verified, "the built-in tables are flagged until checked");
+        assert!(
+            t.verified,
+            "the built-in tables were checked against NBR 6123:1988"
+        );
         assert!((t.s2(2, WindClass::B, 10.0) - 0.98).abs() < 1e-12);
+        // held at z_g above it, and constant up to 10 m in category V
+        assert_eq!(t.s2(1, WindClass::A, 400.0), t.s2(1, WindClass::A, 250.0));
+        assert_eq!(t.s2(5, WindClass::B, 4.0), t.s2(5, WindClass::B, 10.0));
+        assert!(t.s2(4, WindClass::B, 4.0) < t.s2(4, WindClass::B, 10.0));
         let s = t.s2(4, WindClass::C, 20.0);
         assert!((s - 0.84 * 0.95 * 2f64.powf(0.135)).abs() < 1e-12);
         assert_eq!(t.roof_coefficients(10.0, 0.3), [-1.2, -0.4, -0.8, -0.6]);

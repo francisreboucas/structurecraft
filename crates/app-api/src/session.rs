@@ -6162,8 +6162,9 @@ mod tests {
         }
     }
 
-    /// Wind on a two-pitch roof (RFC 0015 phase 2): across the ridge the windward pitch takes
-    /// EF and the leeward GH, along it each pitch is split into EG and FH halves; the net
+    /// Wind on a two-pitch roof (RFC 0015 phase 2, NBR 6123 Table 5): across the ridge the
+    /// windward pitch takes EF and the leeward GH; along it each pitch takes EG over
+    /// max(b/3, a/4) from the windward end, FH to the middle and IJ beyond (−0.2 at a/b = 2); the net
     /// pressure is (Ce − Ci)·q with the worse Ci, and a second run replaces the first.
     #[test]
     fn roof_wind_follows_the_zones() {
@@ -6213,21 +6214,24 @@ mod tests {
         };
         assert_eq!(zone("TA", "W1"), ["EF"]);
         assert_eq!(zone("TB", "W1"), ["GH"]);
-        assert_eq!(zone("TA", "W2"), ["EG", "FH"]);
+        assert_eq!(zone("TA", "W2"), ["EG", "FH", "IJ"]);
+        let ij = w.faces.iter().find(|f| f.zone == "IJ").unwrap();
+        assert!((ij.cpe + 0.2).abs() < 1e-12, "a/b = 2: {}", ij.cpe);
         let ef = w.faces.iter().find(|f| f.zone == "EF").unwrap();
         assert!((ef.cpe - ce[0]).abs() < 1e-12 && ef.cpi == 0.2);
         assert!((ef.q - (ce[0] - 0.2) * w.q).abs() < 1e-9);
-        // in the model: 2 loads in W1, 4 in W2 (halves of 10 m), normal pressures
+        // in the model: 2 loads in W1, 6 in W2 (0–5, 5–10 and 10–20 m along X), normal
         let loads: Vec<_> = m.panel_loads.values().collect();
-        assert_eq!(loads.len(), 6);
-        let half = loads
+        assert_eq!(loads.len(), 8);
+        let edge = loads
             .iter()
-            .find(|l| l.case == "W2" && l.element == id("TA") && !l.points.is_empty())
+            .find(|l| {
+                l.case == "W2"
+                    && l.element == id("TA")
+                    && l.points.iter().all(|p| p[0] <= 5.0 + 1e-9)
+            })
             .unwrap();
-        assert!(
-            half.points.iter().all(|p| p[0] <= 10.0 + 1e-9)
-                || half.points.iter().all(|p| p[0] >= 10.0 - 1e-9)
-        );
+        assert!((edge.q - (ce[2] - 0.2) * w.q).abs() < 1e-9);
         assert!(
             loads
                 .iter()
@@ -6235,7 +6239,7 @@ mod tests {
         );
         // again: replaced, not added
         s.execute(&[wind_cmd], &h).unwrap();
-        assert_eq!(s.model().panel_loads.len(), 6);
+        assert_eq!(s.model().panel_loads.len(), 8);
     }
 
     #[test]

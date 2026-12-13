@@ -185,7 +185,18 @@ impl StructureApp {
                                     }
                                 });
                             });
-                        if !w.verified {
+                        if w.verified {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(tra(
+                                    l,
+                                    "ui.wind.tables",
+                                    &[("standard", &w.standard)],
+                                ))
+                                .size(11.5)
+                                .color(crate::theme::of(ui).text_weak),
+                            );
+                        } else {
                             ui.add_space(4.0);
                             ui.colored_label(
                                 crate::theme::of(ui).warn,

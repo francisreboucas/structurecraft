@@ -1,16 +1,19 @@
 # Wind on roofs (RFC 0015 phase 2): the tables of ABNT NBR 6123:1988 that the roof wind
 # generator reads. They are data, so that an office can check them and replace them.
 #
-# CHECK THESE VALUES AGAINST YOUR COPY OF ABNT NBR 6123 BEFORE RELYING ON THEM: they were
-# typed from secondary sources and have not been verified against the standard.
+# Checked on 2026-12-13 against ABNT NBR 6123:1988, Table 1 (meteorological parameters) and
+# Table 5 (two-pitch roofs). The standard was revised in 2023: an office designing to the
+# 2023 edition should check these tables against it and replace them if they differ.
 
 kind = "wind"
 standard = "ABNT NBR 6123:1988"
-verified = false
+verified = true
 
-# S2 = b · Fr · (z/10)^p (NBR 6123 §5.3, Table 1): one row per terrain category I to V, one
-# column per class A, B, C. Fr is the gust factor, given for category II.
+# S2 = b · Fr · (z/10)^p (NBR 6123 §5.3.3, Table 1): one row per terrain category I to V, one
+# column per class A, B, C. Fr is the gust factor, always that of category II. The formula
+# holds up to the gradient height zg of the category; in category V S2 is constant up to 10 m.
 [s2]
+zg = [250, 300, 350, 420, 500]
 fr = [1.00, 0.98, 0.95]
 b = [
     [1.10, 1.11, 1.12],
@@ -30,9 +33,12 @@ p = [
 # External pressure coefficients Ce of symmetric two-pitch roofs on rectangular buildings
 # (NBR 6123 Table 5), by the ratio h/b (eave height over the smaller plan side): each band
 # holds up to `h_over_b`. A row is [slope (degrees), EF, GH, EG, FH]: EF on the windward pitch
-# and GH on the leeward one when the wind crosses the ridge (90°); EG on the windward half and
-# FH on the leeward half of both pitches when it runs along the ridge (0°). Between two rows
-# the generator interpolates linearly; a negative value is a suction.
+# and GH on the leeward one when the wind crosses the ridge (90°). When it runs along the ridge
+# (0°), EG covers both pitches from the windward end over max(b/3, a/4) but at most 2h, FH from
+# there to the middle, and the leeward half (I and J) takes FH's value when a/b = 1 and -0.2
+# when a/b >= 2, linearly between (note d). Between two rows the generator interpolates
+# linearly; a negative value is a suction. The local cpe of edges and ridges (the "cpe médio"
+# columns) is for the roofing and its fixings, not the structure, and is not used here.
 [[roof]]
 h_over_b = 0.5
 rows = [

@@ -370,6 +370,24 @@ interpreter.
 - `design_codes::DesignCode` is unchanged; `ExternalCode` moves behind the package loader.
 - Format-1 manifests and `STCAD_CATALOGS` keep working.
 
+### Plugin API version
+
+A format-2 manifest says which plugin API it was written for: `api_version = 2`. The plugin API
+is what a package may count on, the meaning of the manifest, the request protocol and the
+`structurecraft` Python module together (`app_api::plugins::PLUGIN_API`). It goes up when a
+released version changes one of them so that a package written for the previous one may no
+longer work:
+
+| API | StructureCraft | What changed |
+|---|---|---|
+| 1 | 0.1.0, 0.2.0 | (first) |
+| 2 | 0.3.0 on | RFC 0014 phase 7: `catalogs` offered only where an `[[extends]]` adds them; `workspaces` read and ignored |
+
+A build refuses a package that declares a newer API than it serves (update StructureCraft) or
+an older one than `MIN_PLUGIN_API` (the message says what changed). The field is optional, so
+manifests written before it load as before; `stcad plugin check` warns when it is missing, and
+`stcad plugin info` and the `list_plugins` JSON show it. Format-1 manifests have none.
+
 ## Out of scope
 
 - Loading native libraries (`.dll`, `.so`) or WebAssembly: both would need either `unsafe` or a

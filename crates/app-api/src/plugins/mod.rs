@@ -26,7 +26,7 @@ use core_bim::MaterialFamily;
 use design_codes::{CheckContext, CheckResult, DesignCode};
 use serde::{Deserialize, Serialize};
 
-pub use manifest::{LocalText, Manifest, Param, ParamKind};
+pub use manifest::{LocalText, MIN_PLUGIN_API, Manifest, PLUGIN_API, Param, ParamKind};
 pub use process::{PluginError, PluginProcess};
 
 /// File name of a package manifest.
@@ -188,6 +188,7 @@ impl Package {
                 .collect()
         };
         v["version"] = m.version.clone().into();
+        v["api_version"] = m.api_version.into();
         v["description"] = text(&m.description).into();
         v["authors"] = m.authors.clone().into();
         v["license"] = m.license.clone().into();

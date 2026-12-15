@@ -24,7 +24,8 @@ reference). A parity test (and `stcad i18n check`) fails if a locale is missing 
 
 ## Stable contracts (changes require an RFC in `docs/rfcs/`)
 `core_bim::{Element, ElementKind, Op, TxMeta}`, `design_codes::DesignCode`, `app_api::Command` (JSON),
-the `.stcad` format (`FORMAT_VERSION` in `crates/core-bim/src/document.rs`) and the MCP tools/resources. New fields use
+the `.stcad` format (`FORMAT_VERSION` in `crates/core-bim/src/document.rs`), the plugin API (`PLUGIN_API` in
+`crates/app-api/src/plugins/manifest.rs`) and the MCP tools/resources. New fields use
 `#[serde(default)]`; new trait methods come with a default implementation. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Before opening a PR

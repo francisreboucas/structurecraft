@@ -220,6 +220,9 @@ fn print_info(v: &serde_json::Value) {
         println!("  {}", s("description"));
     }
     println!("  status:  {}", s("status"));
+    if let Some(api) = v["api_version"].as_u64() {
+        println!("  plugin API: {api}");
+    }
     if !s("error").is_empty() {
         println!("  error:   {}", s("error"));
     }
@@ -297,11 +300,15 @@ fn check(folder: &Path, json: bool) -> Result<ExitCode, ApiError> {
     if json {
         let v = serde_json::json!({
             "id": rep.manifest.id, "ok": ok, "catalogs": catalogs,
+            "api_version": rep.manifest.api_version, "warnings": rep.manifest.warnings(),
             "process": process.map(|e| serde_json::json!({"started": e.is_none(), "error": e})),
         });
         println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
     } else {
         println!("manifest  ok: {} {}", rep.manifest.id, rep.manifest.version);
+        for w in rep.manifest.warnings() {
+            println!("manifest  warning: {w}");
+        }
         for (f, r) in &rep.catalogs {
             match r {
                 Ok(()) => println!("catalog   ok: {}", f.display()),

@@ -6,6 +6,17 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// The plugin API this build implements: what a package may count on, the manifest's meaning,
+/// the request protocol and the `structurecraft` Python module together. It goes up when a
+/// released version changes one of them so that a package written for the previous one may no
+/// longer work. 1: StructureCraft 0.1.0 and 0.2.0. 2: since 0.3.0 (RFC 0014, phase 7: catalogs
+/// offered only where an `[[extends]]` adds them, `workspaces` retired).
+pub const PLUGIN_API: u32 = 2;
+
+/// The oldest plugin API this build still serves. A package declaring an older one is refused,
+/// with what changed since.
+pub const MIN_PLUGIN_API: u32 = 2;
+
 /// Text shown to people: one string, or one per locale (`{ en-US = "…", pt-BR = "…" }`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -294,6 +305,10 @@ pub const PICKS: [&str; 8] = [
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub format: u32,
+    /// The plugin API the package was written for ([`PLUGIN_API`]). Optional, so manifests
+    /// written before it existed still load; `stcad plugin check` warns when it is missing.
+    #[serde(default)]
+    pub api_version: Option<u32>,
     pub id: String,
     #[serde(default)]
     pub version: String,
@@ -378,6 +393,7 @@ impl Manifest {
                     .collect();
                 Manifest {
                     format: v1.format,
+                    api_version: None,
                     name: LocalText::Plain(stem.to_string()),
                     id,
                     version: String::new(),
@@ -408,6 +424,20 @@ impl Manifest {
         Ok(m)
     }
 
+    /// What `stcad plugin check` points out without refusing the package: a format-2 manifest
+    /// that does not say which plugin API it was written for.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut w = vec![];
+        if self.format >= 2 && self.api_version.is_none() {
+            w.push(format!(
+                "no api_version: add `api_version = {PLUGIN_API}` once the package works with \
+                 this StructureCraft, so a later build that changes the plugin API can say so \
+                 instead of misbehaving"
+            ));
+        }
+        w
+    }
+
     /// Checks every rule of RFC 0009 that the manifest alone can tell.
     pub fn validate(&self) -> Result<(), String> {
         if !package_id_ok(&self.id) {
@@ -417,6 +447,24 @@ impl Manifest {
             ));
         }
         let id = &self.id;
+        match self.api_version {
+            Some(v) if v > PLUGIN_API => {
+                return Err(format!(
+                    "{id}: written for plugin API {v}, and this StructureCraft serves API \
+                     {PLUGIN_API}: update StructureCraft"
+                ));
+            }
+            Some(0) => return Err(format!("{id}: api_version starts at 1")),
+            Some(v) if v < MIN_PLUGIN_API => {
+                return Err(format!(
+                    "{id}: written for plugin API {v}, which this StructureCraft no longer \
+                     serves (since 0.3.0 `catalogs` are offered only where an `[[extends]]` \
+                     adds them, and `workspaces` is ignored): review the package, then set \
+                     api_version = {PLUGIN_API}"
+                ));
+            }
+            _ => {}
+        }
         let needs_process = !self.codes.is_empty()
             || !self.components.is_empty()
             || !self.generators.is_empty()
@@ -628,6 +676,7 @@ mod tests {
 
     const FULL: &str = r#"
 format = 2
+api_version = 2
 id = "acme-trusses"
 version = "1.2.0"
 name = "ACME trusses"
@@ -734,6 +783,29 @@ needs = ["analysis"]
             "inside the package",
         );
         bad("id = \"portal\"", "id = \"Portal\"", "generator id");
+        bad(
+            "api_version = 2",
+            "api_version = 3",
+            "update StructureCraft",
+        );
+        bad("api_version = 2", "api_version = 1", "no longer");
+        bad("api_version = 2", "api_version = 0", "starts at 1");
+    }
+
+    #[test]
+    fn the_api_version_is_optional_but_pointed_out() {
+        let m = Manifest::parse(FULL, "x").unwrap();
+        assert_eq!(m.api_version, Some(PLUGIN_API));
+        assert!(m.warnings().is_empty());
+        let m = Manifest::parse(&FULL.replacen("api_version = 2\n", "", 1), "x").unwrap();
+        assert_eq!(m.api_version, None);
+        assert!(m.warnings()[0].contains("api_version"));
+        let v1 = Manifest::parse(
+            "format = 1\nid = \"demo-asd:2024\"\nfamily = \"steel\"\ncommand = [\"python\", \"asd.py\"]",
+            "demo-asd",
+        )
+        .unwrap();
+        assert!(v1.warnings().is_empty());
     }
 
     #[test]

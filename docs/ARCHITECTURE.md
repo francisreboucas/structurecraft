@@ -182,6 +182,8 @@ renderer for the viewport (picking by ray against the solids) and the components
 
 ## 6. Roadmap
 
+What is done, phase by phase. What comes next, in order, is in [ROADMAP.md](../ROADMAP.md).
+
 **Phase 1 — Reliable core + automation (technical MVP)**
 - [x] Workspace, `core-bim` with Op/journal/undo, `app-api`, CLI, MCP stdio, i18n en-US/pt-BR
 - [x] NBR 8800 / NBR 6118 (subset), NBR 8681 combinations, teaching solver

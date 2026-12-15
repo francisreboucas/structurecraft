@@ -89,7 +89,7 @@ stcad proposal apply demo.stcad <token>
 ```
 
 ## Estrutura
-Veja [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (em inglês) e [CONTRIBUTING.md](CONTRIBUTING.md).
+Veja [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (em inglês) e [CONTRIBUTING.md](CONTRIBUTING.md); as próximas prioridades estão em [ROADMAP.md](ROADMAP.md) (em inglês).
 
 ## Licença
 Copyright (C) 2026 Francis Rebouças.

@@ -140,7 +140,7 @@ stcad script eval demo.stcad "len(sc.elements('beam'))"
 ```
 
 ## Structure
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CONTRIBUTING.md](CONTRIBUTING.md); what comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## License
 Copyright (C) 2026 Francis Rebouças.

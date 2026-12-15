@@ -7,6 +7,7 @@
 #   stcad check project.stcad --code demo-asd
 # or, without installing it: STCAD_PLUGINS=examples/plugins/demo-asd stcad check …
 format = 2
+api_version = 2   # the plugin API it is written for (StructureCraft 0.3.0 on)
 id = "demo-asd"
 version = "0.1.0"
 name = { en-US = "Allowable stress demo", pt-BR = "Demonstração de tensões admissíveis" }

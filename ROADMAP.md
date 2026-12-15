@@ -32,6 +32,18 @@ Walls with openings, cores, mats and reservoirs (bending from the water pressure
 circular tanks, the wall–bottom joint). Until then, the water tank component gives loads and
 preliminary sizes, not a wall design. Checked against reference models of circular tanks.
 
+## 4. Annotations and drawing sheets
+
+What an office delivers, without finishing it in a CAD program. Both are proposals, in this
+order, since sheets need the scale that annotations give to each view.
+
+- **Annotations** ([RFC 0016](docs/rfcs/0016-annotations.md)): dimensions, texts and tags in
+  plans and elevations that follow the model, on screen and in the DXF. Review notes on elements
+  come later, in an RFC of their own.
+- **Sheets** ([RFC 0017](docs/rfcs/0017-sheets.md)): ISO 216 series A and ARCH formats, title
+  blocks with variables, revisions, and output to PDF and DXF. The margins and title block
+  fields are to be checked against NBR 16752:2020 first.
+
 ## Before others use it
 
 These come before inviting users from outside the project:

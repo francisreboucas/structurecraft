@@ -43,11 +43,6 @@ These come before inviting users from outside the project:
 - **Current editions of the standards.** Review NBR 8800:2024 against the `nbr8800:2008` code
   and rename it, keeping the old id as an alias for existing projects and environments.
 
-## Open questions
-
-- Column ties (#4): beam stirrups are counted over the clear span; column ties are still counted
-  over the full storey height. Where the joint with the beams starts and ends is to be decided.
-
 ## Not now
 
 New element types, analysis kinds or regions not listed above. They are welcome as plugins or

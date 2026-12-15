@@ -1,0 +1,115 @@
+//! Projects written by earlier versions still open, with the same internal forces. The fixtures
+//! in `fixtures/formats` are kept as they were written: never save them again with a newer
+//! build. The forces are those of an independent plane-frame calculation (direct stiffness,
+//! Euler-Bernoulli), not of this program: a C30 portal of 6 x 3 m with fixed bases, 20x40
+//! columns and a 20x50 beam under its weight, 20 kN/m and, from T02 on, 10 kN of wind.
+
+use std::path::{Path, PathBuf};
+
+use app_api::Session;
+
+/// Member, combination, |N| and |V| in kN.
+type Force = (&'static str, &'static str, f64, f64);
+
+const T01: &[Force] = &[
+    ("P1", "ELU1", 102.90, 15.96),
+    ("P2", "ELU1", 102.90, 15.96),
+    ("V1", "ELU1", 15.96, 94.50),
+];
+
+const T02: &[Force] = &[
+    ("P1", "ELU1", 101.11, 27.30),
+    ("P2", "ELU1", 104.69, 35.70),
+    ("V1", "ELU1", 35.70, 96.29),
+    ("P1", "ELU2", 74.71, 16.07),
+    ("P2", "ELU2", 80.69, 30.07),
+    ("V1", "ELU2", 30.07, 72.29),
+    ("P1", "ELU3", 10.51, 4.55),
+    ("P2", "ELU3", 16.49, 9.45),
+    ("V1", "ELU3", 9.45, 10.49),
+];
+
+const T05: &[Force] = &[
+    ("P1", "ELU1", 112.96, 29.24),
+    ("P2", "ELU1", 106.84, 37.64),
+    ("V1", "ELU1", 37.64, 104.56),
+    ("V1b", "ELU1", 37.64, 98.44),
+    ("P1", "ELU2", 83.01, 17.43),
+    ("P2", "ELU2", 82.19, 31.43),
+    ("V1", "ELU2", 31.43, 74.61),
+    ("V1b", "ELU2", 31.43, 73.79),
+    ("P1", "ELU3", 10.51, 4.55),
+    ("P2", "ELU3", 16.49, 9.45),
+    ("V1", "ELU3", 9.45, 4.51),
+    ("V1b", "ELU3", 9.45, 10.49),
+];
+
+fn fixture(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/formats")
+        .join(file)
+}
+
+fn assert_forces(s: &mut Session, file: &str, forces: &[Force]) {
+    let results = s.analyze().clone();
+    for (name, comb, n, v) in forces {
+        let id = s.model().resolve(name).unwrap();
+        let r = results
+            .for_element(id)
+            .find(|r| r.combination.starts_with(comb))
+            .unwrap_or_else(|| panic!("{file}: {name} has no {comb}"));
+        // the references are rounded to 0.01 kN
+        for (what, got, want) in [("N", r.n.abs(), n), ("V", r.shear(), v)] {
+            assert!(
+                (got / 1e3 - want).abs() < 0.0051,
+                "{file}: {name} {comb} {what} = {} kN, not {want}",
+                got / 1e3
+            );
+        }
+    }
+}
+
+/// Opens a fixture, checks its version, revision and forces, then saves a copy in today's
+/// format and checks that it reads back the same.
+fn check(file: &str, version: u32, revision: u64, forces: &[Force]) {
+    let path = fixture(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains(&format!("format_version: {version},")),
+        "{file} was rewritten: it must stay in format {version}"
+    );
+    let mut s = Session::open(&path).unwrap_or_else(|e| panic!("{file}: {e}"));
+    assert_eq!(s.model().revision, revision, "{file}");
+    assert!(s.validate().is_empty(), "{file}: {:?}", s.validate());
+    assert_forces(&mut s, file, forces);
+
+    let dir = std::env::temp_dir().join(format!("stcad-old-formats-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = s.save_as(&dir.join(file), true).unwrap();
+    let mut again = Session::open(&copy).unwrap();
+    assert_eq!(again.model().revision, revision, "{file}");
+    assert_forces(&mut again, file, forces);
+    std::fs::remove_file(copy).unwrap();
+    let _ = std::fs::remove_dir(dir); // the last test to finish removes it
+}
+
+#[test]
+fn format_7_portal_opens() {
+    check("v7-T01-portal.stcad", 7, 1, T01);
+}
+
+#[test]
+fn format_7_portal_with_wind_opens() {
+    check("v7-T02-portal-wind.stcad", 7, 1, T02);
+}
+
+/// T02 with the reinforcement designed by the version that wrote it.
+#[test]
+fn format_7_designed_portal_opens() {
+    check("v7-T03-portal-designed.stcad", 7, 2, T02);
+}
+
+#[test]
+fn format_8_split_beam_opens() {
+    check("v8-T05-split-beam-point-load.stcad", 8, 4, T05);
+}

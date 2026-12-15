@@ -1,0 +1,550 @@
+{
+  "version": 1,
+  "name": "Two-storey tower on springs, lower ks, vertical loads",
+  "source": "Independent plane-frame calculation (direct stiffness, Euler-Bernoulli, written for this check outside StructureCraft) of one of the two identical frames of the tower; no commercial program's values are included. Four 40x40 columns 2 x 6 m on a 4 x 4 m plan, 20x50 beams at 6 and 12 m, C30 with Ecs = 26.8384 GPa (NBR 6118, granite aggregate). Each column on a 2.5 x 2.5 m rigid footing on soil ks = 20 MN/m3: Kz = ks·B·L = 125 MN/m and Kr = ks·B·L³/12 = 65.104 MN·m/rad, horizontal translation fixed. 500 kN down on each column top. Case G alone, read in ELS-QP where it has factor 1.0 (no self-weight).",
+  "solver": "frame",
+  "self_weight": false,
+  "commands": [
+    {
+      "op": "create_level",
+      "name": "L0",
+      "elevation": 0.0
+    },
+    {
+      "op": "create_level",
+      "name": "L1",
+      "elevation": 6.0
+    },
+    {
+      "op": "create_level",
+      "name": "L2",
+      "elevation": 12.0
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        0
+      ],
+      "end": [
+        0,
+        0,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P1a",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        0,
+        6
+      ],
+      "end": [
+        0,
+        0,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P1b",
+      "level": "L1"
+    },
+    {
+      "op": "create_footing",
+      "column": "P1a",
+      "b": 2.5,
+      "l": 2.5,
+      "h": 0.6,
+      "material": "C30",
+      "soil_pressure": 300000,
+      "name": "S1"
+    },
+    {
+      "op": "set_extension",
+      "element": "S1",
+      "key": "concrete.footing",
+      "value": {
+        "soil_pressure": 300000,
+        "subgrade_modulus": 20000000.0
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        0,
+        0
+      ],
+      "end": [
+        4,
+        0,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P2a",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        0,
+        6
+      ],
+      "end": [
+        4,
+        0,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P2b",
+      "level": "L1"
+    },
+    {
+      "op": "create_footing",
+      "column": "P2a",
+      "b": 2.5,
+      "l": 2.5,
+      "h": 0.6,
+      "material": "C30",
+      "soil_pressure": 300000,
+      "name": "S2"
+    },
+    {
+      "op": "set_extension",
+      "element": "S2",
+      "key": "concrete.footing",
+      "value": {
+        "soil_pressure": 300000,
+        "subgrade_modulus": 20000000.0
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        4,
+        0
+      ],
+      "end": [
+        0,
+        4,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P3a",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        0,
+        4,
+        6
+      ],
+      "end": [
+        0,
+        4,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P3b",
+      "level": "L1"
+    },
+    {
+      "op": "create_footing",
+      "column": "P3a",
+      "b": 2.5,
+      "l": 2.5,
+      "h": 0.6,
+      "material": "C30",
+      "soil_pressure": 300000,
+      "name": "S3"
+    },
+    {
+      "op": "set_extension",
+      "element": "S3",
+      "key": "concrete.footing",
+      "value": {
+        "soil_pressure": 300000,
+        "subgrade_modulus": 20000000.0
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        4,
+        0
+      ],
+      "end": [
+        4,
+        4,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P4a",
+      "level": "L0"
+    },
+    {
+      "op": "create_member",
+      "kind": "column",
+      "start": [
+        4,
+        4,
+        6
+      ],
+      "end": [
+        4,
+        4,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.4,
+        "h": 0.4
+      },
+      "name": "P4b",
+      "level": "L1"
+    },
+    {
+      "op": "create_footing",
+      "column": "P4a",
+      "b": 2.5,
+      "l": 2.5,
+      "h": 0.6,
+      "material": "C30",
+      "soil_pressure": 300000,
+      "name": "S4"
+    },
+    {
+      "op": "set_extension",
+      "element": "S4",
+      "key": "concrete.footing",
+      "value": {
+        "soil_pressure": 300000,
+        "subgrade_modulus": 20000000.0
+      }
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        6
+      ],
+      "end": [
+        4,
+        0,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V6_1",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        4,
+        0,
+        6
+      ],
+      "end": [
+        4,
+        4,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V6_2",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        4,
+        4,
+        6
+      ],
+      "end": [
+        0,
+        4,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V6_3",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        4,
+        6
+      ],
+      "end": [
+        0,
+        0,
+        6
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V6_4",
+      "level": "L1"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        0,
+        12
+      ],
+      "end": [
+        4,
+        0,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V12_1",
+      "level": "L2"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        4,
+        0,
+        12
+      ],
+      "end": [
+        4,
+        4,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V12_2",
+      "level": "L2"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        4,
+        4,
+        12
+      ],
+      "end": [
+        0,
+        4,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V12_3",
+      "level": "L2"
+    },
+    {
+      "op": "create_member",
+      "kind": "beam",
+      "start": [
+        0,
+        4,
+        12
+      ],
+      "end": [
+        0,
+        0,
+        12
+      ],
+      "material": "C30",
+      "section": {
+        "type": "rectangular",
+        "b": 0.2,
+        "h": 0.5
+      },
+      "name": "V12_4",
+      "level": "L2"
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        0,
+        12
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -500000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        4,
+        0,
+        12
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -500000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        0,
+        4,
+        12
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -500000
+      ]
+    },
+    {
+      "op": "add_nodal_load",
+      "position": [
+        4,
+        4,
+        12
+      ],
+      "case": "G",
+      "force": [
+        0,
+        0,
+        -500000
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "node": [
+        0,
+        0,
+        0
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.004,
+      "tol": 1e-05
+    },
+    {
+      "node": [
+        0,
+        0,
+        6
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.004698626,
+      "tol": 1e-05
+    },
+    {
+      "node": [
+        0,
+        0,
+        12
+      ],
+      "dof": "uz",
+      "combination": "ELS-QP",
+      "value": -0.005397251,
+      "tol": 1e-05
+    },
+    {
+      "element": "P1a",
+      "result": "n",
+      "combination": "ELS-QP",
+      "value": 500000.0,
+      "tol": 1e-05
+    }
+  ]
+}

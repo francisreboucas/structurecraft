@@ -1,0 +1,321 @@
+(
+  format_version: 7,
+  generator: "StructureCraft 0.1.0",
+  project: (
+    model: (
+      info: (
+        name: "T01 portico",
+        locale: "en-US",
+        workspace: "br-abnt",
+      ),
+      revision: 1,
+      levels: {
+        "10ea4e06-d795-4c75-ba51-359c1cde616d": (
+          id: "10ea4e06-d795-4c75-ba51-359c1cde616d",
+          name: "Topo",
+          elevation: 3.0,
+        ),
+        "3ea93df4-453f-4e18-a80c-e51ab641696b": (
+          id: "3ea93df4-453f-4e18-a80c-e51ab641696b",
+          name: "Base",
+          elevation: 0.0,
+        ),
+      },
+      elements: {
+        "07b5d22d-8d13-4ab8-9f44-e84d05922b82": (
+          id: "07b5d22d-8d13-4ab8-9f44-e84d05922b82",
+          name: Some("P1"),
+          level: Some("3ea93df4-453f-4e18-a80c-e51ab641696b"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+          ),
+          member_type: Some("bd7ab914-b8d9-46c9-af3c-e86c56cffc02"),
+        ),
+        "2924a896-e9cc-4729-9b2f-485e1c1188f8": (
+          id: "2924a896-e9cc-4729-9b2f-485e1c1188f8",
+          name: Some("V1"),
+          level: Some("10ea4e06-d795-4c75-ba51-359c1cde616d"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: beam,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.5,
+            ),
+          ),
+          member_type: Some("d918a28d-6b07-45cd-801d-6fe9e47908f4"),
+        ),
+        "970d2f0a-787a-48b1-8b78-be08d86b2468": (
+          id: "970d2f0a-787a-48b1-8b78-be08d86b2468",
+          name: Some("P2"),
+          level: Some("3ea93df4-453f-4e18-a80c-e51ab641696b"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 6.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+          ),
+          member_type: Some("bd7ab914-b8d9-46c9-af3c-e86c56cffc02"),
+        ),
+      },
+      load_cases: {
+        "G": (
+          id: "G",
+          nature: permanent,
+          description: "Permanent (incl. self-weight)",
+        ),
+        "Q": (
+          id: "Q",
+          nature: variable,
+          description: "Live load",
+        ),
+      },
+      member_loads: {
+        "d188c392-e2d8-4610-a662-52bb11045028": (
+          id: "d188c392-e2d8-4610-a662-52bb11045028",
+          element: "2924a896-e9cc-4729-9b2f-485e1c1188f8",
+          case: "Q",
+          q: 20000.0,
+        ),
+      },
+      nodal_loads: {},
+      grids: {},
+      member_types: {
+        "bd7ab914-b8d9-46c9-af3c-e86c56cffc02": (
+          id: "bd7ab914-b8d9-46c9-af3c-e86c56cffc02",
+          name: "Column 20x40 C30",
+          kind: column,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.4,
+          ),
+        ),
+        "d918a28d-6b07-45cd-801d-6fe9e47908f4": (
+          id: "d918a28d-6b07-45cd-801d-6fe9e47908f4",
+          name: "Beam 20x50 C30",
+          kind: beam,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.5,
+          ),
+        ),
+      },
+    ),
+    journal: [
+      (
+        meta: (
+          id: "618a4dbf-f4eb-4780-b587-ff729cc7fa87",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "T01 portico engastado",
+          timestamp_ms: 1795976303867,
+          base_revision: 0,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "3ea93df4-453f-4e18-a80c-e51ab641696b",
+              name: "Base",
+              elevation: 0.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "10ea4e06-d795-4c75-ba51-359c1cde616d",
+              name: "Topo",
+              elevation: 3.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "bd7ab914-b8d9-46c9-af3c-e86c56cffc02",
+              name: "Column 20x40 C30",
+              kind: column,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.4,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "07b5d22d-8d13-4ab8-9f44-e84d05922b82",
+              name: Some("P1"),
+              level: Some("3ea93df4-453f-4e18-a80c-e51ab641696b"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+              ),
+              member_type: Some("bd7ab914-b8d9-46c9-af3c-e86c56cffc02"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "970d2f0a-787a-48b1-8b78-be08d86b2468",
+              name: Some("P2"),
+              level: Some("3ea93df4-453f-4e18-a80c-e51ab641696b"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+              ),
+              member_type: Some("bd7ab914-b8d9-46c9-af3c-e86c56cffc02"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "d918a28d-6b07-45cd-801d-6fe9e47908f4",
+              name: "Beam 20x50 C30",
+              kind: beam,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.5,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "2924a896-e9cc-4729-9b2f-485e1c1188f8",
+              name: Some("V1"),
+              level: Some("10ea4e06-d795-4c75-ba51-359c1cde616d"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("d918a28d-6b07-45cd-801d-6fe9e47908f4"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_load",
+              id: "d188c392-e2d8-4610-a662-52bb11045028",
+              element: "2924a896-e9cc-4729-9b2f-485e1c1188f8",
+              case: "Q",
+              q: 20000.0,
+            ),
+          ),
+        ],
+      ),
+    ],
+    undo_stack: [
+      "618a4dbf-f4eb-4780-b587-ff729cc7fa87",
+    ],
+    redo_stack: [],
+  ),
+)

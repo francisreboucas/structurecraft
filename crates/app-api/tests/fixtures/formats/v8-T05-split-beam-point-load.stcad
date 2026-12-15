@@ -1,0 +1,908 @@
+(
+  format_version: 8,
+  generator: "StructureCraft 0.1.0",
+  project: (
+    model: (
+      info: (
+        name: "T02",
+        locale: "en-US",
+        workspace: "br-abnt",
+      ),
+      revision: 4,
+      levels: {
+        "0b0d822d-c3c4-4e96-b6fd-4e2a61474397": (
+          id: "0b0d822d-c3c4-4e96-b6fd-4e2a61474397",
+          name: "Base",
+          elevation: 0.0,
+        ),
+        "4c4b454c-6f85-4689-8528-910fe250a6f3": (
+          id: "4c4b454c-6f85-4689-8528-910fe250a6f3",
+          name: "Topo",
+          elevation: 3.0,
+        ),
+      },
+      elements: {
+        "42f4d73b-9993-4aa3-a448-204fa2735298": (
+          id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+          name: Some("V1"),
+          level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: beam,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              end: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.5,
+            ),
+          ),
+          member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+          ext: {
+            "concrete.reinforcement": {
+              "bottom": {
+                "count": 2,
+                "diameter": 0.01,
+              },
+              "cover": 0.03,
+              "stirrup_diameter": 0.0063,
+              "stirrup_spacing": 0.25,
+              "top": {
+                "count": 3,
+                "diameter": 0.0125,
+              },
+            },
+          },
+        ),
+        "90234349-6ddd-4283-8250-bdd09e552893": (
+          id: "90234349-6ddd-4283-8250-bdd09e552893",
+          name: Some("V1b"),
+          level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: beam,
+            axis: (
+              start: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.5,
+            ),
+          ),
+          member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+          ext: {
+            "concrete.reinforcement": {
+              "bottom": {
+                "count": 4,
+                "diameter": 0.0125,
+              },
+              "cover": 0.03,
+              "stirrup_diameter": 0.0063,
+              "stirrup_spacing": 0.25,
+              "top": {
+                "count": 2,
+                "diameter": 0.016,
+              },
+            },
+          },
+        ),
+        "9dbeba91-71da-4580-bf77-27b19f759872": (
+          id: "9dbeba91-71da-4580-bf77-27b19f759872",
+          name: Some("P1"),
+          level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+            rotation: 90.0,
+          ),
+          member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+          ext: {
+            "concrete.column_reinforcement": {
+              "bars": {
+                "count": 4,
+                "diameter": 0.016,
+              },
+              "cover": 0.03,
+              "tie_diameter": 0.005,
+              "tie_spacing": 0.192,
+            },
+          },
+        ),
+        "cbff8bf4-64d9-41fb-a5aa-93663ceaab52": (
+          id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+          name: Some("P2"),
+          level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 6.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+            rotation: 90.0,
+          ),
+          member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+          ext: {
+            "concrete.column_reinforcement": {
+              "bars": {
+                "count": 8,
+                "diameter": 0.0125,
+              },
+              "cover": 0.03,
+              "tie_diameter": 0.005,
+              "tie_spacing": 0.15000000000000002,
+            },
+          },
+        ),
+      },
+      load_cases: {
+        "G": (
+          id: "G",
+          nature: permanent,
+          description: "Permanent (incl. self-weight)",
+        ),
+        "Q": (
+          id: "Q",
+          nature: variable,
+          description: "Live load",
+        ),
+        "W1": (
+          id: "W1",
+          nature: wind,
+          description: "",
+        ),
+      },
+      member_loads: {
+        "4d902153-f0af-4f9f-bbb7-8109fffe92f7": (
+          id: "4d902153-f0af-4f9f-bbb7-8109fffe92f7",
+          element: "42f4d73b-9993-4aa3-a448-204fa2735298",
+          case: "Q",
+          q: 20000.0,
+        ),
+        "f797b313-4b27-4892-97a4-73214db4b1c1": (
+          id: "f797b313-4b27-4892-97a4-73214db4b1c1",
+          element: "90234349-6ddd-4283-8250-bdd09e552893",
+          case: "Q",
+          q: 20000.0,
+        ),
+      },
+      nodal_loads: {
+        "b505999e-cfb8-45c3-9356-826f58139e10": (
+          id: "b505999e-cfb8-45c3-9356-826f58139e10",
+          position: (
+            x: 1.0,
+            y: 0.0,
+            z: 3.0,
+          ),
+          case: "Q",
+          force: (0.0, 0.0, -10000.0),
+          moment: (0.0, 0.0, 0.0),
+        ),
+        "f2dd5179-828c-44b6-aa69-6c8d3fa813ff": (
+          id: "f2dd5179-828c-44b6-aa69-6c8d3fa813ff",
+          position: (
+            x: 0.0,
+            y: 0.0,
+            z: 3.0,
+          ),
+          case: "W1",
+          force: (10000.0, 0.0, 0.0),
+          moment: (0.0, 0.0, 0.0),
+        ),
+      },
+      grids: {},
+      member_types: {
+        "9d9f1be7-6b4a-41a6-9a35-1c3293167f54": (
+          id: "9d9f1be7-6b4a-41a6-9a35-1c3293167f54",
+          name: "Beam 20x50 C30",
+          kind: beam,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.5,
+          ),
+        ),
+        "ee71e926-b432-4e31-baf9-c76ce4cd7c11": (
+          id: "ee71e926-b432-4e31-baf9-c76ce4cd7c11",
+          name: "Column 20x40 C30",
+          kind: column,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.4,
+          ),
+        ),
+      },
+    ),
+    journal: [
+      (
+        meta: (
+          id: "8263d442-fd4a-4242-8406-26238f25b086",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "T02",
+          timestamp_ms: 1795976344349,
+          base_revision: 0,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "0b0d822d-c3c4-4e96-b6fd-4e2a61474397",
+              name: "Base",
+              elevation: 0.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "4c4b454c-6f85-4689-8528-910fe250a6f3",
+              name: "Topo",
+              elevation: 3.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "ee71e926-b432-4e31-baf9-c76ce4cd7c11",
+              name: "Column 20x40 C30",
+              kind: column,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.4,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "9d9f1be7-6b4a-41a6-9a35-1c3293167f54",
+              name: "Beam 20x50 C30",
+              kind: beam,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.5,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_load",
+              id: "4d902153-f0af-4f9f-bbb7-8109fffe92f7",
+              element: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              case: "Q",
+              q: 20000.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "load_case",
+              id: "W1",
+              nature: wind,
+              description: "",
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "nodal_load",
+              id: "f2dd5179-828c-44b6-aa69-6c8d3fa813ff",
+              position: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              case: "W1",
+              force: (10000.0, 0.0, 0.0),
+              moment: (0.0, 0.0, 0.0),
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "cbfbb641-3942-4cab-b683-9ef023cdafe6",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "design reinforcement (nbr6118)",
+          timestamp_ms: 1795976360543,
+          base_revision: 1,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 6, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "c88c3b49-8705-41a9-bc8e-b315ef760bf8",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "batch apply",
+          timestamp_ms: 1796075368900,
+          base_revision: 2,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_load",
+              id: "f797b313-4b27-4892-97a4-73214db4b1c1",
+              element: "90234349-6ddd-4283-8250-bdd09e552893",
+              case: "Q",
+              q: 20000.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "nodal_load",
+              id: "b505999e-cfb8-45c3-9356-826f58139e10",
+              position: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              case: "Q",
+              force: (0.0, 0.0, -10000.0),
+              moment: (0.0, 0.0, 0.0),
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "2d353fb0-749a-4b67-83e2-1a4580902ff0",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "design reinforcement (nbr6118)",
+          timestamp_ms: 1796075374220,
+          base_revision: 3,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 2, "diameter": 0.01}, "cover": 0.03, "stirrup_diameter": 0.0063, "stirrup_spacing": 0.25, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+            after: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.0063, "stirrup_spacing": 0.25, "top": {"count": 2, "diameter": 0.016}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 6, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 4, "diameter": 0.016}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.192},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+        ],
+      ),
+    ],
+    undo_stack: [
+      "8263d442-fd4a-4242-8406-26238f25b086",
+      "cbfbb641-3942-4cab-b683-9ef023cdafe6",
+      "c88c3b49-8705-41a9-bc8e-b315ef760bf8",
+      "2d353fb0-749a-4b67-83e2-1a4580902ff0",
+    ],
+    redo_stack: [],
+  ),
+)

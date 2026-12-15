@@ -1646,7 +1646,7 @@ pub fn grid_commands(x: &str, y: &str) -> Result<Vec<Command>, String> {
     Ok(out)
 }
 
-/// The internal pressure coefficients a roof wind considers by default (NBR 6123 §6.2.5: two
+/// The internal pressure coefficients a roof wind considers by default (NBR 6123:2023 §6.3.2.1: two
 /// opposite faces equally permeable, the others not).
 fn default_cpi() -> Vec<f64> {
     vec![0.2, -0.3]

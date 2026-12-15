@@ -118,7 +118,7 @@ impl WindTable {
 pub struct FaceWind {
     pub roof: Id,
     pub case: String,
-    /// "EF", "GH", "EG", "FH" or "IJ" (NBR 6123 Table 5).
+    /// "EF", "GH", "EG", "FH" or "IJ" (NBR 6123:2023 Table 7).
     pub zone: &'static str,
     pub cpe: f64,
     pub cpi: f64,
@@ -243,8 +243,8 @@ pub fn roof_wind(
         let w = [angle.to_radians().cos(), angle.to_radians().sin()];
         let along = |p: &[f64; 2]| p[0] * w[0] + p[1] * w[1];
         let across = |p: &[f64; 2]| -p[0] * w[1] + p[1] * w[0];
-        // NBR 6123 Table 5 with the wind along the ridge: from the windward end, E and G over
-        // max(b/3, a/4) but at most 2h, F and H to the middle, I and J beyond it (note d)
+        // NBR 6123:2023 Table 7 with the wind along the ridge: from the windward end, E and G over
+        // max(b/3, a/4) but at most 2h, F and H to the middle, I and J beyond it (note 3)
         let (a0, a1) = pts().fold((f64::MAX, f64::MIN), |(a, b), p| {
             (a.min(along(p)), b.max(along(p)))
         });
@@ -366,7 +366,7 @@ mod tests {
         let t = table();
         assert!(
             t.verified,
-            "the built-in tables were checked against NBR 6123:1988"
+            "the built-in tables were checked against NBR 6123:2023"
         );
         assert!((t.s2(2, WindClass::B, 10.0) - 0.98).abs() < 1e-12);
         // held at z_g above it, and constant up to 10 m in category V

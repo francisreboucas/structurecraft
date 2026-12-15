@@ -6162,7 +6162,7 @@ mod tests {
         }
     }
 
-    /// Wind on a two-pitch roof (RFC 0015 phase 2, NBR 6123 Table 5): across the ridge the
+    /// Wind on a two-pitch roof (RFC 0015 phase 2, NBR 6123:2023 Table 7): across the ridge the
     /// windward pitch takes EF and the leeward GH; along it each pitch takes EG over
     /// max(b/3, a/4) from the windward end, FH to the middle and IJ beyond (−0.2 at a/b = 2); the net
     /// pressure is (Ce − Ci)·q with the worse Ci, and a second run replaces the first.

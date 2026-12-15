@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Plugin API version.** A plugin manifest says which plugin API it was written for (`api_version = 2`, RFC 0009): the meaning of the manifest, the request protocol and the Python module together, raised when a release breaks packages written for the previous one (API 2 is 0.3.0's, after RFC 0014 phase 7). A build refuses a package written for a newer API, or for one it no longer serves, with what changed in the message. The field is optional, so existing manifests load as before; `stcad plugin check` warns when it is missing, and `stcad plugin info` and `list_plugins` show it. Both example packages declare it.
 - **Roadmap.** [ROADMAP.md](ROADMAP.md) lists what comes next, in order: global second-order analysis of concrete buildings with γz and reduced stiffness (NBR 6118), wind to NBR 6123 complete, slabs and shells, and what must be settled before others use StructureCraft.
 
+### Changed
+
+- **Roof wind tables to NBR 6123:2023.** `environments/brazil/wind.toml` was checked against the 2023 edition (Tables 1, 2, 5 and 7) and cites it. The values are the same as in the 1988 edition, so the generated pressures do not change.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

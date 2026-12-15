@@ -21,7 +21,6 @@ P-Delta (`frame-pdelta`) uses the gross stiffness today, which is unsafe for con
 
 ## 2. Wind to NBR 6123, complete
 
-- The tables checked against the 2023 edition (today they follow the 1988 edition).
 - Wind on the walls and the building as a whole (drag forces), as well as the roofs.
 - Dynamic wind from the modal analysis, which elevated water tanks need. The mass source is
   stored in the project, so that a case outside the combinations (the water in a tank) can be

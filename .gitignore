@@ -3,3 +3,6 @@
 *.proposals.json
 /dist
 __pycache__/
+
+# Standards (copyrighted by ABNT), kept only locally
+/docs/nbr/

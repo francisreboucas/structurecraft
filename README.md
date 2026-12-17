@@ -10,16 +10,24 @@ A desktop app (`structurecraft`), a CLI (`stcad`) and an **MCP** server for AI a
 > ⚠️ Early stage (v0.1). Design-code checks are subsets with declared assumptions, and the VS
 > series, the ISMB table and the plate thickness series are still illustrative. **Do not use it for real projects.**
 
-[![A five-level reinforced concrete building in StructureCraft](site/public/screenshots/concrete-building-3d.png)](site/public/screenshots/concrete-building-3d.png)
+[![A four-storey reinforced concrete building in StructureCraft](site/public/screenshots/concrete-building-3d.png)](site/public/screenshots/concrete-building-3d.png)
 
-*A five-level reinforced concrete building with U-shaped concrete stairs and a water tank: 205 elements reinforced automatically, 2339 NBR 6118 checks passing.*
+*A four-storey reinforced concrete building with U-shaped concrete stairs and a water tank: 313 reinforced elements, 3580 NBR 6118 checks passing.*
 
 ## Screenshots
 
 <table>
   <tr>
     <td width="50%"><a href="site/public/screenshots/concrete-building-utilization.png"><img src="site/public/screenshots/concrete-building-utilization.png" alt="Colour by utilization ratio"></a><br><sub>Colour by utilization ratio</sub></td>
-    <td width="50%"><a href="site/public/screenshots/concrete-building-plan.png"><img src="site/public/screenshots/concrete-building-plan.png" alt="Plan view with the checks of the selected beam"></a><br><sub>Plan view with the checks of the selected beam</sub></td>
+    <td width="50%"><a href="site/public/screenshots/concrete-building-plan.png"><img src="site/public/screenshots/concrete-building-plan.png" alt="Plan view with dimensions that follow the model"></a><br><sub>Plan view with dimensions that follow the model</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/public/screenshots/drawing-sheet.png"><img src="site/public/screenshots/drawing-sheet.png" alt="Drawing sheets: beam reinforcement details on an A1"></a><br><sub>Drawing sheets: beam reinforcement details on an A1</sub></td>
+    <td width="50%"><a href="site/public/screenshots/moment-diagram.png"><img src="site/public/screenshots/moment-diagram.png" alt="Ultimate bending moments on a frame"></a><br><sub>Ultimate bending moments on a frame</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/public/screenshots/checks-table.png"><img src="site/public/screenshots/checks-table.png" alt="Checks of every element, worst first"></a><br><sub>Checks of every element, worst first</sub></td>
+    <td width="50%"><a href="site/public/screenshots/concrete-building-stairs.png"><img src="site/public/screenshots/concrete-building-stairs.png" alt="Concrete stairs, analysed with the frame"></a><br><sub>Concrete stairs, analysed with the frame</sub></td>
   </tr>
   <tr>
     <td width="50%"><a href="site/public/screenshots/steel-building-3d.png"><img src="site/public/screenshots/steel-building-3d.png" alt="Steel building: loads, connections, base plates"></a><br><sub>Steel building: loads, connections, base plates</sub></td>

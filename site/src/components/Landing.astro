@@ -2,7 +2,7 @@
 // The landing page below the hero: the workflow in three steps, the regional workspaces, the
 // scope, agents, the screenshots and a quick start, closed by a title block like a drawing's.
 import { Code } from "@astrojs/starlight/components";
-import { shots, strings } from "./strings";
+import { shots, size, strings } from "./strings";
 
 const lang = Astro.locals.starlightRoute.lang;
 const t = strings(lang);
@@ -31,7 +31,7 @@ const license = t.license.replace(
               <Code code={s.code} lang="sh" />
             </div>
             <a class="sc-step-shot" href={base + shots[s.shot]}>
-              <img src={base + shots[s.shot]} alt={s.alt} width="1720" height="696" loading="lazy" />
+              <img src={base + shots[s.shot]} alt={s.alt} {...size(s.shot)} loading="lazy" />
             </a>
           </li>
         ))
@@ -91,7 +91,7 @@ stcad proposal apply demo.stcad <token>`}
         t.gallery.map((g) => (
           <figure>
             <a href={base + shots[g.shot]}>
-              <img src={base + shots[g.shot]} alt={g.alt} width="1720" height="696" loading="lazy" />
+              <img src={base + shots[g.shot]} alt={g.alt} {...size(g.shot)} loading="lazy" />
             </a>
             <figcaption>{g.caption}</figcaption>
           </figure>

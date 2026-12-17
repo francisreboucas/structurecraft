@@ -17,9 +17,21 @@ export const shots = {
   levels: "screenshots/levels-dialog.png",
   grid: "screenshots/grid-dialog.png",
   settlement: "screenshots/support-displacement.png",
+  sheet: "screenshots/drawing-sheet.png",
+  moments: "screenshots/moment-diagram.png",
+  checks: "screenshots/checks-table.png",
+  failed: "screenshots/failed-checks.png",
+  truss: "screenshots/truss-wizard.png",
 } as const;
 
 type Shot = keyof typeof shots;
+
+/// Screenshots of 0.2.0, in another size than the rest.
+const older: Shot[] = ["steel3d", "bracing", "record", "combos", "settlement"];
+
+/// The pixel size of a screenshot, so that the page does not move while it loads.
+export const size = (shot: Shot) =>
+  older.includes(shot) ? { width: 1720, height: 696 } : { width: 1920, height: 1032 };
 
 interface Strings {
   tag: string;
@@ -64,12 +76,12 @@ const en: Strings = {
   warning:
     "<strong>Early stage.</strong> Design-code checks are subsets with declared assumptions, and some catalogs are still illustrative. <strong>Do not use it for real projects.</strong>",
   heroAlt:
-    "A five-level reinforced concrete building in the 3D view, with U-shaped stairs and a water tank over the stairwell",
+    "A four-storey reinforced concrete building in the 3D view, with U-shaped stairs and a water tank over the stairwell",
   heroCaption:
-    "Five-level reinforced concrete building with concrete stairs and a water tank, modelled from a script.",
+    "Four-storey reinforced concrete building with concrete stairs and a water tank, modelled from a script.",
   stats: [
-    ["2339", "NBR 6118 checks, all passing, on the building above"],
-    ["205", "elements reinforced by the automatic design"],
+    ["3580", "NBR 6118 checks, all passing, on the building above"],
+    ["313", "reinforced concrete elements in that building"],
     ["8", "design codes: steel and concrete"],
     ["4", "regional workspaces: BR, US, EU, IN"],
   ],
@@ -128,13 +140,18 @@ const en: Strings = {
   galleryLabel: "Screenshots",
   galleryTitle: "The desktop app",
   gallery: [
-    { shot: "plan", alt: "Roof plan with grid, beams, slabs and the water tank", caption: "Plan of a level: grid, marks, slab thicknesses and the checks of the selected beam." },
-    { shot: "stairs", alt: "The stairwell with three U-shaped concrete stairs", caption: "Concrete stairs analysed with the frame as one-way slab strips (RFC 0012)." },
+    { shot: "plan", alt: "Roof plan with grid, beams, slabs and dimensions", caption: "Plan of a level: grid, marks, slab thicknesses and dimensions that follow the model." },
+    { shot: "sheet", alt: "A1 sheet with the reinforcement details of beams", caption: "Drawing sheets with a title block, exported to PDF and DXF (RFC 0017)." },
+    { shot: "moments", alt: "Elevation of a frame with its bending moment diagram", caption: "Ultimate bending moments on the frame of a grid line." },
+    { shot: "checks", alt: "Plan coloured by utilization over the table of checks", caption: "The checks of every element, worst first; a click opens the calculation record." },
+    { shot: "failed", alt: "Table of checks filtered to the failed ones, with their count in the status bar", caption: "Where failed checks show: the count in the status bar, and the table filtered to them with demand, capacity and clause." },
+    { shot: "stairs", alt: "The stairwell with U-shaped concrete stairs", caption: "Concrete stairs analysed with the frame as one-way slab strips (RFC 0012)." },
     { shot: "steel3d", alt: "Steel building with loads, connections and footings", caption: "A steel building with its loads, bolted connections, base plates and footings." },
     { shot: "bracing", alt: "Steel frame with X bracing, a steel stair and guardrails", caption: "X bracing, a steel stair and guardrails from the components panel." },
     { shot: "combos", alt: "Load combination settings and the components panel", caption: "NBR 8681 combination settings and the catalog of steel details." },
     { shot: "levels", alt: "Levels dialog with elevations and storey heights", caption: "Levels and storey heights; the model follows when one moves." },
     { shot: "settlement", alt: "Support displacement dialog", caption: "Support settlements and rotations as load cases." },
+    { shot: "truss", alt: "Truss wizard with a Pratt truss", caption: "The truss wizard: parallel, gable and mono-pitch chords with four web patterns." },
   ],
   startLabel: "Quick start",
   startTitle: "From clone to checked frame",
@@ -157,12 +174,12 @@ const pt: Strings = {
   warning:
     "<strong>Estágio inicial.</strong> As verificações de norma são subconjuntos com hipóteses declaradas e alguns catálogos ainda são ilustrativos. <strong>Não use em projeto real.</strong>",
   heroAlt:
-    "Edifício de concreto armado de 5 níveis na vista 3D, com escadas em U e reservatório sobre a caixa de escada",
+    "Edifício de concreto armado de 4 pavimentos na vista 3D, com escadas em U e reservatório sobre a caixa de escada",
   heroCaption:
-    "Edifício de concreto armado de 5 níveis com escadas de concreto e reservatório, modelado a partir de um script.",
+    "Edifício de concreto armado de 4 pavimentos com escadas de concreto e reservatório, modelado a partir de um script.",
   stats: [
-    ["2339", "verificações da NBR 6118, todas aprovadas, no edifício acima"],
-    ["205", "elementos armados pelo dimensionamento automático"],
+    ["3580", "verificações da NBR 6118, todas aprovadas, no edifício acima"],
+    ["313", "elementos de concreto armado nesse edifício"],
     ["8", "normas de dimensionamento: aço e concreto"],
     ["4", "workspaces regionais: BR, EUA, UE, Índia"],
   ],
@@ -221,13 +238,18 @@ const pt: Strings = {
   galleryLabel: "Capturas de tela",
   galleryTitle: "O aplicativo desktop",
   gallery: [
-    { shot: "plan", alt: "Planta da cobertura com eixos, vigas, lajes e o reservatório", caption: "Planta de um pavimento: eixos, marcas, espessuras das lajes e as verificações da viga selecionada." },
-    { shot: "stairs", alt: "A caixa de escada com três escadas de concreto em U", caption: "Escadas de concreto analisadas com o pórtico como faixas de laje armada em uma direção (RFC 0012)." },
+    { shot: "plan", alt: "Planta da cobertura com eixos, vigas, lajes e cotas", caption: "Planta de um pavimento: eixos, marcas, espessuras das lajes e cotas que acompanham o modelo." },
+    { shot: "sheet", alt: "Prancha A1 com a armação das vigas", caption: "Pranchas com carimbo, exportadas em PDF e DXF (RFC 0017)." },
+    { shot: "moments", alt: "Elevação de um pórtico com o diagrama de momentos fletores", caption: "Momentos fletores últimos no pórtico de um eixo." },
+    { shot: "checks", alt: "Planta colorida pela taxa de utilização sobre a tabela de verificações", caption: "As verificações de todos os elementos, a pior primeiro; um clique abre a memória de cálculo." },
+    { shot: "failed", alt: "Tabela de verificações filtrada nas reprovadas, com a contagem na barra de status", caption: "Onde aparecem as reprovações: a contagem na barra de status e a tabela filtrada, com solicitante, resistente e item da norma." },
+    { shot: "stairs", alt: "A caixa de escada com escadas de concreto em U", caption: "Escadas de concreto analisadas com o pórtico como faixas de laje armada em uma direção (RFC 0012)." },
     { shot: "steel3d", alt: "Edifício metálico com cargas, ligações e sapatas", caption: "Um edifício metálico com cargas, ligações parafusadas, chapas de base e sapatas." },
     { shot: "bracing", alt: "Pórtico metálico com contraventamento em X, escada metálica e guarda-corpos", caption: "Contraventamento em X, escada metálica e guarda-corpos do painel de componentes." },
     { shot: "combos", alt: "Configuração das combinações e o painel de componentes", caption: "Configuração das combinações da NBR 8681 e o catálogo de detalhes metálicos." },
     { shot: "levels", alt: "Diálogo de pavimentos com cotas e alturas", caption: "Pavimentos e pés-direitos; o modelo acompanha quando um deles se move." },
     { shot: "settlement", alt: "Diálogo de deslocamento de apoio", caption: "Recalques e rotações de apoio como casos de carga." },
+    { shot: "truss", alt: "Assistente de treliça com uma treliça Pratt", caption: "O assistente de treliças: banzos paralelos, duas águas e uma água, com quatro tipos de alma." },
   ],
   startLabel: "Início rápido",
   startTitle: "Do clone ao pórtico verificado",

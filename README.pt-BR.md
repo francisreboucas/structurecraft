@@ -8,16 +8,24 @@ Aplicativo desktop (`structurecraft`), CLI (`stcad`) e servidor **MCP** para age
 > ⚠️ Estágio inicial (v0.1). As verificações de norma são subconjuntos com hipóteses declaradas e a série VS,
 > a tabela ISMB e as séries de espessuras de chapa ainda são ilustrativas. **Não use em projeto real.**
 
-[![Edifício de concreto armado de 5 níveis no StructureCraft](site/public/screenshots/concrete-building-3d.png)](site/public/screenshots/concrete-building-3d.png)
+[![Edifício de concreto armado de 4 pavimentos no StructureCraft](site/public/screenshots/concrete-building-3d.png)](site/public/screenshots/concrete-building-3d.png)
 
-*Edifício de concreto armado de 5 níveis com escadas de concreto em U e reservatório: 205 elementos armados automaticamente, 2339 verificações da NBR 6118 aprovadas.*
+*Edifício de concreto armado de 4 pavimentos com escadas de concreto em U e reservatório: 313 elementos armados, 3580 verificações da NBR 6118 aprovadas.*
 
 ## Capturas de tela
 
 <table>
   <tr>
     <td width="50%"><a href="site/public/screenshots/concrete-building-utilization.png"><img src="site/public/screenshots/concrete-building-utilization.png" alt="Colorir por taxa de utilização"></a><br><sub>Colorir por taxa de utilização</sub></td>
-    <td width="50%"><a href="site/public/screenshots/concrete-building-plan.png"><img src="site/public/screenshots/concrete-building-plan.png" alt="Planta com as verificações da viga selecionada"></a><br><sub>Planta com as verificações da viga selecionada</sub></td>
+    <td width="50%"><a href="site/public/screenshots/concrete-building-plan.png"><img src="site/public/screenshots/concrete-building-plan.png" alt="Planta com cotas que acompanham o modelo"></a><br><sub>Planta com cotas que acompanham o modelo</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/public/screenshots/drawing-sheet.png"><img src="site/public/screenshots/drawing-sheet.png" alt="Pranchas: armação das vigas em A1"></a><br><sub>Pranchas: armação das vigas em A1</sub></td>
+    <td width="50%"><a href="site/public/screenshots/moment-diagram.png"><img src="site/public/screenshots/moment-diagram.png" alt="Momentos fletores últimos num pórtico"></a><br><sub>Momentos fletores últimos num pórtico</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="site/public/screenshots/checks-table.png"><img src="site/public/screenshots/checks-table.png" alt="Verificações de todos os elementos, a pior primeiro"></a><br><sub>Verificações de todos os elementos, a pior primeiro</sub></td>
+    <td width="50%"><a href="site/public/screenshots/concrete-building-stairs.png"><img src="site/public/screenshots/concrete-building-stairs.png" alt="Escadas de concreto, analisadas com o pórtico"></a><br><sub>Escadas de concreto, analisadas com o pórtico</sub></td>
   </tr>
   <tr>
     <td width="50%"><a href="site/public/screenshots/steel-building-3d.png"><img src="site/public/screenshots/steel-building-3d.png" alt="Edifício metálico: cargas, ligações, chapas de base"></a><br><sub>Edifício metálico: cargas, ligações, chapas de base</sub></td>

@@ -11,9 +11,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use crate::theme::scene::*;
 use app_api::PropertyResolver;
+use app_api::core_bim::annotation::{
+    DEFAULT_TEXT_HEIGHT, Layout, MIN_DIMENSION, dimension_offset, layout, resolve_anchor, tag_point,
+};
 use app_api::core_bim::{
-    Element, GridCurve, GridDirection, GridLine, GridShape, Id, Level, MaterialFamily, MemberKind,
-    Model, Underlay,
+    Annotation, AnnotationKind, AnnotationState, Element, GridCurve, GridDirection, GridLine,
+    GridShape, Id, Level, MaterialFamily, MemberKind, Model, Underlay,
 };
 use app_api::i18n::{Formatter, Quantity};
 use app_api::resolver::DomainResolver;
@@ -21,6 +24,7 @@ use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Str
 
 use app_api::AnalysisResults;
 
+use crate::annot2d::{self, NotePart, NotePick, NoteTool, NoteToolView};
 use crate::viewport::{
     ColorMode, Diagram, Legend, draw_legend, governing, profile, utilization_color,
 };
@@ -46,6 +50,8 @@ pub struct Cam2D {
     pub drag: Option<Drag>,
     /// Corner where a window over the grid crossings started (placement tools, screen).
     pub window: Option<Pos2>,
+    /// Where a drag of the text tool began: the point its leader goes to.
+    pub leader: Option<app_api::core_bim::Anchor>,
 }
 
 /// A direct edit being dragged: what moves, from where (snapped, view coordinates) and
@@ -66,6 +72,9 @@ pub enum Moving {
     Members(Vec<Id>),
     /// A level's reference drawing (translation of its placement).
     Underlay(Id),
+    /// An annotation, or one of its points; `anchor` and `current` are the pointer's, not
+    /// snapped.
+    Note(Id, NotePart),
 }
 
 impl Default for Cam2D {
@@ -76,6 +85,7 @@ impl Default for Cam2D {
             fitted: None,
             drag: None,
             window: None,
+            leader: None,
         }
     }
 }
@@ -96,7 +106,11 @@ pub struct Placement {
 }
 
 pub struct Scene2D<'a> {
+    /// What is drawn: the project without its hidden elements.
     pub model: &'a Model,
+    /// The whole project: annotations are resolved in it, so that hiding an element does not
+    /// make them loose.
+    pub full: &'a Model,
     pub kind: ViewKind,
     pub selection: &'a BTreeSet<Id>,
     pub errors: &'a BTreeSet<Id>,
@@ -119,6 +133,18 @@ pub struct Scene2D<'a> {
     pub align: Option<(Id, &'a [[f64; 2]])>,
     /// A grid tool and what it has picked so far.
     pub grid_tool: Option<GridToolView<'a>>,
+    /// The annotation selected (from the navigator or a click), if any.
+    pub annotation: Option<Id>,
+    /// An annotation tool and what it has picked so far.
+    pub note: Option<NoteToolView<'a>>,
+    /// Draw the analysis model: members as lines, joints, supports and, with `loads`, the loads
+    /// on them.
+    pub wireframe: bool,
+    pub loads: bool,
+    /// The deformed shape, when it is shown.
+    pub deformed: Option<crate::stick::DeformedView<'a>>,
+    /// The solver takes the bases without a condition of their own as pinned.
+    pub pinned: bool,
 }
 
 /// The grid tools that work by clicking in a plan.
@@ -273,6 +299,14 @@ pub struct Output2D {
     pub grid_window: Option<Vec<[f64; 2]>>,
     /// Ctrl+click on a grid line with the beam tool: beams all along it.
     pub grid_line: Option<Id>,
+    /// A click of the annotation tool on.
+    pub note_pick: Option<NotePick>,
+    /// A click on an annotation, a double click on a text, a right click.
+    pub note_clicked: Option<Id>,
+    pub note_edit: Option<Id>,
+    pub note_context: Option<Id>,
+    /// An annotation dragged: the command that leaves it there.
+    pub note_moved: Option<app_api::Command>,
 }
 
 /// New axis of a member: (element, start, end) in world coordinates.
@@ -416,13 +450,13 @@ impl Frame {
     }
 }
 
-struct Screen {
-    rect: Rect,
-    cam: Cam2D,
+pub(crate) struct Screen {
+    pub rect: Rect,
+    pub cam: Cam2D,
 }
 
 impl Screen {
-    fn pos(&self, v: [f64; 2]) -> Pos2 {
+    pub fn pos(&self, v: [f64; 2]) -> Pos2 {
         let c = self.rect.center();
         Pos2::new(
             c.x + ((v[0] - self.cam.center[0]) * self.cam.scale) as f32,
@@ -430,13 +464,19 @@ impl Screen {
         )
     }
 
-    fn view(&self, p: Pos2) -> [f64; 2] {
+    pub fn view(&self, p: Pos2) -> [f64; 2] {
         let c = self.rect.center();
         [
             self.cam.center[0] + (p.x - c.x) as f64 / self.cam.scale,
             self.cam.center[1] - (p.y - c.y) as f64 / self.cam.scale,
         ]
     }
+}
+
+/// Where a point of the view shown in `rect` is on the screen.
+pub fn to_screen(cam: &Cam2D, rect: Rect, v: [f64; 2]) -> Pos2 {
+    let cam = cam.clone();
+    Screen { rect, cam }.pos(v)
 }
 
 /// Members to draw in a view, with how to draw them.
@@ -713,7 +753,7 @@ fn dragged_axes(model: &Model, frame: Frame, drag: &Drag) -> Vec<AxisEdit> {
                 }
             }
         }
-        Moving::Underlay(_) => {}
+        Moving::Underlay(_) | Moving::Note(..) => {}
     }
     out
 }
@@ -1040,10 +1080,222 @@ fn member_color(e: &Element, scene: &Scene2D) -> Color32 {
     }
 }
 
-fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+/// A member's colour in the wireframe: faint under its deformed shape.
+fn stick_color(e: &Element, scene: &Scene2D) -> Color32 {
+    if scene.selection.contains(&e.id) {
+        return SELECTED;
+    }
+    if scene.errors.contains(&e.id) {
+        return ERROR_EDGE;
+    }
+    let c = match scene.color {
+        ColorMode::Utilization => member_color(e, scene),
+        ColorMode::Material => STICK,
+    };
+    if scene.deformed.is_some() {
+        c.gamma_multiply(0.4)
+    } else {
+        c
+    }
+}
+
+/// The loads on the members and joints of the view, at a fixed size on the screen. What acts
+/// square to the view (gravity in a plan) is written without an arrow.
+fn loads_2d(painter: &egui::Painter, sc: &Screen, frame: Frame, its: &[Item], scene: &Scene2D) {
+    use app_api::core_bim::MemberLoadKind as K;
+    const ARROW: f32 = 26.0;
+    let model = scene.model;
+    let case_color = |case: &str| match case {
+        "G" => LOAD_DEAD,
+        "Q" => LOAD_LIVE,
+        _ => LOAD_OTHER,
+    };
+    // a world direction on the screen; `None` when it is nearly square to the view
+    let on_screen = |u: [f64; 3]| -> Option<Vec2> {
+        let v = frame.to_view(u);
+        (v[0].hypot(v[1]) > 0.2).then(|| Vec2::new(v[0] as f32, -v[1] as f32).normalized())
+    };
+    // the turn of a moment as seen in the view: 1 counter-clockwise, −1 clockwise, 0 none
+    let turn = |m: [f64; 3]| -> f32 {
+        let towards = match frame {
+            Frame::Plan { .. } => m[2],
+            Frame::Elev {
+                dir: GridDirection::X,
+                ..
+            } => m[0],
+            Frame::Elev {
+                dir: GridDirection::Y,
+                ..
+            } => -m[1],
+        };
+        if towards.abs() > 0.2 * (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt() {
+            towards.signum() as f32
+        } else {
+            0.0
+        }
+    };
+    let arc = |c: Pos2, turn: f32, s: Stroke| {
+        let pts: Vec<Pos2> = (0..=18)
+            .map(|k| {
+                let t = turn * (k as f32 / 18.0 * 1.5 * std::f32::consts::PI);
+                c + Vec2::new(t.cos(), -t.sin()) * 13.0
+            })
+            .collect();
+        let v = (pts[18] - pts[16]).normalized() * 10.0;
+        painter.arrow(pts[18] - v * 0.5, v, s);
+        painter.add(Shape::line(pts, s));
+    };
+    // beside the arrows' tails, on the side they come from
+    let text = |p: Pos2, away: Vec2, label: String, col: Color32| {
+        let g = painter.layout_no_wrap(label, FontId::proportional(11.0), col);
+        let half = g.size() / 2.0;
+        let c = p + away * (half.x * away.x.abs() + half.y * away.y.abs() + 4.0);
+        painter.galley(c - half, g, col);
+    };
+    let up = Vec2::new(0.0, -1.0);
+    // the loads of one member stack up, so that they do not cover one another
+    let mut stacked: HashMap<Id, f32> = HashMap::new();
+    let shown: BTreeSet<Id> = its
+        .iter()
+        .filter_map(|it| match it {
+            Item::Band { e, .. } => Some(e.id),
+            _ => None,
+        })
+        .collect();
+    for l in model.member_loads.values() {
+        let Some(e) = model
+            .elements
+            .get(&l.element)
+            .filter(|e| shown.contains(&e.id))
+        else {
+            continue;
+        };
+        let (Some((i, j)), Some(axes)) = (app_api::member_ends(e), app_api::element_axes(e)) else {
+            continue;
+        };
+        let (pa, pb) = (sc.pos(frame.to_view(p3(&i))), sc.pos(frame.to_view(p3(&j))));
+        let length = i.distance(&j).max(1e-9);
+        let at = |x: f64| pa.lerp(pb, (x / length).clamp(0.0, 1.0) as f32);
+        let col = case_color(&l.case);
+        let s = Stroke::new(1.3, col);
+        let unit = l.direction.unit(&axes);
+        let dir = on_screen(unit);
+        let label = |v: String| format!("{} {v}", l.case);
+        match l.kind {
+            K::Point => {
+                let p = at(l.a.unwrap_or(0.0));
+                let value = label(scene.fmt.quantity(Quantity::Force, l.q.abs()));
+                match dir.map(|d| d * l.q.signum() as f32) {
+                    Some(d) => {
+                        painter.arrow(p - d * 40.0, d * 40.0, Stroke::new(2.0, col));
+                        text(p - d * 40.0, -d, value, col);
+                    }
+                    None => text(p, up, value, col),
+                }
+            }
+            K::Moment => {
+                let p = at(l.a.unwrap_or(0.0));
+                let turn = turn(unit.map(|u| u * l.q));
+                if turn != 0.0 {
+                    arc(p, turn, s);
+                }
+                let value = label(scene.fmt.quantity(Quantity::Moment, l.q.abs()));
+                text(p + up * 13.0, up, value, col);
+            }
+            K::Uniform | K::Trapezoidal => {
+                let (x0, x1) = l.span(length).unwrap_or((0.0, length));
+                let (x0, x1) = (x0.clamp(0.0, length), x1.clamp(0.0, length));
+                let (q1, q2) = l.values();
+                let qmax = q1.abs().max(q2.abs());
+                if x1 <= x0 || qmax <= 0.0 {
+                    continue;
+                }
+                let q_text = |q: f64| scene.fmt.quantity(Quantity::LinearLoad, q);
+                let value = label(if q1 == q2 {
+                    q_text(q1)
+                } else {
+                    format!("{} → {}", q_text(q1), q_text(q2))
+                });
+                let Some(d) = dir else {
+                    text(at((x0 + x1) / 2.0), up, value, col);
+                    continue;
+                };
+                let base = stacked.entry(e.id).or_insert(0.0);
+                let px = at(x0).distance(at(x1));
+                let n = ((px / 30.0).round() as usize).clamp(2, 40);
+                let mut tails = vec![];
+                for k in 0..=n {
+                    let t = k as f64 / n as f64;
+                    let q = q1 + (q2 - q1) * t;
+                    let d = d * q.signum() as f32;
+                    let head = at(x0 + (x1 - x0) * t) - d * *base;
+                    let long = ARROW * (q.abs() / qmax) as f32;
+                    if long > 4.0 {
+                        painter.arrow(head - d * long, d * long, s);
+                    }
+                    tails.push(head - d * long);
+                }
+                let side = -d * (q1 + q2).signum() as f32;
+                text(tails[n / 2], side, value, col);
+                painter.add(Shape::line(tails, s));
+                *base += ARROW + 18.0;
+            }
+            K::Temperature => text(at(length / 2.0), up, format!("{} ΔT", l.case), col),
+        }
+    }
+    for l in model.nodal_loads.values() {
+        let at = p3(&l.position);
+        if frame.off_plane(at) > TOL {
+            continue;
+        }
+        let p = sc.pos(frame.to_view(at));
+        let col = case_color(&l.case);
+        let size = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let (f, m) = (size(l.force), size(l.moment));
+        if m > 0.0 {
+            let turn = turn(l.moment);
+            if turn != 0.0 {
+                arc(p, turn, Stroke::new(1.5, col));
+            }
+            let value = format!("{} {}", l.case, scene.fmt.quantity(Quantity::Moment, m));
+            text(p - up * 13.0, -up, value, col);
+        }
+        if f > 0.0 {
+            let value = format!("{} {}", l.case, scene.fmt.quantity(Quantity::Force, f));
+            match on_screen(l.force.map(|v| v / f)) {
+                Some(d) => {
+                    painter.arrow(p - d * 44.0, d * 40.0, Stroke::new(2.0, col));
+                    // a level force runs along its level's line: the value goes under it
+                    let under = if d.y.abs() < 0.1 { 10.0 } else { 0.0 };
+                    text(p - d * 44.0 - up * under, -d, value, col);
+                }
+                None => text(p, Vec2::new(0.7, -0.7), value, col),
+            }
+        }
+    }
+}
+
+pub(crate) fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
     (a + ab * t).distance(p)
+}
+
+/// The member under `p`, the nearest one within reach. Each hit is an element and its axis on
+/// the screen (one point for a column in a plan).
+fn element_hit(hits: &[(Id, Pos2, Pos2)], p: Pos2) -> Option<Id> {
+    hits.iter()
+        .map(|(id, a, b)| {
+            let d = if a == b {
+                (a.distance(p) - 6.0).max(0.0)
+            } else {
+                seg_dist(p, *a, *b)
+            };
+            (*id, d)
+        })
+        .filter(|(_, d)| *d < 9.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|x| x.0)
 }
 
 /// Draws a 2D view and handles navigation, selection and placement clicks.
@@ -1053,9 +1305,12 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     let model = scene.model;
-    let Some(frame) = Frame::of(model, scene.kind) else {
+    let (Some(frame), Some(view)) = (Frame::of(model, scene.kind), annot2d::view_ref(scene.kind))
+    else {
         return out;
     };
+    // an element with a tag has no automatic label
+    let tagged = scene.full.tagged_in(view);
     if cam.fitted != Some(scene.kind) {
         fit(cam, model, scene.kind, rect);
     }
@@ -1086,7 +1341,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             cam.center[1] += before[1] - after[1];
         }
     }
-    if resp.double_clicked() {
+    if resp.double_clicked() && scene.note.is_none() {
         out.fit_requested = true;
     }
     let sc = Screen {
@@ -1293,13 +1548,15 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 pts.clone(),
                 Stroke::new(1.0, color.gamma_multiply(0.7)),
             ));
-            painter.text(
-                pts[0] + Vec2::new(4.0, -4.0),
-                Align2::LEFT_BOTTOM,
-                e.label(),
-                font.clone(),
-                color,
-            );
+            if !tagged.contains(&e.id) {
+                painter.text(
+                    pts[0] + Vec2::new(4.0, -4.0),
+                    Align2::LEFT_BOTTOM,
+                    e.label(),
+                    font.clone(),
+                    color,
+                );
+            }
             if matches!(e.kind, K::PileCap { .. }) {
                 for p in model
                     .elements
@@ -1357,13 +1614,15 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 Stroke::new(1.0, color.gamma_multiply(0.8)),
             ));
             let c = pts.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / pts.len() as f32;
-            painter.text(
-                c.to_pos2(),
-                Align2::CENTER_CENTER,
-                format!("{} h={:.0}", e.label(), thickness * 100.0),
-                font.clone(),
-                color,
-            );
+            if !tagged.contains(&e.id) {
+                painter.text(
+                    c.to_pos2(),
+                    Align2::CENTER_CENTER,
+                    format!("{} h={:.0}", e.label(), thickness * 100.0),
+                    font.clone(),
+                    color,
+                );
+            }
         }
     }
 
@@ -1395,21 +1654,56 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             let slope = app_api::core_bim::RoofPlane::of(outline)
                 .map(|pl| format!(" · {:.0}%", pl.gx.hypot(pl.gy) * 100.0))
                 .unwrap_or_default();
-            painter.text(
-                c.to_pos2(),
-                Align2::CENTER_CENTER,
-                format!("{}{slope}", e.label()),
-                font.clone(),
-                color,
-            );
+            if !tagged.contains(&e.id) {
+                painter.text(
+                    c.to_pos2(),
+                    Align2::CENTER_CENTER,
+                    format!("{}{slope}", e.label()),
+                    font.clone(),
+                    color,
+                );
+            }
         }
     }
 
     // ---- members
     let its = items(model, frame);
     let mut hits: Vec<(Id, Pos2, Pos2)> = vec![];
+    if scene.wireframe && matches!(frame, Frame::Elev { .. }) {
+        for (at, kind) in crate::stick::supports(model, scene.pinned) {
+            if frame.off_plane(at) < TOL {
+                crate::stick::draw_support_2d(&painter, sc.pos(frame.to_view(at)), kind);
+            }
+        }
+    }
     for it in &its {
         match it {
+            Item::Band { e, a, b, .. } if scene.wireframe => {
+                let (pa, pb) = (sc.pos(*a), sc.pos(*b));
+                painter.line_segment([pa, pb], Stroke::new(3.0, stick_color(e, scene)));
+                let dir = (pb - pa).normalized();
+                let rel = e.releases();
+                for (end, p, d) in [(rel.start, pa, dir), (rel.end, pb, -dir)] {
+                    if !end.is_rigid() {
+                        painter.circle(p + d * 9.0, 4.0, BG_2D, Stroke::new(1.5, INK));
+                    }
+                }
+                if let Some(name) = e.name.as_ref().filter(|_| !tagged.contains(&e.id)) {
+                    // under beams and right of columns: the loads come from the other side
+                    let mut n = Vec2::new(-dir.y, dir.x);
+                    if n.y < -0.1 || (n.y.abs() <= 0.1 && n.x < 0.0) {
+                        n = -n;
+                    }
+                    painter.text(
+                        pa.lerp(pb, 0.5) + n * 12.0,
+                        Align2::CENTER_CENTER,
+                        name,
+                        font.clone(),
+                        INK,
+                    );
+                }
+                hits.push((e.id, pa, pb));
+            }
             Item::Band { e, a, b, width } => {
                 let (pa, pb) = (sc.pos(*a), sc.pos(*b));
                 let dir = (pb - pa).normalized();
@@ -1435,7 +1729,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                         painter.circle(c, 4.0, BG_2D, Stroke::new(1.5, INK));
                     }
                 }
-                if let Some(name) = &e.name {
+                if let Some(name) = e.name.as_ref().filter(|_| !tagged.contains(&e.id)) {
                     painter.text(
                         pa.lerp(pb, 0.5) + n.normalized() * 10.0,
                         Align2::CENTER_CENTER,
@@ -1494,7 +1788,7 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                     painter.extend(Shape::dashed_line(&pts, Stroke::new(1.2, color), 4.0, 3.0));
                 }
                 let _ = c;
-                if let Some(name) = &e.name {
+                if let Some(name) = e.name.as_ref().filter(|_| !tagged.contains(&e.id)) {
                     painter.text(
                         r.right_top() + Vec2::new(3.0, -2.0),
                         Align2::LEFT_BOTTOM,
@@ -1508,7 +1802,93 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         }
     }
 
+    if scene.wireframe {
+        for it in &its {
+            if let Item::Band { a, b, .. } = it {
+                for p in [a, b] {
+                    painter.circle_filled(sc.pos(*p), 4.0, JOINT);
+                }
+            }
+        }
+        if scene.loads {
+            loads_2d(&painter, &sc, frame, &its, scene);
+        }
+    }
+    if let Some(d) = scene.deformed {
+        let lines = crate::stick::draw_deformed(
+            &painter,
+            &|p| Some(sc.pos(frame.to_view(p))),
+            model,
+            d,
+            its.iter().filter_map(|it| match it {
+                Item::Band { e, .. } => Some(e.id),
+                _ => None,
+            }),
+            &|id| {
+                if scene.selection.contains(&id) {
+                    SELECTED
+                } else {
+                    DEFORMED
+                }
+            },
+            scene.fmt,
+        );
+        // the deformed line of a member picks it too
+        for (id, line) in lines {
+            hits.extend(line.windows(2).map(|w| (id, w[0], w[1])));
+        }
+    }
     diagrams_2d(&painter, &sc, &its, scene);
+
+    // ---- annotations: the selected one in the selection colour, loose ones in the warning
+    // one; the tags of hidden elements are hidden with them
+    let value = |v: f64| app_api::annotations::dimension_text(scene.fmt, v);
+    let notes: Vec<(&Annotation, Layout)> = scene
+        .full
+        .annotations_in(view)
+        .filter(|a| match &a.kind {
+            AnnotationKind::Tag { element, .. } => {
+                model.elements.contains_key(element) || !scene.full.elements.contains_key(element)
+            }
+            _ => true,
+        })
+        .filter_map(|a| Some((a, layout(scene.full, a, &value)?)))
+        .collect();
+    let dragged_note = match cam.drag.as_ref().map(|d| &d.moving) {
+        Some(Moving::Note(id, _)) => Some(*id),
+        _ => None,
+    };
+    for (a, l) in &notes {
+        let mut color = if scene.annotation == Some(a.id) {
+            SELECTED
+        } else if a.state(scene.full) == AnnotationState::Loose {
+            NOTE_LOOSE
+        } else {
+            NOTE
+        };
+        if dragged_note == Some(a.id) {
+            color = color.gamma_multiply(0.4);
+        }
+        annot2d::draw(&painter, &sc, l, color);
+    }
+    let note_at = |p: Pos2| -> Option<&Annotation> {
+        notes
+            .iter()
+            .map(|(a, l)| (*a, annot2d::distance(&sc, l, p)))
+            .filter(|(_, d)| *d < 5.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|x| x.0)
+    };
+    if resp.double_clicked()
+        && scene.note.is_none()
+        && scene.tool == Tool::Select
+        && let Some(a) = resp.interact_pointer_pos().and_then(note_at)
+    {
+        out.fit_requested = false;
+        if matches!(a.kind, AnnotationKind::Text { .. }) {
+            out.note_edit = Some(a.id);
+        }
+    }
 
     // ---- snapping and placement
     let pointer = resp.hover_pos().or_else(|| resp.interact_pointer_pos());
@@ -1561,7 +1941,10 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
         ) && scene.align.is_none()
             && scene.grid_tool.is_none();
     // every placing tool shows them, in plans and elevations alike
-    if matches!(scene.tool, Tool::Place(_)) || (plan && scene.grid_tool.is_some()) {
+    let picks_points = scene
+        .note
+        .is_some_and(|n| !n.element && n.tool != NoteTool::Text);
+    if matches!(scene.tool, Tool::Place(_)) || (plan && scene.grid_tool.is_some()) || picks_points {
         for n in &nodes {
             painter.circle_stroke(sc.pos(n.0), 3.5, Stroke::new(1.2, GRID));
         }
@@ -1657,6 +2040,96 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             out.grid_line = grid_hit(model, &sc, p);
         }
     }
+    // ---- annotation tools
+    if scene.note.is_none_or(|n| n.tool != NoteTool::Text) {
+        cam.leader = None;
+    }
+    if let (Some(note), Some(p)) = (scene.note, pointer) {
+        let clicked = resp.clicked_by(PointerButton::Primary);
+        let snap = annot2d::snap(model, view, &sc, p, &underlay_snaps);
+        let v = sc.view(p);
+        if note.element {
+            let hit = element_hit(&hits, p).or_else(|| annot2d::surface_at(model, view, v));
+            if let Some(e) = hit.and_then(|id| model.elements.get(&id)) {
+                if let Some(at) = tag_point(model, view, e) {
+                    painter.circle_stroke(sc.pos(at), 8.0, Stroke::new(1.5, SNAP));
+                }
+                painter.text(
+                    p + Vec2::new(12.0, -12.0),
+                    Align2::LEFT_BOTTOM,
+                    e.label(),
+                    FontId::proportional(12.0),
+                    SNAP,
+                );
+                if clicked {
+                    out.note_pick = Some(NotePick::Element(e.id));
+                }
+            }
+        } else {
+            match (note.tool, note.points) {
+                (NoteTool::Dimension, [a, b]) => {
+                    // the points again, as the model has them now
+                    let [pa, pb] = [a, b].map(|x| resolve_anchor(scene.full, view, x).0);
+                    let direction = annot2d::direction(pa, pb, v, ui.input(|i| i.modifiers.shift));
+                    let offset =
+                        dimension_offset(pa, pb, direction, annot2d::on_paper(model, view, v));
+                    let preview = Annotation {
+                        id: Id::new(),
+                        view,
+                        text_height: DEFAULT_TEXT_HEIGHT,
+                        kind: AnnotationKind::Dimension {
+                            a: *a,
+                            b: *b,
+                            direction,
+                            offset,
+                        },
+                    };
+                    if let Some(l) = layout(scene.full, &preview, &value) {
+                        annot2d::draw(&painter, &sc, &l, SNAP);
+                    }
+                    annot2d::draw_grips(&painter, &sc, &[pa, pb]);
+                    if clicked {
+                        out.note_pick = Some(NotePick::Line { direction, offset });
+                    }
+                }
+                (NoteTool::Text, _) => {
+                    if resp.drag_started_by(PointerButton::Primary) {
+                        let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(p);
+                        cam.leader =
+                            Some(annot2d::snap(model, view, &sc, press, &underlay_snaps).anchor);
+                    }
+                    match &cam.leader {
+                        Some(a) => annot2d::dashed(&painter, sc.pos(a.at), p),
+                        None => annot2d::snap_mark(&painter, sc.pos(snap.anchor.at), &snap),
+                    }
+                    if clicked || (resp.drag_stopped() && cam.leader.is_some()) {
+                        out.note_pick = Some(NotePick::Text {
+                            at: annot2d::on_paper(model, view, v),
+                            leader: cam.leader.take(),
+                        });
+                    }
+                }
+                (_, points) => {
+                    let c = sc.pos(snap.anchor.at);
+                    annot2d::snap_mark(&painter, c, &snap);
+                    let first = points
+                        .first()
+                        .map(|a| resolve_anchor(scene.full, view, a).0);
+                    if let Some(a) = first {
+                        annot2d::draw_grips(&painter, &sc, &[a]);
+                        annot2d::dashed(&painter, sc.pos(a), c);
+                    }
+                    // a second click on the same place measures nothing
+                    let apart = first.is_none_or(|a| {
+                        (a[0] - snap.anchor.at[0]).hypot(a[1] - snap.anchor.at[1]) >= MIN_DIMENSION
+                    });
+                    if clicked && apart {
+                        out.note_pick = Some(NotePick::Point(snap.anchor));
+                    }
+                }
+            }
+        }
+    }
     // ---- direct editing: grips on the selection, drag a grip or a member
     // ---- align tool: clicks pick from → to pairs (snapped); arrows show the pairs so far
     if let Some((_, picked)) = scene.align {
@@ -1685,13 +2158,26 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             out.align_point = snapped;
         }
     }
-    if scene.tool == Tool::Select && scene.align.is_none() && scene.grid_tool.is_none() {
+    if scene.tool == Tool::Select
+        && scene.align.is_none()
+        && scene.grid_tool.is_none()
+        && scene.note.is_none()
+    {
         let alone = ui.input(|i| i.modifiers.alt);
         let gs = grips(model, frame, &its, scene.selection, alone);
         for (p, _) in &gs {
             let r = Rect::from_center_size(sc.pos(*p), Vec2::splat(8.0));
             painter.rect_filled(r, 1.0, SNAP);
             painter.rect_stroke(r, 1.0, Stroke::new(1.0, OUTLINE), egui::StrokeKind::Outside);
+        }
+        // the points of the annotation selected, when it is in this view
+        let note_grips = notes
+            .iter()
+            .find(|(a, _)| scene.annotation == Some(a.id))
+            .map(|(a, _)| (a.id, annot2d::grips(scene.full, a)))
+            .filter(|_| dragged_note.is_none());
+        if let Some((_, points)) = &note_grips {
+            annot2d::draw_grips(&painter, &sc, points);
         }
         // the drag starts once the pointer has moved: test grips and members where the
         // button went down
@@ -1712,19 +2198,25 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                     anchor: *p,
                     current: *p,
                 });
-            } else if let Some((id, _)) = hits
-                .iter()
-                .map(|(id, a, b)| {
-                    let d = if a == b {
-                        (a.distance(press) - 6.0).max(0.0)
-                    } else {
-                        seg_dist(press, *a, *b)
-                    };
-                    (*id, d)
+            } else if let Some((id, part)) = note_grips
+                .and_then(|(id, points)| {
+                    let i = points
+                        .iter()
+                        .position(|p| sc.pos(*p).distance(press) < 8.0)?;
+                    Some((id, NotePart::Point(i)))
                 })
-                .filter(|(_, d)| *d < 9.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .or_else(|| note_at(press).map(|a| (a.id, NotePart::Body)))
             {
+                if scene.annotation != Some(id) {
+                    out.note_clicked = Some(id);
+                }
+                let at = sc.view(press);
+                cam.drag = Some(Drag {
+                    moving: Moving::Note(id, part),
+                    anchor: at,
+                    current: at,
+                });
+            } else if let Some(id) = element_hit(&hits, press) {
                 let ids: Vec<Id> = if scene.selection.contains(&id) {
                     hits.iter()
                         .map(|h| h.0)
@@ -1752,9 +2244,30 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                 });
             }
         }
-        if let (Some(drag), Some(at)) = (cam.drag.as_mut(), snapped) {
-            drag.current = at;
+        if let (Some(drag), Some(at), Some(p)) = (cam.drag.as_mut(), snapped, pointer) {
+            drag.current = match drag.moving {
+                Moving::Note(..) => sc.view(p),
+                _ => at,
+            };
         }
+        // an annotation where the drag would leave it
+        let moved_note = cam.drag.as_ref().and_then(|drag| {
+            let Moving::Note(id, part) = drag.moving else {
+                return None;
+            };
+            let before = scene.full.annotations.get(&id)?;
+            let p = sc.pos(drag.current);
+            let snap = annot2d::snap(model, view, &sc, p, &underlay_snaps);
+            let (from, to) = (drag.anchor, drag.current);
+            let after = annot2d::dragged(scene.full, before, part, from, to, &snap.anchor);
+            if let Some(l) = layout(scene.full, &after, &value) {
+                annot2d::draw(&painter, &sc, &l, SNAP);
+            }
+            if matches!(part, NotePart::Point(_)) {
+                annot2d::snap_mark(&painter, sc.pos(snap.anchor.at), &snap);
+            }
+            annot2d::edit(before, &after)
+        });
         if let Some(drag) = &cam.drag
             && let Moving::Underlay(id) = drag.moving
             && let Some(u) = underlays.iter().find(|u| u.id == id)
@@ -1765,7 +2278,9 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             ];
             draw_underlay(&painter, &sc, u, delta, Some(SNAP));
         }
-        if let Some(drag) = &cam.drag {
+        if let Some(drag) = &cam.drag
+            && !matches!(drag.moving, Moving::Note(..))
+        {
             for (_, s3, e3) in dragged_axes(model, frame, drag) {
                 let (pa, pb) = (sc.pos(frame.to_view(s3)), sc.pos(frame.to_view(e3)));
                 if (pa - pb).length() < 1.0 {
@@ -1800,7 +2315,9 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             && let Some(drag) = cam.drag.take()
             && drag.current != drag.anchor
         {
-            if let Moving::Underlay(id) = drag.moving {
+            if let Moving::Note(..) = drag.moving {
+                out.note_moved = moved_note;
+            } else if let Moving::Underlay(id) = drag.moving {
                 if let Some(u) = model.underlays.get(&id) {
                     out.underlay_moved = Some((
                         id,
@@ -1876,27 +2393,22 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
     if ((resp.clicked_by(PointerButton::Primary)
         && !matches!(scene.tool, Tool::Place(_))
         && scene.align.is_none()
-        && scene.grid_tool.is_none())
+        && scene.grid_tool.is_none()
+        && scene.note.is_none())
         || secondary)
         && out.clicked.is_none()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        let best = hits
-            .iter()
-            .map(|(id, a, b)| {
-                let d = if a == b {
-                    (a.distance(p) - 6.0).max(0.0)
-                } else {
-                    seg_dist(p, *a, *b)
-                };
-                (*id, d)
-            })
-            .filter(|(_, d)| *d < 9.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
+        // annotations lie over the elements
+        let note = note_at(p).map(|a| a.id);
+        let best = element_hit(&hits, p).filter(|_| note.is_none());
         if secondary {
-            out.context = Some(best.map(|b| b.0));
+            out.context = Some(best);
+            out.note_context = note;
+        } else if note.is_some() {
+            out.note_clicked = note;
         } else {
-            out.clicked = Some(best.map(|b| b.0));
+            out.clicked = Some(best);
             // no element there: an unlocked reference drawing whose line is under the pointer
             if best.is_none() {
                 out.underlay_clicked = underlays

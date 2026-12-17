@@ -13,12 +13,18 @@
 //! lines go in an `IfcGrid`. Units are SI (metre).
 //!
 //! DXF: the same drawing as the app's 2D views — grid lines with bubbles and names, members at
-//! their true width, columns as sections, level lines in elevations — on separate layers.
+//! their true width, columns as sections, level lines in elevations — and the view's
+//! annotations (RFC 0016), on separate layers.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use core_bim::{Element, GridDirection, MaterialFamily, MemberKind, Model, SectionRef};
+use core_bim::annotation::{TextAlign, layout};
+use core_bim::{
+    AnnotationKind, AnnotationState, Element, GridDirection, MaterialFamily, MemberKind, Model,
+    SectionRef, ViewPlane, ViewRef,
+};
+use i18n::{Formatter, Quantity};
 
 use analysis_engine::PropertyResolver;
 use environment::resolver::DomainResolver;
@@ -1486,9 +1492,9 @@ pub fn ifc(model: &Model, generator: &str) -> String {
 
 // ---------------------------------------------------------------------------------- DXF
 
-/// Which 2D view to export.
+/// The plane of the 2D view being written.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DxfView {
+enum DxfView {
     /// Plan at an elevation (m).
     Plan(f64),
     /// Elevation along a grid line.
@@ -1572,21 +1578,39 @@ impl Dxf {
         self.pair(40, r);
     }
     pub(crate) fn text(&mut self, layer: &str, at: [f64; 2], h: f64, s: &str, centered: bool) {
+        let align = if centered {
+            TextAlign::Centre
+        } else {
+            TextAlign::LowerLeft
+        };
+        self.text_at(layer, at, h, s, 0.0, align);
+    }
+    /// A text turned by `rotation` (degrees, counter-clockwise) about its point.
+    fn text_at(
+        &mut self,
+        layer: &str,
+        at: [f64; 2],
+        h: f64,
+        s: &str,
+        rotation: f64,
+        align: TextAlign,
+    ) {
         self.pair(0, "TEXT");
         self.pair(8, layer);
         self.pair(10, at[0]);
         self.pair(20, at[1]);
         self.pair(30, 0.0);
         self.pair(40, h);
-        // R12 is ASCII: keep plain characters
-        let plain: String = s
-            .chars()
-            .map(|c| if c.is_ascii() { c } else { '?' })
-            .collect();
-        self.pair(1, plain);
-        if centered {
+        self.pair(1, dxf_text(s));
+        if rotation != 0.0 {
+            self.pair(50, rotation);
+        }
+        if align != TextAlign::LowerLeft {
             self.pair(72, 1);
-            self.pair(73, 2);
+            // the middle of the text on the point, or its baseline
+            if align == TextAlign::Centre {
+                self.pair(73, 2);
+            }
             self.pair(11, at[0]);
             self.pair(21, at[1]);
             self.pair(31, 0.0);
@@ -1594,9 +1618,70 @@ impl Dxf {
     }
 }
 
-/// A plan or an elevation as an R12 ASCII DXF (metres), layers GRID, LEVELS, MEMBERS,
-/// COLUMNS and TEXT.
-pub fn dxf(model: &Model, view: DxfView) -> String {
+/// A text as an ASCII DXF writes it: what is outside ASCII as `\U+XXXX` (UTF-16 units, as
+/// CAD programs read it), control characters, which would break the file's lines, as spaces.
+fn dxf_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            out.push(' ');
+        } else if c.is_ascii() {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(out, "\\U+{unit:04X}");
+            }
+        }
+    }
+    out
+}
+
+/// A view written as DXF.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DxfExport {
+    pub text: String,
+    /// Annotations in it that no longer hold on to what they were made on (RFC 0016 §2).
+    pub loose: usize,
+}
+
+/// A plan or an elevation as an R12 ASCII DXF (metres), layers GRID, LEVELS, MEMBERS, COLUMNS
+/// and TEXT, and DIMENSIONS, NOTES and TAGS when the view has annotations. `fmt` writes the
+/// dimensions. Fails when the view's level or grid line does not exist, or the line is a free
+/// one.
+pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExport, String> {
+    let view = match ViewPlane::of(model, view_ref) {
+        Some(ViewPlane::Plan { z }) => DxfView::Plan(z),
+        Some(ViewPlane::Elevation { direction, offset }) => DxfView::Elevation(direction, offset),
+        None => return Err("the view's level or orthogonal grid line does not exist".into()),
+    };
+    let value = |v: f64| fmt.quantity(Quantity::Length, v);
+    let mut loose = 0;
+    let mut drawn = vec![];
+    for a in model.annotations_in(view_ref) {
+        let Some(l) = layout(model, a, &value) else {
+            continue;
+        };
+        loose += usize::from(a.state(model) == AnnotationState::Loose);
+        let layer = match a.kind {
+            AnnotationKind::Dimension { .. } => "DIMENSIONS",
+            AnnotationKind::Text { .. } => "NOTES",
+            AnnotationKind::Tag { .. } => "TAGS",
+        };
+        drawn.push((layer, l));
+    }
+    // an element with a tag has no automatic label
+    let tagged = model.tagged_in(view_ref);
+    let mut layers = vec![
+        ("GRID", 5),
+        ("LEVELS", 3),
+        ("MEMBERS", 7),
+        ("COLUMNS", 1),
+        ("TEXT", 2),
+    ];
+    if !drawn.is_empty() {
+        layers.extend([("DIMENSIONS", 6), ("NOTES", 4), ("TAGS", 2)]);
+    }
+
     let mut d = Dxf { out: String::new() };
     d.pair(0, "SECTION");
     d.pair(2, "HEADER");
@@ -1629,14 +1714,8 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
     d.pair(0, "ENDTAB");
     d.pair(0, "TABLE");
     d.pair(2, "LAYER");
-    d.pair(70, 5);
-    for (name, color) in [
-        ("GRID", 5),
-        ("LEVELS", 3),
-        ("MEMBERS", 7),
-        ("COLUMNS", 1),
-        ("TEXT", 2),
-    ] {
+    d.pair(70, layers.len());
+    for (name, color) in layers {
         d.pair(0, "LAYER");
         d.pair(2, name);
         d.pair(70, 0);
@@ -1788,7 +1867,9 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
                 (a[1] + b[1]) / 2.0,
                 (a[2] + b[2]) / 2.0,
             ]);
-            d.text("TEXT", [mid[0], mid[1] + 0.15], 0.15, &e.label(), true);
+            if !tagged.contains(&e.id) {
+                d.text("TEXT", [mid[0], mid[1] + 0.15], 0.15, &e.label(), true);
+            }
         } else if let (DxfView::Plan(z), MemberKind::Column | MemberKind::Wall) = (view, kind) {
             let (zl, zh) = (a[2].min(b[2]), a[2].max(b[2]));
             if zl < z - tol && zh > z - tol {
@@ -1808,13 +1889,23 @@ pub fn dxf(model: &Model, view: DxfView) -> String {
                         corner(-1.0, 1.0),
                     ],
                 );
-                d.text("TEXT", [c[0] + 0.25, c[1] + 0.25], 0.15, &e.label(), false);
+                if !tagged.contains(&e.id) {
+                    d.text("TEXT", [c[0] + 0.25, c[1] + 0.25], 0.15, &e.label(), false);
+                }
             }
+        }
+    }
+    for (layer, l) in drawn {
+        for [a, b] in l.lines {
+            d.line(layer, a, b);
+        }
+        for t in l.texts {
+            d.text_at(layer, t.at, t.height, &t.text, t.rotation, t.align);
         }
     }
     d.pair(0, "ENDSEC");
     d.pair(0, "EOF");
-    d.out
+    Ok(DxfExport { text: d.out, loose })
 }
 
 #[cfg(test)]
@@ -2016,11 +2107,81 @@ mod tests {
     #[test]
     fn dxf_plan_and_elevation() {
         let m = model();
-        let plan = dxf(&m, DxfView::Plan(3.0));
+        let upper = m.levels.values().find(|l| l.elevation == 3.0).unwrap();
+        let fmt = Formatter::new(i18n::Locale::EnUs, i18n::UnitSystem::SiKn);
+        let plan = dxf(&m, ViewRef::Plan(upper.id), &fmt).unwrap().text;
+        assert!(!plan.contains("DIMENSIONS"), "no annotations, no layers");
         assert!(plan.contains("AC1009") && plan.trim_end().ends_with("EOF"));
         assert!(plan.contains("COLUMNS") && plan.contains("SB1"));
         let a = m.grids.values().find(|g| g.name == "A").unwrap();
-        let elev = dxf(&m, DxfView::Elevation(a.direction, a.offset));
+        let elev = dxf(&m, ViewRef::Elevation(a.id), &fmt).unwrap().text;
         assert!(elev.contains("LEVELS") && elev.contains("SC1"));
+        assert!(dxf(&m, ViewRef::Plan(core_bim::Id::new()), &fmt).is_err());
+    }
+
+    /// Annotations go on their own layers; the file is read back with our DXF reader, accents
+    /// included (RFC 0016 §6).
+    #[test]
+    fn dxf_annotations_read_back() {
+        let mut s = Session::new("t", "pt-BR");
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.extend(app_api::grid_commands("0 6", "0 8").unwrap());
+        let notes: Vec<Command> = serde_json::from_value(serde_json::json!([
+            {"op": "rename", "element": "SB1", "name": "Viga-ç"},
+            {"op": "create_dimension", "view": {"plan": "Level 1"},
+                "a": {"on": "grid_crossing", "a": "1", "b": "A"},
+                "b": {"on": "grid_crossing", "a": "1", "b": "B"}, "offset": 1.0},
+            {"op": "create_text", "view": {"plan": "Level 1"}, "at": [1, 4],
+                "text": "Viga de transição\nΔ = 2 cm 🏗", "leader": {"on": "point", "at": [0, 0]}},
+            {"op": "create_tag", "view": {"plan": "Level 1"}, "element": "B1",
+                "fields": ["name", "section", "material"]},
+            {"op": "set_view_scale", "view": {"plan": "Level 1"}, "scale": 100},
+        ]))
+        .unwrap();
+        cmds.extend(notes);
+        let ctx = ExecContext::local_human(core_bim::Origin::Cli, "t");
+        s.execute(&cmds, &ctx).unwrap();
+        let level = s.model().resolve_level("Level 1").unwrap();
+        let write = |s: &Session, units| {
+            let fmt = Formatter::new(i18n::Locale::PtBr, units);
+            dxf(s.model(), ViewRef::Plan(level), &fmt).unwrap()
+        };
+        let out = write(&s, i18n::UnitSystem::SiKn);
+        assert!(out.text.is_ascii());
+        assert_eq!(out.loose, 0);
+        assert!(
+            write(&s, i18n::UnitSystem::Imperial)
+                .text
+                .contains("26,25 ft")
+        );
+
+        let path = std::env::temp_dir().join(format!("stcad-{}.dxf", core_bim::Id::new()));
+        std::fs::write(&path, &out.text).unwrap();
+        let back = app_api::underlay_import::read(&path, None).unwrap();
+        std::fs::remove_file(&path).ok();
+        let layer = |n: &str| back.layers.iter().find(|l| l.name == n).unwrap();
+        let texts =
+            |n: &str| -> Vec<&str> { layer(n).texts.iter().map(|t| t.text.as_str()).collect() };
+        assert_eq!(texts("DIMENSIONS"), ["8,000 m"]);
+        let value = &layer("DIMENSIONS").texts[0];
+        assert!((value.rotation - 90.0).abs() < 1e-6);
+        assert!((value.height - 0.25).abs() < 1e-9, "2.5 mm at 1:100");
+        // the dimension line, 1 m to the left of the way from A to B
+        assert!(
+            layer("DIMENSIONS")
+                .polylines
+                .iter()
+                .any(|p| { p.contains(&[-1.0, 0.0]) && p.contains(&[-1.0, 8.0]) })
+        );
+        assert_eq!(texts("NOTES"), ["Viga de transição", "Δ = 2 cm 🏗"]);
+        assert_eq!(texts("TAGS"), ["B1", "20x50", "C30"]);
+        // the labels too; the element with a tag has none
+        assert!(texts("TEXT").contains(&"Viga-ç"));
+        assert!(!texts("TEXT").contains(&"B1"));
+
+        s.execute(&[Command::DeleteGridLine { grid: "A".into() }], &ctx)
+            .unwrap();
+        assert_eq!(write(&s, i18n::UnitSystem::SiKn).loose, 1);
     }
 }

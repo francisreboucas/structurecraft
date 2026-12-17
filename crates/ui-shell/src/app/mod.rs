@@ -26,6 +26,8 @@ use app_api::session::ProposalInfo;
 use app_api::workspace::Workspace;
 
 mod actions;
+mod analysis_view;
+mod annotations;
 mod backstage;
 mod chrome;
 mod dialog;
@@ -201,6 +203,10 @@ pub struct StructureApp {
     theme: egui::ThemePreference,
     cam: Camera,
     view: ViewOptions,
+    /// The combination whose deformed shape is shown (`None`: the service one that moves the
+    /// most), and the shape with what it was made from.
+    deformed_combo: Option<String>,
+    deformed: Option<analysis_view::Cached>,
     selected: Option<Id>,
     /// Dockable panels around the viewport (taken out while drawn; see `workspace`).
     dock: Option<egui_dock::DockState<Panel>>,
@@ -241,6 +247,15 @@ pub struct StructureApp {
     grid_dxf: Option<grid_tools::GridDxf>,
     /// Align tool on a reference drawing: the drawing and the points picked so far.
     align: Option<(Id, Vec<[f64; 2]>)>,
+    /// The annotation tool on (RFC 0016), with the points it has picked.
+    note_tool: Option<annotations::NoteToolState>,
+    /// A text being typed over a 2D view.
+    note_text: Option<annotations::NoteText>,
+    /// An annotation's text and numbers being edited in its properties, and the annotation
+    /// and revision they were read from.
+    note_buf: (Option<(Id, u64)>, String, [f64; 3]),
+    /// Annotation the open context menu of a 2D view is about.
+    menu_note: Option<Id>,
     /// Name, elevation and height being edited in a level's properties.
     level_buf: (Option<Id>, String, f64, f64),
     /// Element the navigator should scroll to next frame (selected elsewhere).
@@ -429,6 +444,8 @@ impl StructureApp {
             theme,
             cam: Camera::default(),
             view: ViewOptions::default(),
+            deformed_combo: None,
+            deformed: None,
             selected: None,
             dock: Some(
                 get(workspace::STORAGE_KEY)
@@ -464,6 +481,10 @@ impl StructureApp {
             tree_node: Default::default(),
             align: None,
             grid_tool: None,
+            note_tool: None,
+            note_text: None,
+            note_buf: (None, String::new(), [0.0; 3]),
+            menu_note: None,
             sector_form: Default::default(),
             truss_form: Default::default(),
             grid_dxf: None,
@@ -679,6 +700,8 @@ impl StructureApp {
         self.view_kind = ViewKind::ThreeD;
         self.tool = Tool::Select;
         self.pending = None;
+        self.note_tool = None;
+        self.note_text = None;
         // nothing of the project being left stays on screen while the new one is analysed
         self.checks_rev = None;
         self.issues_rev = None;
@@ -687,6 +710,8 @@ impl StructureApp {
         self.checks_gen += 1;
         self.utilization.clear();
         self.results = None;
+        self.deformed = None;
+        self.deformed_combo = None;
         self.ghost = None;
         self.ghost_model = None;
         self.fit_pending = true;
@@ -1158,6 +1183,8 @@ mod tests {
         include_str!("../view3d.rs"),
         include_str!("table.rs"),
         include_str!("actions.rs"),
+        include_str!("annotations.rs"),
+        include_str!("../annot2d.rs"),
         include_str!("chrome.rs"),
         include_str!("home/mod.rs"),
         include_str!("home/store.rs"),

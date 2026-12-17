@@ -7,6 +7,15 @@ impl StructureApp {
             return;
         }
         self.refresh_visible_model();
+        // any other tool turned on puts the annotation tool away
+        if self.tool != Tool::Select
+            || self.align.is_some()
+            || self.grid_tool.is_some()
+            || self.comp_tool.is_some()
+            || self.found_tool.is_some()
+        {
+            self.note_tool = None;
+        }
         // the placement tool, as the 3D view needs it (computed before the model is borrowed)
         let place = match self.tool {
             Tool::Place(kind) if self.view_kind == ViewKind::ThreeD => Some(viewport::PlaceTool {
@@ -28,6 +37,7 @@ impl StructureApp {
         };
         let roof2d = self.roof_preview();
         let fmt = self.fmt();
+        self.sync_deformed();
         let s = self.session.as_ref().expect("checked");
         let model = self.visible.as_ref().map_or(s.model(), |v| &v.2);
         let legend = viewport::Legend {
@@ -36,10 +46,20 @@ impl StructureApp {
             moment: tr(self.locale, "ui.legend.moment"),
             shear: tr(self.locale, "ui.legend.shear"),
             axial: tr(self.locale, "ui.legend.axial"),
+            deformed: self.deformed_legend(),
         };
+        let deformed = self
+            .deformed
+            .as_ref()
+            .and_then(|c| c.view(self.view.deformed_scale));
+        let pinned = matches!(
+            s.solver(),
+            app_api::SolverKind::FramePinned | app_api::SolverKind::FramePinnedPDelta
+        );
         if self.view_kind != ViewKind::ThreeD {
             let scene = view2d::Scene2D {
                 model,
+                full: s.model(),
                 kind: self.view_kind,
                 selection: &self.multi,
                 errors: &self.errors,
@@ -63,6 +83,19 @@ impl StructureApp {
                     points: &g.points,
                     line: g.line,
                 }),
+                annotation: self.annotation_selected(),
+                note: self
+                    .note_tool
+                    .as_ref()
+                    .map(|t| crate::annot2d::NoteToolView {
+                        tool: t.tool,
+                        element: self.note_picks_element(),
+                        points: &t.points,
+                    }),
+                wireframe: self.view.wireframe,
+                loads: self.view.show_loads,
+                deformed,
+                pinned,
             };
             let out = view2d::show(ui, &mut self.cam2d, &scene);
             // the align tool: Enter applies the pairs picked so far, Esc leaves it
@@ -117,12 +150,29 @@ impl StructureApp {
             if let Some(edits) = out.edit {
                 self.apply_axes(edits);
             }
+            if let Some(p) = out.note_pick {
+                self.note_pick(p);
+            }
+            if let Some(id) = out.note_clicked {
+                self.pick_annotation(id);
+            }
+            if let Some(cmd) = out.note_moved {
+                self.edit_annotation(cmd);
+            }
+            if let Some(id) = out.note_edit {
+                self.edit_note_text(id);
+            }
             self.hover = out.hover;
             if let Some(c) = out.clicked {
                 let additive = ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 self.select(c, additive);
-                // empty space drops a picked drawing too
-                if c.is_none() && matches!(self.tree_node, panels::TreeNode::Underlay(_)) {
+                // empty space drops a picked drawing or annotation too
+                if c.is_none()
+                    && matches!(
+                        self.tree_node,
+                        panels::TreeNode::Underlay(_) | panels::TreeNode::Annotation(_)
+                    )
+                {
                     self.tree_node = panels::TreeNode::Project;
                 }
             }
@@ -143,8 +193,18 @@ impl StructureApp {
                 }
                 self.menu_target = hit.filter(|id| self.multi.contains(id));
             }
+            if out.context.is_some() {
+                self.menu_note = out.note_context;
+                if let Some(id) = out.note_context {
+                    self.pick_annotation(id);
+                }
+            }
             if let Some(r) = &out.response {
                 r.context_menu(|ui| self.model_menu(ui));
+                let rect = r.rect;
+                self.scale_selector(ui, rect);
+                self.analysis_bar(ui, rect);
+                self.note_text_field(ui, rect);
             }
             return;
         }
@@ -156,14 +216,10 @@ impl StructureApp {
             errors: &self.errors,
             results: self.results.as_deref(),
             fmt: &fmt,
-            legend: viewport::Legend {
-                utilization: tr(self.locale, "ui.legend.utilization"),
-                not_checked: tr(self.locale, "ui.legend.not_checked"),
-                moment: tr(self.locale, "ui.legend.moment"),
-                shear: tr(self.locale, "ui.legend.shear"),
-                axial: tr(self.locale, "ui.legend.axial"),
-            },
+            legend,
             place,
+            deformed,
+            pinned,
         };
         // the solids, drawn by render3d once the viewport has moved the camera
         let model_key = {
@@ -238,7 +294,10 @@ impl StructureApp {
             self.menu_target = hit.filter(|id| self.multi.contains(id));
         }
         if let Some(r) = &out.response {
+            self.menu_note = None;
             r.context_menu(|ui| self.model_menu(ui));
+            let rect = r.rect;
+            self.analysis_bar(ui, rect);
         }
     }
 }

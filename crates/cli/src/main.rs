@@ -1071,7 +1071,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             plan,
             elevation,
         } => {
-            let (mut s, _) = open(cli, file)?;
+            let (mut s, out) = open(cli, file)?;
             let ext = dest
                 .extension()
                 .and_then(|e| e.to_str())
@@ -1111,22 +1111,24 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 ),
                 "dxf" => {
                     let view = match (plan, elevation) {
-                        (Some(l), None) => {
-                            let id = m.resolve_level(l)?;
-                            app_api::export::DxfView::Plan(m.levels[&id].elevation)
-                        }
-                        (None, Some(g)) => {
-                            let id = m.resolve_grid(g)?;
-                            let g = &m.grids[&id];
-                            app_api::export::DxfView::Elevation(g.direction, g.offset)
-                        }
+                        (Some(l), None) => app_api::ViewInput::Plan(l.clone()),
+                        (None, Some(g)) => app_api::ViewInput::Elevation(g.clone()),
                         _ => {
                             return Err(ApiError::Other(
                                 "DXF needs --plan <level> or --elevation <grid line>".into(),
                             ));
                         }
                     };
-                    app_api::export::dxf(m, view)
+                    let view = app_api::resolve_view(m, &view).map_err(ApiError::Other)?;
+                    let dxf = app_api::export::dxf(m, view, &out.fmt).map_err(ApiError::Other)?;
+                    if dxf.loose > 0 {
+                        eprintln!(
+                            "{}",
+                            out.fmt
+                                .tr("note.dxf_loose", &[("n", &dxf.loose.to_string())])
+                        );
+                    }
+                    dxf.text
                 }
                 other => {
                     let mut known = vec![

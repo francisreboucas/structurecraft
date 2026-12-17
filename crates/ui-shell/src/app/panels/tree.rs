@@ -1,4 +1,5 @@
 use super::*;
+use app_api::core_bim::{AnnotationState, ViewRef};
 
 impl StructureApp {
     /// Project navigator: a tree of the project's objects. Under the project: its views (3D, a
@@ -180,8 +181,45 @@ impl StructureApp {
         };
         let mut pick: Option<TreeNode> = None;
         let mut go: Option<ViewKind> = None;
+        // what was done on the annotations' rows
+        let mut acts = NoteActs::default();
         // reference drawings shown or hidden with their eye: (drawing, visible)
         let mut underlay_eye: Option<(Id, bool)> = None;
+        // annotations by view, in the order dimensions, texts, tags; those without a view last
+        let mut notes: BTreeMap<Option<ViewRef>, Vec<NoteRow>> = BTreeMap::new();
+        for a in m.annotations.values() {
+            let there = match a.view {
+                ViewRef::Plan(id) => m.levels.contains_key(&id),
+                ViewRef::Elevation(id) => m.grids.contains_key(&id),
+            };
+            let (key, icon) = super::super::annotations::kind_of(a);
+            let text = app_api::annotation_text(m, a, &f);
+            let state = a.state(m);
+            notes
+                .entry(there.then_some(a.view))
+                .or_default()
+                .push(NoteRow {
+                    id: a.id,
+                    view: there.then_some(a.view),
+                    icon,
+                    label: text.lines().next().unwrap_or_default().to_string(),
+                    // the row may cut a long text: the tip has all of it
+                    tip: format!("{}: {text}", tr(l, key)),
+                    state: match state {
+                        AnnotationState::Loose | AnnotationState::Hidden => {
+                            tr(l, super::super::annotations::state_key(state))
+                        }
+                        _ => String::new(),
+                    },
+                    loose: state == AnnotationState::Loose,
+                    hidden: state == AnnotationState::Hidden,
+                });
+        }
+        for rows in notes.values_mut() {
+            rows.sort_by(|a, b| (a.icon as u8, &a.label).cmp(&(b.icon as u8, &b.label)));
+        }
+        let notes_t = tr(l, "ui.tree.annotations");
+        let no_view_t = tr(l, "ui.tree.annotations_no_view");
         let views_t = tr(l, "ui.tree.views");
         let plans_t = tr(l, "ui.tree.plans");
         let elevations_t = tr(l, "ui.tree.elevations");
@@ -265,7 +303,14 @@ impl StructureApp {
                             if r.clicked() {
                                 go = Some(k);
                             }
+                            if let Some(rows) = notes.get(&Some(ViewRef::Plan(lv.id))) {
+                                let at = [false, i + 1 == levels.len(), true];
+                                note_rows(ui, &at, &notes_t, rows, &node, &mut acts);
+                            }
                         }
+                    }
+                    if let Some(rows) = notes.get(&None) {
+                        note_rows(ui, &[false], &no_view_t, rows, &node, &mut acts);
                     }
                     let (open, _) = branch(
                         ui,
@@ -299,6 +344,10 @@ impl StructureApp {
                             );
                             if r.clicked() {
                                 go = Some(k);
+                            }
+                            if let Some(rows) = notes.get(&Some(ViewRef::Elevation(g.id))) {
+                                let at = [true, i + 1 == grids.len(), true];
+                                note_rows(ui, &at, &notes_t, rows, &node, &mut acts);
                             }
                         }
                     }
@@ -566,6 +615,15 @@ impl StructureApp {
                 }
                 ui.add_space(6.0);
             });
+        if let Some(v) = acts.open {
+            self.open_annotation_view(v);
+        }
+        if let Some(id) = acts.pick {
+            pick = Some(TreeNode::Annotation(id));
+        }
+        for (r, id) in acts.menus {
+            menus.push((r, RowMenu::Annotation(id)));
+        }
         if let Some(k) = go {
             self.set_view(k);
         }
@@ -667,6 +725,9 @@ impl StructureApp {
                 RowMenu::Underlay(id) => {
                     r.context_menu(|ui| self.underlay_menu(ui, id));
                 }
+                RowMenu::Annotation(id) => {
+                    r.context_menu(|ui| self.annotation_menu(ui, id));
+                }
                 RowMenu::LoadCase(case) => {
                     r.context_menu(|ui| {
                         if ui.button(tr(self.locale, "ui.case.edit")).clicked() {
@@ -699,6 +760,7 @@ enum RowMenu {
     LoadCase(String),
     /// A level's reference drawing.
     Underlay(Id),
+    Annotation(Id),
 }
 
 /// Identity of a navigator group (for its open/closed state).
@@ -797,6 +859,8 @@ pub(crate) enum TreeNode {
     LoadCase(String),
     /// A level's reference drawing (DXF/DWG).
     Underlay(Id),
+    /// An annotation of a plan or an elevation.
+    Annotation(Id),
 }
 
 // ------------------------------------------------------------------ rows
@@ -962,6 +1026,94 @@ fn tree_row(ui: &mut Ui, row: &Row) -> egui::Response {
         );
     }
     r
+}
+
+/// An annotation in the navigator.
+struct NoteRow {
+    id: Id,
+    /// `None` when its view is gone.
+    view: Option<ViewRef>,
+    icon: Icon,
+    label: String,
+    tip: String,
+    /// "Loose" or "hidden", else empty.
+    state: String,
+    loose: bool,
+    hidden: bool,
+}
+
+#[derive(Default)]
+struct NoteActs {
+    pick: Option<Id>,
+    open: Option<ViewRef>,
+    menus: Vec<(egui::Response, Id)>,
+}
+
+/// The annotations of a view, in a branch of their own: a click picks one, a double click
+/// opens its view too. A dot marks the loose ones, on the branch as well.
+fn note_rows(
+    ui: &mut Ui,
+    lasts: &[bool],
+    title: &str,
+    rows: &[NoteRow],
+    node: &Option<TreeNode>,
+    acts: &mut NoteActs,
+) {
+    let warn = crate::theme::of(ui).warn;
+    let dot = |ui: &Ui, r: &egui::Response| {
+        ui.painter().circle_filled(
+            egui::pos2(r.rect.right() - 12.0, r.rect.center().y),
+            3.0,
+            warn,
+        );
+    };
+    let (open, r) = branch(
+        ui,
+        ("annotations", rows[0].view.map(|v| v.id())),
+        false,
+        false,
+        Row {
+            lasts,
+            icon: Some(Icon::Labels),
+            label: title,
+            count: Some(rows.len()),
+            ..Row::default()
+        },
+    );
+    if rows.iter().any(|n| n.loose) {
+        dot(ui, &r);
+    }
+    if !open {
+        return;
+    }
+    let mut at = lasts.to_vec();
+    at.push(false);
+    for (i, n) in rows.iter().enumerate() {
+        at[lasts.len()] = i + 1 == rows.len();
+        let r = tree_row(
+            ui,
+            &Row {
+                lasts: &at,
+                icon: Some(n.icon),
+                label: &n.label,
+                detail: &n.state,
+                selected: *node == Some(TreeNode::Annotation(n.id)),
+                dim: n.hidden,
+                ..Row::default()
+            },
+        );
+        if n.loose {
+            dot(ui, &r);
+        }
+        if r.clicked() || r.double_clicked() {
+            acts.pick = Some(n.id);
+        }
+        if r.double_clicked() {
+            acts.open = n.view;
+        }
+        let r = r.on_hover_text(&n.tip);
+        acts.menus.push((r, n.id));
+    }
 }
 
 /// Where a branch's open state is kept.

@@ -1407,6 +1407,19 @@ impl Session {
         Ok(ops)
     }
 
+    /// The operations of one command, with what its deletions do to the annotations (RFC 0016
+    /// §3) ahead of them.
+    fn plan_command(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
+        let ops = Self::plan_one(m, cmd)?;
+        // the commands of a generator come through here one by one
+        if matches!(cmd, Command::Generate { .. }) {
+            return Ok(ops);
+        }
+        let mut all = m.annotation_effects(&ops);
+        all.extend(ops);
+        Ok(all)
+    }
+
     fn plan_one(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
         let el = |r: &str| -> Result<Element, String> {
             let id = m.resolve(r).map_err(|e| e.to_string())?;
@@ -2243,7 +2256,7 @@ impl Session {
                 let mut scratch = m.clone();
                 let mut ops = Vec::new();
                 for (i, c) in cmds.iter().enumerate() {
-                    let o = Self::plan_one(&scratch, &c.normalized()).map_err(|e| {
+                    let o = Self::plan_command(&scratch, &c.normalized()).map_err(|e| {
                         format!(
                             "{plugin}:{generator}: command {} ({}): {e}",
                             i + 1,
@@ -3042,6 +3055,12 @@ impl Session {
                     before: Entity::Underlay(m.underlays[&id].clone()),
                 }]
             }
+            Command::CreateDimension { .. }
+            | Command::CreateText { .. }
+            | Command::CreateTag { .. }
+            | Command::SetAnnotation { .. }
+            | Command::DeleteAnnotation { .. }
+            | Command::SetViewScale { .. } => crate::annotations::plan(m, cmd)?,
             Command::SetExtension {
                 element,
                 key,
@@ -3269,7 +3288,7 @@ impl Session {
                 op: cmd.op_name().into(),
                 msg,
             };
-            let ops = Self::plan_one(&scratch, &cmd.normalized()).map_err(invalid)?;
+            let ops = Self::plan_command(&scratch, &cmd.normalized()).map_err(invalid)?;
             for op in &ops {
                 scratch.apply_op(op).map_err(|e| invalid(e.to_string()))?;
             }
@@ -3305,6 +3324,12 @@ impl Session {
                 u.offset[0],
                 u.offset[1],
                 u.rotation
+            ),
+            Entity::Annotation(a) => crate::annotations::describe(m, a),
+            Entity::ViewSettings(v) => format!(
+                "{} at 1:{}",
+                crate::annotations::view_name(m, v.view),
+                v.scale
             ),
             Entity::MemberType(t) => format!(
                 "type {} ({}, {} {})",
@@ -3641,7 +3666,8 @@ impl Session {
         };
         let tx = self.doc.commit(meta, ops)?;
         let (tx_id, touched) = (tx.meta.id, tx.ops.len());
-        self.after_commit(tx_id, touched, ctx, intent)?;
+        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        self.after_commit(tx_id, touched, drawn_only, ctx, intent)?;
         Ok(CommitOutcome {
             tx: tx_id,
             revision: self.doc.model.revision,
@@ -3655,10 +3681,15 @@ impl Session {
         &mut self,
         tx: Id,
         touched: usize,
+        drawn_only: bool,
         ctx: &ExecContext,
         intent: &str,
     ) -> Result<(), ApiError> {
-        self.invalidate_analysis();
+        if drawn_only {
+            self.keep_analysis();
+        } else {
+            self.invalidate_analysis();
+        }
         self.save()?;
         let revision = self.doc.model.revision;
         self.emit(Event::Committed {
@@ -3679,7 +3710,8 @@ impl Session {
         }
         let tx = self.doc.undo(ctx.author.clone(), ctx.origin)?;
         let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
-        self.after_commit(id, n, ctx, &intent)?;
+        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        self.after_commit(id, n, drawn_only, ctx, &intent)?;
         Ok(intent)
     }
 
@@ -3691,7 +3723,8 @@ impl Session {
         }
         let tx = self.doc.redo(ctx.author.clone(), ctx.origin)?;
         let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
-        self.after_commit(id, n, ctx, &intent)?;
+        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        self.after_commit(id, n, drawn_only, ctx, &intent)?;
         Ok(intent)
     }
 
@@ -4051,6 +4084,15 @@ impl Session {
         source
     }
 
+    /// After a transaction that touched only annotations and view settings, which the analysis
+    /// does not read (RFC 0016 §8): results at hand go over to the new revision, and an
+    /// analysis running meanwhile will be accepted.
+    fn keep_analysis(&mut self) {
+        if let Some(a) = &mut self.analysis {
+            Arc::make_mut(a).model_revision = self.doc.model.revision;
+        }
+    }
+
     fn invalidate_analysis(&mut self) {
         self.analysis = None;
         self.analysis_epoch = next_epoch();
@@ -4085,14 +4127,15 @@ impl Session {
     }
 
     /// Takes the outcome of an [`AnalysisJob`] of this session. Refused (`false`) when the
-    /// model, the solver or the self-weight setting changed since the job was made.
-    pub fn accept_analysis(&mut self, done: FinishedAnalysis) -> bool {
-        if done.epoch != self.analysis_epoch
-            || done.results.model_revision != self.doc.model.revision
-        {
+    /// model, the solver or the self-weight setting changed since the job was made; annotations
+    /// and view scales do not count.
+    pub fn accept_analysis(&mut self, mut done: FinishedAnalysis) -> bool {
+        // every other change of the model starts a new epoch
+        if done.epoch != self.analysis_epoch {
             return false;
         }
-        let revision = done.results.model_revision;
+        let revision = self.doc.model.revision;
+        done.results.model_revision = revision;
         self.analysis = Some(Arc::new(done.results));
         self.emit(Event::AnalysisCompleted { revision });
         true

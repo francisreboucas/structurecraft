@@ -4,6 +4,7 @@
 //! order: act → navigate → select → edit → destructive (Delete last, in the error color).
 
 use super::*;
+use crate::annot2d::NoteTool;
 
 impl StructureApp {
     /// A registered command as a menu item; runs it when clicked.
@@ -52,6 +53,9 @@ impl StructureApp {
         ui.set_min_width(220.0);
         if matches!(self.tool, Tool::Place(_)) {
             return self.tool_menu(ui);
+        }
+        if let Some(id) = self.menu_note {
+            return self.annotation_menu(ui, id);
         }
         match self.menu_target {
             Some(id) => self.element_menu(ui, id, false),
@@ -147,6 +151,10 @@ impl StructureApp {
             ui.separator();
             self.menu_cmd(ui, Action::Level);
             self.menu_cmd(ui, Action::Grids);
+            ui.separator();
+            for t in [NoteTool::Dimension, NoteTool::Text, NoteTool::Tag] {
+                self.menu_cmd(ui, Action::Annotate(t));
+            }
         });
         ui.separator();
         self.menu_cmd(ui, Action::Fit);
@@ -159,6 +167,8 @@ impl StructureApp {
         ui.menu_button(tr(l, "ui.menu.show"), |ui| {
             let v = self.view;
             for (on, a) in [
+                (v.wireframe, Action::ToggleWireframe),
+                (v.deformed, Action::ToggleDeformed),
                 (v.show_grid, Action::ToggleGrid),
                 (v.show_loads, Action::ToggleLoads),
                 (v.show_labels, Action::ToggleLabels),

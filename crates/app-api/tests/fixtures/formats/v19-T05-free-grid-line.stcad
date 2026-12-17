@@ -1,0 +1,988 @@
+(
+  format_version: 19,
+  generator: "StructureCraft 0.3.0",
+  project: (
+    model: (
+      info: (
+        name: "T02",
+        locale: "en-US",
+        workspace: "brazil",
+      ),
+      revision: 5,
+      levels: {
+        "0b0d822d-c3c4-4e96-b6fd-4e2a61474397": (
+          id: "0b0d822d-c3c4-4e96-b6fd-4e2a61474397",
+          name: "Base",
+          elevation: 0.0,
+        ),
+        "4c4b454c-6f85-4689-8528-910fe250a6f3": (
+          id: "4c4b454c-6f85-4689-8528-910fe250a6f3",
+          name: "Topo",
+          elevation: 3.0,
+        ),
+      },
+      elements: {
+        "42f4d73b-9993-4aa3-a448-204fa2735298": (
+          id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+          name: Some("V1"),
+          level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: beam,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              end: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.5,
+            ),
+          ),
+          member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+          ext: {
+            "concrete.reinforcement": {
+              "bottom": {
+                "count": 2,
+                "diameter": 0.01,
+              },
+              "cover": 0.03,
+              "stirrup_diameter": 0.0063,
+              "stirrup_spacing": 0.25,
+              "top": {
+                "count": 3,
+                "diameter": 0.0125,
+              },
+            },
+          },
+        ),
+        "90234349-6ddd-4283-8250-bdd09e552893": (
+          id: "90234349-6ddd-4283-8250-bdd09e552893",
+          name: Some("V1b"),
+          level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: beam,
+            axis: (
+              start: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.5,
+            ),
+          ),
+          member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+          ext: {
+            "concrete.reinforcement": {
+              "bottom": {
+                "count": 4,
+                "diameter": 0.0125,
+              },
+              "cover": 0.03,
+              "stirrup_diameter": 0.0063,
+              "stirrup_spacing": 0.25,
+              "top": {
+                "count": 2,
+                "diameter": 0.016,
+              },
+            },
+          },
+        ),
+        "9dbeba91-71da-4580-bf77-27b19f759872": (
+          id: "9dbeba91-71da-4580-bf77-27b19f759872",
+          name: Some("P1"),
+          level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+            rotation: 90.0,
+          ),
+          member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+          ext: {
+            "concrete.column_reinforcement": {
+              "bars": {
+                "count": 4,
+                "diameter": 0.016,
+              },
+              "cover": 0.03,
+              "tie_diameter": 0.005,
+              "tie_spacing": 0.192,
+            },
+          },
+        ),
+        "cbff8bf4-64d9-41fb-a5aa-93663ceaab52": (
+          id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+          name: Some("P2"),
+          level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          kind: (
+            category: "member",
+            kind: column,
+            axis: (
+              start: (
+                x: 6.0,
+                y: 0.0,
+                z: 0.0,
+              ),
+              end: (
+                x: 6.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+            ),
+            section: (
+              type: "rectangular",
+              b: 0.2,
+              h: 0.4,
+            ),
+            rotation: 90.0,
+          ),
+          member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+          ext: {
+            "concrete.column_reinforcement": {
+              "bars": {
+                "count": 8,
+                "diameter": 0.0125,
+              },
+              "cover": 0.03,
+              "tie_diameter": 0.005,
+              "tie_spacing": 0.15000000000000002,
+            },
+          },
+        ),
+      },
+      load_cases: {
+        "G": (
+          id: "G",
+          nature: permanent,
+          description: "Permanent (incl. self-weight)",
+        ),
+        "Q": (
+          id: "Q",
+          nature: variable,
+          description: "Live load",
+        ),
+        "W1": (
+          id: "W1",
+          nature: wind,
+          description: "",
+        ),
+      },
+      member_loads: {
+        "4d902153-f0af-4f9f-bbb7-8109fffe92f7": (
+          id: "4d902153-f0af-4f9f-bbb7-8109fffe92f7",
+          element: "42f4d73b-9993-4aa3-a448-204fa2735298",
+          case: "Q",
+          q: 20000.0,
+        ),
+        "f797b313-4b27-4892-97a4-73214db4b1c1": (
+          id: "f797b313-4b27-4892-97a4-73214db4b1c1",
+          element: "90234349-6ddd-4283-8250-bdd09e552893",
+          case: "Q",
+          q: 20000.0,
+        ),
+      },
+      nodal_loads: {
+        "b505999e-cfb8-45c3-9356-826f58139e10": (
+          id: "b505999e-cfb8-45c3-9356-826f58139e10",
+          position: (
+            x: 1.0,
+            y: 0.0,
+            z: 3.0,
+          ),
+          case: "Q",
+          force: (0.0, 0.0, -10000.0),
+          moment: (0.0, 0.0, 0.0),
+        ),
+        "f2dd5179-828c-44b6-aa69-6c8d3fa813ff": (
+          id: "f2dd5179-828c-44b6-aa69-6c8d3fa813ff",
+          position: (
+            x: 0.0,
+            y: 0.0,
+            z: 3.0,
+          ),
+          case: "W1",
+          force: (10000.0, 0.0, 0.0),
+          moment: (0.0, 0.0, 0.0),
+        ),
+      },
+      grids: {
+        "6c146c73-0412-45d5-8532-7d0f8725cfc3": (
+          id: "6c146c73-0412-45d5-8532-7d0f8725cfc3",
+          name: "F",
+          direction: x,
+          offset: 0.0,
+          shape: Some((
+            kind: "line",
+            start: (0.0, 0.0),
+            end: (6.0, 6.0),
+          )),
+        ),
+      },
+      member_types: {
+        "9d9f1be7-6b4a-41a6-9a35-1c3293167f54": (
+          id: "9d9f1be7-6b4a-41a6-9a35-1c3293167f54",
+          name: "Beam 20x50 C30",
+          kind: beam,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.5,
+          ),
+        ),
+        "ee71e926-b432-4e31-baf9-c76ce4cd7c11": (
+          id: "ee71e926-b432-4e31-baf9-c76ce4cd7c11",
+          name: "Column 20x40 C30",
+          kind: column,
+          material: (
+            family: concrete,
+            grade: "C30",
+          ),
+          section: (
+            type: "rectangular",
+            b: 0.2,
+            h: 0.4,
+          ),
+        ),
+      },
+      combination_settings: (
+        nbr8681: (
+          approach: separated,
+          favourable_twins: auto,
+          special: false,
+          special_companions: psi0,
+          exceptional_companions: psi2,
+        ),
+      ),
+      environment: Some((
+        id: "brazil",
+        version: 1,
+        hash: "8e7fce60bfe9026f2e343689f3ab1bf9e2a74b4fbe7d5b3dc7fba54dc258c7ba",
+        files: {
+          "bolts.toml": "# Structural bolts and anchor rods, Brazil. ASTM bolts are sold in inch sizes (civil\n# construction) and in metric sizes (industry, as A325M); each grade says its system.\nformat = 2\nkind = \"bolt_series\"\nid = \"br\"\nname = \"Parafusos estruturais e chumbadores\"\nsource = \"fub from ABNT NBR 8800:2008 Table A.4 (A325: 825 MPa up to 24 mm); diameters are common commercial sizes, transcribed for illustration\"\nstatus = \"illustrative\"\n\n[[bolt]]\nstandard = \"ASTM A307\"\naliases = [\"A307\"]\nfub = 415.0\ndiameters = [12.7, 15.875, 19.05, 22.225, 25.4]\nlabels = [\"1/2\\\"\", \"5/8\\\"\", \"3/4\\\"\", \"7/8\\\"\", \"1\\\"\"]\n\n[[bolt]]\nstandard = \"ASTM A325\"\nsystem = \"inch\"\nhead = \"heavy_hex\"\naliases = [\"A325\"]\nfub = 825.0\ndiameters = [12.7, 15.875, 19.05, 22.225, 25.4]\nlabels = [\"1/2\\\"\", \"5/8\\\"\", \"3/4\\\"\", \"7/8\\\"\", \"1\\\"\"]\n\n# The same bolts in metric sizes (industrial work)\n[[bolt]]\nstandard = \"ASTM A325M\"\nsystem = \"metric\"\nhead = \"heavy_hex\"\naliases = [\"A325M\"]\nfub = 825.0\ndiameters = [16.0, 20.0, 22.0, 24.0, 27.0]\nlabels = [\"M16\", \"M20\", \"M22\", \"M24\", \"M27\"]\n\n[[bolt]]\nstandard = \"ASTM A490\"\nhead = \"heavy_hex\"\naliases = [\"A490\"]\nfub = 1035.0\ndiameters = [15.875, 19.05, 22.225, 25.4]\nlabels = [\"5/8\\\"\", \"3/4\\\"\", \"7/8\\\"\", \"1\\\"\"]\n\n[[bolt]]\nstandard = \"ISO 4017 8.8\"\naliases = [\"8.8\"]\nfub = 800.0\ndiameters = [12.0, 16.0, 20.0, 22.0, 24.0, 27.0, 30.0]\nlabels = [\"M12\", \"M16\", \"M20\", \"M22\", \"M24\", \"M27\", \"M30\"]\n\n[[bolt]]\nstandard = \"ISO 4016 4.6\"\naliases = [\"4.6\"]\nfub = 400.0\ndiameters = [12.0, 16.0, 20.0, 24.0]\nlabels = [\"M12\", \"M16\", \"M20\", \"M24\"]\n\n[[bolt]]\nstandard = \"F1554 Gr36\"\nhead = \"heavy_hex\"\naliases = [\"F1554\", \"F1554 GR36\"]\nfub = 400.0\nanchor = true\ndiameters = [15.875, 19.05, 22.225, 25.4, 31.75, 38.1]\nlabels = [\"5/8\\\"\", \"3/4\\\"\", \"7/8\\\"\", \"1\\\"\", \"1 1/4\\\"\", \"1 1/2\\\"\"]\n\n[[bolt]]\nstandard = \"ISO 4762 8.8\"\naliases = [\"4762\"]\nfub = 800.0\nhead = \"socket\"\ndiameters = [12.0, 16.0, 20.0, 24.0]\nlabels = [\"M12\", \"M16\", \"M20\", \"M24\"]\n\n# Assemblies: head, nut and washer sizes (mm) by diameter for the grades above that give none\n# of their own, and the commercial lengths of each system (by `step` up to `until`, by `then`\n# above, up to `max`). Transcribed for illustration from the product standards named.\n\n[[assembly]]\nname = \"ASME B18.2.6 heavy hex bolts, heavy hex nuts, F436 washers\"\nhead = \"heavy_hex\"\nsystem = \"inch\"\nlengths = { step = 6.35, until = 152.4, then = 12.7, max = 304.8 }\n\n[[assembly.size]]\nd = 12.7\nhead_width = 22.23\nhead_height = 7.94\nthread = 25.4\nnut_width = 22.23\nnut_height = 12.3\nwasher_od = 26.97\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 15.875\nhead_width = 26.99\nhead_height = 9.92\nthread = 31.75\nnut_width = 26.99\nnut_height = 15.48\nwasher_od = 33.34\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 19.05\nhead_width = 31.75\nhead_height = 11.91\nthread = 34.93\nnut_width = 31.75\nnut_height = 18.65\nwasher_od = 37.31\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 22.225\nhead_width = 36.51\nhead_height = 13.89\nthread = 38.1\nnut_width = 36.51\nnut_height = 21.83\nwasher_od = 44.45\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 25.4\nhead_width = 41.28\nhead_height = 15.88\nthread = 44.45\nnut_width = 41.28\nnut_height = 25.0\nwasher_od = 50.8\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 28.575\nhead_width = 46.04\nhead_height = 17.46\nthread = 50.8\nnut_width = 46.04\nnut_height = 28.18\nwasher_od = 57.15\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 31.75\nhead_width = 50.8\nhead_height = 19.84\nthread = 50.8\nnut_width = 50.8\nnut_height = 31.35\nwasher_od = 63.5\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 38.1\nhead_width = 60.33\nhead_height = 23.81\nthread = 57.15\nnut_width = 60.33\nnut_height = 37.7\nwasher_od = 76.2\nwasher_t = 4.0\n\n[[assembly]]\nname = \"ISO 4014/4017 hex bolts, ISO 4032 nuts, ISO 7089 washers (thread 2d + 6)\"\nhead = \"hex\"\nsystem = \"metric\"\nlengths = { step = 5.0, until = 80.0, then = 10.0, max = 300.0 }\n\n[[assembly.size]]\nd = 12.0\nhead_width = 18.0\nhead_height = 7.5\nthread = 30.0\nnut_width = 18.0\nnut_height = 10.8\nwasher_od = 24.0\nwasher_t = 2.5\n\n[[assembly.size]]\nd = 16.0\nhead_width = 24.0\nhead_height = 10.0\nthread = 38.0\nnut_width = 24.0\nnut_height = 14.8\nwasher_od = 30.0\nwasher_t = 3.0\n\n[[assembly.size]]\nd = 20.0\nhead_width = 30.0\nhead_height = 12.5\nthread = 46.0\nnut_width = 30.0\nnut_height = 18.0\nwasher_od = 37.0\nwasher_t = 3.0\n\n[[assembly.size]]\nd = 22.0\nhead_width = 34.0\nhead_height = 14.0\nthread = 50.0\nnut_width = 34.0\nnut_height = 19.4\nwasher_od = 39.0\nwasher_t = 3.0\n\n[[assembly.size]]\nd = 24.0\nhead_width = 36.0\nhead_height = 15.0\nthread = 54.0\nnut_width = 36.0\nnut_height = 21.5\nwasher_od = 44.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 27.0\nhead_width = 41.0\nhead_height = 17.0\nthread = 60.0\nnut_width = 41.0\nnut_height = 23.8\nwasher_od = 50.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 30.0\nhead_width = 46.0\nhead_height = 18.7\nthread = 66.0\nnut_width = 46.0\nnut_height = 25.6\nwasher_od = 56.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 36.0\nhead_width = 55.0\nhead_height = 22.5\nthread = 78.0\nnut_width = 55.0\nnut_height = 31.0\nwasher_od = 66.0\nwasher_t = 5.0\n\n[[assembly.size]]\nd = 42.0\nhead_width = 65.0\nhead_height = 26.0\nthread = 90.0\nnut_width = 65.0\nnut_height = 34.0\nwasher_od = 78.0\nwasher_t = 8.0\n\n[[assembly]]\nname = \"EN 14399-4 HV bolts and nuts, EN 14399-6 washers\"\nhead = \"heavy_hex\"\nsystem = \"metric\"\nlengths = { step = 5.0, until = 80.0, then = 10.0, max = 300.0 }\n\n[[assembly.size]]\nd = 12.0\nhead_width = 22.0\nhead_height = 8.0\nthread = 23.0\nnut_width = 22.0\nnut_height = 10.0\nwasher_od = 24.0\nwasher_t = 3.0\n\n[[assembly.size]]\nd = 16.0\nhead_width = 27.0\nhead_height = 10.0\nthread = 28.0\nnut_width = 27.0\nnut_height = 13.0\nwasher_od = 30.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 20.0\nhead_width = 32.0\nhead_height = 13.0\nthread = 33.0\nnut_width = 32.0\nnut_height = 16.0\nwasher_od = 37.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 22.0\nhead_width = 36.0\nhead_height = 14.0\nthread = 34.0\nnut_width = 36.0\nnut_height = 18.0\nwasher_od = 39.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 24.0\nhead_width = 41.0\nhead_height = 15.0\nthread = 39.0\nnut_width = 41.0\nnut_height = 20.0\nwasher_od = 44.0\nwasher_t = 4.0\n\n[[assembly.size]]\nd = 27.0\nhead_width = 46.0\nhead_height = 17.0\nthread = 41.0\nnut_width = 46.0\nnut_height = 22.0\nwasher_od = 50.0\nwasher_t = 5.0\n\n[[assembly.size]]\nd = 30.0\nhead_width = 50.0\nhead_height = 19.0\nthread = 44.0\nnut_width = 50.0\nnut_height = 24.0\nwasher_od = 56.0\nwasher_t = 5.0\n\n[[assembly.size]]\nd = 36.0\nhead_width = 60.0\nhead_height = 23.0\nthread = 52.0\nnut_width = 60.0\nnut_height = 29.0\nwasher_od = 66.0\nwasher_t = 6.0\n",
+          "ce-shapes.toml": "# Electric-resistance welded I shapes, CE (columns), CVE (beam-columns) and VE (beams) series of\n# ABNT NBR 15279, format 2\n# Source: Gerdau Acominas, \"Perfis Estruturais - Tabela de comparacao\" (2008), page 4. Generated by\n# tools/catalog_from_pdf.py with tools/catalog_specs/gerdau-comparacao-ce.toml and cross-checked\n# row by row (nominal mass, mass and area, h = d - 2tf, Wx, Wy, rx, ry). Welded: no root radius;\n# J and Iw are computed from the dimensions.\n# Units: d, bf, tw, tf in mm; area in cm2; ix, iy in cm4; wx, zx in cm3.\n\nformat = 2\nname = \"Electric-resistance welded CE, CVE and VE shapes (ABNT NBR 15279)\"\nsource = \"ABNT NBR 15279 CE, CVE and VE series as tabulated by Gerdau Acominas, Perfis Estruturais - Tabela de comparacao, 2008\"\nstatus = \"official\"\nfamily = \"CE/CVE/VE\"\nfabrication = \"welded\"\n\n[[shape]]\ndesignation = \"CE100x11\"\nd = 100.0\nbf = 100.0\ntw = 4.75\ntf = 4.75\narea = 13.8\nix = 245.0\niy = 79.0\nwx = 49.0\nzx = 55.0\n\n[[shape]]\ndesignation = \"CE150x20\"\nd = 150.0\nbf = 150.0\ntw = 4.75\ntf = 6.35\narea = 25.6\nix = 1086.0\niy = 357.0\nwx = 145.0\nzx = 159.0\n\n[[shape]]\ndesignation = \"CE150x26\"\nd = 150.0\nbf = 150.0\ntw = 6.35\ntf = 8.0\narea = 32.5\nix = 1338.0\niy = 450.0\nwx = 178.0\nzx = 199.0\n\n[[shape]]\ndesignation = \"CE200x22\"\nd = 200.0\nbf = 200.0\ntw = 4.75\ntf = 4.75\narea = 28.0\nix = 2085.0\niy = 634.0\nwx = 208.0\nzx = 229.0\n\n[[shape]]\ndesignation = \"CE200x29\"\nd = 200.0\nbf = 200.0\ntw = 6.35\ntf = 6.35\narea = 37.3\nix = 2730.0\niy = 847.0\nwx = 273.0\nzx = 302.0\n\n[[shape]]\ndesignation = \"CE200x34\"\nd = 200.0\nbf = 200.0\ntw = 6.35\ntf = 8.0\narea = 43.7\nix = 3280.0\niy = 1067.0\nwx = 328.0\nzx = 361.0\n\n[[shape]]\ndesignation = \"CE200x39\"\nd = 200.0\nbf = 200.0\ntw = 6.35\ntf = 9.5\narea = 49.5\nix = 3764.0\niy = 1267.0\nwx = 376.0\nzx = 414.0\n\n[[shape]]\ndesignation = \"CE250x43\"\nd = 250.0\nbf = 250.0\ntw = 6.35\ntf = 8.0\narea = 54.9\nix = 6537.0\niy = 2084.0\nwx = 523.0\nzx = 571.0\n\n[[shape]]\ndesignation = \"CE250x49\"\nd = 250.0\nbf = 250.0\ntw = 6.35\ntf = 9.5\narea = 62.2\nix = 7524.0\niy = 2474.0\nwx = 602.0\nzx = 656.0\n\n[[shape]]\ndesignation = \"CE250x63\"\nd = 250.0\nbf = 250.0\ntw = 8.0\ntf = 12.5\narea = 80.5\nix = 9581.0\niy = 3256.0\nwx = 766.0\nzx = 843.0\n\n[[shape]]\ndesignation = \"CE300x52\"\nd = 300.0\nbf = 300.0\ntw = 6.35\ntf = 8.0\narea = 66.0\nix = 11446.0\niy = 3601.0\nwx = 763.0\nzx = 829.0\n\n[[shape]]\ndesignation = \"CE300x62\"\nd = 300.0\nbf = 300.0\ntw = 8.0\ntf = 9.5\narea = 79.5\nix = 13509.0\niy = 4276.0\nwx = 901.0\nzx = 986.0\n\n[[shape]]\ndesignation = \"CE300x76\"\nd = 300.0\nbf = 300.0\ntw = 8.0\ntf = 12.5\narea = 97.0\nix = 16894.0\niy = 5626.0\nwx = 1126.0\nzx = 1229.0\n\n[[shape]]\ndesignation = \"CVE200x22\"\nd = 200.0\nbf = 150.0\ntw = 4.75\ntf = 6.35\narea = 27.9\nix = 2047.0\niy = 357.0\nwx = 205.0\nzx = 226.0\n\n[[shape]]\ndesignation = \"CVE200x28\"\nd = 200.0\nbf = 150.0\ntw = 6.35\ntf = 8.0\narea = 35.7\nix = 2543.0\niy = 450.0\nwx = 254.0\nzx = 284.0\n\n[[shape]]\ndesignation = \"CVE250x31\"\nd = 250.0\nbf = 175.0\ntw = 4.75\ntf = 8.0\narea = 39.1\nix = 4608.0\niy = 715.0\nwx = 369.0\nzx = 404.0\n\n[[shape]]\ndesignation = \"CVE250x38\"\nd = 250.0\nbf = 175.0\ntw = 6.35\ntf = 9.5\narea = 47.9\nix = 5463.0\niy = 849.0\nwx = 437.0\nzx = 485.0\n\n[[shape]]\ndesignation = \"CVE300x47\"\nd = 300.0\nbf = 200.0\ntw = 8.0\ntf = 9.5\narea = 60.5\nix = 9499.0\niy = 1268.0\nwx = 633.0\nzx = 710.0\n\n[[shape]]\ndesignation = \"VE150x13\"\nd = 150.0\nbf = 100.0\ntw = 4.75\ntf = 4.75\narea = 16.2\nix = 611.0\niy = 79.0\nwx = 81.0\nzx = 92.0\n\n[[shape]]\ndesignation = \"VE150x18\"\nd = 150.0\nbf = 100.0\ntw = 4.75\ntf = 8.0\narea = 22.4\nix = 903.0\niy = 133.0\nwx = 120.0\nzx = 135.0\n\n[[shape]]\ndesignation = \"VE200x16\"\nd = 200.0\nbf = 125.0\ntw = 4.75\ntf = 4.75\narea = 20.9\nix = 1406.0\niy = 155.0\nwx = 141.0\nzx = 159.0\n\n[[shape]]\ndesignation = \"VE200x25\"\nd = 200.0\nbf = 125.0\ntw = 6.35\ntf = 8.0\narea = 31.7\nix = 2174.0\niy = 261.0\nwx = 217.0\nzx = 246.0\n\n[[shape]]\ndesignation = \"VE250x18\"\nd = 250.0\nbf = 125.0\ntw = 4.75\ntf = 4.75\narea = 23.3\nix = 2336.0\niy = 155.0\nwx = 187.0\nzx = 214.0\n\n[[shape]]\ndesignation = \"VE250x27\"\nd = 250.0\nbf = 125.0\ntw = 6.35\ntf = 8.0\narea = 34.9\nix = 3607.0\niy = 261.0\nwx = 289.0\nzx = 329.0\n\n[[shape]]\ndesignation = \"VE300x26\"\nd = 300.0\nbf = 150.0\ntw = 4.75\ntf = 6.35\narea = 32.7\nix = 5046.0\niy = 357.0\nwx = 336.0\nzx = 378.0\n\n[[shape]]\ndesignation = \"VE300x33\"\nd = 300.0\nbf = 150.0\ntw = 6.35\ntf = 8.0\narea = 42.0\nix = 6329.0\niy = 451.0\nwx = 422.0\nzx = 478.0\n\n[[shape]]\ndesignation = \"VE350x35\"\nd = 350.0\nbf = 175.0\ntw = 4.75\ntf = 8.0\narea = 43.9\nix = 9664.0\niy = 715.0\nwx = 552.0\nzx = 611.0\n\n[[shape]]\ndesignation = \"VE350x43\"\nd = 350.0\nbf = 175.0\ntw = 6.35\ntf = 9.5\narea = 54.3\nix = 11559.0\niy = 849.0\nwx = 661.0\nzx = 740.0\n\n[[shape]]\ndesignation = \"VE400x44\"\nd = 400.0\nbf = 200.0\ntw = 4.75\ntf = 9.5\narea = 56.1\nix = 16679.0\niy = 1267.0\nwx = 834.0\nzx = 914.0\n\n[[shape]]\ndesignation = \"VE400x49\"\nd = 400.0\nbf = 200.0\ntw = 6.35\ntf = 9.5\narea = 62.2\nix = 17416.0\niy = 1267.0\nwx = 871.0\nzx = 972.0\n\n[[shape]]\ndesignation = \"VE450x51\"\nd = 450.0\nbf = 200.0\ntw = 6.35\ntf = 9.5\narea = 65.4\nix = 22673.0\niy = 1268.0\nwx = 1008.0\nzx = 1132.0\n\n[[shape]]\ndesignation = \"VE450x59\"\nd = 450.0\nbf = 250.0\ntw = 6.35\ntf = 9.5\narea = 74.9\nix = 27283.0\niy = 2475.0\nwx = 1213.0\nzx = 1341.0\n\n[[shape]]\ndesignation = \"VE500x61\"\nd = 500.0\nbf = 250.0\ntw = 6.35\ntf = 9.5\narea = 78.0\nix = 34462.0\niy = 2475.0\nwx = 1378.0\nzx = 1532.0\n\n[[shape]]\ndesignation = \"VE500x68\"\nd = 500.0\nbf = 250.0\ntw = 8.0\ntf = 9.5\narea = 86.0\nix = 35993.0\niy = 2476.0\nwx = 1440.0\nzx = 1628.0\n\n[[shape]]\ndesignation = \"VE500x73\"\nd = 500.0\nbf = 250.0\ntw = 6.35\ntf = 12.5\narea = 92.7\nix = 42813.0\niy = 3256.0\nwx = 1713.0\nzx = 1882.0\n\n[[shape]]\ndesignation = \"VE500x79\"\nd = 500.0\nbf = 250.0\ntw = 8.0\ntf = 12.5\narea = 100.5\nix = 44287.0\niy = 3257.0\nwx = 1771.0\nzx = 1975.0\n",
+          "combinations.toml": "# Load combinations of ABNT NBR 8681:2025 (RFC 0007), for the nbr8681 engine. The engine chooses\n# the row of each load case from its nature, category, overrides and the project\'s settings;\n# these are the numbers. Every row gives [normal, special or construction, exceptional].\nformat = 2\nkind = \"combinations\"\nid = \"nbr8681-2025\"\nname = \"ABNT NBR 8681:2025\"\nsource = \"ABNT NBR 8681:2025 Tables 1 to 6 and ABNT NBR 6118:2023 Table 11.1, transcribed for illustration\"\nstatus = \"illustrative\"\nengine = \"nbr8681\"\n\n# Cases without a category: NBR 6118 Table 11.1 (NBR 8681 5.1.4 lets the material standards\n# set their own). ψ0, ψ1, ψ2 of their variable actions.\n[nbr8681.uncategorized]\npermanent = [1.4, 1.3, 1.2]\nvariable = [1.4, 1.2, 1.0]\nfavourable = 1.0\npsi = [0.7, 0.4, 0.3]\n\n# Table 1 (permanent actions considered separately, unfavourable; favourable 1.0), Table 2\n# (grouped) and Table 3 (indirect actions and prestressing, unfavourable and favourable).\n[nbr8681.permanent]\nsteel_and_equipment = [1.25, 1.15, 1.10]\nprecast_timber_industrialized = [1.30, 1.20, 1.15]\ncast = [1.35, 1.25, 1.15]\nindustrialized_in_situ = [1.40, 1.30, 1.20]\ngeneral = [1.50, 1.40, 1.30]\ngrouped = [1.35, 1.25, 1.15]\nfavourable = 1.0\nindirect = [1.2, 1.2, 0.0]\nindirect_favourable = [0.0, 0.0, 0.0]\nprestress = [1.2, 1.2, 1.2]\nprestress_favourable = [0.9, 0.9, 0.9]\n\n# Table 4 (variable actions considered separately) and Table 5 (grouped).\n[nbr8681.variable]\ntruncated = [1.2, 1.1, 1.0]\ntemperature = [1.2, 1.0, 1.0]\nwind = [1.4, 1.2, 1.0]\ngeneral = [1.5, 1.3, 1.0]\ngrouped = [1.5, 1.3, 1.0]\n\n# Table 6: ψ0, ψ1, ψ2 of the categories that have a row (note d: silos and reservoirs), and of\n# wind. A category without a row takes the uncategorized ψ (and a note says so).\n[nbr8681.psi]\nresidential = [0.5, 0.4, 0.3]\ncommercial = [0.7, 0.6, 0.4]\nstorage = [0.8, 0.7, 0.6]\ntemperature = [0.6, 0.5, 0.3]\nsilo_reservoir = [1.0, 1.0, 1.0]\nfootbridge = [0.6, 0.4, 0.3]\nroad_bridge = [0.7, 0.5, 0.3]\nrail_bridge = [1.0, 1.0, 0.6]\ncrane_runway = [1.0, 0.8, 0.5]\nwind = [0.6, 0.3, 0.0]\n",
+          "cs-shapes.toml": "# Welded CS shapes, ABNT NBR 5884, format 2\n# Source: the NBR 5884 series tabulated by Gerdau Acominas in \"Perfis Estruturais - Tabela de\n# comparacao\" (2008), page 2. Generated by tools/catalog_from_pdf.py with\n# tools/catalog_specs/gerdau-comparacao-cs.toml and cross-checked row by row (nominal mass, mass\n# and area, h = d - 2tf, Wx, Wy, rx, ry). Welded: no root radius; J and Iw are computed from the\n# dimensions.\n# Units: d, bf, tw, tf in mm; area in cm2; ix, iy in cm4; wx, zx in cm3.\n\nformat = 2\nname = \"Welded CS shapes (ABNT NBR 5884)\"\nsource = \"ABNT NBR 5884 CS series as tabulated by Gerdau Acominas, Perfis Estruturais - Tabela de comparacao, 2008\"\nstatus = \"official\"\nfamily = \"CS\"\nfabrication = \"welded\"\n\n[[shape]]\ndesignation = \"CS150x25\"\nd = 150.0\nbf = 150.0\ntw = 6.3\ntf = 8.0\narea = 32.4\nix = 1337.0\niy = 450.0\nwx = 178.0\nzx = 199.0\n\n[[shape]]\ndesignation = \"CS150x29\"\nd = 150.0\nbf = 150.0\ntw = 6.3\ntf = 9.5\narea = 36.8\nix = 1527.0\niy = 535.0\nwx = 204.0\nzx = 227.0\n\n[[shape]]\ndesignation = \"CS150x31\"\nd = 150.0\nbf = 150.0\ntw = 8.0\ntf = 9.5\narea = 39.0\nix = 1559.0\niy = 535.0\nwx = 208.0\nzx = 235.0\n\n[[shape]]\ndesignation = \"CS150x37\"\nd = 150.0\nbf = 150.0\ntw = 8.0\ntf = 12.5\narea = 47.5\nix = 1908.0\niy = 704.0\nwx = 254.0\nzx = 289.0\n\n[[shape]]\ndesignation = \"CS150x45\"\nd = 150.0\nbf = 150.0\ntw = 8.0\ntf = 16.0\narea = 57.4\nix = 2274.0\niy = 901.0\nwx = 303.0\nzx = 349.0\n\n[[shape]]\ndesignation = \"CS200x29\"\nd = 200.0\nbf = 200.0\ntw = 6.3\ntf = 6.3\narea = 37.0\nix = 2710.0\niy = 840.0\nwx = 271.0\nzx = 299.0\n\n[[shape]]\ndesignation = \"CS200x34\"\nd = 200.0\nbf = 200.0\ntw = 6.3\ntf = 8.0\narea = 43.6\nix = 3278.0\niy = 1067.0\nwx = 328.0\nzx = 361.0\n\n[[shape]]\ndesignation = \"CS200x39\"\nd = 200.0\nbf = 200.0\ntw = 6.3\ntf = 9.5\narea = 49.4\nix = 3762.0\niy = 1267.0\nwx = 376.0\nzx = 414.0\n\n[[shape]]\ndesignation = \"CS200x41\"\nd = 200.0\nbf = 200.0\ntw = 8.0\ntf = 9.5\narea = 52.5\nix = 3846.0\niy = 1267.0\nwx = 385.0\nzx = 427.0\n\n[[shape]]\ndesignation = \"CS200x50\"\nd = 200.0\nbf = 200.0\ntw = 8.0\ntf = 12.5\narea = 64.0\nix = 4758.0\niy = 1667.0\nwx = 476.0\nzx = 530.0\n\n[[shape]]\ndesignation = \"CS200x61\"\nd = 200.0\nbf = 200.0\ntw = 8.0\ntf = 16.0\narea = 77.4\nix = 5747.0\niy = 2134.0\nwx = 575.0\nzx = 645.0\n\n[[shape]]\ndesignation = \"CS250x43\"\nd = 250.0\nbf = 250.0\ntw = 6.3\ntf = 8.0\narea = 54.7\nix = 6531.0\niy = 2084.0\nwx = 522.0\nzx = 570.0\n\n[[shape]]\ndesignation = \"CS250x49\"\nd = 250.0\nbf = 250.0\ntw = 6.3\ntf = 9.5\narea = 62.1\nix = 7519.0\niy = 2474.0\nwx = 602.0\nzx = 655.0\n\n[[shape]]\ndesignation = \"CS250x52\"\nd = 250.0\nbf = 250.0\ntw = 8.0\ntf = 9.5\narea = 66.0\nix = 7694.0\niy = 2475.0\nwx = 616.0\nzx = 678.0\n\n[[shape]]\ndesignation = \"CS250x63\"\nd = 250.0\nbf = 250.0\ntw = 8.0\ntf = 12.5\narea = 80.5\nix = 9581.0\niy = 3256.0\nwx = 766.0\nzx = 843.0\n\n[[shape]]\ndesignation = \"CS250x66\"\nd = 250.0\nbf = 250.0\ntw = 9.5\ntf = 12.5\narea = 83.9\nix = 9723.0\niy = 3257.0\nwx = 778.0\nzx = 862.0\n\n[[shape]]\ndesignation = \"CS250x76\"\nd = 250.0\nbf = 250.0\ntw = 8.0\ntf = 16.0\narea = 97.4\nix = 11659.0\niy = 4168.0\nwx = 933.0\nzx = 1031.0\n\n[[shape]]\ndesignation = \"CS250x79\"\nd = 250.0\nbf = 250.0\ntw = 9.5\ntf = 16.0\narea = 100.7\nix = 11788.0\niy = 4168.0\nwx = 943.0\nzx = 1049.0\n\n[[shape]]\ndesignation = \"CS250x84\"\nd = 250.0\nbf = 250.0\ntw = 12.5\ntf = 16.0\narea = 107.3\nix = 12047.0\niy = 4170.0\nwx = 964.0\nzx = 1085.0\n\n[[shape]]\ndesignation = \"CS250x90\"\nd = 250.0\nbf = 250.0\ntw = 9.5\ntf = 19.0\narea = 115.1\nix = 13456.0\niy = 4949.0\nwx = 1076.0\nzx = 1204.0\n\n[[shape]]\ndesignation = \"CS250x95\"\nd = 250.0\nbf = 250.0\ntw = 12.5\ntf = 19.0\narea = 121.5\nix = 13694.0\niy = 4951.0\nwx = 1096.0\nzx = 1238.0\n\n[[shape]]\ndesignation = \"CS250x108\"\nd = 250.0\nbf = 250.0\ntw = 12.5\ntf = 22.4\narea = 137.7\nix = 15451.0\niy = 5837.0\nwx = 1236.0\nzx = 1406.0\n\n[[shape]]\ndesignation = \"CS300x62\"\nd = 300.0\nbf = 300.0\ntw = 8.0\ntf = 9.5\narea = 79.5\nix = 13509.0\niy = 4276.0\nwx = 901.0\nzx = 986.0\n\n[[shape]]\ndesignation = \"CS300x76\"\nd = 300.0\nbf = 300.0\ntw = 8.0\ntf = 12.5\narea = 97.0\nix = 16894.0\niy = 5626.0\nwx = 1126.0\nzx = 1229.0\n\n[[shape]]\ndesignation = \"CS300x92\"\nd = 300.0\nbf = 300.0\ntw = 8.0\ntf = 16.0\narea = 117.4\nix = 20661.0\niy = 7201.0\nwx = 1377.0\nzx = 1507.0\n\n[[shape]]\ndesignation = \"CS300x95\"\nd = 300.0\nbf = 300.0\ntw = 9.5\ntf = 16.0\narea = 121.5\nix = 20902.0\niy = 7202.0\nwx = 1393.0\nzx = 1534.0\n\n[[shape]]\ndesignation = \"CS300x102\"\nd = 300.0\nbf = 300.0\ntw = 12.5\ntf = 16.0\narea = 129.5\nix = 21383.0\niy = 7204.0\nwx = 1426.0\nzx = 1588.0\n\n[[shape]]\ndesignation = \"CS300x109\"\nd = 300.0\nbf = 300.0\ntw = 9.5\ntf = 19.0\narea = 138.9\nix = 23962.0\niy = 8552.0\nwx = 1597.0\nzx = 1765.0\n\n[[shape]]\ndesignation = \"CS300x115\"\nd = 300.0\nbf = 300.0\ntw = 12.5\ntf = 19.0\narea = 146.8\nix = 24412.0\niy = 8554.0\nwx = 1627.0\nzx = 1816.0\n\n[[shape]]\ndesignation = \"CS300x122\"\nd = 300.0\nbf = 300.0\ntw = 16.0\ntf = 19.0\narea = 155.9\nix = 24936.0\niy = 8559.0\nwx = 1662.0\nzx = 1876.0\n\n[[shape]]\ndesignation = \"CS300x131\"\nd = 300.0\nbf = 300.0\ntw = 12.5\ntf = 22.4\narea = 166.3\nix = 27680.0\niy = 10084.0\nwx = 1845.0\nzx = 2069.0\n\n[[shape]]\ndesignation = \"CS300x138\"\nd = 300.0\nbf = 300.0\ntw = 16.0\ntf = 22.4\narea = 175.2\nix = 28165.0\niy = 10089.0\nwx = 1878.0\nzx = 2126.0\n\n[[shape]]\ndesignation = \"CS300x149\"\nd = 300.0\nbf = 300.0\ntw = 16.0\ntf = 25.0\narea = 190.0\nix = 30521.0\niy = 11259.0\nwx = 2035.0\nzx = 2313.0\n\n[[shape]]\ndesignation = \"CS350x89\"\nd = 350.0\nbf = 350.0\ntw = 8.0\ntf = 12.5\narea = 113.5\nix = 27217.0\niy = 8934.0\nwx = 1555.0\nzx = 1688.0\n\n[[shape]]\ndesignation = \"CS350x93\"\nd = 350.0\nbf = 350.0\ntw = 9.5\ntf = 12.5\narea = 118.4\nix = 27646.0\niy = 8935.0\nwx = 1580.0\nzx = 1727.0\n\n[[shape]]\ndesignation = \"CS350x108\"\nd = 350.0\nbf = 350.0\ntw = 8.0\ntf = 16.0\narea = 137.4\nix = 33403.0\niy = 11435.0\nwx = 1909.0\nzx = 2073.0\n\n[[shape]]\ndesignation = \"CS350x112\"\nd = 350.0\nbf = 350.0\ntw = 9.5\ntf = 16.0\narea = 142.2\nix = 33805.0\niy = 11436.0\nwx = 1932.0\nzx = 2111.0\n\n[[shape]]\ndesignation = \"CS350x119\"\nd = 350.0\nbf = 350.0\ntw = 12.5\ntf = 16.0\narea = 151.8\nix = 34609.0\niy = 11439.0\nwx = 1978.0\nzx = 2186.0\n",
+          "cvs-shapes.toml": "# Welded CVS shapes, ABNT NBR 5884, format 2\n# Source: the NBR 5884 series tabulated by Gerdau Acominas in \"Perfis Estruturais - Tabela de\n# comparacao\" (2008), page 2. Generated by tools/catalog_from_pdf.py with\n# tools/catalog_specs/gerdau-comparacao-cvs.toml and cross-checked row by row (nominal mass, mass\n# and area, h = d - 2tf, Wx, Wy, rx, ry). Welded: no root radius; J and Iw are computed from the\n# dimensions.\n# Units: d, bf, tw, tf in mm; area in cm2; ix, iy in cm4; wx, zx in cm3.\n\nformat = 2\nname = \"Welded CVS shapes (ABNT NBR 5884)\"\nsource = \"ABNT NBR 5884 CVS series as tabulated by Gerdau Acominas, Perfis Estruturais - Tabela de comparacao, 2008\"\nstatus = \"official\"\nfamily = \"CVS\"\nfabrication = \"welded\"\n\n[[shape]]\ndesignation = \"CVS150x15\"\nd = 150.0\nbf = 100.0\ntw = 4.75\ntf = 6.3\narea = 19.1\nix = 754.0\niy = 105.0\nwx = 100.0\nzx = 113.0\n\n[[shape]]\ndesignation = \"CVS150x18\"\nd = 150.0\nbf = 100.0\ntw = 4.75\ntf = 8.0\narea = 22.4\nix = 903.0\niy = 133.0\nwx = 120.0\nzx = 135.0\n\n[[shape]]\ndesignation = \"CVS150x20\"\nd = 150.0\nbf = 100.0\ntw = 4.75\ntf = 9.5\narea = 25.2\nix = 1028.0\niy = 158.0\nwx = 137.0\nzx = 154.0\n\n[[shape]]\ndesignation = \"CVS150x22\"\nd = 150.0\nbf = 120.0\ntw = 6.3\ntf = 8.0\narea = 27.6\nix = 1095.0\niy = 231.0\nwx = 146.0\nzx = 165.0\n\n[[shape]]\ndesignation = \"CVS150x24\"\nd = 150.0\nbf = 120.0\ntw = 6.3\ntf = 9.5\narea = 31.1\nix = 1245.0\niy = 274.0\nwx = 166.0\nzx = 187.0\n\n[[shape]]\ndesignation = \"CVS200x21\"\nd = 200.0\nbf = 140.0\ntw = 4.75\ntf = 6.3\narea = 26.5\nix = 1916.0\niy = 288.0\nwx = 192.0\nzx = 213.0\n\n[[shape]]\ndesignation = \"CVS200x24\"\nd = 200.0\nbf = 140.0\ntw = 4.75\ntf = 8.0\narea = 31.1\nix = 2312.0\niy = 366.0\nwx = 231.0\nzx = 255.0\n\n[[shape]]\ndesignation = \"CVS200x27\"\nd = 200.0\nbf = 140.0\ntw = 6.3\ntf = 8.0\narea = 34.0\nix = 2393.0\niy = 366.0\nwx = 239.0\nzx = 268.0\n\n[[shape]]\ndesignation = \"CVS200x28\"\nd = 200.0\nbf = 140.0\ntw = 4.75\ntf = 9.5\narea = 35.2\nix = 2650.0\niy = 435.0\nwx = 265.0\nzx = 292.0\n\n[[shape]]\ndesignation = \"CVS200x30\"\nd = 200.0\nbf = 140.0\ntw = 6.3\ntf = 9.5\narea = 38.0\nix = 2727.0\niy = 435.0\nwx = 273.0\nzx = 305.0\n\n[[shape]]\ndesignation = \"CVS200x36\"\nd = 200.0\nbf = 140.0\ntw = 6.3\ntf = 12.5\narea = 46.0\nix = 3362.0\niy = 572.0\nwx = 336.0\nzx = 376.0\n\n[[shape]]\ndesignation = \"CVS200x38\"\nd = 200.0\nbf = 140.0\ntw = 8.0\ntf = 12.5\narea = 49.0\nix = 3438.0\niy = 572.0\nwx = 344.0\nzx = 389.0\n\n[[shape]]\ndesignation = \"CVS200x46\"\nd = 200.0\nbf = 140.0\ntw = 8.0\ntf = 16.0\narea = 58.2\nix = 4118.0\niy = 732.0\nwx = 412.0\nzx = 469.0\n\n[[shape]]\ndesignation = \"CVS250x30\"\nd = 250.0\nbf = 170.0\ntw = 4.75\ntf = 8.0\narea = 38.3\nix = 4491.0\niy = 655.0\nwx = 359.0\nzx = 394.0\n\n[[shape]]\ndesignation = \"CVS250x33\"\nd = 250.0\nbf = 170.0\ntw = 6.3\ntf = 8.0\narea = 41.9\nix = 4656.0\niy = 656.0\nwx = 373.0\nzx = 415.0\n\n[[shape]]\ndesignation = \"CVS250x40\"\nd = 250.0\nbf = 170.0\ntw = 8.0\ntf = 9.5\narea = 50.8\nix = 5495.0\niy = 779.0\nwx = 440.0\nzx = 495.0\n\n[[shape]]\ndesignation = \"CVS250x47\"\nd = 250.0\nbf = 170.0\ntw = 8.0\ntf = 12.5\narea = 60.5\nix = 6758.0\niy = 1025.0\nwx = 541.0\nzx = 606.0\n\n[[shape]]\ndesignation = \"CVS250x56\"\nd = 250.0\nbf = 170.0\ntw = 8.0\ntf = 16.0\narea = 71.8\nix = 8149.0\niy = 1311.0\nwx = 652.0\nzx = 732.0\n\n[[shape]]\ndesignation = \"CVS250x64\"\nd = 250.0\nbf = 170.0\ntw = 12.5\ntf = 16.0\narea = 81.7\nix = 8538.0\niy = 1314.0\nwx = 683.0\nzx = 785.0\n\n[[shape]]\ndesignation = \"CVS250x72\"\nd = 250.0\nbf = 170.0\ntw = 12.5\ntf = 19.0\narea = 91.1\nix = 9630.0\niy = 1559.0\nwx = 770.0\nzx = 887.0\n\n[[shape]]\ndesignation = \"CVS300x47\"\nd = 300.0\nbf = 200.0\ntw = 8.0\ntf = 9.5\narea = 60.5\nix = 9499.0\niy = 1268.0\nwx = 633.0\nzx = 710.0\n\n[[shape]]\ndesignation = \"CVS300x55\"\nd = 300.0\nbf = 250.0\ntw = 8.0\ntf = 9.5\narea = 70.0\nix = 11504.0\niy = 2475.0\nwx = 767.0\nzx = 848.0\n\n[[shape]]\ndesignation = \"CVS300x57\"\nd = 300.0\nbf = 200.0\ntw = 8.0\ntf = 12.5\narea = 72.0\nix = 11725.0\niy = 1668.0\nwx = 782.0\nzx = 870.0\n\n[[shape]]\ndesignation = \"CVS300x66\"\nd = 300.0\nbf = 250.0\ntw = 8.0\ntf = 12.5\narea = 84.5\nix = 14310.0\niy = 3256.0\nwx = 954.0\nzx = 1050.0\n\n[[shape]]\ndesignation = \"CVS300x67\"\nd = 300.0\nbf = 200.0\ntw = 8.0\ntf = 16.0\narea = 85.4\nix = 14202.0\niy = 2134.0\nwx = 947.0\nzx = 1052.0\n\n[[shape]]\ndesignation = \"CVS300x70\"\nd = 300.0\nbf = 200.0\ntw = 9.5\ntf = 16.0\narea = 89.5\nix = 14442.0\niy = 2135.0\nwx = 963.0\nzx = 1079.0\n\n[[shape]]\ndesignation = \"CVS300x79\"\nd = 300.0\nbf = 200.0\ntw = 9.5\ntf = 19.0\narea = 100.9\nix = 16449.0\niy = 2535.0\nwx = 1097.0\nzx = 1231.0\n\n[[shape]]\ndesignation = \"CVS300x80\"\nd = 300.0\nbf = 250.0\ntw = 8.0\ntf = 16.0\narea = 101.4\nix = 17432.0\niy = 4168.0\nwx = 1162.0\nzx = 1280.0\n\n[[shape]]\ndesignation = \"CVS300x83\"\nd = 300.0\nbf = 250.0\ntw = 9.5\ntf = 16.0\narea = 105.5\nix = 17672.0\niy = 4169.0\nwx = 1178.0\nzx = 1307.0\n\n[[shape]]\ndesignation = \"CVS300x85\"\nd = 300.0\nbf = 200.0\ntw = 12.5\ntf = 19.0\narea = 108.8\nix = 16899.0\niy = 2538.0\nwx = 1127.0\nzx = 1282.0\n\n[[shape]]\ndesignation = \"CVS300x94\"\nd = 300.0\nbf = 250.0\ntw = 9.5\ntf = 19.0\narea = 119.9\nix = 20206.0\niy = 4950.0\nwx = 1347.0\nzx = 1498.0\n\n[[shape]]\ndesignation = \"CVS300x95\"\nd = 300.0\nbf = 200.0\ntw = 12.5\ntf = 22.4\narea = 121.5\nix = 19031.0\niy = 2991.0\nwx = 1269.0\nzx = 1447.0\n\n[[shape]]\ndesignation = \"CVS300x100\"\nd = 300.0\nbf = 250.0\ntw = 12.5\ntf = 19.0\narea = 127.8\nix = 20655.0\niy = 4952.0\nwx = 1377.0\nzx = 1549.0\n\n[[shape]]\ndesignation = \"CVS300x113\"\nd = 300.0\nbf = 250.0\ntw = 12.5\ntf = 22.4\narea = 143.9\nix = 23355.0\niy = 5837.0\nwx = 1557.0\nzx = 1758.0\n\n[[shape]]\ndesignation = \"CVS350x73\"\nd = 350.0\nbf = 250.0\ntw = 9.5\ntf = 12.5\narea = 93.4\nix = 20524.0\niy = 3258.0\nwx = 1173.0\nzx = 1306.0\n\n[[shape]]\ndesignation = \"CVS350x87\"\nd = 350.0\nbf = 250.0\ntw = 9.5\ntf = 16.0\narea = 110.2\nix = 24874.0\niy = 4169.0\nwx = 1421.0\nzx = 1576.0\n\n[[shape]]\ndesignation = \"CVS350x98\"\nd = 350.0\nbf = 250.0\ntw = 9.5\ntf = 19.0\narea = 124.6\nix = 28454.0\niy = 4950.0\nwx = 1626.0\nzx = 1803.0\n\n[[shape]]\ndesignation = \"CVS350x105\"\nd = 350.0\nbf = 250.0\ntw = 12.5\ntf = 19.0\narea = 134.0\nix = 29213.0\niy = 4953.0\nwx = 1669.0\nzx = 1876.0\n\n[[shape]]\ndesignation = \"CVS350x118\"\nd = 350.0\nbf = 250.0\ntw = 12.5\ntf = 22.4\narea = 150.2\nix = 33058.0\niy = 5838.0\nwx = 1889.0\nzx = 2126.0\n\n[[shape]]\ndesignation = \"CVS350x128\"\nd = 350.0\nbf = 250.0\ntw = 12.5\ntf = 25.0\narea = 162.5\nix = 35885.0\niy = 6515.0\nwx = 2051.0\nzx = 2313.0\n\n[[shape]]\ndesignation = \"CVS350x136\"\nd = 350.0\nbf = 250.0\ntw = 16.0\ntf = 25.0\narea = 173.0\nix = 36673.0\niy = 6521.0\nwx = 2096.0\nzx = 2391.0\n\n[[shape]]\ndesignation = \"CVS400x82\"\nd = 400.0\nbf = 300.0\ntw = 8.0\ntf = 12.5\narea = 105.0\nix = 31680.0\niy = 5627.0\nwx = 1584.0\nzx = 1734.0\n\n[[shape]]\ndesignation = \"CVS400x87\"\nd = 400.0\nbf = 300.0\ntw = 9.5\ntf = 12.5\narea = 110.6\nix = 32339.0\niy = 5628.0\nwx = 1617.0\nzx = 1787.0\n",
+          "detailing-inch.toml": "# Detailing defaults for inch bolts (RFC 0010 §5): what the component panel proposes. The\n# minimum distances remain the codes\' (NBR 8800 Table 14 and 6.3.9, AISC 360 J3.3-J3.5).\nformat = 2\nkind = \"detailing\"\nid = \"inch\"\nname = \"Detailing defaults, inch bolts\"\nsource = \"Usual shop practice for inch bolts (3\\\" pitch, 3 1/2\\\" and 5 1/2\\\" end plate gauges, workable angle gauges), transcribed for illustration; to be reviewed by a practising detailer\"\nstatus = \"illustrative\"\n\n[rules]\nfirst_hole = 76.2\ntop_clearance = 10.0\nend_clearance = 12.0\ncope_horizontal = 12.0\ncope_vertical = 6.0\ncope_round = 5.0\ncope_radius = 13.0\naccess_length_tw = 1.5\naccess_length = 38.0\naccess_height = 19.0\naccess_radius = 10.0\n# Defaults of what a connection may set: splice gap, anchor embedment (in diameters), lever of\n# a shear tab or clip angle; hole clearance of the net sections in preliminary design.\nsplice_gap = 10.0\nembedment_diameters = 12.0\nlever = 50.0\nhole_clearance = 2.0\n\n# d, pitch, minimum and default edge, end plate gauge, plate, clip angle (mm)\n[[size]]\nd = 12.7\npitch = 50.0\nedge_min = 19.0\nedge = 25.0\ngauge = 76.0\nplate = 6.35\nangle_leg = 63.5\nangle_t = 6.35\n\n[[size]]\nd = 15.875\npitch = 50.0\nedge_min = 22.0\nedge = 30.0\ngauge = 90.0\nplate = 8.0\nangle_leg = 76.2\nangle_t = 6.35\n\n[[size]]\nd = 19.05\npitch = 75.0\nedge_min = 26.0\nedge = 35.0\ngauge = 90.0\nplate = 9.5\nangle_leg = 101.6\nangle_t = 9.5\n\n[[size]]\nd = 22.225\npitch = 75.0\nedge_min = 29.0\nedge = 40.0\ngauge = 140.0\nplate = 12.5\nangle_leg = 101.6\nangle_t = 12.7\n\n[[size]]\nd = 25.4\npitch = 75.0\nedge_min = 32.0\nedge = 45.0\ngauge = 140.0\nplate = 16.0\nangle_leg = 127.0\nangle_t = 12.7\n\n# leg, gauge from the heel, largest bolt (mm)\n[[angle]]\nleg = 50.8\ngauge = 28.0\nmax_bolt = 12.7\n\n[[angle]]\nleg = 63.5\ngauge = 35.0\nmax_bolt = 15.875\n\n[[angle]]\nleg = 76.2\ngauge = 45.0\nmax_bolt = 19.05\n\n[[angle]]\nleg = 88.9\ngauge = 50.0\nmax_bolt = 22.225\n\n[[angle]]\nleg = 101.6\ngauge = 64.0\nmax_bolt = 25.4\n\n[[angle]]\nleg = 127.0\ngauge = 76.0\nmax_bolt = 25.4\n\n[[angle]]\nleg = 152.4\ngauge = 89.0\nmax_bolt = 25.4\n",
+          "detailing-metric.toml": "# Detailing defaults for metric bolts (RFC 0010 §5): what the component panel proposes. The\n# minimum distances remain the codes\' (EN 1993-1-8 Table 3.3, NBR 8800 Table 14, IS 800 10.2).\nformat = 2\nkind = \"detailing\"\nid = \"metric\"\nname = \"Detailing defaults, metric bolts\"\nsource = \"Usual shop practice for metric bolts (pitches of 50-80 mm, end plate gauges of 90-140 mm, workable angle gauges), transcribed for illustration; to be reviewed by a practising detailer\"\nstatus = \"illustrative\"\n\n[rules]\nfirst_hole = 75.0\ntop_clearance = 10.0\nend_clearance = 12.0\ncope_horizontal = 12.0\ncope_vertical = 6.0\ncope_round = 5.0\ncope_radius = 13.0\naccess_length_tw = 1.5\naccess_length = 38.0\naccess_height = 19.0\naccess_radius = 10.0\n# Defaults of what a connection may set: splice gap, anchor embedment (in diameters), lever of\n# a shear tab or clip angle; hole clearance of the net sections in preliminary design.\nsplice_gap = 10.0\nembedment_diameters = 12.0\nlever = 50.0\nhole_clearance = 2.0\n\n[[size]]\nd = 12.0\npitch = 40.0\nedge_min = 18.0\nedge = 25.0\ngauge = 70.0\nplate = 6.3\nangle_leg = 60.0\nangle_t = 6.0\n\n[[size]]\nd = 16.0\npitch = 50.0\nedge_min = 22.0\nedge = 30.0\ngauge = 90.0\nplate = 8.0\nangle_leg = 75.0\nangle_t = 8.0\n\n[[size]]\nd = 20.0\npitch = 70.0\nedge_min = 27.0\nedge = 35.0\ngauge = 100.0\nplate = 10.0\nangle_leg = 100.0\nangle_t = 10.0\n\n[[size]]\nd = 22.0\npitch = 70.0\nedge_min = 29.0\nedge = 40.0\ngauge = 120.0\nplate = 12.5\nangle_leg = 100.0\nangle_t = 10.0\n\n[[size]]\nd = 24.0\npitch = 80.0\nedge_min = 31.0\nedge = 45.0\ngauge = 140.0\nplate = 16.0\nangle_leg = 120.0\nangle_t = 12.0\n\n[[size]]\nd = 27.0\npitch = 90.0\nedge_min = 35.0\nedge = 50.0\ngauge = 140.0\nplate = 19.0\nangle_leg = 150.0\nangle_t = 15.0\n\n[[angle]]\nleg = 50.0\ngauge = 28.0\nmax_bolt = 12.0\n\n[[angle]]\nleg = 60.0\ngauge = 35.0\nmax_bolt = 16.0\n\n[[angle]]\nleg = 75.0\ngauge = 45.0\nmax_bolt = 20.0\n\n[[angle]]\nleg = 90.0\ngauge = 50.0\nmax_bolt = 22.0\n\n[[angle]]\nleg = 100.0\ngauge = 64.0\nmax_bolt = 24.0\n\n[[angle]]\nleg = 120.0\ngauge = 76.0\nmax_bolt = 24.0\n\n[[angle]]\nleg = 150.0\ngauge = 89.0\nmax_bolt = 27.0\n",
+          "environment.toml": "# The Brazilian environment: ABNT standards (RFC 0014). Every value here was a constant of\n# `app_api::workspace` before; the libraries are the shipped catalogs, transcribed for\n# illustration.\nformat = 1\nid = \"brazil\"\naliases = [\"br-abnt\"]\nversion = 1\norder = 10\ntitle = \"Brazil — ABNT\"\ndescription = \"NBR 8800 (steel), NBR 6118 (concrete), NBR 8681 combinations, SI/MKS units, W shapes.\"\nunits = \"si-kn\"\nlocale = \"pt-BR\"\nsource = \"Shipped with StructureCraft\"\nstatus = \"illustrative\"\n\n[translations.pt-BR]\ntitle = \"Brasil — ABNT\"\ndescription = \"NBR 8800 (aço), NBR 6118 (concreto), combinações NBR 8681, unidades SI/MKS, perfis W.\"\n\n[codes]\nsteel = \"nbr8800:2008\"\nconcrete = \"nbr6118:2023\"\nplanned = [\"NBR 14762\", \"NBR 7190\", \"NBR 6122\"]\n\n# γa1 of NBR 8800 Table 3 (normal combinations).\n[codes.parameters.\"nbr8800:2008\"]\ngamma_a1 = 1.10\n\n[combinations]\nengine = \"nbr8681\"\nname = \"ABNT NBR 8681\"\nfile = \"combinations.toml\"\n\n# The grades and classes, the first of each list the default, are the materials library;\n# here only the reinforcing steel of the region\'s concrete code.\n[materials]\nrebar = \"CA-50\"\n\n[libraries]\nmaterials = \"materials.toml\"\nholes = \"holes.toml\"\nprofiles = [\"w-shapes.toml\", \"cvs-shapes.toml\", \"cs-shapes.toml\", \"ce-shapes.toml\",\n            \"i-shapes.toml\", \"vs-shapes.toml\"]\n# Only the designations of these series are offered (W takes W250x25.3, not WT).\nprofile_series = [\"W\", \"HP\", \"CVS\", \"CS\", \"VS\", \"CE\", \"CVE\", \"VE\", \"I\"]\nplates = \"plates.toml\"\nbolts = \"bolts.toml\"\npanels = \"panels.toml\"\nrebar = \"rebar.toml\"\nmesh = \"mesh.toml\"\ndetailing = [\"detailing-inch.toml\", \"detailing-metric.toml\"]\n\n[marks]\nbeam = \"V\"\ncolumn = \"P\"\nbrace = \"CV\"\n\n[detailing]\nweld_symbols = \"aws\"\n# Inch bolts in Brazilian civil construction (RFC 0010 §1); a project can change it.\nbolt_system = \"inch\"\n\n# The building window\'s choices: a list left out hides its field.\n[building]\noccupancies = [\"residential\", \"office\", \"commercial\", \"industrial\", \"warehouse\", \"parking\", \"school\", \"hospital\", \"assembly\"]\ncorrosivity = [\"C1\", \"C2\", \"C3\", \"C4\", \"C5\", \"CX\"]\nprotection = [\"none\", \"paint\", \"galvanized\", \"duplex\"]\nfire_resistance = [0, 30, 60, 90, 120, 180]\n# NBR 6118 Table 6.1 (CAA I to IV), NBR 6123 terrain categories I to V and classes A to C,\n# NBR 15421 seismic zones 0 to 4\nexposure_classes = [1, 2, 3, 4]\nwind_terrain = [1, 2, 3, 4, 5]\nwind_classes = [\"A\", \"B\", \"C\"]\nseismic_zones = [0, 1, 2, 3, 4]\n",
+          "holes.toml": "# Bolt hole sizes of ABNT NBR 8800:2008 Table 12: the clearance added to the bolt diameter for a\n# standard hole, an oversized one and the length of a short slot, by diameter range.\nformat = 2\nkind = \"holes\"\nid = \"nbr8800\"\nname = \"ABNT NBR 8800:2008 Table 12\"\nsource = \"ABNT NBR 8800:2008 Table 12, transcribed for illustration; check it against the standard before fabrication\"\nstatus = \"illustrative\"\n# A long slot is 2.5 d.\nlong_slot = 2.5\nround_mm = false\n\n# Metric bolts, clearances in mm, by diameter (mm).\n\n[[metric]]\nup_to = 24.0\nstandard = 1.5\noversized = 5.0\nshort_slot = 6.0\n\n[[metric]]\nup_to = 27.0\nstandard = 1.5\noversized = 6.0\nshort_slot = 8.0\n\n[[metric]]\nstandard = 1.5\noversized = 8.0\nshort_slot = 9.5\n\n# Inch bolts (AISC 360 Table J3.3, which NBR 8800 Table 12 repeats), clearances in inches.\n[[inch]]\nup_to = 0.875\nstandard = 0.0625\noversized = 0.1875\nshort_slot = 0.25\n\n[[inch]]\nup_to = 1.0\nstandard = 0.125\noversized = 0.25\nshort_slot = 0.3125\n\n[[inch]]\nstandard = 0.125\noversized = 0.3125\nshort_slot = 0.375\n",
+          "i-shapes.toml": "# American standard I shapes, tapered flanges (S series, metric designations), format 2\n# Source: Gerdau Acominas, \"Perfis Estruturais - Tabela de comparacao\" (2008), page 1, which lists\n# them with their substitutes: rows marked \"produced in Brazil\" are the ones still made there (2008);\n# the others are kept for checking existing structures. Generated by tools/catalog_from_pdf.py with\n# tools/catalog_specs/gerdau-comparacao-i.toml and cross-checked row by row (nominal mass, mass and\n# area, h = d - 2tf, Wx, Wy, rx, ry).\n# The flanges are tapered (16.67 %, flange_slope): tf is the mean flange thickness, as in the\n# table, and the properties are the table\'s (a parallel-flange model of the dimensions gives an Iy\n# 13 to 22 % too high). Iw = Iy.(d - tf)2/4 with the table\'s Iy; J from the plates with the mean\n# tf. The design checks treat the section as an I with the mean tf.\n# Units: d, bf, tw, tf in mm; area in cm2; ix, iy in cm4; wx, zx in cm3.\n\nformat = 2\nname = \"American standard I shapes (tapered flanges)\"\nsource = \"American standard I shapes (S series, metric designations) as tabulated by Gerdau Acominas, Perfis Estruturais - Tabela de comparacao, 2008\"\nstatus = \"official\"\nfamily = \"I\"\nflange_slope = 16.67\n\n[[shape]]  # produced in Brazil\ndesignation = \"I127x14.8\"\nd = 127.0\nbf = 76.3\ntw = 5.33\ntf = 8.28\narea = 18.8\nix = 511.0\niy = 50.2\nwx = 80.0\nzx = 91.0\n\n[[shape]]  # produced in Brazil\ndesignation = \"I127x18.2\"\nd = 127.0\nbf = 79.7\ntw = 8.81\ntf = 8.28\narea = 23.2\nix = 570.0\niy = 58.6\nwx = 90.0\nzx = 105.0\n\n[[shape]]  # produced in Brazil\ndesignation = \"I127x22\"\nd = 127.0\nbf = 83.4\ntw = 12.5\ntf = 8.28\narea = 28.0\nix = 634.0\niy = 69.1\nwx = 100.0\nzx = 120.0\n\n[[shape]]  # produced in Brazil\ndesignation = \"I152x18.5\"\nd = 152.0\nbf = 84.6\ntw = 5.84\ntf = 9.12\narea = 23.6\nix = 919.0\niy = 75.7\nwx = 121.0\nzx = 136.0\n\n[[shape]]  # produced in Brazil\ndesignation = \"I152x22\"\nd = 152.0\nbf = 87.5\ntw = 8.71\ntf = 9.12\narea = 28.0\nix = 1003.0\niy = 84.9\nwx = 132.0\nzx = 153.0\n\n[[shape]]  # produced in Brazil\ndesignation = \"I152x25.7\"\nd = 152.0\nbf = 90.6\ntw = 11.81\ntf = 9.12\narea = 32.7\nix = 1095.0\niy = 96.2\nwx = 144.0\nzx = 171.0\n\n[[shape]]\ndesignation = \"I203x27.3\"\nd = 203.0\nbf = 101.6\ntw = 6.86\ntf = 11.0\narea = 34.8\nix = 2400.0\niy = 155.1\nwx = 236.0\nzx = 271.0\n\n[[shape]]\ndesignation = \"I203x30.5\"\nd = 203.0\nbf = 103.6\ntw = 8.86\ntf = 11.0\narea = 38.9\nix = 2540.0\niy = 165.9\nwx = 250.0\nzx = 291.0\n\n[[shape]]\ndesignation = \"I203x34.3\"\nd = 203.0\nbf = 105.9\ntw = 11.2\ntf = 11.0\narea = 43.7\nix = 2700.0\niy = 179.4\nwx = 266.0\nzx = 315.0\n\n[[shape]]\ndesignation = \"I203x38\"\nd = 203.0\nbf = 108.3\ntw = 13.5\ntf = 11.0\narea = 48.3\nix = 2860.0\niy = 194.0\nwx = 282.0\nzx = 339.0\n\n[[shape]]\ndesignation = \"I254x37.8\"\nd = 254.0\nbf = 118.4\ntw = 7.87\ntf = 13.0\narea = 48.1\nix = 5140.0\niy = 282.0\nwx = 405.0\nzx = 473.0\n\n[[shape]]\ndesignation = \"I254x44.7\"\nd = 254.0\nbf = 121.8\ntw = 11.4\ntf = 13.0\narea = 56.9\nix = 5610.0\niy = 312.0\nwx = 442.0\nzx = 530.0\n\n[[shape]]\ndesignation = \"I254x52.1\"\nd = 254.0\nbf = 125.6\ntw = 15.1\ntf = 13.0\narea = 66.4\nix = 6120.0\niy = 348.0\nwx = 482.0\nzx = 590.0\n\n[[shape]]\ndesignation = \"I254x59.6\"\nd = 254.0\nbf = 129.3\ntw = 19.8\ntf = 13.0\narea = 75.9\nix = 6630.0\niy = 389.0\nwx = 522.0\nzx = 662.0\n\n[[shape]]\ndesignation = \"I305x60.6\"\nd = 305.0\nbf = 133.4\ntw = 11.7\ntf = 17.0\narea = 77.3\nix = 11330.0\niy = 569.0\nwx = 743.0\nzx = 868.0\n\n[[shape]]\ndesignation = \"I305x67\"\nd = 305.0\nbf = 136.0\ntw = 14.4\ntf = 17.0\narea = 85.4\nix = 11960.0\niy = 603.0\nwx = 784.0\nzx = 930.0\n\n[[shape]]\ndesignation = \"I305x74.4\"\nd = 305.0\nbf = 139.1\ntw = 17.4\ntf = 17.0\narea = 94.8\nix = 12690.0\niy = 654.0\nwx = 832.0\nzx = 1001.0\n\n[[shape]]\ndesignation = \"I305x81.9\"\nd = 305.0\nbf = 142.2\ntw = 20.6\ntf = 17.0\narea = 104.3\nix = 13430.0\niy = 709.0\nwx = 881.0\nzx = 1074.0\n\n[[shape]]\ndesignation = \"I381x63.3\"\nd = 381.0\nbf = 139.7\ntw = 10.4\ntf = 16.0\narea = 80.6\nix = 18580.0\niy = 598.0\nwx = 975.0\nzx = 1133.0\n\n[[shape]]\ndesignation = \"I381x66.5\"\nd = 381.0\nbf = 140.8\ntw = 11.5\ntf = 16.0\narea = 84.7\nix = 19070.0\niy = 614.0\nwx = 1001.0\nzx = 1172.0\n\n[[shape]]\ndesignation = \"I381x73.9\"\nd = 381.0\nbf = 143.3\ntw = 14.0\ntf = 16.0\narea = 94.2\nix = 20220.0\niy = 653.0\nwx = 1061.0\nzx = 1263.0\n\n[[shape]]\ndesignation = \"I381x81.4\"\nd = 381.0\nbf = 145.7\ntw = 16.5\ntf = 16.0\narea = 103.6\nix = 21370.0\niy = 696.0\nwx = 1122.0\nzx = 1353.0\n\n[[shape]]\ndesignation = \"I457x81.4\"\nd = 457.0\nbf = 152.4\ntw = 11.7\ntf = 18.0\narea = 103.7\nix = 33460.0\niy = 867.0\nwx = 1464.0\nzx = 1723.0\n\n[[shape]]\ndesignation = \"I457x89.3\"\nd = 457.0\nbf = 154.6\ntw = 13.9\ntf = 18.0\narea = 113.8\nix = 35220.0\niy = 912.0\nwx = 1541.0\nzx = 1838.0\n\n[[shape]]\ndesignation = \"I457x96.8\"\nd = 457.0\nbf = 156.7\ntw = 16.0\ntf = 18.0\narea = 123.3\nix = 36880.0\niy = 957.0\nwx = 1614.0\nzx = 1947.0\n\n[[shape]]\ndesignation = \"I457x104.3\"\nd = 457.0\nbf = 158.8\ntw = 18.1\ntf = 18.0\narea = 132.8\nix = 38540.0\niy = 1004.0\nwx = 1687.0\nzx = 2057.0\n\n[[shape]]\ndesignation = \"I508x121.2\"\nd = 508.0\nbf = 177.8\ntw = 15.2\ntf = 23.0\narea = 154.4\nix = 61640.0\niy = 1872.0\nwx = 2427.0\nzx = 2794.0\n\n[[shape]]\ndesignation = \"I508x126.6\"\nd = 508.0\nbf = 179.1\ntw = 16.6\ntf = 23.0\narea = 161.3\nix = 63110.0\niy = 1922.0\nwx = 2485.0\nzx = 2884.0\n\n[[shape]]\ndesignation = \"I508x134\"\nd = 508.0\nbf = 181.0\ntw = 18.4\ntf = 23.0\narea = 170.7\nix = 65140.0\niy = 1993.0\nwx = 2565.0\nzx = 3001.0\n\n[[shape]]\ndesignation = \"I508x141.5\"\nd = 508.0\nbf = 182.9\ntw = 20.3\ntf = 23.0\narea = 180.3\nix = 67190.0\niy = 2070.0\nwx = 2645.0\nzx = 3123.0\n\n[[shape]]\ndesignation = \"I508x148.9\"\nd = 508.0\nbf = 184.7\ntw = 22.2\ntf = 23.0\narea = 189.7\nix = 69220.0\niy = 2140.0\nwx = 2725.0\nzx = 3245.0\n",
+          "materials.toml": "# Structural materials of the Brazil environment (RFC 0014): steel grades and concrete classes,\n# the first of each list being the default of new members. Strengths in MPa, E in MPa, density\n# in kg/m³, unit weight in kN/m³, thermal expansion in 1/K; `fy_by_thickness` lists [thickness\n# above which it applies (mm), fy (MPa)], thinnest first. Values transcribed for illustration:\n# check them against the standards before design use.\nformat = 2\nkind = \"materials\"\nid = \"brazil\"\nname = \"Structural materials, Brazil\"\nsource = \"fy and fu of the product standards (ASTM A36, A572, NBR 7007); fck of the NBR 6118 classes; unit weights of NBR 6120\"\nstatus = \"illustrative\"\n\n[[steel]]\nname = \"A572-50\"\nstandard = \"ASTM A572/A572M Grade 50\"\nfy = 345.0\nfu = 450.0\ne = 200000.0\ndensity = 7850.0\nunit_weight = 77.0\nthermal_expansion = 1.2e-5\nfy_by_thickness = []\n\n[[steel]]\nname = \"A36\"\nstandard = \"ASTM A36/A36M\"\nfy = 250.0\nfu = 400.0\ne = 200000.0\ndensity = 7850.0\nunit_weight = 77.0\nthermal_expansion = 1.2e-5\nfy_by_thickness = [[200.0, 220.0]]\n\n[[steel]]\nname = \"AR350\"\nstandard = \"ABNT NBR 7007\"\nfy = 350.0\nfu = 450.0\ne = 200000.0\ndensity = 7850.0\nunit_weight = 77.0\nthermal_expansion = 1.2e-5\nfy_by_thickness = []\n\n[[concrete]]\nname = \"C20\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 20.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C25\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 25.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C30\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 30.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C35\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 35.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C40\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 40.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C45\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 45.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n\n[[concrete]]\nname = \"C50\"\nstandard = \"ABNT NBR 6118 (classes of group I)\"\nfck = 50.0\nunit_weight = 25.0\nthermal_expansion = 1.0e-5\n",
+          "mesh.toml": "# Welded mesh, Brazil (ABNT NBR 7481, telas soldadas nervuradas CA-60): Q square, L with the\n# main wires along the sheet, T with the main wires across it. Wire diameters and spacings in\n# mm; sheets of 2.45 m by 6.00 m.\nformat = 2\nkind = \"mesh_series\"\nid = \"nbr7481\"\nname = \"Telas soldadas (ABNT NBR 7481)\"\nregion = \"br\"\nsource = \"designations, wires and spacings of the usual NBR 7481 meshes; cross wires of the L and T series as commonly supplied; transcribed for illustration\"\nstatus = \"illustrative\"\ngrade = \"CA-60\"\nsheet = { length = 6.0, width = 2.45 }\n\n[[mesh]]\nname = \"Q 61\"\nlong = { diameter = 3.4, spacing = 150 }\ncross = { diameter = 3.4, spacing = 150 }\n\n[[mesh]]\nname = \"Q 75\"\nlong = { diameter = 3.8, spacing = 150 }\ncross = { diameter = 3.8, spacing = 150 }\n\n[[mesh]]\nname = \"Q 92\"\nlong = { diameter = 4.2, spacing = 150 }\ncross = { diameter = 4.2, spacing = 150 }\n\n[[mesh]]\nname = \"Q 113\"\nlong = { diameter = 3.8, spacing = 100 }\ncross = { diameter = 3.8, spacing = 100 }\n\n[[mesh]]\nname = \"Q 138\"\nlong = { diameter = 4.2, spacing = 100 }\ncross = { diameter = 4.2, spacing = 100 }\n\n[[mesh]]\nname = \"Q 159\"\nlong = { diameter = 4.5, spacing = 100 }\ncross = { diameter = 4.5, spacing = 100 }\n\n[[mesh]]\nname = \"Q 196\"\nlong = { diameter = 5.0, spacing = 100 }\ncross = { diameter = 5.0, spacing = 100 }\n\n[[mesh]]\nname = \"Q 246\"\nlong = { diameter = 5.6, spacing = 100 }\ncross = { diameter = 5.6, spacing = 100 }\n\n[[mesh]]\nname = \"Q 283\"\nlong = { diameter = 6.0, spacing = 100 }\ncross = { diameter = 6.0, spacing = 100 }\n\n[[mesh]]\nname = \"Q 335\"\nlong = { diameter = 8.0, spacing = 150 }\ncross = { diameter = 8.0, spacing = 150 }\n\n[[mesh]]\nname = \"Q 396\"\nlong = { diameter = 7.1, spacing = 100 }\ncross = { diameter = 7.1, spacing = 100 }\n\n[[mesh]]\nname = \"Q 503\"\nlong = { diameter = 8.0, spacing = 100 }\ncross = { diameter = 8.0, spacing = 100 }\n\n[[mesh]]\nname = \"Q 636\"\nlong = { diameter = 9.0, spacing = 100 }\ncross = { diameter = 9.0, spacing = 100 }\n\n[[mesh]]\nname = \"Q 785\"\nlong = { diameter = 10.0, spacing = 100 }\ncross = { diameter = 10.0, spacing = 100 }\n\n[[mesh]]\nname = \"L 113\"\nlong = { diameter = 3.8, spacing = 100 }\ncross = { diameter = 3.4, spacing = 300 }\n\n[[mesh]]\nname = \"L 138\"\nlong = { diameter = 4.2, spacing = 100 }\ncross = { diameter = 3.4, spacing = 300 }\n\n[[mesh]]\nname = \"L 159\"\nlong = { diameter = 4.5, spacing = 100 }\ncross = { diameter = 3.4, spacing = 300 }\n\n[[mesh]]\nname = \"L 196\"\nlong = { diameter = 5.0, spacing = 100 }\ncross = { diameter = 4.2, spacing = 300 }\n\n[[mesh]]\nname = \"L 246\"\nlong = { diameter = 5.6, spacing = 100 }\ncross = { diameter = 4.2, spacing = 300 }\n\n[[mesh]]\nname = \"L 283\"\nlong = { diameter = 6.0, spacing = 100 }\ncross = { diameter = 4.2, spacing = 300 }\n\n[[mesh]]\nname = \"L 335\"\nlong = { diameter = 8.0, spacing = 150 }\ncross = { diameter = 5.0, spacing = 300 }\n\n[[mesh]]\nname = \"L 396\"\nlong = { diameter = 7.1, spacing = 100 }\ncross = { diameter = 5.0, spacing = 300 }\n\n[[mesh]]\nname = \"L 503\"\nlong = { diameter = 8.0, spacing = 100 }\ncross = { diameter = 5.6, spacing = 300 }\n\n[[mesh]]\nname = \"L 636\"\nlong = { diameter = 9.0, spacing = 100 }\ncross = { diameter = 6.0, spacing = 300 }\n\n[[mesh]]\nname = \"L 785\"\nlong = { diameter = 10.0, spacing = 100 }\ncross = { diameter = 6.0, spacing = 300 }\n\n[[mesh]]\nname = \"T 196\"\nlong = { diameter = 4.2, spacing = 300 }\ncross = { diameter = 5.0, spacing = 100 }\n\n[[mesh]]\nname = \"T 246\"\nlong = { diameter = 4.2, spacing = 300 }\ncross = { diameter = 5.6, spacing = 100 }\n\n[[mesh]]\nname = \"T 283\"\nlong = { diameter = 4.2, spacing = 300 }\ncross = { diameter = 6.0, spacing = 100 }\n\n[[mesh]]\nname = \"T 335\"\nlong = { diameter = 5.0, spacing = 300 }\ncross = { diameter = 8.0, spacing = 150 }\n\n[[mesh]]\nname = \"T 503\"\nlong = { diameter = 5.6, spacing = 300 }\ncross = { diameter = 8.0, spacing = 100 }\n",
+          "panels.toml": "# Cladding panels, Brazil: sandwich roof tiles and wall panels with steel faces, and single-skin\n# profiled sheets. The manufacturer is a field of each row, so products of several makers sit in\n# one series. Values are typical of the catalogues of the Brazilian market, transcribed for\n# illustration: check the manufacturer\'s current technical sheet (mass, cover width, spans)\n# before real use, or bring your own in an environment of your own (`stcad env new --libraries`).\n# Units: t and width in mm, mass in kg/m², u in W/(m²·K).\nformat = 2\nkind = \"panel_series\"\nid = \"br\"\nname = \"Telhas e painéis de fechamento\"\nsource = \"Typical values of sandwich roof tiles, wall panels and trapezoidal sheets sold in Brazil (Isoeste, Kingspan Isoeste and generic trapezoidal sheet), steel faces 0.43–0.50 mm; illustrative, not verified against the manufacturers\' current sheets\"\nstatus = \"illustrative\"\n\n[[panel]]\ndesignation = \"TP40 0.50\"\nmanufacturer = \"Genérico\"\nproduct = \"Telha trapezoidal TP40, aço galvalume 0,50 mm\"\nuse = \"roof\"\ncore = \"none\"\nt = 40.0\nmass = 4.9\nwidth = 980.0\n\n[[panel]]\ndesignation = \"TP40 0.65\"\nmanufacturer = \"Genérico\"\nproduct = \"Telha trapezoidal TP40, aço galvalume 0,65 mm\"\nuse = \"roof\"\ncore = \"none\"\nt = 40.0\nmass = 6.3\nwidth = 980.0\n\n[[panel]]\ndesignation = \"ISOTELHA EPS 30\"\nmanufacturer = \"Isoeste\"\nproduct = \"Telha termoacústica trapezoidal, núcleo EPS\"\nuse = \"roof\"\ncore = \"eps\"\nt = 30.0\nmass = 9.6\nwidth = 1000.0\nu = 1.00\n\n[[panel]]\ndesignation = \"ISOTELHA EPS 50\"\nmanufacturer = \"Isoeste\"\nproduct = \"Telha termoacústica trapezoidal, núcleo EPS\"\nuse = \"roof\"\ncore = \"eps\"\nt = 50.0\nmass = 9.9\nwidth = 1000.0\nu = 0.65\n\n[[panel]]\ndesignation = \"ISOTELHA PIR 30\"\nmanufacturer = \"Isoeste\"\nproduct = \"Telha termoacústica trapezoidal, núcleo PIR\"\nuse = \"roof\"\ncore = \"pir\"\nt = 30.0\nmass = 10.2\nwidth = 1000.0\nu = 0.70\n\n[[panel]]\ndesignation = \"ISOTELHA PIR 50\"\nmanufacturer = \"Isoeste\"\nproduct = \"Telha termoacústica trapezoidal, núcleo PIR\"\nuse = \"roof\"\ncore = \"pir\"\nt = 50.0\nmass = 10.8\nwidth = 1000.0\nu = 0.43\n\n[[panel]]\ndesignation = \"ISOFACHADA EPS 50\"\nmanufacturer = \"Isoeste\"\nproduct = \"Painel de fachada, núcleo EPS\"\nuse = \"wall\"\ncore = \"eps\"\nt = 50.0\nmass = 9.8\nwidth = 1150.0\nu = 0.65\n\n[[panel]]\ndesignation = \"KS TELHA PIR 40\"\nmanufacturer = \"Kingspan\"\nproduct = \"Telha sanduíche trapezoidal, núcleo PIR\"\nuse = \"roof\"\ncore = \"pir\"\nt = 40.0\nmass = 10.5\nwidth = 1000.0\nu = 0.52\n\n[[panel]]\ndesignation = \"KS FACHADA PIR 50\"\nmanufacturer = \"Kingspan\"\nproduct = \"Painel de fachada, núcleo PIR\"\nuse = \"wall\"\ncore = \"pir\"\nt = 50.0\nmass = 10.9\nwidth = 1000.0\nu = 0.42\n\n[[panel]]\ndesignation = \"KS FACHADA LR 100\"\nmanufacturer = \"Kingspan\"\nproduct = \"Painel de fachada corta-fogo, núcleo de lã de rocha\"\nuse = \"wall\"\ncore = \"rock_wool\"\nt = 100.0\nmass = 19.5\nwidth = 1000.0\nu = 0.40\n",
+          "plates.toml": "# Structural steel plates, Brazil (chapas grossas)\nformat = 2\nkind = \"plate_series\"\nid = \"br\"\nprefix = \"CH\"\nname = \"Chapas grossas estruturais\"\nsource = \"Commercial heavy-plate thicknesses of Brazilian mills; tolerances in the form of EN 10029 class A; sizes and grades typical of mill programmes; transcribed for illustration, not verified against a mill\'s current list\"\nstatus = \"illustrative\"\n# supplied sizes (mm) and grades of every plate below, unless a plate gives its own\nwidths = [1500, 2440, 3000]\nlengths = [6000, 12000]\ngrades = [\"A36\", \"A572-50\", \"AR350\"]\n\n[[plate]]\ndesignation = \"CH 4.75\"\nt = 4.75\ntolerance = [-0.4, 0.8]\n\n[[plate]]\ndesignation = \"CH 6.3\"\nt = 6.3\ntolerance = [-0.4, 1.1]\n\n[[plate]]\ndesignation = \"CH 8\"\nt = 8.0\ntolerance = [-0.5, 1.2]\n\n[[plate]]\ndesignation = \"CH 9.5\"\nt = 9.5\ntolerance = [-0.5, 1.2]\n\n[[plate]]\ndesignation = \"CH 12.5\"\nt = 12.5\ntolerance = [-0.5, 1.2]\n\n[[plate]]\ndesignation = \"CH 16\"\nt = 16.0\ntolerance = [-0.6, 1.3]\n\n[[plate]]\ndesignation = \"CH 19\"\nt = 19.0\ntolerance = [-0.6, 1.3]\n\n[[plate]]\ndesignation = \"CH 22.4\"\nt = 22.4\ntolerance = [-0.6, 1.3]\n\n[[plate]]\ndesignation = \"CH 25\"\nt = 25.0\ntolerance = [-0.8, 1.4]\n\n[[plate]]\ndesignation = \"CH 31.5\"\nt = 31.5\ntolerance = [-0.8, 1.4]\n\n[[plate]]\ndesignation = \"CH 37.5\"\nt = 37.5\ntolerance = [-0.8, 1.4]\n\n[[plate]]\ndesignation = \"CH 44.5\"\nt = 44.5\ntolerance = [-1.0, 1.8]\n\n[[plate]]\ndesignation = \"CH 50\"\nt = 50.0\ntolerance = [-1.0, 1.8]\n\n[[plate]]\ndesignation = \"CH 63\"\nt = 63.0\ntolerance = [-1.0, 1.8]\n\n[[plate]]\ndesignation = \"CH 75\"\nt = 75.0\ntolerance = [-1.0, 1.8]\n",
+          "rebar.toml": "# Reinforcing steel, Brazil (ABNT NBR 7480). CA-50 ribbed bars and CA-60 wires are what is\n# used; CA-25 plain bars, still in the standard, are left to offices that need them (add the\n# grade in a rebar library of an environment of your own).\nformat = 2\nkind = \"rebar_series\"\nid = \"nbr7480\"\nname = \"Aço para armaduras (ABNT NBR 7480)\"\nregion = \"br\"\nsource = \"fyk and nominal diameters from ABNT NBR 7480:2022; 12 m bars; transcribed for illustration\"\nstatus = \"illustrative\"\n\n[[grade]]\nname = \"CA-50\"\nfyk = 500.0\nsurface = \"ribbed\"\nstock_lengths = [12.0]\ndiameters = [6.3, 8.0, 10.0, 12.5, 16.0, 20.0, 22.0, 25.0, 32.0, 40.0]\n\n[[grade]]\nname = \"CA-60\"\nfyk = 600.0\nsurface = \"indented\"\nstock_lengths = [12.0]\ndiameters = [4.2, 5.0, 6.0, 7.0, 8.0, 9.5]\n",
+          "vs-shapes.toml": "# Welded I shapes, VS series (NBR 5884), given by their dimensions (format 2)\n# Units: d, bf, tw, tf in mm. The properties are computed from the dimensions (no fillets).\n\nformat = 2\nname = \"Welded I shapes, VS series (NBR 5884)\"\nsource = \"Dimensions transcribed for illustration from typical NBR 5884 VS tables; checked only against the nominal mass in the designation\"\nstatus = \"illustrative\"  # replace with the official table before real use\nfamily = \"VS\"\nfabrication = \"welded\"\n\n[[shape]]\ndesignation = \"VS400x49\"\nd = 400.0\nbf = 200.0\ntw = 6.3\ntf = 9.5\n\n[[shape]]\ndesignation = \"VS450x51\"\nd = 450.0\nbf = 200.0\ntw = 6.3\ntf = 9.5\n\n[[shape]]\ndesignation = \"VS500x86\"\nd = 500.0\nbf = 250.0\ntw = 6.3\ntf = 16.0\n\n[[shape]]\ndesignation = \"VS600x95\"\nd = 600.0\nbf = 300.0\ntw = 8.0\ntf = 12.5\n",
+          "w-shapes.toml": "# Gerdau rolled W and HP shapes (metric designations), format 2\n# Source: Gerdau, \"Perfis Estruturais Gerdau - Tabela de Bitolas\", revision 11/2018\n# (dimensions and properties per ABNT NBR 15980:2011 and ASTM A6/A6M; produced in ASTM A572 Gr 50).\n# Generated by tools/catalog_from_pdf.py from the manufacturer\'s PDF with\n# tools/catalog_specs/gerdau-tabela-bitolas.toml and cross-checked row by row (nominal mass,\n# area x 7850 kg/m3 within the rolling tolerance, h = d - 2tf, bf/2tf, d\'/tw, Wx, Wy, rx, ry);\n# r = (h - d\')/2. The table\'s bf/2tf and d\'/tw columns of W310x60 and W310x74 are swapped with\n# each other; they are not used here (the checks use the dimensions).\n# Units: d, bf, tw, tf, r in mm; area in cm2; ix, iy, j in cm4; wx, zx in cm3; iw in cm6.\n# Rows marked \"on order\" are produced only on request (* in the table); \"(H)\" marks H shapes.\n\nformat = 2\nname = \"Gerdau W and HP shapes (Tabela de Bitolas, rev. 11/2018)\"\nsource = \"Gerdau, Perfis Estruturais Gerdau - Tabela de Bitolas, revision 11/2018 (ABNT NBR 15980:2011, ASTM A6/A6M)\"\nstatus = \"official\"\nfamily = \"W/HP\"\n\n[[shape]]\ndesignation = \"W150x13\"\nd = 148.0\nbf = 100.0\ntw = 4.3\ntf = 4.9\nr = 10.0\narea = 16.6\nix = 635.0\niy = 82.0\nwx = 85.8\nzx = 96.4\nj = 1.72\niw = 4181.0\n\n[[shape]]\ndesignation = \"W150x18\"\nd = 153.0\nbf = 102.0\ntw = 5.8\ntf = 7.1\nr = 10.0\narea = 23.4\nix = 939.0\niy = 126.0\nwx = 122.8\nzx = 139.4\nj = 4.34\niw = 6683.0\n\n[[shape]]  # H shape\ndesignation = \"W150x22.5\"\nd = 152.0\nbf = 152.0\ntw = 5.8\ntf = 6.6\nr = 10.0\narea = 29.0\nix = 1229.0\niy = 387.0\nwx = 161.7\nzx = 179.6\nj = 4.75\niw = 20417.0\n\n[[shape]]\ndesignation = \"W150x24\"\nd = 160.0\nbf = 102.0\ntw = 6.6\ntf = 10.3\nr = 12.0\narea = 31.5\nix = 1384.0\niy = 183.0\nwx = 173.0\nzx = 197.6\nj = 11.08\niw = 10206.0\n\n[[shape]]  # H shape\ndesignation = \"W150x29.8\"\nd = 157.0\nbf = 153.0\ntw = 6.6\ntf = 9.3\nr = 10.0\narea = 38.5\nix = 1739.0\niy = 556.0\nwx = 221.5\nzx = 247.5\nj = 10.95\niw = 30277.0\n\n[[shape]]  # H shape\ndesignation = \"W150x37.1\"\nd = 162.0\nbf = 154.0\ntw = 8.1\ntf = 11.6\nr = 10.0\narea = 47.8\nix = 2244.0\niy = 707.0\nwx = 277.0\nzx = 313.5\nj = 20.58\niw = 39930.0\n\n[[shape]]\ndesignation = \"W200x15\"\nd = 200.0\nbf = 100.0\ntw = 4.3\ntf = 5.2\nr = 10.0\narea = 19.4\nix = 1305.0\niy = 87.0\nwx = 130.5\nzx = 147.9\nj = 2.05\niw = 8222.0\n\n[[shape]]\ndesignation = \"W200x19.3\"\nd = 203.0\nbf = 102.0\ntw = 5.8\ntf = 6.5\nr = 10.0\narea = 25.1\nix = 1686.0\niy = 116.0\nwx = 166.1\nzx = 190.6\nj = 4.02\niw = 11098.0\n\n[[shape]]\ndesignation = \"W200x22.5\"\nd = 206.0\nbf = 102.0\ntw = 6.2\ntf = 8.0\nr = 10.0\narea = 29.0\nix = 2029.0\niy = 142.0\nwx = 197.0\nzx = 225.5\nj = 6.18\niw = 13868.0\n\n[[shape]]\ndesignation = \"W200x26.6\"\nd = 207.0\nbf = 133.0\ntw = 5.8\ntf = 8.4\nr = 10.0\narea = 34.2\nix = 2611.0\niy = 330.0\nwx = 252.3\nzx = 282.3\nj = 7.65\niw = 32477.0\n\n[[shape]]\ndesignation = \"W200x31.3\"\nd = 210.0\nbf = 134.0\ntw = 6.4\ntf = 10.2\nr = 10.0\narea = 40.3\nix = 3168.0\niy = 410.0\nwx = 301.7\nzx = 338.6\nj = 12.59\niw = 40822.0\n\n[[shape]]  # H shape\ndesignation = \"W200x35.9\"\nd = 201.0\nbf = 165.0\ntw = 6.2\ntf = 10.2\nr = 10.0\narea = 45.7\nix = 3437.0\niy = 764.0\nwx = 342.0\nzx = 379.2\nj = 14.51\niw = 69502.0\n\n[[shape]]  # H shape\ndesignation = \"W200x41.7\"\nd = 205.0\nbf = 166.0\ntw = 7.2\ntf = 11.8\nr = 12.0\narea = 53.5\nix = 4114.0\niy = 901.0\nwx = 401.4\nzx = 448.6\nj = 23.19\niw = 83948.0\n\n[[shape]]  # H shape\ndesignation = \"W200x46.1\"\nd = 203.0\nbf = 203.0\ntw = 7.2\ntf = 11.0\nr = 10.0\narea = 58.6\nix = 4543.0\niy = 1535.0\nwx = 447.6\nzx = 495.3\nj = 22.01\niw = 141342.0\n\n[[shape]]  # H shape\ndesignation = \"W200x52\"\nd = 206.0\nbf = 204.0\ntw = 7.9\ntf = 12.6\nr = 12.0\narea = 66.9\nix = 5298.0\niy = 1784.0\nwx = 514.4\nzx = 572.5\nj = 33.34\niw = 166710.0\n\n[[shape]]  # H shape\ndesignation = \"HP200x53\"\nd = 204.0\nbf = 207.0\ntw = 11.3\ntf = 11.3\nr = 10.0\narea = 68.1\nix = 4977.0\niy = 1673.0\nwx = 488.0\nzx = 551.3\nj = 31.93\niw = 155075.0\n\n[[shape]]  # H shape\ndesignation = \"W200x59\"\nd = 210.0\nbf = 205.0\ntw = 9.1\ntf = 14.2\nr = 12.0\narea = 76.0\nix = 6140.0\niy = 2041.0\nwx = 584.8\nzx = 655.9\nj = 47.69\niw = 195418.0\n\n[[shape]]  # H shape\ndesignation = \"W200x71\"\nd = 216.0\nbf = 206.0\ntw = 10.2\ntf = 17.4\nr = 10.0\narea = 91.0\nix = 7660.0\niy = 2537.0\nwx = 709.2\nzx = 803.2\nj = 81.66\niw = 249976.0\n\n[[shape]]  # H shape\ndesignation = \"W200x86\"\nd = 222.0\nbf = 209.0\ntw = 13.0\ntf = 20.6\nr = 12.0\narea = 110.9\nix = 9498.0\niy = 3139.0\nwx = 855.7\nzx = 984.2\nj = 142.19\niw = 317844.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W200x100\"\nd = 229.0\nbf = 210.0\ntw = 14.5\ntf = 23.7\nr = 12.0\narea = 127.1\nix = 11355.0\niy = 3664.0\nwx = 991.7\nzx = 1152.2\nj = 212.61\niw = 385454.0\n\n[[shape]]\ndesignation = \"W250x17.9\"\nd = 251.0\nbf = 101.0\ntw = 4.8\ntf = 5.3\nr = 10.0\narea = 23.1\nix = 2291.0\niy = 91.0\nwx = 182.6\nzx = 211.0\nj = 2.54\niw = 13735.0\n\n[[shape]]\ndesignation = \"W250x22.3\"\nd = 254.0\nbf = 102.0\ntw = 5.8\ntf = 6.9\nr = 10.0\narea = 28.9\nix = 2939.0\niy = 123.0\nwx = 231.4\nzx = 267.7\nj = 4.77\niw = 18629.0\n\n[[shape]]\ndesignation = \"W250x25.3\"\nd = 257.0\nbf = 102.0\ntw = 6.1\ntf = 8.4\nr = 10.0\narea = 32.6\nix = 3473.0\niy = 149.0\nwx = 270.2\nzx = 311.1\nj = 7.06\niw = 22955.0\n\n[[shape]]\ndesignation = \"W250x28.4\"\nd = 260.0\nbf = 102.0\ntw = 6.4\ntf = 10.0\nr = 10.0\narea = 36.6\nix = 4046.0\niy = 178.0\nwx = 311.2\nzx = 357.3\nj = 10.34\niw = 27636.0\n\n[[shape]]\ndesignation = \"W250x32.7\"\nd = 258.0\nbf = 146.0\ntw = 6.1\ntf = 9.1\nr = 10.0\narea = 42.1\nix = 4937.0\niy = 473.0\nwx = 382.7\nzx = 428.5\nj = 10.44\niw = 73104.0\n\n[[shape]]\ndesignation = \"W250x38.5\"\nd = 262.0\nbf = 147.0\ntw = 6.6\ntf = 11.2\nr = 10.0\narea = 49.6\nix = 6057.0\niy = 594.0\nwx = 462.4\nzx = 517.8\nj = 17.63\niw = 93242.0\n\n[[shape]]\ndesignation = \"W250x44.8\"\nd = 266.0\nbf = 148.0\ntw = 7.6\ntf = 13.0\nr = 10.0\narea = 57.6\nix = 7158.0\niy = 704.0\nwx = 538.2\nzx = 606.3\nj = 27.14\niw = 112398.0\n\n[[shape]]  # H shape\ndesignation = \"HP250x62\"\nd = 246.0\nbf = 256.0\ntw = 10.5\ntf = 10.7\nr = 12.0\narea = 79.6\nix = 8728.0\niy = 2995.0\nwx = 709.6\nzx = 790.5\nj = 33.46\niw = 414130.0\n\n[[shape]]  # H shape\ndesignation = \"W250x73\"\nd = 253.0\nbf = 254.0\ntw = 8.6\ntf = 14.2\nr = 12.0\narea = 92.7\nix = 11257.0\niy = 3880.0\nwx = 889.9\nzx = 983.3\nj = 56.94\niw = 552900.0\n\n[[shape]]  # H shape\ndesignation = \"W250x80\"\nd = 256.0\nbf = 255.0\ntw = 9.4\ntf = 15.6\nr = 12.0\narea = 101.9\nix = 12550.0\niy = 4313.0\nwx = 980.5\nzx = 1088.7\nj = 75.02\niw = 622878.0\n\n[[shape]]  # H shape\ndesignation = \"HP250x85\"\nd = 254.0\nbf = 260.0\ntw = 14.4\ntf = 14.4\nr = 12.0\narea = 108.5\nix = 12280.0\niy = 4225.0\nwx = 966.9\nzx = 1093.2\nj = 82.07\niw = 605403.0\n\n[[shape]]  # H shape\ndesignation = \"W250x89\"\nd = 260.0\nbf = 256.0\ntw = 10.7\ntf = 17.3\nr = 12.0\narea = 113.9\nix = 14237.0\niy = 4841.0\nwx = 1095.1\nzx = 1224.4\nj = 102.81\niw = 712351.0\n\n[[shape]]  # H shape\ndesignation = \"W250x101\"\nd = 264.0\nbf = 257.0\ntw = 11.9\ntf = 19.6\nr = 12.0\narea = 128.7\nix = 16352.0\niy = 5549.0\nwx = 1238.8\nzx = 1395.0\nj = 147.7\niw = 828031.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W250x115\"\nd = 269.0\nbf = 259.0\ntw = 13.5\ntf = 22.1\nr = 12.0\narea = 146.1\nix = 18920.0\niy = 6405.0\nwx = 1406.7\nzx = 1597.4\nj = 212.0\niw = 975265.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W250x131\"\nd = 275.0\nbf = 261.0\ntw = 15.4\ntf = 25.1\nr = 16.0\narea = 167.8\nix = 22243.0\niy = 7448.0\nwx = 1617.7\nzx = 1855.6\nj = 321.06\niw = 1161225.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W250x149\"\nd = 282.0\nbf = 263.0\ntw = 17.3\ntf = 28.4\nr = 16.0\narea = 190.5\nix = 26027.0\niy = 8624.0\nwx = 1845.9\nzx = 2137.5\nj = 462.06\niw = 1384436.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W250x167\"\nd = 289.0\nbf = 265.0\ntw = 19.2\ntf = 31.8\nr = 16.0\narea = 214.0\nix = 30110.0\niy = 9880.0\nwx = 2083.7\nzx = 2435.3\nj = 644.95\niw = 1631156.0\n\n[[shape]]\ndesignation = \"W310x21\"\nd = 303.0\nbf = 101.0\ntw = 5.1\ntf = 5.7\nr = 10.0\narea = 27.2\nix = 3776.0\niy = 98.0\nwx = 249.2\nzx = 291.9\nj = 3.27\niw = 21628.0\n\n[[shape]]\ndesignation = \"W310x23.8\"\nd = 305.0\nbf = 101.0\ntw = 5.6\ntf = 6.7\nr = 10.0\narea = 30.7\nix = 4346.0\niy = 116.0\nwx = 285.0\nzx = 333.2\nj = 4.65\niw = 25594.0\n\n[[shape]]\ndesignation = \"W310x28.3\"\nd = 309.0\nbf = 102.0\ntw = 6.0\ntf = 8.9\nr = 10.0\narea = 36.5\nix = 5500.0\niy = 158.0\nwx = 356.0\nzx = 412.0\nj = 8.14\niw = 35441.0\n\n[[shape]]\ndesignation = \"W310x32.7\"\nd = 313.0\nbf = 102.0\ntw = 6.6\ntf = 10.8\nr = 10.0\narea = 42.1\nix = 6570.0\niy = 192.0\nwx = 419.8\nzx = 485.3\nj = 12.91\niw = 43612.0\n\n[[shape]]\ndesignation = \"W310x38.7\"\nd = 310.0\nbf = 165.0\ntw = 5.8\ntf = 9.7\nr = 10.0\narea = 49.7\nix = 8581.0\niy = 727.0\nwx = 553.6\nzx = 615.4\nj = 13.2\niw = 163728.0\n\n[[shape]]\ndesignation = \"W310x44.5\"\nd = 313.0\nbf = 166.0\ntw = 6.6\ntf = 11.2\nr = 10.0\narea = 57.2\nix = 9997.0\niy = 855.0\nwx = 638.8\nzx = 712.8\nj = 19.9\niw = 194433.0\n\n[[shape]]\ndesignation = \"W310x52\"\nd = 317.0\nbf = 167.0\ntw = 7.6\ntf = 13.2\nr = 10.0\narea = 67.0\nix = 11909.0\niy = 1026.0\nwx = 751.4\nzx = 842.5\nj = 31.81\niw = 236422.0\n\n[[shape]]  # on order\ndesignation = \"W310x60\"\nd = 303.0\nbf = 203.0\ntw = 7.5\ntf = 13.1\nr = 16.0\narea = 76.1\nix = 12908.0\niy = 1829.0\nwx = 852.0\nzx = 944.3\nj = 40.46\niw = 383747.0\n\n[[shape]]  # on order\ndesignation = \"W310x67\"\nd = 306.0\nbf = 204.0\ntw = 8.5\ntf = 14.6\nr = 16.0\narea = 85.3\nix = 14559.0\niy = 2069.0\nwx = 951.5\nzx = 1060.4\nj = 55.35\niw = 438542.0\n\n[[shape]]  # on order\ndesignation = \"W310x74\"\nd = 310.0\nbf = 205.0\ntw = 9.4\ntf = 16.3\nr = 16.0\narea = 95.1\nix = 16501.0\niy = 2344.0\nwx = 1064.6\nzx = 1192.0\nj = 75.51\niw = 504715.0\n\n[[shape]]  # H shape\ndesignation = \"HP310x79\"\nd = 299.0\nbf = 306.0\ntw = 11.0\ntf = 11.0\nr = 16.0\narea = 100.0\nix = 16316.0\niy = 5258.0\nwx = 1091.3\nzx = 1210.1\nj = 46.72\niw = 1089258.0\n\n[[shape]]  # H shape\ndesignation = \"HP310x93\"\nd = 303.0\nbf = 308.0\ntw = 13.1\ntf = 13.1\nr = 16.0\narea = 119.2\nix = 19682.0\niy = 6387.0\nwx = 1299.1\nzx = 1450.3\nj = 77.33\niw = 1340320.0\n\n[[shape]]  # H shape\ndesignation = \"W310x97\"\nd = 308.0\nbf = 305.0\ntw = 9.9\ntf = 15.4\nr = 16.0\narea = 123.6\nix = 22284.0\niy = 7286.0\nwx = 1447.0\nzx = 1594.2\nj = 92.12\niw = 1558682.0\n\n[[shape]]  # H shape\ndesignation = \"W310x107\"\nd = 311.0\nbf = 306.0\ntw = 10.9\ntf = 17.0\nr = 16.0\narea = 136.4\nix = 24839.0\niy = 8123.0\nwx = 1597.3\nzx = 1768.2\nj = 122.68\niw = 1754271.0\n\n[[shape]]  # H shape\ndesignation = \"HP310x110\"\nd = 308.0\nbf = 310.0\ntw = 15.4\ntf = 15.5\nr = 16.0\narea = 141.0\nix = 23703.0\niy = 7707.0\nwx = 1539.1\nzx = 1730.6\nj = 125.66\niw = 1646104.0\n\n[[shape]]  # H shape\ndesignation = \"W310x117\"\nd = 314.0\nbf = 307.0\ntw = 11.9\ntf = 18.7\nr = 16.0\narea = 149.9\nix = 27563.0\niy = 9024.0\nwx = 1755.6\nzx = 1952.6\nj = 161.61\niw = 1965950.0\n\n[[shape]]  # H shape\ndesignation = \"HP310x125\"\nd = 312.0\nbf = 312.0\ntw = 17.4\ntf = 17.4\nr = 16.0\narea = 159.0\nix = 27076.0\niy = 8823.0\nwx = 1735.6\nzx = 1963.3\nj = 177.98\niw = 1911029.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W310x129\"\nd = 318.0\nbf = 308.0\ntw = 13.1\ntf = 20.6\nr = 16.0\narea = 165.4\nix = 30819.0\niy = 10039.0\nwx = 1938.3\nzx = 2167.6\nj = 214.66\niw = 2218146.0\n\n[[shape]]  # H shape, on order\ndesignation = \"HP310x132\"\nd = 314.0\nbf = 313.0\ntw = 18.3\ntf = 18.3\nr = 16.0\narea = 167.5\nix = 28731.0\niy = 9371.0\nwx = 1830.0\nzx = 2075.5\nj = 206.79\niw = 2044445.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W310x143\"\nd = 323.0\nbf = 309.0\ntw = 14.0\ntf = 22.9\nr = 16.0\narea = 182.5\nix = 34812.0\niy = 11270.0\nwx = 2155.6\nzx = 2422.2\nj = 288.76\niw = 2535314.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W310x158\"\nd = 327.0\nbf = 310.0\ntw = 15.5\ntf = 25.1\nr = 16.0\narea = 200.7\nix = 38681.0\niy = 12474.0\nwx = 2365.8\nzx = 2675.7\nj = 379.96\niw = 2839709.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W310x179\"\nd = 333.0\nbf = 313.0\ntw = 18.0\ntf = 28.1\nr = 16.0\narea = 227.9\nix = 44580.0\niy = 14378.0\nwx = 2677.5\nzx = 3056.2\nj = 541.03\niw = 3337666.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W310x202\"\nd = 341.0\nbf = 315.0\ntw = 20.1\ntf = 31.8\nr = 16.0\narea = 258.3\nix = 52030.0\niy = 16589.0\nwx = 3051.6\nzx = 3513.7\nj = 777.99\niw = 3959374.0\n\n[[shape]]\ndesignation = \"W360x32.9\"\nd = 349.0\nbf = 127.0\ntw = 5.8\ntf = 8.5\nr = 12.0\narea = 42.1\nix = 8358.0\niy = 291.0\nwx = 479.0\nzx = 547.6\nj = 9.15\niw = 84111.0\n\n[[shape]]\ndesignation = \"W360x39\"\nd = 353.0\nbf = 128.0\ntw = 6.5\ntf = 10.7\nr = 12.0\narea = 50.2\nix = 10331.0\niy = 375.0\nwx = 585.3\nzx = 667.7\nj = 15.83\niw = 109551.0\n\n[[shape]]\ndesignation = \"W360x44.6\"\nd = 352.0\nbf = 171.0\ntw = 6.9\ntf = 9.8\nr = 12.0\narea = 57.7\nix = 12258.0\niy = 818.0\nwx = 696.5\nzx = 784.3\nj = 16.7\niw = 239091.0\n\n[[shape]]\ndesignation = \"W360x51\"\nd = 355.0\nbf = 171.0\ntw = 7.2\ntf = 11.6\nr = 12.0\narea = 64.8\nix = 14222.0\niy = 968.0\nwx = 801.2\nzx = 899.5\nj = 24.65\niw = 284994.0\n\n[[shape]]  # on order\ndesignation = \"W360x58\"\nd = 358.0\nbf = 172.0\ntw = 7.9\ntf = 13.1\nr = 12.0\narea = 72.5\nix = 16143.0\niy = 1113.0\nwx = 901.8\nzx = 1014.8\nj = 34.45\niw = 330394.0\n\n[[shape]]\ndesignation = \"W360x64\"\nd = 347.0\nbf = 203.0\ntw = 7.7\ntf = 13.5\nr = 16.0\narea = 81.7\nix = 17890.0\niy = 1885.0\nwx = 1031.1\nzx = 1145.5\nj = 44.57\niw = 523362.0\n\n[[shape]]\ndesignation = \"W360x72\"\nd = 350.0\nbf = 204.0\ntw = 8.6\ntf = 15.1\nr = 16.0\narea = 91.3\nix = 20169.0\niy = 2140.0\nwx = 1152.5\nzx = 1285.9\nj = 61.18\niw = 599082.0\n\n[[shape]]\ndesignation = \"W360x79\"\nd = 354.0\nbf = 205.0\ntw = 9.4\ntf = 16.8\nr = 16.0\narea = 101.2\nix = 22713.0\niy = 2416.0\nwx = 1283.2\nzx = 1437.0\nj = 82.41\niw = 685701.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W360x91\"\nd = 353.0\nbf = 254.0\ntw = 9.5\ntf = 16.4\nr = 16.0\narea = 115.9\nix = 26755.0\niy = 4483.0\nwx = 1515.9\nzx = 1680.1\nj = 92.61\niw = 1268709.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W360x101\"\nd = 357.0\nbf = 255.0\ntw = 10.5\ntf = 18.3\nr = 17.0\narea = 129.5\nix = 30279.0\niy = 5063.0\nwx = 1696.3\nzx = 1888.9\nj = 128.47\niw = 1450410.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W360x110\"\nd = 360.0\nbf = 256.0\ntw = 11.4\ntf = 19.9\nr = 16.0\narea = 140.6\nix = 33155.0\niy = 5570.0\nwx = 1841.9\nzx = 2059.3\nj = 161.93\niw = 1609070.0\n\n[[shape]]  # H shape, on order\ndesignation = \"W360x122\"\nd = 363.0\nbf = 257.0\ntw = 13.0\ntf = 21.7\nr = 16.0\narea = 155.3\nix = 36599.0\niy = 6147.0\nwx = 2016.5\nzx = 2269.8\nj = 212.7\niw = 1787806.0\n\n[[shape]]\ndesignation = \"W410x38.8\"\nd = 399.0\nbf = 140.0\ntw = 6.4\ntf = 8.8\nr = 12.0\narea = 50.3\nix = 12777.0\niy = 404.0\nwx = 640.5\nzx = 736.8\nj = 11.69\niw = 153190.0\n\n[[shape]]\ndesignation = \"W410x46.1\"\nd = 403.0\nbf = 140.0\ntw = 7.0\ntf = 11.2\nr = 12.0\narea = 59.2\nix = 15690.0\niy = 514.0\nwx = 778.7\nzx = 891.1\nj = 20.06\niw = 196571.0\n\n[[shape]]\ndesignation = \"W410x53\"\nd = 403.0\nbf = 177.0\ntw = 7.5\ntf = 10.9\nr = 12.0\narea = 68.4\nix = 18734.0\niy = 1009.0\nwx = 929.7\nzx = 1052.2\nj = 23.38\niw = 387194.0\n\n[[shape]]\ndesignation = \"W410x60\"\nd = 407.0\nbf = 178.0\ntw = 7.7\ntf = 12.8\nr = 12.0\narea = 76.2\nix = 21707.0\niy = 1205.0\nwx = 1066.7\nzx = 1201.5\nj = 33.78\niw = 467404.0\n\n[[shape]]  # on order\ndesignation = \"W410x67\"\nd = 410.0\nbf = 179.0\ntw = 8.8\ntf = 14.4\nr = 12.0\narea = 86.3\nix = 24678.0\niy = 1379.0\nwx = 1203.8\nzx = 1362.7\nj = 48.11\niw = 538546.0\n\n[[shape]]  # on order\ndesignation = \"W410x75\"\nd = 413.0\nbf = 180.0\ntw = 9.7\ntf = 16.0\nr = 12.0\narea = 95.8\nix = 27616.0\niy = 1559.0\nwx = 1337.3\nzx = 1518.6\nj = 65.21\niw = 612784.0\n\n[[shape]]  # on order\ndesignation = \"W410x85\"\nd = 417.0\nbf = 181.0\ntw = 10.9\ntf = 18.2\nr = 12.0\narea = 108.6\nix = 31658.0\niy = 1804.0\nwx = 1518.4\nzx = 1731.7\nj = 94.48\niw = 715165.0\n\n[[shape]]\ndesignation = \"W460x52\"\nd = 450.0\nbf = 152.0\ntw = 7.6\ntf = 10.8\nr = 12.0\narea = 66.6\nix = 21370.0\niy = 634.0\nwx = 949.8\nzx = 1095.9\nj = 21.79\niw = 304837.0\n\n[[shape]]\ndesignation = \"W460x60\"\nd = 455.0\nbf = 153.0\ntw = 8.0\ntf = 13.3\nr = 12.0\narea = 76.2\nix = 25652.0\niy = 796.0\nwx = 1127.6\nzx = 1292.1\nj = 34.6\niw = 387230.0\n\n[[shape]]  # on order\ndesignation = \"W460x68\"\nd = 459.0\nbf = 154.0\ntw = 9.1\ntf = 15.4\nr = 12.0\narea = 87.6\nix = 29851.0\niy = 941.0\nwx = 1300.7\nzx = 1495.4\nj = 52.29\niw = 461163.0\n\n[[shape]]\ndesignation = \"W460x74\"\nd = 457.0\nbf = 190.0\ntw = 9.0\ntf = 14.5\nr = 12.0\narea = 94.9\nix = 33415.0\niy = 1661.0\nwx = 1462.4\nzx = 1657.4\nj = 52.97\niw = 811417.0\n\n[[shape]]\ndesignation = \"W460x82\"\nd = 460.0\nbf = 191.0\ntw = 9.9\ntf = 16.0\nr = 12.0\narea = 104.7\nix = 37157.0\niy = 1862.0\nwx = 1615.5\nzx = 1836.4\nj = 70.62\niw = 915745.0\n\n[[shape]]\ndesignation = \"W460x89\"\nd = 463.0\nbf = 192.0\ntw = 10.5\ntf = 17.7\nr = 12.0\narea = 114.1\nix = 41105.0\niy = 2093.0\nwx = 1775.6\nzx = 2019.4\nj = 92.49\niw = 1035073.0\n\n[[shape]]  # on order\ndesignation = \"W460x97\"\nd = 466.0\nbf = 193.0\ntw = 11.4\ntf = 19.0\nr = 12.0\narea = 123.4\nix = 44658.0\niy = 2283.0\nwx = 1916.7\nzx = 2187.4\nj = 115.05\niw = 1137180.0\n\n[[shape]]  # on order\ndesignation = \"W460x106\"\nd = 469.0\nbf = 194.0\ntw = 12.6\ntf = 20.6\nr = 12.0\narea = 135.1\nix = 48978.0\niy = 2515.0\nwx = 2088.6\nzx = 2394.6\nj = 148.19\niw = 1260063.0\n\n[[shape]]\ndesignation = \"W530x66\"\nd = 525.0\nbf = 165.0\ntw = 8.9\ntf = 11.4\nr = 12.0\narea = 83.6\nix = 34971.0\niy = 857.0\nwx = 1332.2\nzx = 1558.0\nj = 31.52\niw = 562854.0\n\n[[shape]]\ndesignation = \"W530x72\"\nd = 524.0\nbf = 207.0\ntw = 9.0\ntf = 10.9\nr = 12.0\narea = 91.6\nix = 39969.0\niy = 1615.0\nwx = 1525.5\nzx = 1755.9\nj = 33.41\niw = 1060548.0\n\n[[shape]]  # on order\ndesignation = \"W530x74\"\nd = 529.0\nbf = 166.0\ntw = 9.7\ntf = 13.6\nr = 12.0\narea = 95.1\nix = 40969.0\niy = 1041.0\nwx = 1548.9\nzx = 1804.9\nj = 47.39\niw = 688558.0\n\n[[shape]]\ndesignation = \"W530x82\"\nd = 528.0\nbf = 209.0\ntw = 9.5\ntf = 13.3\nr = 12.0\narea = 104.5\nix = 47569.0\niy = 2028.0\nwx = 1801.8\nzx = 2058.5\nj = 51.23\niw = 1340255.0\n\n[[shape]]\ndesignation = \"W530x85\"\nd = 535.0\nbf = 166.0\ntw = 10.3\ntf = 16.5\nr = 12.0\narea = 107.7\nix = 48453.0\niy = 1263.0\nwx = 1811.3\nzx = 2099.8\nj = 72.93\niw = 845463.0\n\n[[shape]]\ndesignation = \"W530x92\"\nd = 533.0\nbf = 209.0\ntw = 10.2\ntf = 15.6\nr = 12.0\narea = 117.6\nix = 55157.0\niy = 2379.0\nwx = 2069.7\nzx = 2359.8\nj = 75.5\niw = 1588565.0\n\n[[shape]]  # on order\ndesignation = \"W530x101\"\nd = 537.0\nbf = 210.0\ntw = 10.9\ntf = 17.4\nr = 16.0\narea = 130.0\nix = 62198.0\niy = 2693.0\nwx = 2316.5\nzx = 2640.4\nj = 106.04\niw = 1812734.0\n\n[[shape]]  # on order\ndesignation = \"W530x109\"\nd = 539.0\nbf = 211.0\ntw = 11.6\ntf = 18.8\nr = 16.0\narea = 139.7\nix = 67226.0\niy = 2952.0\nwx = 2494.5\nzx = 2847.0\nj = 131.38\niw = 1991291.0\n\n[[shape]]  # on order\ndesignation = \"W530x123\"\nd = 544.0\nbf = 212.0\ntw = 13.1\ntf = 21.2\nr = 16.0\narea = 157.8\nix = 76577.0\niy = 3378.0\nwx = 2815.3\nzx = 3228.1\nj = 186.69\niw = 2300400.0\n\n[[shape]]  # on order\ndesignation = \"W530x138\"\nd = 549.0\nbf = 214.0\ntw = 14.7\ntf = 23.8\nr = 16.0\narea = 177.8\nix = 87079.0\niy = 3904.0\nwx = 3172.3\nzx = 3653.3\nj = 262.76\niw = 2680751.0\n\n[[shape]]\ndesignation = \"W610x82\"\nd = 599.0\nbf = 178.0\ntw = 10.0\ntf = 12.8\nr = 16.0\narea = 105.1\nix = 56628.0\niy = 1210.0\nwx = 1890.8\nzx = 2219.9\nj = 51.82\niw = 1033595.0\n\n[[shape]]\ndesignation = \"W610x92\"\nd = 603.0\nbf = 179.0\ntw = 10.9\ntf = 15.0\nr = 16.0\narea = 118.4\nix = 65277.0\niy = 1442.0\nwx = 2165.1\nzx = 2535.8\nj = 74.73\niw = 1239349.0\n\n[[shape]]\ndesignation = \"W610x101\"\nd = 603.0\nbf = 228.0\ntw = 10.5\ntf = 14.9\nr = 16.0\narea = 130.3\nix = 77003.0\niy = 2951.0\nwx = 2554.0\nzx = 2922.7\nj = 81.68\niw = 2544966.0\n\n[[shape]]\ndesignation = \"W610x113\"\nd = 608.0\nbf = 228.0\ntw = 11.2\ntf = 17.3\nr = 16.0\narea = 145.3\nix = 88196.0\niy = 3426.0\nwx = 2901.2\nzx = 3312.9\nj = 116.5\niw = 2981078.0\n\n[[shape]]\ndesignation = \"W610x125\"\nd = 612.0\nbf = 229.0\ntw = 11.9\ntf = 19.6\nr = 16.0\narea = 160.1\nix = 99184.0\niy = 3933.0\nwx = 3241.3\nzx = 3697.3\nj = 159.5\niw = 3441766.0\n\n[[shape]]\ndesignation = \"W610x140\"\nd = 617.0\nbf = 230.0\ntw = 13.1\ntf = 22.2\nr = 16.0\narea = 179.3\nix = 112619.0\niy = 4515.0\nwx = 3650.5\nzx = 4173.1\nj = 225.01\niw = 3981687.0\n\n[[shape]]\ndesignation = \"W610x155\"\nd = 611.0\nbf = 324.0\ntw = 12.7\ntf = 19.0\nr = 16.0\narea = 198.1\nix = 129583.0\niy = 10783.0\nwx = 4241.7\nzx = 4749.1\nj = 200.77\niw = 9436714.0\n\n[[shape]]\ndesignation = \"W610x174\"\nd = 616.0\nbf = 325.0\ntw = 14.0\ntf = 21.6\nr = 16.0\narea = 222.8\nix = 147754.0\niy = 12374.0\nwx = 4797.2\nzx = 5383.3\nj = 286.88\niw = 10915665.0\n\n[[shape]]  # on order\ndesignation = \"W610x195\"\nd = 622.0\nbf = 327.0\ntw = 15.4\ntf = 24.4\nr = 16.0\narea = 250.1\nix = 168484.0\niy = 14240.0\nwx = 5417.5\nzx = 6095.4\nj = 405.29\niw = 12695302.0\n\n[[shape]]  # on order\ndesignation = \"W610x217\"\nd = 628.0\nbf = 328.0\ntw = 16.5\ntf = 27.7\nr = 16.0\narea = 278.4\nix = 191395.0\niy = 16316.0\nwx = 6095.4\nzx = 6868.8\nj = 570.21\niw = 14676643.0\n",
+          "wind.toml": "# Wind on roofs (RFC 0015 phase 2): the tables of ABNT NBR 6123:2023 that the roof wind\n# generator reads. They are data, so that an office can check them and replace them.\n#\n# Checked on 2026-12-15 against ABNT NBR 6123:2023: Tables 1 and 2 (meteorological parameters\n# and gust factor), Table 5 (gradient heights zg) and Table 7 (two-pitch roofs). The values are\n# the same as in the 1988 edition, where they were Table 1 and Table 5; only the table numbers,\n# the name of the parameter b (now bm) and the labels of the roof zones changed.\n\nkind = \"wind\"\nstandard = \"ABNT NBR 6123:2023\"\nverified = true\n\n# S2 = bm · Fr · (z/10)^p (NBR 6123:2023 §5.3.3; bm and p in Table 1, Fr in Table 2, zg in\n# Tables 1 and 5): one row per terrain category I to V, one column per class A, B, C. Fr is the\n# gust factor, always that of category II. The formula holds up to the gradient height zg of the\n# category; in category V S2 is constant up to 10 m. The key stays \"b\" for the files that exist.\n[s2]\nzg = [250, 300, 350, 420, 500]\nfr = [1.00, 0.98, 0.95]\nb = [\n    [1.10, 1.11, 1.12],\n    [1.00, 1.00, 1.00],\n    [0.94, 0.94, 0.93],\n    [0.86, 0.85, 0.84],\n    [0.74, 0.73, 0.71],\n]\np = [\n    [0.060, 0.065, 0.070],\n    [0.085, 0.090, 0.100],\n    [0.100, 0.105, 0.115],\n    [0.120, 0.125, 0.135],\n    [0.150, 0.160, 0.175],\n]\n\n# External pressure coefficients Ce of symmetric two-pitch roofs on rectangular buildings\n# (NBR 6123:2023 Table 7; Table 5 in the 1988 edition), by the ratio h/b (eave height over the\n# smaller plan side): each band holds up to `h_over_b` (bands h/b <= 1/2, <= 3/2 and <= 6). A\n# row is [slope (degrees), EF, GH, EG, FH]: EF on the windward pitch and GH on the leeward one\n# when the wind crosses the ridge (90°); the 2023 edition labels these columns EFI and GHJ, the\n# gable-end zones I and J taking the value of their pitch. When it runs along the ridge\n# (0°), EG covers both pitches from the windward end over max(b/3, a/4) but at most 2h, FH from\n# there to the middle, and the leeward half (I and J) takes FH\'s value when a/b = 1 and -0.2\n# when a/b >= 2, linearly between (note 3). Between two rows the generator interpolates\n# linearly; a negative value is a suction. The local cpe of edges and ridges (the \"cpe médio\"\n# columns) is for the roofing and its fixings, not the structure, and is not used here; nor is\n# the Ce = -1.2 that the table asks for around parts standing out of the roof (chimneys, water\n# tanks, towers), up to half the plan diagonal of the part, which the generator does not model.\n[[roof]]\nh_over_b = 0.5\nrows = [\n    [0, -0.8, -0.4, -0.8, -0.4],\n    [5, -0.9, -0.4, -0.8, -0.4],\n    [10, -1.2, -0.4, -0.8, -0.6],\n    [15, -1.0, -0.4, -0.8, -0.6],\n    [20, -0.4, -0.4, -0.7, -0.6],\n    [30, 0.0, -0.4, -0.7, -0.6],\n    [45, 0.3, -0.5, -0.7, -0.6],\n    [60, 0.7, -0.6, -0.7, -0.6],\n]\n\n[[roof]]\nh_over_b = 1.5\nrows = [\n    [0, -0.8, -0.6, -1.0, -0.6],\n    [5, -0.9, -0.6, -0.9, -0.6],\n    [10, -1.1, -0.6, -0.8, -0.6],\n    [15, -1.0, -0.6, -0.8, -0.6],\n    [20, -0.7, -0.5, -0.8, -0.6],\n    [30, -0.2, -0.5, -0.8, -0.8],\n    [45, 0.2, -0.5, -0.8, -0.8],\n    [60, 0.6, -0.5, -0.8, -0.8],\n]\n\n[[roof]]\nh_over_b = 6.0\nrows = [\n    [0, -0.8, -0.6, -0.9, -0.7],\n    [5, -0.8, -0.6, -0.8, -0.8],\n    [10, -0.8, -0.6, -0.8, -0.8],\n    [15, -0.8, -0.6, -0.8, -0.8],\n    [20, -0.8, -0.6, -0.8, -0.8],\n    [30, -1.0, -0.5, -0.8, -0.7],\n    [40, -0.2, -0.5, -0.8, -0.7],\n    [50, 0.2, -0.5, -0.8, -0.7],\n    [60, 0.5, -0.5, -0.8, -0.7],\n]\n",
+        },
+      )),
+    ),
+    journal: [
+      (
+        meta: (
+          id: "8263d442-fd4a-4242-8406-26238f25b086",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "T02",
+          timestamp_ms: 1795976344349,
+          base_revision: 0,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "0b0d822d-c3c4-4e96-b6fd-4e2a61474397",
+              name: "Base",
+              elevation: 0.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "level",
+              id: "4c4b454c-6f85-4689-8528-910fe250a6f3",
+              name: "Topo",
+              elevation: 3.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "ee71e926-b432-4e31-baf9-c76ce4cd7c11",
+              name: "Column 20x40 C30",
+              kind: column,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.4,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_type",
+              id: "9d9f1be7-6b4a-41a6-9a35-1c3293167f54",
+              name: "Beam 20x50 C30",
+              kind: beam,
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              section: (
+                type: "rectangular",
+                b: 0.2,
+                h: 0.5,
+              ),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_load",
+              id: "4d902153-f0af-4f9f-bbb7-8109fffe92f7",
+              element: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              case: "Q",
+              q: 20000.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "load_case",
+              id: "W1",
+              nature: wind,
+              description: "",
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "nodal_load",
+              id: "f2dd5179-828c-44b6-aa69-6c8d3fa813ff",
+              position: (
+                x: 0.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              case: "W1",
+              force: (10000.0, 0.0, 0.0),
+              moment: (0.0, 0.0, 0.0),
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "cbfbb641-3942-4cab-b683-9ef023cdafe6",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "design reinforcement (nbr6118)",
+          timestamp_ms: 1795976360543,
+          base_revision: 1,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 6, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+            ),
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "c88c3b49-8705-41a9-bc8e-b315ef760bf8",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "batch apply",
+          timestamp_ms: 1796075368900,
+          base_revision: 2,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "member_load",
+              id: "f797b313-4b27-4892-97a4-73214db4b1c1",
+              element: "90234349-6ddd-4283-8250-bdd09e552893",
+              case: "Q",
+              q: 20000.0,
+            ),
+          ),
+          (
+            op: "insert",
+            after: (
+              entity: "nodal_load",
+              id: "b505999e-cfb8-45c3-9356-826f58139e10",
+              position: (
+                x: 1.0,
+                y: 0.0,
+                z: 3.0,
+              ),
+              case: "Q",
+              force: (0.0, 0.0, -10000.0),
+              moment: (0.0, 0.0, 0.0),
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "2d353fb0-749a-4b67-83e2-1a4580902ff0",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "design reinforcement (nbr6118)",
+          timestamp_ms: 1796075374220,
+          base_revision: 3,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.005, "stirrup_spacing": 0.3, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "42f4d73b-9993-4aa3-a448-204fa2735298",
+              name: Some("V1"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 0.0, y: 0.0, z: 3.0), end: (x: 1.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 2, "diameter": 0.01}, "cover": 0.03, "stirrup_diameter": 0.0063, "stirrup_spacing": 0.25, "top": {"count": 3, "diameter": 0.0125}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+            ),
+            after: (
+              entity: "element",
+              id: "90234349-6ddd-4283-8250-bdd09e552893",
+              name: Some("V1b"),
+              level: Some("4c4b454c-6f85-4689-8528-910fe250a6f3"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: beam,
+                axis: (start: (x: 1.0, y: 0.0, z: 3.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.5),
+              ),
+              member_type: Some("9d9f1be7-6b4a-41a6-9a35-1c3293167f54"),
+              ext: {
+                "concrete.reinforcement": {"bottom": {"count": 4, "diameter": 0.0125}, "cover": 0.03, "stirrup_diameter": 0.0063, "stirrup_spacing": 0.25, "top": {"count": 2, "diameter": 0.016}},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 6, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "9dbeba91-71da-4580-bf77-27b19f759872",
+              name: Some("P1"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 0.0, y: 0.0, z: 0.0), end: (x: 0.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 4, "diameter": 0.016}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.192},
+              },
+            ),
+          ),
+          (
+            op: "update",
+            before: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+            after: (
+              entity: "element",
+              id: "cbff8bf4-64d9-41fb-a5aa-93663ceaab52",
+              name: Some("P2"),
+              level: Some("0b0d822d-c3c4-4e96-b6fd-4e2a61474397"),
+              material: (
+                family: concrete,
+                grade: "C30",
+              ),
+              kind: (
+                category: "member",
+                kind: column,
+                axis: (start: (x: 6.0, y: 0.0, z: 0.0), end: (x: 6.0, y: 0.0, z: 3.0)),
+                section: (type: "rectangular", b: 0.2, h: 0.4),
+                rotation: 90.0,
+              ),
+              member_type: Some("ee71e926-b432-4e31-baf9-c76ce4cd7c11"),
+              ext: {
+                "concrete.column_reinforcement": {"bars": {"count": 8, "diameter": 0.0125}, "cover": 0.03, "tie_diameter": 0.005, "tie_spacing": 0.15000000000000002},
+              },
+            ),
+          ),
+        ],
+      ),
+      (
+        meta: (
+          id: "df82d056-4862-486c-9f81-78ffd8942021",
+          author: (
+            type: "human",
+            user: "user",
+          ),
+          origin: cli,
+          intent: "Skew grid line",
+          timestamp_ms: 1797447431810,
+          base_revision: 4,
+          kind: (
+            type: "normal",
+          ),
+        ),
+        ops: [
+          (
+            op: "insert",
+            after: (
+              entity: "grid",
+              id: "6c146c73-0412-45d5-8532-7d0f8725cfc3",
+              name: "F",
+              direction: x,
+              offset: 0.0,
+              shape: Some((
+                kind: "line",
+                start: (0.0, 0.0),
+                end: (6.0, 6.0),
+              )),
+            ),
+          ),
+        ],
+      ),
+    ],
+    undo_stack: [
+      "8263d442-fd4a-4242-8406-26238f25b086",
+      "cbfbb641-3942-4cab-b683-9ef023cdafe6",
+      "c88c3b49-8705-41a9-bc8e-b315ef760bf8",
+      "2d353fb0-749a-4b67-83e2-1a4580902ff0",
+      "df82d056-4862-486c-9f81-78ffd8942021",
+    ],
+    redo_stack: [],
+  ),
+)

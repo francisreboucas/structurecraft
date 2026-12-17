@@ -47,6 +47,8 @@ pub enum Action {
     SectorGrid,
     /// Grid lines from the straight lines of a DXF/DWG layer.
     GridFromDxf,
+    /// An annotation tool of the 2D views (RFC 0016).
+    Annotate(crate::annot2d::NoteTool),
     /// Import a DXF or DWG as the reference drawing of a level (the current plan's, or the
     /// one selected in the navigator).
     ImportUnderlay,
@@ -90,6 +92,10 @@ pub enum Action {
     /// Show or hide the reinforcement in the 3D view (RFC 0011 §8).
     ToggleRebar,
     ToggleConnections,
+    /// Draw the members as lines (the analysis model) instead of their sections.
+    ToggleWireframe,
+    /// Show or hide the deformed shape.
+    ToggleDeformed,
     Language(Locale),
     Units(UnitSystem),
     Theme(ThemePreference),
@@ -152,6 +158,8 @@ pub enum Needs {
     Selection,
     /// Something is hidden.
     Hidden,
+    /// A plan or an elevation is shown.
+    View2D,
 }
 
 /// The app facts that decide availability.
@@ -161,6 +169,8 @@ pub struct Context {
     pub selection: usize,
     /// Elements hidden from the views.
     pub hidden: usize,
+    /// The central view is a plan or an elevation.
+    pub view_2d: bool,
 }
 
 /// One registered command.
@@ -189,6 +199,8 @@ impl Spec {
             Needs::Selection if c.selection == 0 => Err("ui.cmd.need_selection"),
             Needs::Hidden if !c.has_project => Err("ui.cmd.need_project"),
             Needs::Hidden if c.hidden == 0 => Err("ui.cmd.need_hidden"),
+            Needs::View2D if !c.has_project => Err("ui.cmd.need_project"),
+            Needs::View2D if !c.view_2d => Err("ui.cmd.need_2d"),
             _ => Ok(()),
         }
     }
@@ -275,6 +287,7 @@ impl B {
 }
 
 static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
+    use crate::annot2d::NoteTool;
     use Action as A;
     use MaterialFamily as MF;
     use MemberKind as MK;
@@ -354,6 +367,18 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::ImportUnderlay, "ui.action.import_underlay")
             .icon(Icon::PlanView)
             .model("create_underlay"),
+        cmd(A::Annotate(NoteTool::Dimension), "ui.action.note_dimension")
+            .icon(Icon::Dimension)
+            .needs(Needs::View2D)
+            .model("create_dimension"),
+        cmd(A::Annotate(NoteTool::Text), "ui.action.note_text")
+            .icon(Icon::Note)
+            .needs(Needs::View2D)
+            .model("create_text"),
+        cmd(A::Annotate(NoteTool::Tag), "ui.action.note_tag")
+            .icon(Icon::Labels)
+            .needs(Needs::View2D)
+            .model("create_tag"),
         cmd(A::Member(MK::Beam, MF::Steel), "ui.action.steel_beam")
             .icon(Icon::SteelBeam)
             .keys(&[key(Key::B)])
@@ -451,6 +476,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::Diagram(Diagram::Moment), "ui.cmd.diagram_moment").icon(Icon::DiagramMoment),
         cmd(A::Diagram(Diagram::Shear), "ui.cmd.diagram_shear").icon(Icon::DiagramShear),
         cmd(A::Diagram(Diagram::Axial), "ui.cmd.diagram_axial").icon(Icon::DiagramAxial),
+        cmd(A::ToggleDeformed, "ui.cmd.toggle_deformed").icon(Icon::Deformed),
         cmd(A::Color(ColorMode::Utilization), "ui.cmd.color_utilization").icon(Icon::Utilization),
         cmd(A::Color(ColorMode::Material), "ui.cmd.color_material").icon(Icon::Material),
         // collaborate
@@ -468,6 +494,9 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
             .keys(&[key(Key::F)]),
         cmd(A::LevelUp, "ui.cmd.level_up").keys(&[key(Key::PageUp)]),
         cmd(A::LevelDown, "ui.cmd.level_down").keys(&[key(Key::PageDown)]),
+        cmd(A::ToggleWireframe, "ui.cmd.toggle_wireframe")
+            .icon(Icon::Wireframe)
+            .keys(&[key(Key::W)]),
         cmd(A::ToggleGrid, "ui.cmd.toggle_grid").icon(Icon::Grid),
         cmd(A::ToggleLoads, "ui.cmd.toggle_loads").icon(Icon::Load),
         cmd(A::ToggleLabels, "ui.cmd.toggle_labels").icon(Icon::Labels),
@@ -720,5 +749,12 @@ mod tests {
             Err("ui.cmd.need_selection")
         );
         assert!(get(&Action::Open).unwrap().available(&none).is_ok());
+        let tag = get(&Action::Annotate(crate::annot2d::NoteTool::Tag)).unwrap();
+        assert_eq!(tag.available(&open), Err("ui.cmd.need_2d"));
+        let plan = Context {
+            view_2d: true,
+            ..open
+        };
+        assert!(tag.available(&plan).is_ok());
     }
 }

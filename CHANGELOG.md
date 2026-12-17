@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Annotations in plans and elevations ([RFC 0016](docs/rfcs/0016-annotations.md)).** Dimensions, texts (with or without a leader) and tags (an element's name, section and material), in the new *Annotate* group of the Model tab. They hold on to the model: a dimension between two axes follows them when they move and its value is always measured; when what a point was on is deleted, the annotation stays, is marked as loose and can be attached again, while an element's tags go with it. Points snap to grid crossings, member ends, grid lines and levels, and the pointer says which; Shift makes a dimension horizontal or vertical; with elements selected, *Tag* tags all of those in the view in one step. Annotations are selected, dragged, edited in the Properties panel and deleted like other objects, and the navigator lists them under their view. Sizes are millimetres on paper: each view has a scale (1:50 by default, chosen at the corner of the view) that does not change the zoom. They go in the DXF of the view, on the layers `DIMENSIONS`, `NOTES` and `TAGS`, and never in the analysis: writing a note keeps its results valid. New commands `create_dimension`, `create_text`, `create_tag`, `set_annotation`, `delete_annotation` and `set_view_scale`, and the MCP tool `list_annotations`. `.stcad` format 20; older builds cannot read it.
+- **Wireframe and deformed shape.** *View › Wireframe* (W, or the bar at the bottom of the view) draws the analysis model in 3D, plans and elevations: members as lines along their axes, joints, and the supports as the analysis takes them (fixed, pinned or on springs); slabs, walls and roofs keep their outline. In plans and elevations it also draws the loads on the members and joints. *Analysis › Deformed shape* draws the displaced axes over the wireframe or the solids, with the largest displacement written on the view. The displacements are magnified by an automatic scale, a usual one (×1 to ×1000) or any from ×1 to ×10 000, and come from the combination chosen, by default the service one that moves the members the most. It needs the results of a frame solver; slabs are not drawn deformed yet.
 - **Plugin API version.** A plugin manifest says which plugin API it was written for (`api_version = 2`, RFC 0009): the meaning of the manifest, the request protocol and the Python module together, raised when a release breaks packages written for the previous one (API 2 is 0.3.0's, after RFC 0014 phase 7). A build refuses a package written for a newer API, or for one it no longer serves, with what changed in the message. The field is optional, so existing manifests load as before; `stcad plugin check` warns when it is missing, and `stcad plugin info` and `list_plugins` show it. Both example packages declare it.
 - **Roadmap.** [ROADMAP.md](ROADMAP.md) lists what comes next, in order: global second-order analysis of concrete buildings with γz and reduced stiffness (NBR 6118), wind to NBR 6123 complete, slabs and shells, and what must be settled before others use StructureCraft.
 - **Tower benchmarks and old-format tests.** Benchmarks 54 to 61 are a two-storey concrete tower under vertical loads and wind, on fixed bases and on footings with three soil stiffnesses, against an independent plane-frame calculation. The tests open portal projects written in `.stcad` formats 7 and 8, check their forces and save them in the current format.
@@ -15,6 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - **Roof wind tables to NBR 6123:2023.** `environments/brazil/wind.toml` was checked against the 2023 edition (Tables 1, 2, 5 and 7) and cites it. The values are the same as in the 1988 edition, so the generated pressures do not change.
+- **`deliverables::export::dxf`** takes the view (`ViewRef`) and the caller's locale and units, and returns the number of loose annotations with the drawing.
+
+### Fixed
+
+- **Accents in DXF exports.** Characters outside ASCII are written as `\U+XXXX` instead of `?`.
 
 ## [0.3.0] - 2026-12-13
 

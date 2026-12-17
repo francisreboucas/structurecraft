@@ -92,6 +92,13 @@ pub struct Model {
     /// older have none, and models without any are written as before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub underlays: BTreeMap<Id, crate::Underlay>,
+    /// Dimensions, texts and tags of the plans and elevations (RFC 0016). Files of format 19
+    /// and older have none, and models without any are written as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub annotations: BTreeMap<Id, crate::Annotation>,
+    /// By the id of the level or the grid line of the view. A view without an entry is at 1:50.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub view_settings: BTreeMap<Id, crate::ViewSettings>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -165,6 +172,10 @@ pub enum Entity {
     Environment(EnvironmentSnapshot),
     /// A level's reference drawing.
     Underlay(crate::Underlay),
+    /// A dimension, text or tag of a plan or an elevation (RFC 0016).
+    Annotation(crate::Annotation),
+    /// The scale of a plan or an elevation (RFC 0016).
+    ViewSettings(crate::ViewSettings),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -185,6 +196,9 @@ pub enum EntityKey {
     Building,
     Environment,
     Underlay(Id),
+    Annotation(Id),
+    /// By the id of the view's level or grid line.
+    ViewSettings(Id),
 }
 
 impl fmt::Display for EntityKey {
@@ -207,6 +221,8 @@ impl fmt::Display for EntityKey {
             EntityKey::Building => write!(f, "building"),
             EntityKey::Environment => write!(f, "environment"),
             EntityKey::Underlay(id) => write!(f, "underlay:{}", id.short()),
+            EntityKey::Annotation(id) => write!(f, "annotation:{}", id.short()),
+            EntityKey::ViewSettings(id) => write!(f, "view_settings:{}", id.short()),
         }
     }
 }
@@ -229,6 +245,8 @@ impl Entity {
             Entity::Building(_) => EntityKey::Building,
             Entity::Environment(_) => EntityKey::Environment,
             Entity::Underlay(u) => EntityKey::Underlay(u.id),
+            Entity::Annotation(a) => EntityKey::Annotation(a.id),
+            Entity::ViewSettings(s) => EntityKey::ViewSettings(s.view.id()),
         }
     }
 }
@@ -330,6 +348,8 @@ impl Model {
             building: None,
             environment: None,
             underlays: BTreeMap::new(),
+            annotations: BTreeMap::new(),
+            view_settings: BTreeMap::new(),
         }
     }
 
@@ -356,6 +376,12 @@ impl Model {
             EntityKey::Building => self.building.clone().map(Entity::Building),
             EntityKey::Environment => self.environment.clone().map(Entity::Environment),
             EntityKey::Underlay(id) => self.underlays.get(id).cloned().map(Entity::Underlay),
+            EntityKey::Annotation(id) => self.annotations.get(id).cloned().map(Entity::Annotation),
+            EntityKey::ViewSettings(id) => self
+                .view_settings
+                .get(id)
+                .cloned()
+                .map(Entity::ViewSettings),
         }
     }
 
@@ -395,6 +421,12 @@ impl Model {
             Entity::Environment(e) => self.environment = Some(e),
             Entity::Underlay(u) => {
                 self.underlays.insert(u.id, u);
+            }
+            Entity::Annotation(a) => {
+                self.annotations.insert(a.id, a);
+            }
+            Entity::ViewSettings(s) => {
+                self.view_settings.insert(s.view.id(), s);
             }
         }
     }
@@ -441,6 +473,12 @@ impl Model {
             EntityKey::Environment => self.environment = None,
             EntityKey::Underlay(id) => {
                 self.underlays.remove(id);
+            }
+            EntityKey::Annotation(id) => {
+                self.annotations.remove(id);
+            }
+            EntityKey::ViewSettings(id) => {
+                self.view_settings.remove(id);
             }
         }
     }

@@ -80,10 +80,16 @@ pub enum Icon {
     Script,
     /// The building (RFC 0013).
     Building,
+    /// Annotations (RFC 0016): a dimension and a text (a tag has the labels' icon).
+    Dimension,
+    Note,
+    /// The analysis model as lines, and its deformed shape.
+    Wireframe,
+    Deformed,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 63] = [
+    pub const ALL: [Icon; 67] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -147,6 +153,10 @@ impl Icon {
         Icon::Quit,
         Icon::Script,
         Icon::Building,
+        Icon::Dimension,
+        Icon::Note,
+        Icon::Wireframe,
+        Icon::Deformed,
     ];
 
     fn source(self) -> &'static str {
@@ -198,6 +208,10 @@ impl Icon {
             Icon::Language => svg!("language"),
             Icon::Units => svg!("units"),
             Icon::Help => svg!("help"),
+            Icon::Dimension => svg!("dimension"),
+            Icon::Note => svg!("note"),
+            Icon::Wireframe => svg!("wireframe"),
+            Icon::Deformed => svg!("deformed"),
             Icon::Info => svg!("info"),
             Icon::Example => svg!("example"),
             Icon::DiagramMoment => svg!("diagram-moment"),

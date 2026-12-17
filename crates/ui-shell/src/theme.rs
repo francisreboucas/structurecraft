@@ -408,6 +408,9 @@ pub mod scene {
     pub const ROOF_2D: Color32 = Color32::from_rgb(120, 170, 220);
     /// The target of a snapped grid crossing, apart from the ordinary snap.
     pub const NODE_TARGET: Color32 = Color32::from_rgb(255, 152, 0);
+    /// Annotations of the 2D views (RFC 0016), and those that lost what they were on.
+    pub const NOTE: Color32 = Color32::from_rgb(214, 208, 178);
+    pub const NOTE_LOOSE: Color32 = Color32::from_rgb(240, 120, 60);
     /// Lines of a level's reference drawing (DXF/DWG) whose layer has no colour of its own.
     pub const UNDERLAY: Color32 = Color32::from_rgb(170, 176, 186);
 
@@ -416,6 +419,14 @@ pub mod scene {
     pub const UTIL_HIGH: Color32 = Color32::from_rgb(235, 130, 40);
     pub const UTIL_MID: Color32 = Color32::from_rgb(222, 200, 60);
     pub const UTIL_OK: Color32 = Color32::from_rgb(80, 175, 95);
+
+    /// The wireframe: members as lines, its joints and supports.
+    pub const STICK: Color32 = Color32::from_rgb(190, 204, 219);
+    pub const JOINT: Color32 = Color32::from_rgb(132, 152, 172);
+    pub const SUPPORT: Color32 = Color32::from_rgb(150, 170, 190);
+    pub const SUPPORT_FILL: Color32 = Color32::from_rgb(70, 84, 98);
+    /// The deformed shape.
+    pub const DEFORMED: Color32 = Color32::from_rgb(64, 214, 200);
 
     /// Load arrows by case: dead (G), live (Q), others.
     pub const LOAD_DEAD: Color32 = Color32::from_rgb(200, 160, 110);

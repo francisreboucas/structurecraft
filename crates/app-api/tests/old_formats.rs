@@ -113,3 +113,16 @@ fn format_7_designed_portal_opens() {
 fn format_8_split_beam_opens() {
     check("v8-T05-split-beam-point-load.stcad", 8, 4, T05);
 }
+
+/// T05 with a free grid line, from before the annotations (RFC 0016): it opens without any,
+/// every view at 1:50.
+#[test]
+fn format_19_without_annotations_opens() {
+    let file = "v19-T05-free-grid-line.stcad";
+    check(file, 19, 5, T05);
+    let s = Session::open(&fixture(file)).unwrap();
+    let m = s.model();
+    assert!(m.annotations.is_empty() && m.view_settings.is_empty());
+    let level = *m.levels.keys().next().unwrap();
+    assert_eq!(m.view_scale(app_api::core_bim::ViewRef::Plan(level)), 50);
+}

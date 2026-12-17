@@ -9,6 +9,7 @@
 //! - **Small, stable core**; domain-specific data (reinforcement, connection parameters)
 //!   lives in `Element::ext` under namespaced keys, typed by the domain crates.
 
+pub mod annotation;
 pub mod building;
 pub mod detailing;
 pub mod document;
@@ -23,6 +24,10 @@ pub mod section;
 pub mod tx;
 pub mod underlay;
 
+pub use annotation::{
+    Anchor, AnchorTarget, Annotation, AnnotationKind, AnnotationState, DimensionDirection, End,
+    TagField, ViewPlane, ViewRef, ViewSettings,
+};
 pub use building::{
     Actions, BuildingSettings, CorrosionProtection, Corrosivity, DefaultJoint, DesignCriteria,
     Durability, Identification, Joining, MaterialClasses, Occupancy, Stability, SteelFabrication,

@@ -6,11 +6,13 @@
 //! elements created earlier **in the same batch**.
 
 use core_bim::{
-    Approach, ExceptionalCompanions, GridDirection, LoadCategory, LoadDirection, LoadNature,
-    MemberKind, MemberLoadKind, PanelLoadDirection, PanelLoadKind, Releases, SectionRef,
-    SpecialCompanions, TwinRule, UnderlayLayer,
+    Approach, DimensionDirection, ExceptionalCompanions, GridDirection, LoadCategory,
+    LoadDirection, LoadNature, MemberKind, MemberLoadKind, PanelLoadDirection, PanelLoadKind,
+    Releases, SectionRef, SpecialCompanions, TagField, TwinRule, UnderlayLayer,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::annotations::{AnchorInput, LeaderInput, OffsetInput, ViewInput};
 
 /// The look of a grid line as a command gives it: levels by name or id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -430,6 +432,87 @@ pub enum Command {
     DeleteUnderlay {
         underlay: String,
     },
+    /// A dimension between two points of a plan or an elevation (RFC 0016). Its value is always
+    /// measured from the model, and points that hold on to grid lines, levels or members follow
+    /// them: `{"op": "create_dimension", "view": {"plan": "L1"}, "a": {"on": "grid", "grid":
+    /// "1", "at": [0, -1]}, "b": {"on": "grid", "grid": "2", "at": [6, -1]}, "direction":
+    /// "horizontal", "offset": -1.0}`.
+    CreateDimension {
+        view: ViewInput,
+        a: AnchorInput,
+        b: AnchorInput,
+        #[serde(default)]
+        direction: DimensionDirection,
+        /// Signed distance from `a` to the dimension line (m): up for a horizontal dimension, to
+        /// the right for a vertical one, to the left of the way from `a` to `b` for an aligned
+        /// one.
+        offset: f64,
+        /// On paper (mm), 1 to 20; 2.5 when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_height: Option<f64>,
+    },
+    /// A text on a plan or an elevation, with or without a leader to a point.
+    CreateText {
+        view: ViewInput,
+        /// Lower left corner of the first line, in the view (m).
+        at: [f64; 2],
+        /// 1 to 2000 characters; line breaks allowed.
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leader: Option<AnchorInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_height: Option<f64>,
+    },
+    /// A tag: an element's name, section or material, read from the element, in a view that
+    /// shows it.
+    CreateTag {
+        view: ViewInput,
+        element: String,
+        /// Centre of the tag from the element's reference point (m); just above it when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<[f64; 2]>,
+        /// `["name", "section"]` when omitted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<TagField>>,
+        #[serde(default)]
+        leader: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_height: Option<f64>,
+    },
+    /// Edits an annotation, given by its id (UUID or a prefix of at least 4 characters; MCP
+    /// `list_annotations` lists them); absent fields are kept. A dimension has `a`, `b`,
+    /// `direction` and `offset`; a text `at`, `text` and `leader` (a point, or `false`); a tag
+    /// `offset` (a pair), `fields` and `leader` (true or false). All have `text_height`.
+    SetAnnotation {
+        annotation: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_height: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        a: Option<AnchorInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        b: Option<AnchorInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<DimensionDirection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<OffsetInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fields: Option<Vec<TagField>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        leader: Option<LeaderInput>,
+    },
+    DeleteAnnotation {
+        annotation: String,
+    },
+    /// The scale of a plan or an elevation, 1:`scale` (1 to 10 000; 1:50 until it is set): it
+    /// sizes the view's annotations.
+    SetViewScale {
+        view: ViewInput,
+        scale: u32,
+    },
     /// Namespaced domain data (e.g. "concrete.reinforcement").
     SetExtension {
         element: String,
@@ -723,6 +806,12 @@ impl Command {
             Command::SetUnderlay { .. } => "set_underlay",
             Command::AlignUnderlay { .. } => "align_underlay",
             Command::DeleteUnderlay { .. } => "delete_underlay",
+            Command::CreateDimension { .. } => "create_dimension",
+            Command::CreateText { .. } => "create_text",
+            Command::CreateTag { .. } => "create_tag",
+            Command::SetAnnotation { .. } => "set_annotation",
+            Command::DeleteAnnotation { .. } => "delete_annotation",
+            Command::SetViewScale { .. } => "set_view_scale",
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
@@ -1469,6 +1558,42 @@ pub const COMMANDS: &[CommandSpec] = &[
             "delete underlay",
             "remove drawing",
         ],
+    },
+    CommandSpec {
+        id: "create_dimension",
+        title_key: "cmd.create_dimension",
+        mutating: true,
+        aliases: &["cota", "cotar", "dimension", "measure"],
+    },
+    CommandSpec {
+        id: "create_text",
+        title_key: "cmd.create_text",
+        mutating: true,
+        aliases: &["texto", "nota", "anotação", "text", "note", "leader"],
+    },
+    CommandSpec {
+        id: "create_tag",
+        title_key: "cmd.create_tag",
+        mutating: true,
+        aliases: &["identificador", "etiqueta", "tag", "label"],
+    },
+    CommandSpec {
+        id: "set_annotation",
+        title_key: "cmd.set_annotation",
+        mutating: true,
+        aliases: &["editar anotação", "edit annotation", "edit dimension"],
+    },
+    CommandSpec {
+        id: "delete_annotation",
+        title_key: "cmd.delete_annotation",
+        mutating: true,
+        aliases: &["excluir anotação", "excluir cota", "delete annotation"],
+    },
+    CommandSpec {
+        id: "set_view_scale",
+        title_key: "cmd.set_view_scale",
+        mutating: true,
+        aliases: &["escala da vista", "escala", "view scale", "drawing scale"],
     },
     CommandSpec {
         id: "analyze",

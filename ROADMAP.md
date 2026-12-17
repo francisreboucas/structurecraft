@@ -34,10 +34,10 @@ preliminary sizes, not a wall design. Checked against reference models of circul
 
 ## 4. Annotations and drawing sheets
 
-What an office delivers, without finishing it in a CAD program. Both are proposals, in this
-order, since sheets need the scale that annotations give to each view.
+What an office delivers, without finishing it in a CAD program. Sheets come second, since they
+need the scale that annotations give to each view.
 
-- **Annotations** ([RFC 0016](docs/rfcs/0016-annotations.md)): dimensions, texts and tags in
+- **Annotations** ([RFC 0016](docs/rfcs/0016-annotations.md)). Done: dimensions, texts and tags in
   plans and elevations that follow the model, on screen and in the DXF. Review notes on elements
   come later, in an RFC of their own.
 - **Sheets** ([RFC 0017](docs/rfcs/0017-sheets.md)): ISO 216 series A and ARCH formats, title

@@ -29,7 +29,7 @@ app stays the only writer.
 ## Tools
 
 The server exposes tools such as `get_model_summary`, `list_elements`, `list_loads`,
-`list_catalog`, `validate_model`, `run_analysis`, `run_design_checks`, `explain_check`,
+`list_annotations`, `list_catalog`, `validate_model`, `run_analysis`, `run_design_checks`, `explain_check`,
 `size_members`, `design_reinforcement`, `material_list`, `review_structure`, `propose_changes`,
 `list_proposals`, `commit_proposal` and `audit_agent_changes`.
 `propose_changes` takes the same JSON commands as `stcad apply`.

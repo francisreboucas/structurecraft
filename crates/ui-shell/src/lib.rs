@@ -9,6 +9,7 @@
 //! Rule: the UI only produces `app_api::Command`s and consumes `Session` + `Event`s. No business
 //! logic here — that is what keeps parity with the CLI and MCP.
 
+pub mod annot2d;
 pub mod app;
 pub mod bracing;
 pub mod commands;
@@ -16,6 +17,7 @@ pub mod gridgen;
 pub mod gridstyle;
 pub mod icons;
 pub mod ribbon;
+pub mod stick;
 pub mod theme;
 pub mod title_bar;
 pub mod truss;

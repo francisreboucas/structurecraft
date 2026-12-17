@@ -5,6 +5,7 @@
 //! need the same thing, it belongs here. This guarantees feature parity
 //! and that every mutation goes through: plan → validate → (preview) → commit → journal → event.
 
+pub mod annotations;
 pub mod bench;
 pub mod building;
 pub mod command;
@@ -26,6 +27,10 @@ pub use deliverables::{
 };
 pub use environment::{resolver, workspace};
 
+pub use annotations::{
+    AnchorInput, AnnotationView, LeaderInput, OffsetInput, ViewInput, annotation_text,
+    annotation_views, resolve_view,
+};
 pub use command::{
     COMMANDS, Command, CommandSpec, DetailingPatch, GridLookInput, LoadCaseField, Nbr8681Patch,
     command_schema, grid_commands, grid_name, parse_spacing, sector_grid_commands,
@@ -42,8 +47,8 @@ pub use session::{
 pub use analysis_engine::dynamics;
 pub use analysis_engine::grillage::LOADS_EXT as SLAB_LOADS_EXT;
 pub use analysis_engine::{
-    AnalysisResults, MemberResult, PropertyResolver, Station, element_axes, member_axes,
-    member_ends,
+    AnalysisResults, BaseSupport, MemberResult, NodeResult, PropertyResolver, Station,
+    element_axes, member_axes, member_ends,
 };
 pub use concrete_domain;
 pub use core_bim;

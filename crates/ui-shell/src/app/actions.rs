@@ -87,6 +87,12 @@ impl StructureApp {
             self.view_kind = kind;
             self.cam2d.fitted = None;
             self.pending = None;
+            self.cam2d.drag = None;
+            // the points picked are of the view being left
+            match self.note_tool.as_mut() {
+                Some(t) if kind != ViewKind::ThreeD => t.points.clear(),
+                _ => self.note_tool = None,
+            }
             if kind == ViewKind::ThreeD {
                 self.tool = Tool::Select;
             }
@@ -288,6 +294,9 @@ impl StructureApp {
         if let Some(id) = self.underlay_selected() {
             return self.delete_underlay(id);
         }
+        if let Some(id) = self.annotation_selected() {
+            return self.delete_annotation(id);
+        }
         let Some(m) = self.session.as_ref().map(|s| s.model()) else {
             return;
         };
@@ -461,12 +470,13 @@ impl StructureApp {
     pub(crate) fn cmd_context(&self) -> commands::Context {
         commands::Context {
             has_project: self.session.is_some(),
-            // a reference drawing picked in the navigator or the plan counts as a selection
-            selection: self
-                .multi
-                .len()
-                .max(usize::from(self.underlay_selected().is_some())),
+            // a reference drawing or an annotation picked in the navigator or a view counts as
+            // a selection
+            selection: self.multi.len().max(usize::from(
+                self.underlay_selected().is_some() || self.annotation_selected().is_some(),
+            )),
             hidden: self.hidden.len(),
+            view_2d: self.view_kind != ViewKind::ThreeD,
         }
     }
 
@@ -492,7 +502,9 @@ impl StructureApp {
             && self.session.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            if self.roof_tool.is_some() {
+            if self.note_back() {
+                // one step of an annotation tool
+            } else if self.roof_tool.is_some() {
                 self.close_roof_tool();
             } else if self.pending.is_some() {
                 self.pending = None;
@@ -502,6 +514,9 @@ impl StructureApp {
                 self.tool = Tool::Select;
             } else {
                 self.select(None, false);
+                if matches!(self.tree_node, panels::TreeNode::Annotation(_)) {
+                    self.tree_node = panels::TreeNode::Project;
+                }
                 self.ghost = None;
             }
         }
@@ -601,6 +616,7 @@ impl StructureApp {
                         .collect()
                 })
                 .unwrap_or_default(),
+            annotating: self.note_tool.as_ref().map(|t| t.tool),
             placing: matches!(self.tool, Tool::Place(_)),
             title: &self.title,
             logo: Some(logo),
@@ -665,6 +681,7 @@ impl StructureApp {
             Action::Level => self.open_level_form(),
             Action::ImportUnderlay => self.import_underlay(None),
             Action::GridTool(t) => self.start_grid_tool(t),
+            Action::Annotate(t) => self.start_note(t),
             Action::SectorGrid => self.sector_form.open = true,
             Action::Truss => self.open_truss(),
             Action::Roof => self.open_roof_tool(),
@@ -779,6 +796,8 @@ impl StructureApp {
             Action::ToggleLabels => self.view.show_labels = !self.view.show_labels,
             Action::ToggleRebar => self.view.show_rebar = !self.view.show_rebar,
             Action::ToggleConnections => self.view.show_connections = !self.view.show_connections,
+            Action::ToggleWireframe => self.view.wireframe = !self.view.wireframe,
+            Action::ToggleDeformed => self.view.deformed = !self.view.deformed,
             Action::ToggleDetail => {
                 use app_api::core_bim::LevelOfDetail;
                 let next = match self
@@ -852,18 +871,16 @@ impl StructureApp {
 
     /// Saves the current plan or elevation as DXF.
     pub(crate) fn export_dxf(&mut self) {
+        use app_api::core_bim::ViewRef;
         let Some(s) = &self.session else { return };
         let m = s.model();
         let (view, label) = match self.view_kind {
             ViewKind::Plan(id) => match m.levels.get(&id) {
-                Some(l) => (app_api::export::DxfView::Plan(l.elevation), l.name.clone()),
+                Some(l) => (ViewRef::Plan(id), l.name.clone()),
                 None => return,
             },
             ViewKind::Elevation(id) => match m.grids.get(&id) {
-                Some(g) => (
-                    app_api::export::DxfView::Elevation(g.direction, g.offset),
-                    g.name.clone(),
-                ),
+                Some(g) => (ViewRef::Elevation(id), g.name.clone()),
                 None => return,
             },
             ViewKind::ThreeD => return self.error(tr(self.locale, "ui.err.dxf_needs_2d")),
@@ -875,12 +892,27 @@ impl StructureApp {
         else {
             return;
         };
-        match std::fs::write(&path, app_api::export::dxf(m, view)) {
-            Ok(()) => self.info(tra(
-                self.locale,
-                "ui.status.saved",
-                &[("file", &path.display().to_string())],
-            )),
+        let dxf = match app_api::export::dxf(m, view, &self.fmt()) {
+            Ok(d) => d,
+            Err(e) => return self.error(e),
+        };
+        match std::fs::write(&path, dxf.text) {
+            Ok(()) => {
+                let mut msg = tra(
+                    self.locale,
+                    "ui.status.saved",
+                    &[("file", &path.display().to_string())],
+                );
+                if dxf.loose > 0 {
+                    msg.push_str(" · ");
+                    msg.push_str(&tra(
+                        self.locale,
+                        "note.dxf_loose",
+                        &[("n", &dxf.loose.to_string())],
+                    ));
+                }
+                self.info(msg)
+            }
             Err(e) => self.error(e.to_string()),
         }
     }

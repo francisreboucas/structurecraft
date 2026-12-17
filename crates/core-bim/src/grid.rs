@@ -243,6 +243,26 @@ impl GridCurve {
         }
     }
 
+    /// The point of the curve nearest to `p`.
+    pub fn nearest(&self, p: [f64; 2]) -> [f64; 2] {
+        match *self {
+            GridCurve::Line { point, dir, t0, t1 } => {
+                let t = (p[0] - point[0]) * dir[0] + (p[1] - point[1]) * dir[1];
+                self.at(t.clamp(t0, t1))
+            }
+            GridCurve::Arc { center, a0, a1, .. } => {
+                let a = angle_in((p[1] - center[1]).atan2(p[0] - center[0]), a0);
+                if a <= a1 {
+                    return self.at(a);
+                }
+                // off the arc: the nearer of its ends
+                let (s, e) = (self.at(a0), self.at(a1));
+                let d = |q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+                if d(s) <= d(e) { s } else { e }
+            }
+        }
+    }
+
     /// Points where two grid curves cross.
     pub fn intersect(&self, other: &GridCurve) -> Vec<[f64; 2]> {
         let raw = match (self, other) {

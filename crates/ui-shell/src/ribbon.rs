@@ -86,6 +86,8 @@ pub struct State<'a> {
     /// Levels (bottom to top) and grid lines, for the 2D view menus.
     pub levels: Vec<(Id, String)>,
     pub grids: Vec<(Id, String)>,
+    /// The annotation tool on.
+    pub annotating: Option<crate::annot2d::NoteTool>,
     /// A placement tool is active (member buttons start click placement in 2D views).
     pub placing: bool,
     /// The window title, centered in the title row.
@@ -148,7 +150,7 @@ fn finish(r: Response, enabled: bool) -> Response {
 }
 
 /// A small chevron pointing down (a button that opens a menu).
-fn chevron(ui: &Ui, c: egui::Pos2, col: Color32) {
+pub(crate) fn chevron(ui: &Ui, c: egui::Pos2, col: Color32) {
     let pts = vec![
         egui::pos2(c.x - 3.5, c.y - 1.5),
         egui::pos2(c.x, c.y + 2.0),
@@ -840,6 +842,21 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
     });
     material_group(ui, st, MaterialFamily::Steel, out);
     material_group(ui, st, MaterialFamily::Concrete, out);
+    group(ui, &t("ui.ribbon.group.annotate"), None, |ui| {
+        use crate::annot2d::NoteTool as N;
+        for (icon, key, tool) in [
+            (Icon::Dimension, "ui.rb.note_dimension", N::Dimension),
+            (Icon::Note, "ui.rb.note_text", N::Text),
+            (Icon::Labels, "ui.rb.note_tag", N::Tag),
+        ] {
+            let on = st.annotating == Some(tool);
+            fire(
+                big(ui, icon, None, &t(key), s && st.cmd.view_2d, on),
+                Action::Annotate(tool),
+                out,
+            );
+        }
+    });
     group(ui, &t("ui.ribbon.group.types"), None, |ui| {
         fire(
             big(ui, Icon::Material, None, &t("ui.rb.types"), s, false),
@@ -854,7 +871,7 @@ fn model_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
                 Icon::Delete,
                 None,
                 &t("ui.rb.delete"),
-                st.selection > 0,
+                st.cmd.selection > 0,
                 false,
             ),
             Action::Delete,
@@ -1120,6 +1137,18 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         *out = launched;
     }
     group(ui, &t("ui.ribbon.group.results"), None, |ui| {
+        fire(
+            big(
+                ui,
+                Icon::Deformed,
+                None,
+                &t("ui.rb.deformed"),
+                s && st.has_results,
+                st.view.deformed,
+            ),
+            Action::ToggleDeformed,
+            out,
+        );
         color_menu(ui, st, out);
         let issues = if st.issues > 0 {
             format!("{}|({})", t("ui.rb.issues"), st.issues)
@@ -1300,6 +1329,18 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
         ];
         // three rows a column, as the ribbon's height holds
         let rest = rows.split_off(3);
+        fire(
+            big(
+                ui,
+                Icon::Wireframe,
+                None,
+                &t("ui.rb.wireframe"),
+                s,
+                st.view.wireframe,
+            ),
+            Action::ToggleWireframe,
+            out,
+        );
         checks(ui, rows, out);
         checks(ui, rest, out);
         color_menu(ui, st, out);

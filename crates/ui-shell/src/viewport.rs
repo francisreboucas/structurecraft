@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::stick::{self, DeformedView};
 use crate::theme::scene::{self, *};
 use app_api::AnalysisResults;
 use app_api::core_bim::{GridDirection, Id, LimitState, MemberKind, Model};
@@ -273,6 +274,12 @@ pub struct ViewOptions {
     pub show_rebar: bool,
     /// Draw the connections: their plates and bolts, or the marker of those without pieces.
     pub show_connections: bool,
+    /// Draw the analysis model (members as lines, joints, supports) instead of the solids.
+    pub wireframe: bool,
+    /// Draw the deformed shape.
+    pub deformed: bool,
+    /// How many times the displacements are magnified; `None`: chosen from the model's size.
+    pub deformed_scale: Option<f64>,
 }
 
 impl Default for ViewOptions {
@@ -285,6 +292,9 @@ impl Default for ViewOptions {
             show_grid: true,
             show_rebar: false,
             show_connections: true,
+            wireframe: false,
+            deformed: false,
+            deformed_scale: None,
         }
     }
 }
@@ -348,6 +358,10 @@ pub struct Scene<'a> {
     /// The placement tool, when one is active: the pointer snaps to the grid guides and a click
     /// places a member.
     pub place: Option<PlaceTool>,
+    /// The deformed shape, when it is shown.
+    pub deformed: Option<DeformedView<'a>>,
+    /// The solver takes the bases without a condition of their own as pinned.
+    pub pinned: bool,
 }
 
 /// The solids of the view (render3d): their image for the camera as it is once this frame's
@@ -378,6 +392,8 @@ pub struct Legend {
     pub moment: String,
     pub shear: String,
     pub axial: String,
+    /// The deformed shape's row, with its scale and largest displacement; empty without it.
+    pub deformed: String,
 }
 
 #[derive(Default)]
@@ -634,8 +650,11 @@ pub fn show(
         }
     }
 
-    // ---- solids: the image of render3d (depth-buffered, MSAA), under the overlays
-    if let Some(t) = solids.image(rect, cam) {
+    // ---- solids: the image of render3d (depth-buffered, MSAA), under the overlays; or the
+    // analysis model as lines
+    if opts.wireframe {
+        draw_wireframe(&painter, &pr, opts, scene, bb);
+    } else if let Some(t) = solids.image(rect, cam) {
         painter.image(
             t,
             rect,
@@ -643,6 +662,26 @@ pub fn show(
             Color32::WHITE,
         );
     }
+
+    // ---- the deformed shape, over the model
+    let deformed_lines = match scene.deformed.filter(|_| scene.ghost.is_none()) {
+        Some(d) => stick::draw_deformed(
+            &painter,
+            &|p| pr.project(V3::new(p[0], p[1], p[2])).map(|s| s.0),
+            model,
+            d,
+            model.elements.keys().copied(),
+            &|id| {
+                if scene.selection.contains(&id) {
+                    SELECTED
+                } else {
+                    DEFORMED
+                }
+            },
+            scene.fmt,
+        ),
+        None => vec![],
+    };
 
     // ---- hinges: a ring near each released end. Each stands for the connection at that end
     // (when the model has one): a click on it selects the connection, and they hide with it.
@@ -1401,9 +1440,32 @@ pub fn show(
                 best = Some((d, depth, e.id));
             }
         }
-        // the solid under the cursor (the nearest face along the ray, as ConstructCraft picks)
-        // wins over the members whose axes pass near it
-        {
+        // the deformed line of a member picks it too
+        for (id, line) in &deformed_lines {
+            let d = line
+                .windows(2)
+                .map(|w| seg_dist(pos, w[0], w[1]))
+                .fold(f32::INFINITY, f32::min);
+            if d < 10.0 && best.is_none_or(|(bd, _, _)| d < bd) {
+                best = Some((d, 0.0, *id));
+            }
+        }
+        if opts.wireframe {
+            // slabs, roofs and plates have no axis: their outline picks them
+            for e in model.elements.values().filter(|_| best.is_none()) {
+                let (pts, closed) = window_points(e);
+                let pts: Option<Vec<Pos2>> =
+                    pts.iter().map(|p| pr.project(*p).map(|q| q.0)).collect();
+                if let Some(p) = pts.filter(|p| closed && p.len() >= 3)
+                    && (0..p.len()).any(|i| seg_dist(pos, p[i], p[(i + 1) % p.len()]) < 6.0)
+                {
+                    best = Some((6.0, 0.0, e.id));
+                    break;
+                }
+            }
+        } else {
+            // the solid under the cursor (the nearest face along the ray, as ConstructCraft
+            // picks) wins over the members whose axes pass near it
             let c = rect.center();
             let ray = render3d::pick_ray(
                 &crate::view3d::camera_state(cam),
@@ -1432,6 +1494,103 @@ pub fn show(
     }
     out.response = Some(resp);
     out
+}
+
+/// The analysis model as lines: members along their axes with a joint at each end, supports at
+/// the bases, and the outlines of what has no axis (slabs, roofs, walls' faces). With the
+/// deformed shape on, the members are faint so that it stands out.
+fn draw_wireframe(
+    painter: &egui::Painter,
+    pr: &Projector,
+    opts: &ViewOptions,
+    scene: &Scene,
+    bb: Option<(V3, V3)>,
+) {
+    let project = |p: [f64; 3]| pr.project(V3::new(p[0], p[1], p[2])).map(|s| s.0);
+    let shown = scene.ghost.unwrap_or(scene.model);
+    let size = bb.map(|(a, b)| b.sub(a).len()).unwrap_or(10.0);
+    for (at, kind) in stick::supports(shown, scene.pinned) {
+        stick::draw_support_3d(painter, &project, at, kind, (size * 0.06).clamp(0.3, 1.0));
+    }
+    let faded = scene.deformed.is_some() && scene.ghost.is_none();
+    let color = |e: &app_api::core_bim::Element| -> Color32 {
+        if let Some(g) = scene.ghost {
+            return match (scene.model.elements.get(&e.id), g.elements.get(&e.id)) {
+                (Some(_), None) => GHOST_DEL_EDGE,
+                (before, Some(after)) if before != Some(after) => GHOST_NEW_EDGE,
+                _ => STICK,
+            };
+        }
+        if scene.selection.contains(&e.id) {
+            SELECTED
+        } else if scene.errors.contains(&e.id) {
+            ERROR_EDGE
+        } else {
+            let c = match (opts.color, scene.utilization.get(&e.id)) {
+                (ColorMode::Utilization, Some(u)) => utilization_color(*u),
+                (ColorMode::Utilization, None) => NOT_CHECKED,
+                _ => STICK,
+            };
+            if faded { c.gamma_multiply(0.4) } else { c }
+        }
+    };
+    // what a proposal deletes is drawn with what it leaves
+    let deleted = scene
+        .model
+        .elements
+        .values()
+        .filter(|e| scene.ghost.is_some_and(|g| !g.elements.contains_key(&e.id)));
+    let mut joints: BTreeSet<[i64; 3]> = BTreeSet::new();
+    let mut dots: Vec<Pos2> = vec![];
+    for e in shown.elements.values().chain(deleted) {
+        let col = color(e);
+        if let Some(axis) = e.axis() {
+            let ends = [axis.start, axis.end];
+            let screen = ends.map(|p| project([p.x, p.y, p.z]));
+            if let [Some(a), Some(b)] = screen {
+                painter.line_segment([a, b], Stroke::new(2.5, col));
+            }
+            for (p, s) in ends.iter().zip(screen) {
+                // one dot a joint (to the millimetre)
+                let key = [p.x, p.y, p.z].map(|v| (v * 1e3).round() as i64);
+                if joints.insert(key) {
+                    dots.extend(s);
+                }
+            }
+        }
+        let outline: Vec<V3> = match app_api::core_bim::WallFrame::of(e) {
+            Some(w) => app_api::core_bim::panel_outline(e)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| {
+                    let q = w.point(p);
+                    V3::new(q.x, q.y, q.z)
+                })
+                .collect(),
+            None => match window_points(e) {
+                (pts, true) => pts,
+                _ => vec![],
+            },
+        };
+        let pts: Option<Vec<Pos2>> = outline
+            .iter()
+            .map(|p| pr.project(*p).map(|q| q.0))
+            .collect();
+        if let Some(p) = pts.filter(|p| p.len() >= 3) {
+            painter.add(Shape::closed_line(
+                p,
+                Stroke::new(1.2, col.gamma_multiply(0.7)),
+            ));
+        }
+    }
+    let dot = if faded {
+        JOINT.gamma_multiply(0.5)
+    } else {
+        JOINT
+    };
+    for p in dots {
+        painter.circle_filled(p, 3.5, dot);
+    }
 }
 
 /// Each connection by the member end it sits at: (its first member, 0 start / 1 end).
@@ -1987,12 +2146,25 @@ pub(crate) fn draw_legend(
         Diagram::Axial => Some((DIAGRAM_AXIAL, legend.axial.clone())),
         Diagram::None => None,
     };
-    if rows.is_empty() && diagram.is_none() {
+    let last: Vec<(Color32, String)> = diagram
+        .map(|(c, t)| (c.gamma_multiply(0.6), t))
+        .into_iter()
+        .chain((!legend.deformed.is_empty()).then(|| (DEFORMED, legend.deformed.clone())))
+        .collect();
+    if rows.is_empty() && last.is_empty() {
         return;
     }
     let line_h = 17.0;
-    let n = rows.len() + usize::from(!title.is_empty()) + usize::from(diagram.is_some());
-    let size = Vec2::new(190.0, n as f32 * line_h + 12.0);
+    let n = rows.len() + usize::from(!title.is_empty()) + last.len();
+    // as wide as the longest of the rows below the ramp
+    let wide = last
+        .iter()
+        .map(|(_, t)| {
+            let g = painter.layout_no_wrap(t.clone(), FontId::proportional(12.0), INK);
+            g.size().x + 38.0
+        })
+        .fold(190.0, f32::max);
+    let size = Vec2::new(wide, n as f32 * line_h + 12.0);
     let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(12.0, 12.0), size);
     painter.rect_filled(r, 4.0, LEGEND_BG);
     let mut y = r.top() + 6.0;
@@ -2019,16 +2191,17 @@ pub(crate) fn draw_legend(
         );
         y += line_h;
     }
-    if let Some((c, text)) = diagram {
+    for (c, text) in last {
         let sw = Rect::from_min_size(Pos2::new(r.left() + 8.0, y + 2.0), Vec2::new(14.0, 11.0));
-        painter.rect_filled(sw, 2.0, c.gamma_multiply(0.6));
+        painter.rect_filled(sw, 2.0, c);
         painter.text(
             Pos2::new(sw.right() + 8.0, y),
             Align2::LEFT_TOP,
             text,
-            font,
+            font.clone(),
             INK_SOFT,
         );
+        y += line_h;
     }
 }
 
@@ -2319,6 +2492,8 @@ mod tests {
             fmt: &fmt,
             legend: Legend::default(),
             place: None,
+            deformed: None,
+            pinned: false,
         };
         let ctx = egui::Context::default();
         let input = egui::RawInput {

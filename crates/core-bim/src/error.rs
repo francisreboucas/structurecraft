@@ -16,6 +16,8 @@ pub enum BimError {
     NothingToRedo,
     #[error("no element matches '{0}'")]
     UnknownRef(String),
+    #[error("no annotation matches '{0}'")]
+    UnknownAnnotation(String),
     #[error("'{0}' is ambiguous; use a longer id prefix")]
     AmbiguousRef(String),
     #[error("unsupported file: {0}")]

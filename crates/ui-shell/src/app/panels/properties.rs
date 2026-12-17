@@ -129,6 +129,19 @@ pub(super) fn fit(ui: &Ui, preferred: f32) -> f32 {
     preferred.min(value_width(ui)).max(40.0)
 }
 
+/// A length field in the user's units.
+fn metres<'a>(v: &'a mut f64, step: f64, unit: &str) -> egui::DragValue<'a> {
+    egui::DragValue::new(v)
+        .speed(step)
+        .max_decimals(3)
+        .suffix(unit.to_string())
+}
+
+/// Two points (m) that are not the same one.
+fn apart(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-6
+}
+
 /// Gap between a field and the button that trails it.
 const TRAIL_GAP: f32 = 4.0;
 
@@ -1618,6 +1631,9 @@ impl StructureApp {
             TreeNode::Underlay(id) if m.underlays.contains_key(&id) => {
                 self.underlay_properties(ui, id)
             }
+            TreeNode::Annotation(id) if m.annotations.contains_key(&id) => {
+                self.annotation_properties(ui, id)
+            }
             _ => self.project_properties(ui),
         }
     }
@@ -1887,6 +1903,309 @@ impl StructureApp {
             });
         if edit {
             self.open_case_edit(case);
+        }
+    }
+
+    /// An annotation: its fields, what a dimension measures, what each point is on, and
+    /// *Reattach* for the loose ones.
+    fn annotation_properties(&mut self, ui: &mut Ui, id: Id) {
+        use super::super::annotations::{anchor_name, direction_key, kind_of, state_key};
+        use app_api::core_bim::annotation::{TEXT_HEIGHTS, resolve_anchor};
+        use app_api::core_bim::{
+            AnnotationKind as K, AnnotationState, DimensionDirection, TagField, ViewRef,
+        };
+        let l = self.locale;
+        let t = crate::theme::of(ui);
+        let (lu, lk) = self.unit(Quantity::Length);
+        let lu = format!(" {lu}");
+        let fmt = self.fmt();
+        let Some(s) = &self.session else { return };
+        let m = s.model();
+        let Some(a) = m.annotations.get(&id).cloned() else {
+            return;
+        };
+        let state = a.state(m);
+        let text = app_api::annotation_text(m, &a, &fmt);
+        let view = match a.view {
+            ViewRef::Plan(v) => m.levels.get(&v).map(|v| {
+                let plan = tr(l, "ui.rb.plan");
+                format!("{plan} {}", v.name)
+            }),
+            ViewRef::Elevation(v) => m.grids.get(&v).map(|v| {
+                let elevation = tr(l, "ui.rb.elevation");
+                format!("{elevation} {}", v.name)
+            }),
+        }
+        .unwrap_or("—".into());
+        let element = match &a.kind {
+            K::Tag { element, .. } => Some(
+                m.elements
+                    .get(element)
+                    .map_or("—".to_string(), |e| e.label()),
+            ),
+            _ => None,
+        };
+        // what each point is on, and whether it can be attached again
+        let mut points: Vec<(String, bool)> = a
+            .anchors()
+            .into_iter()
+            .map(|p| {
+                let loose = resolve_anchor(m, a.view, p).1 == AnnotationState::Loose;
+                let name = if loose {
+                    tr(l, "ui.note.state.loose")
+                } else {
+                    anchor_name(m, l, p)
+                };
+                (name, loose)
+            })
+            .collect();
+        if let (K::Tag { .. }, AnnotationState::Loose) = (&a.kind, state) {
+            points.push((tr(l, "ui.note.state.loose"), true));
+        }
+        let has_view = app_api::core_bim::ViewPlane::of(m, a.view).is_some();
+        let key = (id, m.revision);
+        if self.note_buf.0 != Some(key) {
+            let (text, v) = match &a.kind {
+                K::Dimension { offset, .. } => (String::new(), [*offset, 0.0]),
+                K::Text { at, text, .. } => (text.clone(), *at),
+                K::Tag { offset, .. } => (String::new(), *offset),
+            };
+            self.note_buf = (Some(key), text, [v[0] * lk, v[1] * lk, a.text_height]);
+        }
+        let (kind, icon) = kind_of(&a);
+        let kind = tr(l, kind);
+        let title = element
+            .clone()
+            .or_else(|| text.lines().next().map(str::to_string))
+            .unwrap_or_default();
+        self.props_header(ui, icon, &title, &format!("{kind} · {view}"), "");
+        let filter = Filter(self.props_filter.trim().to_lowercase());
+        let mut after = a.clone();
+        let mut reattach: Option<usize> = None;
+        let mut delete = false;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let cat = kind.clone();
+                let f: Vec<String> = [
+                    "ui.note.value",
+                    "ui.note.content",
+                    "ui.note.element",
+                    "ui.note.direction",
+                    "ui.note.offset",
+                    "ui.note.position",
+                    "ui.note.fields",
+                    "ui.note.leader",
+                    "ui.note.text_height",
+                ]
+                .map(|k| tr(l, k))
+                .to_vec();
+                let names: Vec<&str> = f.iter().map(String::as_str).collect();
+                if filter.shows(&cat, &names) {
+                    category(ui, "note-fields", &cat, true, filter.active(), |ui| {
+                        let step = 0.05 * lk;
+                        let done = |r: &egui::Response| r.drag_stopped() || r.lost_focus();
+                        match &mut after.kind {
+                            K::Dimension {
+                                direction, offset, ..
+                            } => {
+                                if filter.row(&cat, &f[0]) {
+                                    label(ui, &f[0]);
+                                    value(ui, text.clone());
+                                    ui.end_row();
+                                }
+                                if filter.row(&cat, &f[3]) {
+                                    label(ui, &f[3]);
+                                    egui::ComboBox::from_id_salt("note-direction")
+                                        .width(value_width(ui))
+                                        .selected_text(tr(l, direction_key(*direction)))
+                                        .show_ui(ui, |ui| {
+                                            for d in [
+                                                DimensionDirection::Aligned,
+                                                DimensionDirection::Horizontal,
+                                                DimensionDirection::Vertical,
+                                            ] {
+                                                ui.selectable_value(
+                                                    direction,
+                                                    d,
+                                                    tr(l, direction_key(d)),
+                                                );
+                                            }
+                                        });
+                                    ui.end_row();
+                                }
+                                if filter.row(&cat, &f[4]) {
+                                    label(ui, &f[4]);
+                                    let r = number(ui, metres(&mut self.note_buf.2[0], step, &lu));
+                                    let v = self.note_buf.2[0] / lk;
+                                    if done(&r) && (v - *offset).abs() > 1e-6 {
+                                        *offset = v;
+                                    }
+                                    ui.end_row();
+                                }
+                            }
+                            K::Text { at, text, leader } => {
+                                if filter.row(&cat, &f[1]) {
+                                    label(ui, &f[1]);
+                                    let r = ui.add(
+                                        egui::TextEdit::multiline(&mut self.note_buf.1)
+                                            .desired_rows(3)
+                                            .desired_width(value_width(ui)),
+                                    );
+                                    let n = self.note_buf.1.trim_end();
+                                    if r.lost_focus() && !n.trim().is_empty() && n != text {
+                                        *text = n.to_string();
+                                    }
+                                    ui.end_row();
+                                }
+                                if filter.row(&cat, &f[5]) {
+                                    let mut left = false;
+                                    for (i, axis) in ["X", "Y"].into_iter().enumerate() {
+                                        label(ui, &format!("{} {axis}", f[5]));
+                                        let r =
+                                            number(ui, metres(&mut self.note_buf.2[i], step, &lu));
+                                        left |= done(&r);
+                                        ui.end_row();
+                                    }
+                                    let v = [self.note_buf.2[0] / lk, self.note_buf.2[1] / lk];
+                                    if left && apart(v, *at) {
+                                        *at = v;
+                                    }
+                                }
+                                if leader.is_some() && filter.row(&cat, &f[7]) {
+                                    label(ui, &f[7]);
+                                    let mut on = true;
+                                    if ui.checkbox(&mut on, "").changed() {
+                                        *leader = None;
+                                    }
+                                    ui.end_row();
+                                }
+                            }
+                            K::Tag {
+                                offset,
+                                fields,
+                                leader,
+                                ..
+                            } => {
+                                if filter.row(&cat, &f[2]) {
+                                    label(ui, &f[2]);
+                                    value(ui, element.clone().unwrap_or_default());
+                                    ui.end_row();
+                                }
+                                if filter.row(&cat, &f[6]) {
+                                    label(ui, &f[6]);
+                                    ui.vertical(|ui| {
+                                        for (field, key) in TagField::ALL.into_iter().zip([
+                                            "ui.props.name",
+                                            "ui.props.section",
+                                            "ui.props.material",
+                                        ]) {
+                                            let mut on = fields.contains(&field);
+                                            // a tag shows at least one
+                                            let only = on && fields.len() == 1;
+                                            let r = ui.add_enabled(
+                                                !only,
+                                                egui::Checkbox::new(&mut on, tr(l, key)),
+                                            );
+                                            if r.changed() {
+                                                *fields = TagField::ALL
+                                                    .into_iter()
+                                                    .filter(|x| {
+                                                        if *x == field {
+                                                            on
+                                                        } else {
+                                                            fields.contains(x)
+                                                        }
+                                                    })
+                                                    .collect();
+                                            }
+                                        }
+                                    });
+                                    ui.end_row();
+                                }
+                                if filter.row(&cat, &f[4]) {
+                                    let mut left = false;
+                                    for (i, axis) in ["X", "Y"].into_iter().enumerate() {
+                                        label(ui, &format!("{} {axis}", f[4]));
+                                        let r =
+                                            number(ui, metres(&mut self.note_buf.2[i], step, &lu));
+                                        left |= done(&r);
+                                        ui.end_row();
+                                    }
+                                    let v = [self.note_buf.2[0] / lk, self.note_buf.2[1] / lk];
+                                    if left && apart(v, *offset) {
+                                        *offset = v;
+                                    }
+                                }
+                                if filter.row(&cat, &f[7]) {
+                                    label(ui, &f[7]);
+                                    ui.checkbox(leader, "");
+                                    ui.end_row();
+                                }
+                            }
+                        }
+                        if filter.row(&cat, &f[8]) {
+                            label(ui, &f[8]);
+                            let r = number(
+                                ui,
+                                egui::DragValue::new(&mut self.note_buf.2[2])
+                                    .range(TEXT_HEIGHTS)
+                                    .speed(0.1)
+                                    .max_decimals(2)
+                                    .suffix(" mm"),
+                            );
+                            let v = self.note_buf.2[2];
+                            if done(&r) && (v - after.text_height).abs() > 1e-6 {
+                                after.text_height = v;
+                            }
+                            ui.end_row();
+                        }
+                    });
+                }
+                let cat = tr(l, "ui.note.attachment");
+                let f_state = tr(l, "ui.note.state");
+                if filter.shows(&cat, &[&f_state]) {
+                    category(ui, "note-points", &cat, true, filter.active(), |ui| {
+                        label(ui, &f_state);
+                        let loose = state == AnnotationState::Loose;
+                        let color = if loose { t.warn } else { t.text };
+                        ui.label(RichText::new(tr(l, state_key(state))).color(color));
+                        ui.end_row();
+                        for (i, (name, loose)) in points.iter().enumerate() {
+                            let n = match &a.kind {
+                                K::Dimension { .. } => {
+                                    tra(l, "ui.note.point", &[("n", &(i + 1).to_string())])
+                                }
+                                K::Text { .. } => tr(l, "ui.note.leader"),
+                                K::Tag { .. } => tr(l, "ui.note.element"),
+                            };
+                            label(ui, &n);
+                            if !loose {
+                                value(ui, name.clone());
+                            } else if ui
+                                .add_enabled(has_view, egui::Button::new(tr(l, "ui.note.reattach")))
+                                .on_hover_text(tr(l, "ui.note.hint.reattach"))
+                                .clicked()
+                            {
+                                reattach = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                }
+                ui.add_space(6.0);
+                delete = ui.button(tr(l, "ui.note.delete")).clicked();
+            });
+        if delete {
+            return self.delete_annotation(id);
+        }
+        if let Some(i) = reattach {
+            return self.start_reattach(id, i);
+        }
+        if let Some(cmd) = crate::annot2d::edit(&a, &after) {
+            // the fields read the model again next frame, also when the edit is refused
+            self.note_buf.0 = None;
+            self.edit_annotation(cmd);
         }
     }
 

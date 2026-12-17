@@ -1,6 +1,7 @@
 # RFC 0016: Annotations: dimensions, texts and tags in plans and elevations
 
-- Status: proposed
+- Status: accepted (phases 1 to 3 implemented; the `\U+XXXX` escapes of section 6 are still to
+  be checked in a CAD program)
 - Date: 2026-12-15
 - Touches: `core_bim::{annotation (new), model, document}` (format 20), `app_api::{command,
   session}`, `deliverables::export` (DXF), the CLI's DXF export, the MCP server

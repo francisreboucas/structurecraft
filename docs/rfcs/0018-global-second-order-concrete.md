@@ -1,4 +1,4 @@
-# RFC 0016: Global second order of concrete buildings: reduced stiffness and γz
+# RFC 0018: Global second order of concrete buildings: reduced stiffness and γz
 
 - Status: proposed
 - Date: 2026-12-15

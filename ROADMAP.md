@@ -10,7 +10,7 @@ RFC in `docs/rfcs/`. To work on an item, open an issue or say so in its RFC firs
 ## 1. Global second-order analysis of concrete buildings (NBR 6118)
 
 P-Delta (`frame-pdelta`) uses the gross stiffness today, which is unsafe for concrete.
-Proposed in [RFC 0016](docs/rfcs/0016-global-second-order-concrete.md).
+Proposed in [RFC 0018](docs/rfcs/0018-global-second-order-concrete.md).
 
 - Stiffness factors per element type for the second-order analysis only (NBR 6118 15.7.3:
   slabs 0.3 EI, beams 0.4 EI or 0.5 EI with As' = As, columns 0.8 EI), held as environment data

@@ -83,14 +83,19 @@ fn check(file: &str, version: u32, revision: u64, forces: &[Force]) {
     assert!(s.validate().is_empty(), "{file}: {:?}", s.validate());
     assert_forces(&mut s, file, forces);
 
-    let dir = std::env::temp_dir().join(format!("stcad-old-formats-{}", std::process::id()));
+    // One folder per fixture: tests run in parallel, and a shared folder could be removed
+    // by one test between another's create_dir_all and save_as.
+    let dir = std::env::temp_dir().join(format!(
+        "stcad-old-formats-{}-{}",
+        std::process::id(),
+        file.trim_end_matches(".stcad")
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let copy = s.save_as(&dir.join(file), true).unwrap();
     let mut again = Session::open(&copy).unwrap();
     assert_eq!(again.model().revision, revision, "{file}");
     assert_forces(&mut again, file, forces);
-    std::fs::remove_file(copy).unwrap();
-    let _ = std::fs::remove_dir(dir); // the last test to finish removes it
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

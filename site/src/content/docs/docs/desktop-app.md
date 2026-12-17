@@ -63,6 +63,15 @@ The **Concrete** tab places beams, columns and **structural walls** (two clicks 
 checked in the four concrete codes (soil, flexure, shear, strut and tie, pile loads) and go into
 the bar schedule, the bill of materials and IFC.
 
+## Drawing sheets
+
+**View → Sheets** makes a blank sheet, or generates a set from the plans, elevations and tables of
+the project. With a sheet open, the **Sheet** tab places views, details, tables, notes and images;
+plans, elevations and elements can also be dragged onto it from the navigator. Drag to move (Alt
+turns snapping off), double click to open the drawing, Delete to take it off. **Title blocks** lists
+those of the project, its images and its own variables. **Export** writes PDF or DXF and lists first
+what is wrong with each sheet.
+
 ## Proposals
 
 The **Proposals** tab lists changes suggested by AI agents and shows each one as a ghost preview in

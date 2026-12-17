@@ -21,6 +21,7 @@ pub mod loads;
 pub mod model;
 pub mod parametric;
 pub mod section;
+pub mod sheet;
 pub mod tx;
 pub mod underlay;
 
@@ -59,5 +60,9 @@ pub use model::{
 };
 pub use parametric::ParametricSection;
 pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};
+pub use sheet::{
+    ImageFile, Margins, Paper, Sheet, SheetContent, SheetItem, SheetRevision, SheetTable,
+    TitleBlockFile, Variable,
+};
 pub use tx::{Author, Origin, Transaction, TxKind, TxMeta, now_ms};
 pub use underlay::{Underlay, UnderlayLayer, UnderlayText};

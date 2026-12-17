@@ -11,6 +11,8 @@
 //!
 //! What a check computes stays in the code: an environment only names the modules by id.
 
+pub mod title_block;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -166,6 +168,9 @@ pub struct Libraries {
     /// Bolt hole sizes (`kind = "holes"`).
     #[serde(default)]
     pub holes: Option<String>,
+    /// Title blocks of drawing sheets (`kind = "title_block"`, RFC 0017).
+    #[serde(default)]
+    pub title_blocks: Vec<String>,
 }
 
 impl Libraries {
@@ -187,6 +192,11 @@ impl Libraries {
             }
         }
         v.extend(self.detailing.iter().map(|f| (f.as_str(), "detailing")));
+        v.extend(
+            self.title_blocks
+                .iter()
+                .map(|f| (f.as_str(), "title_block")),
+        );
         v
     }
 }
@@ -265,6 +275,66 @@ pub struct Spec {
     pub detailing: Detailing,
     #[serde(default)]
     pub building: BuildingLists,
+    #[serde(default)]
+    pub sheets: Sheets,
+}
+
+/// What new drawing sheets start from (`[sheets]`, RFC 0017 §1). An environment without it
+/// uses these defaults, and the margins of the formats' own table.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Sheets {
+    /// The paper format of a new sheet ("A1", "ARCH-D").
+    pub format: String,
+    pub title_block: String,
+    /// The order of the series in the picker; those not listed follow.
+    pub series: Vec<String>,
+    /// The standard whose frame, reference grid and marks sheets have.
+    pub layout: SheetLayout,
+    /// Whether the margins were checked against the region's standard.
+    pub verified: bool,
+    /// By series (mm).
+    pub margins: BTreeMap<String, SheetMargins>,
+}
+
+impl Default for Sheets {
+    fn default() -> Self {
+        Sheets {
+            format: "A1".into(),
+            title_block: "iso-180".into(),
+            series: vec![],
+            layout: SheetLayout::default(),
+            verified: false,
+            margins: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub enum SheetLayout {
+    #[default]
+    #[serde(rename = "iso-5457")]
+    Iso5457,
+    /// ABNT NBR 16752:2020: a wider frame on A0 and A1, the grid on A4 too, and trimming and
+    /// folding marks.
+    #[serde(rename = "nbr-16752")]
+    Nbr16752,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SheetMargins {
+    /// The binding edge.
+    pub left: f64,
+    pub other: f64,
+}
+
+impl SheetMargins {
+    pub fn valid(self) -> bool {
+        [self.left, self.other]
+            .iter()
+            .all(|v| v.is_finite() && (0.0..=100.0).contains(v))
+    }
 }
 
 /// The choices the building window offers (`[building]`, RFC 0014 §7): a list the
@@ -571,6 +641,15 @@ impl Environment {
                 MANIFEST,
                 "[combinations] needs an engine",
             ));
+        }
+        for (series, m) in &spec.sheets.margins {
+            if !m.valid() {
+                refusals.push(Refusal::new(
+                    "ENV_INVALID",
+                    MANIFEST,
+                    format!("[sheets.margins.{series}]: from 0 to 100 mm"),
+                ));
+            }
         }
         let listed = spec.files();
         if listed.len() > MAX_LIBRARIES {
@@ -1081,6 +1160,7 @@ fn slot_of(kind: &str) -> Option<(&'static str, bool)> {
         "materials" => ("materials", false),
         "holes" => ("holes", false),
         "detailing" => ("detailing", true),
+        "title_block" => ("title_blocks", true),
         _ => return None,
     })
 }
@@ -1272,7 +1352,7 @@ mod tests {
         let env = read_folder(&dir).unwrap();
         assert_eq!(env.id(), "acme-brazil");
         assert!(env.spec.aliases.is_empty() && env.spec.version == 1);
-        assert_eq!(env.spec.based_on.as_deref(), Some("brazil@1"));
+        assert_eq!(env.spec.based_on.as_deref(), Some("brazil@2"));
         assert!(
             env.spec
                 .libraries

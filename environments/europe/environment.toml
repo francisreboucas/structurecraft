@@ -4,7 +4,7 @@
 format = 1
 id = "europe"
 aliases = ["eu"]
-version = 1
+version = 2
 order = 30
 title = "Europe — Eurocodes"
 description = "EN 1990 combinations, IPE/HEA shapes, S235–S355 steel, C30/37 classes. EC2 not implemented yet."
@@ -65,3 +65,10 @@ occupancies = ["residential", "office", "commercial", "industrial", "warehouse",
 corrosivity = ["C1", "C2", "C3", "C4", "C5", "CX"]
 protection = ["none", "paint", "galvanized", "duplex"]
 fire_resistance = [0, 30, 60, 90, 120, 180]
+
+# New drawing sheets (RFC 0017). The margins are those of ISO 5457, not checked against the national annexes.
+[sheets]
+format = "A1"
+title_block = "iso-180"
+series = ["iso-a", "arch"]
+verified = false

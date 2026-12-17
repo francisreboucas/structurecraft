@@ -111,6 +111,10 @@ impl StructureApp {
                 let text = format!("{}: {}", tr(l, tool), tr(l, step));
                 ui.label(RichText::new(text).color(t.tool));
             }
+            if let Some(hint) = self.sheet_hint() {
+                ui.separator();
+                ui.label(RichText::new(tr(l, hint)).color(t.tool));
+            }
             if let Some(p) = self.hover {
                 let f = self.fmt();
                 ui.separator();

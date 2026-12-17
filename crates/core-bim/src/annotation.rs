@@ -556,6 +556,8 @@ pub enum TextAlign {
     LowerLeft,
     /// Centred, the baseline on the point.
     LowerCentre,
+    /// Ending at the point.
+    LowerRight,
     /// Centred both ways.
     Centre,
 }
@@ -579,6 +581,7 @@ impl LayoutText {
         let (x, y) = match self.align {
             TextAlign::LowerLeft => (0.0, 0.0),
             TextAlign::LowerCentre => (-w / 2.0, 0.0),
+            TextAlign::LowerRight => (-w, 0.0),
             TextAlign::Centre => (-w / 2.0, -h / 2.0),
         };
         let (s, c) = self.rotation.to_radians().sin_cos();
@@ -599,16 +602,18 @@ fn text_width(s: &str, height: f64) -> f64 {
 }
 
 /// The lines and texts of an annotation, in view coordinates; `None` when it is not drawn (a
-/// tag whose element does not show in the view, a view that is gone). `value` writes a
+/// tag whose element does not show in the view, a view that is gone). `scale` is the denominator
+/// that sizes it: the view's own, or that of the sheet it is placed on. `value` writes a
 /// dimension's length (m) in the reader's units. Proportions are multiples of the text height.
 pub fn layout(
     model: &Model,
     annotation: &Annotation,
+    scale: u32,
     value: &dyn Fn(f64) -> String,
 ) -> Option<Layout> {
     let view = annotation.view;
     ViewPlane::of(model, view)?;
-    let h = model.paper(view, annotation.text_height);
+    let h = annotation.text_height * f64::from(scale) / 1000.0;
     let point = |a: &Anchor| resolve_anchor(model, view, a).0;
     Some(match &annotation.kind {
         AnnotationKind::Dimension {
@@ -816,18 +821,7 @@ impl Model {
         if self.annotations.is_empty() && self.view_settings.is_empty() {
             return vec![];
         }
-        let mut gone = BTreeSet::new();
-        for op in ops {
-            let (EntityKey::Element(id) | EntityKey::Grid(id) | EntityKey::Level(id)) = op.key()
-            else {
-                continue;
-            };
-            match op {
-                Op::Delete { .. } => gone.insert(id),
-                // deleted and inserted again: replaced
-                _ => gone.remove(&id),
-            };
-        }
+        let gone = crate::sheet::deleted(ops);
         if gone.is_empty() {
             return vec![];
         }
@@ -866,12 +860,18 @@ impl Model {
 }
 
 impl Op {
-    /// Whether it touches only what is written on the drawings (annotations and the views'
-    /// settings), which the analysis and the checks do not read.
-    pub fn is_annotation(&self) -> bool {
+    /// Whether it touches only what is written on the drawings (annotations, the views'
+    /// settings, and the sheets with what they use), which the analysis and the checks do not
+    /// read.
+    pub fn is_drawing_only(&self) -> bool {
         matches!(
             self.key(),
-            EntityKey::Annotation(_) | EntityKey::ViewSettings(_)
+            EntityKey::Annotation(_)
+                | EntityKey::ViewSettings(_)
+                | EntityKey::Sheet(_)
+                | EntityKey::TitleBlock(_)
+                | EntityKey::Image(_)
+                | EntityKey::Variable(_)
         )
     }
 }
@@ -879,6 +879,11 @@ impl Op {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Laid out at the view's own scale.
+    fn layout(m: &Model, a: &Annotation, value: &dyn Fn(f64) -> String) -> Option<Layout> {
+        super::layout(m, a, m.view_scale(a.view), value)
+    }
     use crate::{
         Document, GridLine, GridShape, Level, Line3, MaterialFamily, MaterialRef, MemberKind,
     };

@@ -86,10 +86,16 @@ pub enum Icon {
     /// The analysis model as lines, and its deformed shape.
     Wireframe,
     Deformed,
+    /// Drawing sheets (RFC 0017) and what goes on them.
+    Sheet,
+    TitleBlock,
+    Table,
+    Image,
+    Revision,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 67] = [
+    pub const ALL: [Icon; 72] = [
         Icon::New,
         Icon::Open,
         Icon::SaveAs,
@@ -157,6 +163,11 @@ impl Icon {
         Icon::Note,
         Icon::Wireframe,
         Icon::Deformed,
+        Icon::Sheet,
+        Icon::TitleBlock,
+        Icon::Table,
+        Icon::Image,
+        Icon::Revision,
     ];
 
     fn source(self) -> &'static str {
@@ -212,6 +223,11 @@ impl Icon {
             Icon::Note => svg!("note"),
             Icon::Wireframe => svg!("wireframe"),
             Icon::Deformed => svg!("deformed"),
+            Icon::Sheet => svg!("sheet"),
+            Icon::TitleBlock => svg!("title-block"),
+            Icon::Table => svg!("table"),
+            Icon::Image => svg!("image"),
+            Icon::Revision => svg!("revision"),
             Icon::Info => svg!("info"),
             Icon::Example => svg!("example"),
             Icon::DiagramMoment => svg!("diagram-moment"),

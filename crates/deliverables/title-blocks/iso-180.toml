@@ -1,0 +1,155 @@
+# Corner title block that fits the width of an A4 (210 - 20 - 10 = 180 mm), in the lower right
+# corner as NBR 16752:2020 (5.3) asks, with every field it requires: owner or company, title,
+# identification number, document type, who is responsible, designs, draws, checks and approves,
+# date of issue, scale, sheet, and the engineer's title and licence. ISO 7200 was not checked.
+kind = "title_block"
+format = 1
+id = "iso-180"
+title = { en-US = "Corner title block, 180 mm", pt-BR = "Carimbo de canto, 180 mm" }
+anchor = "bottom_right"
+width = 180
+height = 80
+
+[[cell]]
+at = [0, 62]
+size = [50, 18]
+image = "logo"
+
+[[cell]]
+at = [50, 62]
+size = [130, 18]
+label = { en-US = "Project", pt-BR = "Obra" }
+text = "{project.name}"
+height = 5
+bold = true
+
+[[cell]]
+at = [0, 52]
+size = [100, 10]
+label = { en-US = "Client", pt-BR = "Cliente" }
+text = "{project.client}"
+
+[[cell]]
+at = [100, 52]
+size = [80, 10]
+label = { en-US = "Address", pt-BR = "Endereço" }
+text = "{project.address} {project.city} {project.region}"
+
+[[cell]]
+at = [0, 34]
+size = [130, 18]
+label = { en-US = "Title", pt-BR = "Título" }
+text = "{sheet.title}"
+height = 5
+bold = true
+
+[[cell]]
+at = [130, 34]
+size = [50, 18]
+label = { en-US = "Number", pt-BR = "Número" }
+text = "{sheet.number}"
+height = 7
+align = "center"
+bold = true
+
+[[cell]]
+at = [0, 22]
+size = [56, 12]
+label = { en-US = "Engineer", pt-BR = "Responsável técnico" }
+text = "{project.engineer}"
+
+[[cell]]
+at = [56, 22]
+size = [36, 12]
+label = { en-US = "Professional title", pt-BR = "Título profissional" }
+text = "{project.profession}"
+
+[[cell]]
+at = [92, 22]
+size = [34, 12]
+label = { en-US = "Licence", pt-BR = "Registro profissional" }
+text = "{project.license}"
+
+[[cell]]
+at = [126, 22]
+size = [30, 12]
+label = { en-US = "Registration", pt-BR = "ART/RRT" }
+text = "{project.registration}"
+
+[[cell]]
+at = [156, 22]
+size = [24, 12]
+label = { en-US = "Project no.", pt-BR = "Nº do projeto" }
+text = "{project.number}"
+
+[[cell]]
+at = [0, 12]
+size = [45, 10]
+label = { en-US = "Designed", pt-BR = "Projetado" }
+text = "{sheet.designed_by}"
+
+[[cell]]
+at = [45, 12]
+size = [45, 10]
+label = { en-US = "Drawn", pt-BR = "Desenhado" }
+text = "{sheet.drawn_by}"
+
+[[cell]]
+at = [90, 12]
+size = [45, 10]
+label = { en-US = "Checked", pt-BR = "Verificado" }
+text = "{sheet.checked_by}"
+
+[[cell]]
+at = [135, 12]
+size = [45, 10]
+label = { en-US = "Approved", pt-BR = "Aprovado" }
+text = "{sheet.approved_by}"
+
+[[cell]]
+at = [0, 0]
+size = [58, 12]
+label = { en-US = "Document type", pt-BR = "Tipo de documento" }
+text = "{sheet.document_type}"
+
+[[cell]]
+at = [58, 0]
+size = [28, 12]
+label = { en-US = "Issued", pt-BR = "Emissão" }
+text = "{sheet.date}"
+align = "center"
+
+[[cell]]
+at = [86, 0]
+size = [30, 12]
+label = { en-US = "Scale", pt-BR = "Escala" }
+text = "{sheet.scale}"
+align = "center"
+
+[[cell]]
+at = [116, 0]
+size = [26, 12]
+label = { en-US = "Format", pt-BR = "Formato" }
+text = "{sheet.format}"
+align = "center"
+
+[[cell]]
+at = [142, 0]
+size = [22, 12]
+label = { en-US = "Sheet", pt-BR = "Folha" }
+text = "{sheet.index}/{sheet.count}"
+align = "center"
+
+[[cell]]
+at = [164, 0]
+size = [16, 12]
+label = { en-US = "Rev.", pt-BR = "Rev." }
+text = "{sheet.revision}"
+align = "center"
+
+[[table]]
+kind = "revisions"
+at = [0, 80]
+size = [180, 35]
+row = 5
+columns = { code = 15, reference = 15, date = 25, description = 95, by = 30 }

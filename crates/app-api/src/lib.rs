@@ -17,6 +17,7 @@ pub mod plugins;
 pub mod report;
 pub mod scripting;
 pub mod session;
+pub mod sheets;
 pub mod underlay_import;
 pub mod wind;
 
@@ -41,6 +42,7 @@ pub use session::{
     ModelSummary, Policy, Proposal, Session, SolverKind, pending_proposal_count, project_path,
     template_settings,
 };
+pub use sheets::{ContentInput, Orientation, SheetFields, SheetItemField};
 
 // Re-exports so adapters don't depend on internal crates directly.
 /// The slab extension with its whole-slab pressures per case (`{"G": Pa, "Q": Pa}`).

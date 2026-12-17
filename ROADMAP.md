@@ -40,9 +40,9 @@ need the scale that annotations give to each view.
 - **Annotations** ([RFC 0016](docs/rfcs/0016-annotations.md)). Done: dimensions, texts and tags in
   plans and elevations that follow the model, on screen and in the DXF. Review notes on elements
   come later, in an RFC of their own.
-- **Sheets** ([RFC 0017](docs/rfcs/0017-sheets.md)): ISO 216 series A and ARCH formats, title
-  blocks with variables, revisions, and output to PDF and DXF. The margins and title block
-  fields are to be checked against NBR 16752:2020 first.
+- **Sheets** ([RFC 0017](docs/rfcs/0017-sheets.md)). Done: ISO 216 series A and ARCH formats,
+  title blocks with variables, revisions, and output to PDF and DXF. In Brazil they follow
+  NBR 16752:2020; the title block is still to be checked against ISO 7200.
 
 ## Before others use it
 

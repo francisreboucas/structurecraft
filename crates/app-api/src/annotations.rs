@@ -1244,7 +1244,7 @@ mod tests {
         a.merge(&theirs, false, &human()).unwrap();
         let t = only(&a).clone();
         assert_eq!(t.state(a.model()), AnnotationState::Loose);
-        let drawn = core_bim::annotation::layout(a.model(), &t, &|v| v.to_string()).unwrap();
+        let drawn = core_bim::annotation::layout(a.model(), &t, 50, &|v| v.to_string()).unwrap();
         assert_eq!(drawn.texts[0].text, "?");
         run(
             &mut a,

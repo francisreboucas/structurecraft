@@ -17,6 +17,7 @@ mod env;
 mod modal;
 mod plugin;
 mod script;
+mod sheet;
 mod truss;
 
 #[derive(Parser)]
@@ -155,6 +156,10 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Drawing sheets (RFC 0017): lists them, or writes them as PDF or DXF. They are made with
+    /// `stcad apply` (create_sheet, place_on_sheet, generate_sheets…).
+    #[command(subcommand)]
+    Sheet(sheet::SheetCmd),
     /// Merges another copy of the project into this one: brings in its transactions (author,
     /// proposer and intent kept) and lists those that touch entities changed here too, which
     /// are skipped unless --prefer theirs. Exits with 6 when there are conflicts.
@@ -1377,6 +1382,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             std::fs::write(dest, dxf).map_err(|e| ApiError::Other(e.to_string()))?;
             println!("{}", dest.display());
         }
+        Cmd::Sheet(c) => sheet::run(cli, c)?,
         Cmd::Merge {
             file,
             theirs,

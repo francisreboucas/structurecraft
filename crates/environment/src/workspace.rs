@@ -170,6 +170,9 @@ fn contents(env: &'static Environment) -> Result<Contents, String> {
             }
             // read and interned by `from_environment`
             "holes" => {}
+            "title_block" => {
+                environment_files::title_block::TitleBlock::parse(text).map_err(bad)?;
+            }
             _ => {
                 let cat = steel_domain::catalog::parse(text).map_err(bad)?;
                 for sh in &cat.shapes {

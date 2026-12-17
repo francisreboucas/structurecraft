@@ -29,7 +29,7 @@ ele, para que o aplicativo continue sendo o único a gravar.
 ## Ferramentas
 
 O servidor oferece ferramentas como `get_model_summary`, `list_elements`, `list_loads`,
-`list_annotations`, `list_catalog`, `validate_model`, `run_analysis`, `run_design_checks`, `explain_check`,
+`list_annotations`, `list_sheets`, `list_catalog`, `validate_model`, `run_analysis`, `run_design_checks`, `explain_check`,
 `size_members`, `design_reinforcement`, `material_list`, `review_structure`, `propose_changes`,
 `list_proposals`, `commit_proposal` e `audit_agent_changes`.
 O `propose_changes` aceita os mesmos comandos JSON do `stcad apply`.

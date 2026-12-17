@@ -126,3 +126,38 @@ fn format_19_without_annotations_opens() {
     let level = *m.levels.keys().next().unwrap();
     assert_eq!(m.view_scale(app_api::core_bim::ViewRef::Plan(level)), 50);
 }
+
+/// T05 with a dimension in a plan at 1:100, from before the sheets (RFC 0017).
+#[test]
+fn format_20_without_sheets_opens() {
+    let file = "v20-T05-annotations.stcad";
+    check(file, 20, 6, T05);
+    let s = Session::open(&fixture(file)).unwrap();
+    let m = s.model();
+    assert!(m.sheets.is_empty() && m.title_blocks.is_empty());
+    assert!(m.images.is_empty() && m.variables.is_empty());
+}
+
+/// The DXF files of a view and of a detail are those the last build before the common drawing
+/// form (RFC 0017 §5) wrote.
+#[test]
+fn the_dxf_files_have_not_changed() {
+    let golden = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dxf");
+        let text = std::fs::read_to_string(path.join(name)).unwrap();
+        text.replace("\r\n", "\n")
+    };
+    let s = Session::open(&fixture("v20-T05-annotations.stcad")).unwrap();
+    let m = s.model();
+    let view = app_api::resolve_view(m, &app_api::ViewInput::Plan("Topo".into())).unwrap();
+    let f =
+        app_api::i18n::Formatter::new(app_api::i18n::Locale::EnUs, app_api::i18n::UnitSystem::SiKn);
+    let dxf = app_api::export::dxf(m, view, &f).unwrap().text;
+    assert_eq!(dxf.replace("\r\n", "\n"), golden("v20-T05-plan-Topo.dxf"));
+
+    let s = Session::open(&fixture("v7-T03-portal-designed.stcad")).unwrap();
+    let m = s.model();
+    let beam = &m.elements[&m.resolve("V1").unwrap()];
+    let dxf = app_api::drawings::detail_dxf(m, beam).unwrap();
+    assert_eq!(dxf.replace("\r\n", "\n"), golden("v7-T03-V1.dxf"));
+}

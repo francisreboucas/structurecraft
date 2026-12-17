@@ -64,6 +64,15 @@ A aba **Concreto** lança vigas, pilares e **paredes estruturais** (dois cliques
 Todos são verificados nas quatro normas de concreto (solo, flexão, cisalhamento, bielas e tirantes,
 carga nas estacas) e entram no quadro de ferros, na lista de materiais e no IFC.
 
+## Pranchas
+
+**Exibir → Pranchas** cria uma prancha em branco ou gera um conjunto com as plantas, elevações e
+tabelas do projeto. Com uma prancha aberta, a aba **Prancha** coloca vistas, detalhes, tabelas, notas
+e imagens; plantas, elevações e elementos também podem ser arrastados do navegador. Arraste para mover
+(Alt desliga o encaixe), clique duas vezes para abrir o desenho, Delete para retirar. **Carimbos** lista
+os do projeto, as imagens e as variáveis próprias. **Exportar** grava PDF ou DXF e mostra antes o que
+está errado em cada prancha.
+
 ## Propostas
 
 A aba **Propostas** lista as mudanças sugeridas por agentes de IA e mostra cada uma como prévia

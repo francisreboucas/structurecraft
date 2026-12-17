@@ -17,6 +17,7 @@ pub mod gridgen;
 pub mod gridstyle;
 pub mod icons;
 pub mod ribbon;
+pub mod sheet_view;
 pub mod stick;
 pub mod theme;
 pub mod title_bar;

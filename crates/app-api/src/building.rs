@@ -366,6 +366,7 @@ pub fn rows(b: &BuildingSettings, f: &i18n::Formatter) -> Vec<(String, Vec<(Stri
                 ("building.region", s(&i.region)),
                 ("building.country", s(&i.country)),
                 ("building.engineer", s(&i.engineer)),
+                ("building.profession", s(&i.profession)),
                 ("building.license", s(&i.license)),
                 ("building.registration", s(&i.registration)),
                 ("building.company", s(&i.company)),

@@ -20,6 +20,7 @@ environment.workspace = true
 deliverables.workspace = true
 solids.workspace = true
 glam.workspace = true
+jiff.workspace = true
 serde.workspace = true
 uuid.workspace = true
 schemars.workspace = true

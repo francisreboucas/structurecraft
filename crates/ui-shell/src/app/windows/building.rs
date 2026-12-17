@@ -359,6 +359,7 @@ impl StructureApp {
                 settings::group(ui, &t("ui.building.group.responsible"));
                 for (k, v) in [
                     ("building.engineer", &mut i.engineer),
+                    ("building.profession", &mut i.profession),
                     ("building.license", &mut i.license),
                     ("building.registration", &mut i.registration),
                     ("building.company", &mut i.company),

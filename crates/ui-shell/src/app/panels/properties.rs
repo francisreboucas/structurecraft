@@ -10,21 +10,21 @@
 use super::*;
 
 /// Field filter of the properties panel (case-insensitive, on the field and category names).
-struct Filter(String);
+pub(super) struct Filter(pub(super) String);
 
 impl Filter {
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         !self.0.is_empty()
     }
     fn matches(&self, label: &str) -> bool {
         self.0.is_empty() || label.to_lowercase().contains(&self.0)
     }
     /// A category is shown when its name or one of its fields matches.
-    fn shows(&self, title: &str, fields: &[&str]) -> bool {
+    pub(super) fn shows(&self, title: &str, fields: &[&str]) -> bool {
         self.matches(title) || fields.iter().any(|f| self.matches(f))
     }
     /// Inside a category whose own name matches, every field shows.
-    fn row(&self, title: &str, label: &str) -> bool {
+    pub(super) fn row(&self, title: &str, label: &str) -> bool {
         self.matches(title) || self.matches(label)
     }
 }
@@ -105,7 +105,7 @@ pub(super) fn label(ui: &mut Ui, text: &str) {
 }
 
 /// A read-only value (wraps in a narrow panel).
-fn value(ui: &mut Ui, text: impl Into<String>) {
+pub(super) fn value(ui: &mut Ui, text: impl Into<String>) {
     ui.add(egui::Label::new(text.into()).wrap());
 }
 
@@ -308,7 +308,14 @@ fn kind_of(e: &app_api::core_bim::Element) -> (&'static str, Icon) {
 
 impl StructureApp {
     /// Fixed header: kind icon, title, subtitle, then the field search box.
-    fn props_header(&mut self, ui: &mut Ui, icon: Icon, title: &str, subtitle: &str, tip: &str) {
+    pub(super) fn props_header(
+        &mut self,
+        ui: &mut Ui,
+        icon: Icon,
+        title: &str,
+        subtitle: &str,
+        tip: &str,
+    ) {
         ui.add(
             egui::TextEdit::singleline(&mut self.props_filter)
                 .hint_text(tr(self.locale, "ui.props.filter"))
@@ -1633,6 +1640,16 @@ impl StructureApp {
             }
             TreeNode::Annotation(id) if m.annotations.contains_key(&id) => {
                 self.annotation_properties(ui, id)
+            }
+            TreeNode::SheetItem(id, item)
+                if m.sheets
+                    .get(&id)
+                    .is_some_and(|s| s.items.iter().any(|i| i.id == item)) =>
+            {
+                self.sheet_item_properties(ui, id, item)
+            }
+            TreeNode::Sheet(id) | TreeNode::SheetItem(id, _) if m.sheets.contains_key(&id) => {
+                self.sheet_properties(ui, id)
             }
             _ => self.project_properties(ui),
         }

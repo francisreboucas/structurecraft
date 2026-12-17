@@ -20,7 +20,7 @@ title: "Command line (stcad)"
 | Projects | `new`, `info`, `building`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
 | Modeling | `apply` (JSON command file), `level`, `grid`, `member`, `load`, `footing`, `wall`, `strip-footing`, `pile-cap`, `slab`, `connection`, `ls`, `catalog`, `schema` |
 | Analysis and design | `analyze`, `modal` (modes and response spectrum), `check`, `design`, `combinations`, `truss` (nonlinear truss, standalone JSON) |
-| Outputs | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (DXF details), `schedule` (bars), `bom` (materials) |
+| Outputs | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (DXF details), `sheet` (drawing sheets, PDF or DXF), `schedule` (bars), `bom` (materials) |
 | Agents | `mcp`, `proposal` |
 | Project tooling | `bench` (reference benchmarks), `i18n` (translation checks) |
 
@@ -70,3 +70,14 @@ stcad export demo.stcad plan.dxf --plan "Level 1"
 stcad export demo.stcad elevation.dxf --elevation A
 stcad drawing demo.stcad B1 --out detail-B1.dxf          # reinforcement or shop drawing
 ```
+
+## Drawing sheets
+
+```bash
+stcad sheet list demo.stcad                              # what is on each, and what is wrong
+stcad sheet export demo.stcad sheets.pdf                 # every sheet in one file
+stcad sheet export demo.stcad out/ --format dxf --sheets EST-001,EST-002
+```
+
+Print the PDF at actual size (100%) to keep the scale. Sheets are made in the desktop app, or with
+`stcad apply` and commands such as `create_sheet`, `place_on_sheet` and `generate_sheets`.

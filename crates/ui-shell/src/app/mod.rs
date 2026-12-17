@@ -40,12 +40,14 @@ mod placing;
 mod preferences;
 mod section_preview;
 mod settings;
+pub(crate) mod sheets;
 mod table;
 pub(crate) mod truss_wizard;
 mod underlays;
 mod windows;
 pub mod workspace;
 
+pub(crate) use windows::sheets::table_key;
 pub use workspace::{Layout, Panel, PanelOp};
 
 /// Application icon (window, taskbar and welcome screen). The Windows executable embeds
@@ -256,6 +258,8 @@ pub struct StructureApp {
     note_buf: (Option<(Id, u64)>, String, [f64; 3]),
     /// Annotation the open context menu of a 2D view is about.
     menu_note: Option<Id>,
+    /// Drawing sheets (RFC 0017): the one on screen and its dialogs.
+    sheets: sheets::SheetState,
     /// Name, elevation and height being edited in a level's properties.
     level_buf: (Option<Id>, String, f64, f64),
     /// Element the navigator should scroll to next frame (selected elsewhere).
@@ -485,6 +489,7 @@ impl StructureApp {
             note_text: None,
             note_buf: (None, String::new(), [0.0; 3]),
             menu_note: None,
+            sheets: Default::default(),
             sector_form: Default::default(),
             truss_form: Default::default(),
             grid_dxf: None,
@@ -702,6 +707,7 @@ impl StructureApp {
         self.pending = None;
         self.note_tool = None;
         self.note_text = None;
+        self.reset_sheets();
         // nothing of the project being left stays on screen while the new one is analysed
         self.checks_rev = None;
         self.issues_rev = None;
@@ -1184,6 +1190,10 @@ mod tests {
         include_str!("table.rs"),
         include_str!("actions.rs"),
         include_str!("annotations.rs"),
+        include_str!("sheets.rs"),
+        include_str!("windows/sheets.rs"),
+        include_str!("panels/sheet_props.rs"),
+        include_str!("../sheet_view.rs"),
         include_str!("../annot2d.rs"),
         include_str!("chrome.rs"),
         include_str!("home/mod.rs"),

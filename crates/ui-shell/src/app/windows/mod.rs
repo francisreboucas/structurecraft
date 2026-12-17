@@ -7,6 +7,7 @@ pub(crate) mod cases;
 mod forms;
 mod levels;
 pub(crate) mod pickers;
+pub(crate) mod sheets;
 pub(crate) mod types;
 pub(crate) mod wind;
 
@@ -34,6 +35,7 @@ impl StructureApp {
         self.type_window(ctx);
         self.profile_picker_window(ctx);
         self.material_picker_window(ctx);
+        self.sheet_windows(ctx);
         if self.connect_open {
             self.connect_window(ctx);
         }
@@ -60,6 +62,7 @@ impl StructureApp {
             || self.prefs.is_some()
             || self.building.is_some()
             || self.type_form.ty.is_some()
+            || self.sheets.dialogs.any()
     }
 
     pub(crate) fn help_window(&mut self, ctx: &egui::Context) {

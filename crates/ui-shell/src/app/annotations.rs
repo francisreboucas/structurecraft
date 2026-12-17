@@ -595,22 +595,22 @@ pub(crate) fn anchor_name(m: &Model, l: Locale, a: &Anchor) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use app_api::ExecContext;
     use egui::{Event, PointerButton, Pos2, Vec2};
 
     /// The app with a project in a 2D view, driven by the mouse and the keyboard without a
     /// window.
-    struct Rig {
-        app: StructureApp,
-        ctx: egui::Context,
+    pub(crate) struct Rig {
+        pub(crate) app: StructureApp,
+        pub(crate) ctx: egui::Context,
         rect: egui::Rect,
         time: f64,
     }
 
     impl Rig {
-        fn new() -> Rig {
+        pub(crate) fn new() -> Rig {
             let mut s = Session::new("t", "en-US");
             let mut cmds: Vec<Command> =
                 serde_json::from_str(include_str!("../../../../examples/mixed-frame.json"))
@@ -637,11 +637,11 @@ mod tests {
             }
         }
 
-        fn model(&self) -> &Model {
+        pub(crate) fn model(&self) -> &Model {
             self.app.session.as_ref().unwrap().model()
         }
 
-        fn frame(&mut self, mut events: Vec<Event>, modifiers: Modifiers) {
+        pub(crate) fn frame(&mut self, mut events: Vec<Event>, modifiers: Modifiers) {
             events.insert(0, Event::ModifiersChanged(modifiers));
             self.time += 0.05;
             let input = egui::RawInput {
@@ -659,7 +659,7 @@ mod tests {
         }
 
         /// The annotation's properties and the navigator draw too.
-        fn panels(&mut self) {
+        pub(crate) fn panels(&mut self) {
             let app = &mut self.app;
             let mut full = self.ctx.run_ui(egui::RawInput::default(), |ui| {
                 app.properties(ui);
@@ -668,15 +668,22 @@ mod tests {
             full.textures_delta.clear();
         }
 
+        pub(crate) fn center(&self) -> Pos2 {
+            self.rect.center()
+        }
+
         fn at(&self, v: [f64; 2]) -> Pos2 {
             view2d::to_screen(&self.app.cam2d, self.rect, v)
         }
 
         /// Presses at `a` and releases at `b`, in view coordinates.
         fn drag(&mut self, a: [f64; 2], b: [f64; 2], modifiers: Modifiers) {
+            self.drag_on_screen(self.at(a), self.at(b), modifiers);
+        }
+
+        pub(crate) fn drag_on_screen(&mut self, a: Pos2, b: Pos2, modifiers: Modifiers) {
             // far enough from the last click not to be a double one
             self.time += 1.0;
-            let (a, b) = (self.at(a), self.at(b));
             let button = |pos, pressed| Event::PointerButton {
                 pos,
                 button: PointerButton::Primary,
@@ -697,7 +704,7 @@ mod tests {
             self.drag(p, p, Modifiers::NONE);
         }
 
-        fn key(&mut self, key: Key) {
+        pub(crate) fn key(&mut self, key: Key) {
             let press = |pressed| Event::Key {
                 key,
                 physical_key: None,

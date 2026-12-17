@@ -310,6 +310,7 @@ impl StructureApp {
         let mut todo = None;
         ui.set_max_width(640.0);
         for (a, desc) in [
+            (Action::ExportSheets, "ui.backstage.sheets"),
             (Action::ExportIfc, "ui.backstage.ifc"),
             (Action::ExportDxf, "ui.backstage.dxf"),
             (Action::ExportReport, "ui.backstage.report"),
@@ -318,7 +319,7 @@ impl StructureApp {
                 continue;
             };
             let mut why = spec.available(&c).err().map(|k| tr(l, k));
-            if a == Action::ExportDxf && why.is_none() && self.view_kind == ViewKind::ThreeD {
+            if a == Action::ExportDxf && why.is_none() && !self.view_kind.is_2d() {
                 why = Some(tr(l, "ui.backstage.dxf_needs_2d"));
             }
             let enabled = why.is_none();

@@ -4,7 +4,7 @@
 format = 1
 id = "usa"
 aliases = ["us"]
-version = 1
+version = 2
 order = 20
 title = "United States — ASCE/AISC/ACI"
 description = "ASCE 7 (LRFD) combinations, US customary units, W shapes, A992 steel. ACI 318 not implemented yet."
@@ -59,3 +59,10 @@ occupancies = ["residential", "office", "commercial", "industrial", "warehouse",
 corrosivity = ["C1", "C2", "C3", "C4", "C5", "CX"]
 protection = ["none", "paint", "galvanized", "duplex"]
 fire_resistance = [0, 30, 60, 90, 120, 180]
+
+# New drawing sheets (RFC 0017). ARCH sheets; the margins are an office convention, not a standard.
+[sheets]
+format = "ARCH-D"
+title_block = "arch-strip"
+series = ["arch", "iso-a"]
+verified = false

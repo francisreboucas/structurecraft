@@ -1,0 +1,88 @@
+# Paper formats of drawing sheets (RFC 0017 §1): facts that do not depend on the region, so
+# every project can use all of them. Sizes are portrait, in millimetres.
+
+# The frame's distance from the paper's edges: `left` is the binding edge. Series A: ISO 5457.
+[series.iso-a]
+title = "ISO 216"
+margins = { left = 20, other = 10 }
+
+# An office convention, not a standard: 1 1/2 in and 1/2 in.
+[series.arch]
+title = "ARCH"
+margins = { left = 38.1, other = 12.7 }
+
+[[format]]
+id = "A0"
+title = "A0"
+series = "iso-a"
+size = [841, 1189]
+
+[[format]]
+id = "A1"
+title = "A1"
+series = "iso-a"
+size = [594, 841]
+
+[[format]]
+id = "A2"
+title = "A2"
+series = "iso-a"
+size = [420, 594]
+
+[[format]]
+id = "A3"
+title = "A3"
+series = "iso-a"
+size = [297, 420]
+
+[[format]]
+id = "A4"
+title = "A4"
+series = "iso-a"
+size = [210, 297]
+portrait = true
+reference_grid = false
+
+# 36 x 48 in
+[[format]]
+id = "ARCH-E"
+title = "ARCH E"
+series = "arch"
+size = [914.4, 1219.2]
+
+# 30 x 42 in
+[[format]]
+id = "ARCH-E1"
+title = "ARCH E1"
+series = "arch"
+size = [762.0, 1066.8]
+
+# 24 x 36 in
+[[format]]
+id = "ARCH-D"
+title = "ARCH D"
+series = "arch"
+size = [609.6, 914.4]
+
+# 18 x 24 in
+[[format]]
+id = "ARCH-C"
+title = "ARCH C"
+series = "arch"
+size = [457.2, 609.6]
+
+# 12 x 18 in
+[[format]]
+id = "ARCH-B"
+title = "ARCH B"
+series = "arch"
+size = [304.8, 457.2]
+margins = { left = 12.7, other = 12.7 }
+
+# 9 x 12 in
+[[format]]
+id = "ARCH-A"
+title = "ARCH A"
+series = "arch"
+size = [228.6, 304.8]
+margins = { left = 12.7, other = 12.7 }

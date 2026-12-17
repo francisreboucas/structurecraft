@@ -21,7 +21,7 @@ todas as opções.
 | Projetos | `new`, `info`, `building`, `workspaces`, `validate`, `log`, `undo`, `redo`, `merge` |
 | Modelagem | `apply` (arquivo de comandos JSON), `level`, `grid`, `member`, `load`, `footing`, `wall`, `strip-footing`, `pile-cap`, `slab`, `connection`, `ls`, `catalog`, `schema` |
 | Análise e dimensionamento | `analyze`, `modal` (modos e espectro de resposta), `check`, `design`, `combinations`, `truss` (treliça não linear, JSON avulso) |
-| Saídas | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (detalhes DXF), `schedule` (quadro de ferros), `bom` (lista de materiais) |
+| Saídas | `report` (HTML), `export` (IFC4, DXF), `import` (IFC), `drawing` (detalhes DXF), `sheet` (pranchas em PDF ou DXF), `schedule` (quadro de ferros), `bom` (lista de materiais) |
 | Agentes | `mcp`, `proposal` |
 | Ferramentas do projeto | `bench` (benchmarks de referência), `i18n` (verificação das traduções) |
 
@@ -72,3 +72,14 @@ stcad export demo.stcad planta.dxf --plan "Level 1"
 stcad export demo.stcad elevacao.dxf --elevation A
 stcad drawing demo.stcad B1 --out detalhe-B1.dxf         # armadura ou desenho de fabricação
 ```
+
+## Pranchas
+
+```bash
+stcad sheet list demo.stcad                              # o que há em cada uma e o que está errado
+stcad sheet export demo.stcad pranchas.pdf               # todas em um arquivo
+stcad sheet export demo.stcad saida/ --format dxf --sheets EST-001,EST-002
+```
+
+Imprima o PDF em tamanho real (100%) para manter a escala. As pranchas são feitas no aplicativo, ou com
+`stcad apply` e comandos como `create_sheet`, `place_on_sheet` e `generate_sheets`.

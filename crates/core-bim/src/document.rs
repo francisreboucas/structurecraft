@@ -43,7 +43,10 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///     cannot read.
 /// 20: annotations of plans and elevations and the views' scales (`Model::annotations`,
 ///     `Model::view_settings`, RFC 0016), which older builds would drop.
-pub const FORMAT_VERSION: u32 = 20;
+/// 21: drawing sheets with their title blocks, images and variables (`Model::sheets`,
+///     `Model::title_blocks`, `Model::images`, `Model::variables`, RFC 0017), which older
+///     builds would drop.
+pub const FORMAT_VERSION: u32 = 21;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -558,7 +561,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 20,
+  format_version: 21,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -669,7 +672,7 @@ mod tests {
             crate::CombinationSettings::default()
         );
         let text = doc.to_ron().unwrap();
-        assert!(text.contains("format_version: 20,"));
+        assert!(text.contains("format_version: 21,"));
         assert!(
             !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0:"),
             "uncategorized cases are written as before"
@@ -771,7 +774,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 20,", "format_version: 99,");
+            .replace("format_version: 21,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))
@@ -897,7 +900,7 @@ mod tests {
         assert_eq!(
             doc.to_ron().unwrap(),
             FORMAT_9
-                .replace("format_version: 9,", "format_version: 20,")
+                .replace("format_version: 9,", "format_version: 21,")
                 .replace(FORMAT_9_GENERATOR, &current_generator())
                 .replace(
                     MEMBER_TYPES_END,
@@ -993,7 +996,7 @@ mod tests {
         assert_eq!((x.q, x.direction), (1500.0, LoadDirection::X));
         assert_eq!(
             doc.to_ron().unwrap(),
-            text.replace("format_version: 10,", "format_version: 20,")
+            text.replace("format_version: 10,", "format_version: 21,")
                 .replace(FORMAT_9_GENERATOR, &current_generator())
                 .trim_end()
         );

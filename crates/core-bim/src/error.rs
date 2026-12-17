@@ -18,6 +18,8 @@ pub enum BimError {
     UnknownRef(String),
     #[error("no annotation matches '{0}'")]
     UnknownAnnotation(String),
+    #[error("no sheet matches '{0}'")]
+    UnknownSheet(String),
     #[error("'{0}' is ambiguous; use a longer id prefix")]
     AmbiguousRef(String),
     #[error("unsupported file: {0}")]

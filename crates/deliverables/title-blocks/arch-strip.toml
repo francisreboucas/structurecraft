@@ -1,0 +1,116 @@
+# The strip along the right edge usual on ARCH sheets. What is measured from the top stays
+# there on every format, and the sheet's number is always in the lower right corner.
+kind = "title_block"
+format = 1
+id = "arch-strip"
+title = { en-US = "Strip along the right edge, 80 mm", pt-BR = "Faixa na borda direita, 80 mm" }
+anchor = "right"
+width = 80
+
+[[cell]]
+at = [0, 0]
+size = [80, 30]
+label = { en-US = "Sheet", pt-BR = "Prancha" }
+text = "{sheet.number}"
+height = 10
+align = "center"
+bold = true
+
+[[cell]]
+at = [0, 30]
+size = [80, 22]
+label = { en-US = "Sheet title", pt-BR = "Título" }
+text = "{sheet.title}"
+height = 4
+bold = true
+
+[[cell]]
+at = [0, 52]
+size = [40, 9]
+label = { en-US = "Scale", pt-BR = "Escala" }
+text = "{sheet.scale}"
+
+[[cell]]
+at = [40, 52]
+size = [40, 9]
+label = { en-US = "Date", pt-BR = "Data" }
+text = "{sheet.date}"
+
+[[cell]]
+at = [0, 61]
+size = [40, 9]
+label = { en-US = "Drawn by", pt-BR = "Desenho" }
+text = "{sheet.drawn_by}"
+
+[[cell]]
+at = [40, 61]
+size = [40, 9]
+label = { en-US = "Checked by", pt-BR = "Verificação" }
+text = "{sheet.checked_by}"
+
+[[cell]]
+at = [0, 70]
+size = [40, 9]
+label = { en-US = "Approved by", pt-BR = "Aprovação" }
+text = "{sheet.approved_by}"
+
+[[cell]]
+at = [40, 70]
+size = [40, 9]
+label = { en-US = "Project no.", pt-BR = "Nº do projeto" }
+text = "{project.number}"
+
+[[cell]]
+at = [0, 79]
+size = [40, 9]
+label = { en-US = "Revision", pt-BR = "Revisão" }
+text = "{sheet.revision}"
+
+[[cell]]
+at = [40, 79]
+size = [40, 9]
+label = { en-US = "Page", pt-BR = "Folha" }
+text = "{sheet.index}/{sheet.count}"
+
+[[cell]]
+at = [0, 0]
+size = [80, 30]
+from = "top"
+image = "logo"
+
+[[cell]]
+at = [0, 30]
+size = [80, 22]
+from = "top"
+label = { en-US = "Project", pt-BR = "Obra" }
+text = "{project.name}"
+height = 4
+bold = true
+
+[[cell]]
+at = [0, 52]
+size = [80, 14]
+from = "top"
+label = { en-US = "Address", pt-BR = "Endereço" }
+text = "{project.address} {project.city} {project.region}"
+
+[[cell]]
+at = [0, 66]
+size = [80, 10]
+from = "top"
+label = { en-US = "Client", pt-BR = "Cliente" }
+text = "{project.client}"
+
+[[cell]]
+at = [0, 76]
+size = [80, 10]
+from = "top"
+label = { en-US = "Engineer", pt-BR = "Responsável técnico" }
+text = "{project.engineer} {project.license}"
+
+[[table]]
+kind = "revisions"
+at = [0, 88]
+size = [80, 40]
+row = 5
+columns = { code = 10, date = 20, description = 38, by = 12 }

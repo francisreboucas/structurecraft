@@ -71,6 +71,10 @@ impl StructureApp {
             }
             self.tab_before_selection = None;
         }
+        // the sheet's tab is there with a sheet
+        if self.ribbon_tab == ribbon::Tab::Sheet && self.open_sheet().is_none() {
+            self.ribbon_tab = self.sheets.tab_back.take().unwrap_or_default();
+        }
     }
 
     pub(crate) fn fit_selection(&mut self) {
@@ -84,16 +88,17 @@ impl StructureApp {
 
     pub(crate) fn set_view(&mut self, kind: ViewKind) {
         if kind != self.view_kind {
+            self.follow_sheet(self.view_kind, kind);
             self.view_kind = kind;
             self.cam2d.fitted = None;
             self.pending = None;
             self.cam2d.drag = None;
             // the points picked are of the view being left
             match self.note_tool.as_mut() {
-                Some(t) if kind != ViewKind::ThreeD => t.points.clear(),
+                Some(t) if kind.is_2d() => t.points.clear(),
                 _ => self.note_tool = None,
             }
-            if kind == ViewKind::ThreeD {
+            if !kind.is_2d() {
                 self.tool = Tool::Select;
             }
         }
@@ -125,6 +130,13 @@ impl StructureApp {
                     i.saturating_sub(1)
                 };
                 v.get(j).map(|l| ViewKind::Elevation(l.id))
+            }
+            ViewKind::Sheet(id) => {
+                let set = m.sheet_set();
+                let i = set.iter().position(|s| s.id == id).unwrap_or(0);
+                // down the set is the next sheet, as in a file
+                let j = if up { i.saturating_sub(1) } else { i + 1 };
+                set.get(j).map(|s| ViewKind::Sheet(s.id))
             }
             ViewKind::ThreeD => None,
         };
@@ -296,6 +308,9 @@ impl StructureApp {
         }
         if let Some(id) = self.annotation_selected() {
             return self.delete_annotation(id);
+        }
+        if let Some((id, item)) = self.sheet_selected() {
+            return self.delete_sheet_selected(id, item);
         }
         let Some(m) = self.session.as_ref().map(|s| s.model()) else {
             return;
@@ -473,10 +488,17 @@ impl StructureApp {
             // a reference drawing or an annotation picked in the navigator or a view counts as
             // a selection
             selection: self.multi.len().max(usize::from(
-                self.underlay_selected().is_some() || self.annotation_selected().is_some(),
+                self.underlay_selected().is_some()
+                    || self.annotation_selected().is_some()
+                    || self.sheet_selected().is_some(),
             )),
             hidden: self.hidden.len(),
-            view_2d: self.view_kind != ViewKind::ThreeD,
+            view_2d: self.view_kind.is_2d(),
+            sheet: self.open_sheet().is_some(),
+            sheets: self
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.model().sheets.is_empty()),
         }
     }
 
@@ -502,8 +524,8 @@ impl StructureApp {
             && self.session.is_some()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            if self.note_back() {
-                // one step of an annotation tool
+            if self.note_back() || self.sheet_back() {
+                // one step of an annotation tool, or of placing on a sheet
             } else if self.roof_tool.is_some() {
                 self.close_roof_tool();
             } else if self.pending.is_some() {
@@ -514,8 +536,14 @@ impl StructureApp {
                 self.tool = Tool::Select;
             } else {
                 self.select(None, false);
-                if matches!(self.tree_node, panels::TreeNode::Annotation(_)) {
-                    self.tree_node = panels::TreeNode::Project;
+                match self.tree_node {
+                    panels::TreeNode::Annotation(_) => {
+                        self.tree_node = panels::TreeNode::Project;
+                    }
+                    panels::TreeNode::SheetItem(id, _) => {
+                        self.tree_node = panels::TreeNode::Sheet(id);
+                    }
+                    _ => {}
                 }
                 self.ghost = None;
             }
@@ -616,6 +644,20 @@ impl StructureApp {
                         .collect()
                 })
                 .unwrap_or_default(),
+            sheets: self
+                .session
+                .as_ref()
+                .map(|s| {
+                    let set = s.model().sheet_set();
+                    set.iter().map(|s| (s.id, s.number.clone())).collect()
+                })
+                .unwrap_or_default(),
+            images: self
+                .session
+                .as_ref()
+                .map(|s| s.model().images.keys().cloned().collect())
+                .unwrap_or_default(),
+            sheet_color: self.sheets.color,
             annotating: self.note_tool.as_ref().map(|t| t.tool),
             placing: matches!(self.tool, Tool::Place(_)),
             title: &self.title,
@@ -700,6 +742,25 @@ impl StructureApp {
             Action::ThreeD => self.set_view(ViewKind::ThreeD),
             Action::Plan(id) => self.set_view(ViewKind::Plan(id)),
             Action::Elevation(id) => self.set_view(ViewKind::Elevation(id)),
+            Action::Sheet(id) => self.set_view(ViewKind::Sheet(id)),
+            Action::NewSheet => self.open_new_sheet(false),
+            Action::GenerateSheets => self.open_new_sheet(true),
+            Action::RenumberSheets => self.open_renumber(),
+            Action::SheetLibrary => self.open_sheet_library(),
+            Action::SheetRevision => self.open_sheet_revision(),
+            Action::ExportSheets => self.open_sheet_export(),
+            Action::SheetView(v) => self.start_placing(app_api::ContentInput::view(v)),
+            Action::SheetDetail => self.sheet_detail_action(),
+            Action::SheetTable(table) => self.start_placing(app_api::ContentInput {
+                table: Some(table),
+                ..Default::default()
+            }),
+            Action::SheetNote => match self.open_sheet() {
+                Some(id) => self.open_note_form(id, None),
+                None => self.error(tr(self.locale, "ui.cmd.need_sheet")),
+            },
+            Action::SheetImage(name) => self.sheet_image_action(name),
+            Action::ToggleSheetColor => self.sheets.color = !self.sheets.color,
             Action::Load => self.open_load_form(),
             Action::SupportDisplacement => self.open_imposed_form(),
             Action::CombinationSettings => self.open_combo_settings(),
@@ -786,6 +847,8 @@ impl StructureApp {
             Action::Fit => {
                 if self.view_kind == ViewKind::ThreeD {
                     self.fit();
+                } else if self.open_sheet().is_some() {
+                    self.sheets.fit();
                 } else {
                     self.cam2d.fitted = None;
                 }
@@ -883,7 +946,9 @@ impl StructureApp {
                 Some(g) => (ViewRef::Elevation(id), g.name.clone()),
                 None => return,
             },
-            ViewKind::ThreeD => return self.error(tr(self.locale, "ui.err.dxf_needs_2d")),
+            ViewKind::ThreeD | ViewKind::Sheet(_) => {
+                return self.error(tr(self.locale, "ui.err.dxf_needs_2d"));
+            }
         };
         let Some(path) = rfd::FileDialog::new()
             .add_filter("DXF", &["dxf"])

@@ -99,6 +99,19 @@ pub struct Model {
     /// By the id of the level or the grid line of the view. A view without an entry is at 1:50.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub view_settings: BTreeMap<Id, crate::ViewSettings>,
+    /// Drawing sheets (RFC 0017). Files of format 20 and older have none, and models without
+    /// any are written as before; so for the three maps below.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sheets: BTreeMap<Id, crate::Sheet>,
+    /// The title blocks the project uses, by id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub title_blocks: BTreeMap<String, crate::TitleBlockFile>,
+    /// Logos and other images, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub images: BTreeMap<String, crate::ImageFile>,
+    /// The project's own variables, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, crate::Variable>,
 }
 
 /// Direction of a grid line: `X` lines are parallel to the global Y axis and sit at an X
@@ -176,6 +189,14 @@ pub enum Entity {
     Annotation(crate::Annotation),
     /// The scale of a plan or an elevation (RFC 0016).
     ViewSettings(crate::ViewSettings),
+    /// A drawing sheet (RFC 0017).
+    Sheet(crate::Sheet),
+    /// A title block the project uses.
+    TitleBlock(crate::TitleBlockFile),
+    /// A logo or another image.
+    Image(crate::ImageFile),
+    /// A variable of the project's own.
+    Variable(crate::Variable),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -199,6 +220,10 @@ pub enum EntityKey {
     Annotation(Id),
     /// By the id of the view's level or grid line.
     ViewSettings(Id),
+    Sheet(Id),
+    TitleBlock(String),
+    Image(String),
+    Variable(String),
 }
 
 impl fmt::Display for EntityKey {
@@ -223,6 +248,10 @@ impl fmt::Display for EntityKey {
             EntityKey::Underlay(id) => write!(f, "underlay:{}", id.short()),
             EntityKey::Annotation(id) => write!(f, "annotation:{}", id.short()),
             EntityKey::ViewSettings(id) => write!(f, "view_settings:{}", id.short()),
+            EntityKey::Sheet(id) => write!(f, "sheet:{}", id.short()),
+            EntityKey::TitleBlock(id) => write!(f, "title_block:{}", id),
+            EntityKey::Image(id) => write!(f, "image:{}", id),
+            EntityKey::Variable(id) => write!(f, "variable:{}", id),
         }
     }
 }
@@ -247,6 +276,10 @@ impl Entity {
             Entity::Underlay(u) => EntityKey::Underlay(u.id),
             Entity::Annotation(a) => EntityKey::Annotation(a.id),
             Entity::ViewSettings(s) => EntityKey::ViewSettings(s.view.id()),
+            Entity::Sheet(s) => EntityKey::Sheet(s.id),
+            Entity::TitleBlock(s) => EntityKey::TitleBlock(s.id.clone()),
+            Entity::Image(s) => EntityKey::Image(s.name.clone()),
+            Entity::Variable(s) => EntityKey::Variable(s.name.clone()),
         }
     }
 }
@@ -350,6 +383,10 @@ impl Model {
             underlays: BTreeMap::new(),
             annotations: BTreeMap::new(),
             view_settings: BTreeMap::new(),
+            sheets: BTreeMap::new(),
+            title_blocks: BTreeMap::new(),
+            images: BTreeMap::new(),
+            variables: BTreeMap::new(),
         }
     }
 
@@ -382,6 +419,10 @@ impl Model {
                 .get(id)
                 .cloned()
                 .map(Entity::ViewSettings),
+            EntityKey::Sheet(id) => self.sheets.get(id).cloned().map(Entity::Sheet),
+            EntityKey::TitleBlock(id) => self.title_blocks.get(id).cloned().map(Entity::TitleBlock),
+            EntityKey::Image(id) => self.images.get(id).cloned().map(Entity::Image),
+            EntityKey::Variable(id) => self.variables.get(id).cloned().map(Entity::Variable),
         }
     }
 
@@ -427,6 +468,18 @@ impl Model {
             }
             Entity::ViewSettings(s) => {
                 self.view_settings.insert(s.view.id(), s);
+            }
+            Entity::Sheet(s) => {
+                self.sheets.insert(s.id, s);
+            }
+            Entity::TitleBlock(s) => {
+                self.title_blocks.insert(s.id.clone(), s);
+            }
+            Entity::Image(s) => {
+                self.images.insert(s.name.clone(), s);
+            }
+            Entity::Variable(s) => {
+                self.variables.insert(s.name.clone(), s);
             }
         }
     }
@@ -479,6 +532,18 @@ impl Model {
             }
             EntityKey::ViewSettings(id) => {
                 self.view_settings.remove(id);
+            }
+            EntityKey::Sheet(id) => {
+                self.sheets.remove(id);
+            }
+            EntityKey::TitleBlock(id) => {
+                self.title_blocks.remove(id);
+            }
+            EntityKey::Image(id) => {
+                self.images.remove(id);
+            }
+            EntityKey::Variable(id) => {
+                self.variables.remove(id);
             }
         }
     }
@@ -765,6 +830,15 @@ impl Model {
                     &[("name", n.to_string())],
                 ));
             }
+        }
+        // a merge can bring a sheet whose number is taken
+        let mut numbers: BTreeMap<&str, usize> = BTreeMap::new();
+        for s in self.sheets.values() {
+            *numbers.entry(s.number.as_str()).or_default() += 1;
+        }
+        for (n, _) in numbers.into_iter().filter(|(_, count)| *count > 1) {
+            let args = [("name", n.to_string())];
+            out.push(Issue::new(Warning, "issue.duplicate_sheet", None, &args));
         }
         let mut grid_names: BTreeMap<&str, usize> = BTreeMap::new();
         for g in self.grids.values() {

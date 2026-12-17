@@ -276,7 +276,7 @@ pub fn steel_summary(model: &Model, rows: &[ScheduleMark], waste: f64) -> Vec<St
         .collect()
 }
 
-fn dims_text(dims: &[f64]) -> String {
+pub(crate) fn dims_text(dims: &[f64]) -> String {
     const LETTERS: &[u8] = b"ABCDEFGH";
     dims.iter()
         .enumerate()
@@ -291,7 +291,7 @@ fn dims_text(dims: &[f64]) -> String {
         .join(" ")
 }
 
-fn elements_text(r: &ScheduleMark) -> String {
+pub(crate) fn elements_text(r: &ScheduleMark) -> String {
     r.elements
         .iter()
         .map(|(e, n)| format!("{e} ({n})"))
@@ -520,7 +520,7 @@ pub fn schedule_html(
 /// The schedule as a DXF sheet: a cell per mark with its sketch, the dimensions written on
 /// its legs, and its mark, diameter, count and cut length (drawn in metres, a cell 1.6 × 0.9).
 pub fn schedule_dxf(rows: &[ScheduleMark]) -> String {
-    let mut d = crate::export::Dxf::begin(&[("SHAPES", 7), ("TEXT", 3), ("FRAME", 8)]);
+    let mut d = crate::drawing::Drawing::new(&[("SHAPES", 7), ("TEXT", 3), ("FRAME", 8)]);
     let (cw, ch, cols) = (1.6, 0.9, 4);
     for (i, r) in rows.iter().enumerate() {
         let (cx, cy) = ((i % cols) as f64 * cw, -((i / cols) as f64) * ch);
@@ -588,7 +588,7 @@ pub fn schedule_dxf(rows: &[ScheduleMark]) -> String {
             );
         }
     }
-    d.end()
+    d.dxf(crate::drawing::Units::Metres)
 }
 
 /// The checksum of a BVBS record: 96 less the sum of its characters' codes, up to and with

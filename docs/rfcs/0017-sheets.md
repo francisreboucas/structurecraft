@@ -1,6 +1,7 @@
 # RFC 0017: Sheets: drawing sheets, title blocks and variables
 
-- Status: proposed
+- Status: accepted (phases 1 to 4 implemented, and checked against NBR 16752:2020; the fields of
+  ISO 7200 are still to be read in the standard, and a printed sheet measured with a ruler)
 - Date: 2026-12-15
 - Depends on: RFC 0016 (scale of a view, annotations), RFC 0013 (identification of the project)
 - Touches: `core_bim::{sheet (new), model, document}` (format 21), `app_api::{command, session}`,
@@ -76,15 +77,15 @@ A sheet is landscape or portrait. The default is landscape, and portrait for A4.
 
 The margins of series A are those of ISO 5457. Those of ARCH are an office convention, not a
 standard. In Brazil the standard is ABNT NBR 16752:2020, which replaced NBR 10068 and NBR
-10582; the secondary sources consulted disagree on its margins, so **its values must be checked
-against the standard's text in phase 1**. An environment states its own:
+10582; its margins (Table 4) are the same. An environment states its own:
 
 ```toml
 [sheets]
 format = "A1"              # the default of new sheets
 title_block = "iso-180"
 series = ["iso-a", "arch"] # the order of the picker; none is hidden
-verified = false           # the margins were not checked against the standard
+layout = "nbr-16752"       # the frame, grid and marks; "iso-5457" when absent
+verified = true            # the margins were checked against the region's standard
 [sheets.margins.iso-a]     # mm; absent: the table above
 left = 20
 other = 10
@@ -94,8 +95,20 @@ An environment without `[sheets]`, as in the snapshots of existing projects, use
 this section with A1 and `iso-180`. The US environment defaults to ARCH D and `arch-strip`.
 
 The frame is a 0.7 mm line. Centring marks and the reference grid (fields of 50 mm counted from
-the centring marks, letters without I and O, numbers) are drawn for series A from A3 up and can
-be turned on or off per sheet.
+the centring marks, letters without I and O, numbers, and the format in the lower right field)
+are drawn for series A from A3 up and can be turned on or off per sheet. `layout = "nbr-16752"`
+follows NBR 16752:2020 where it asks for something else:
+
+- the frame is a 1.0 mm line on A0 and A1 (Table 4);
+- the grid is on A4 too, along its top and right sides only (4.4);
+- centring marks start at the grid's outer line and end 5 mm within the frame. The text of 4.3
+  says they go 10 mm beyond the frame, but its Figure 8 gives 10 mm for the whole mark, and
+  Figure 22 draws it so;
+- trimming marks in the four corners (4.5);
+- folding marks down to A4 on landscape A0 to A3 (4.6, Figure 21). Other sizes have none.
+
+Not followed: Table 6 admits only the scales 1:2, 1:5, 1:10 and their multiples by ten, while the
+program also offers 1:25 and 1:75, which are usual in Brazilian structural drawings.
 
 ## 2. Data model
 
@@ -202,7 +215,7 @@ kind = "revisions"          # the latest revisions, newest at the bottom
 at = [0, 60]
 size = [180, 30]
 row = 5
-columns = { code = 15, date = 25, description = 110, by = 30 }
+columns = { code = 15, reference = 15, date = 25, description = 95, by = 30 }
 ```
 
 - In a strip (`anchor = "right"`) the height is the frame's, and a cell says whether it is
@@ -212,8 +225,9 @@ columns = { code = 15, date = 25, description = 110, by = 30 }
 - A title block wider than the frame is refused for that sheet, with the sizes in the message.
 
 **Built in**: `iso-180`, a corner block that fits the width of an A4 (210 − 20 − 10 = 180 mm),
-and `arch-strip`, the strip usual on ARCH sheets. Their fields are to be checked against ISO
-7200 (and NBR 16752 for Brazil).
+and `arch-strip`, the strip usual on ARCH sheets. `iso-180` has the fields and the place that NBR
+16752 (5.3) requires, and its revision table the columns of 5.4.7; `arch-strip` does not follow
+that standard. Neither was checked against ISO 7200.
 
 **An office's own** are files: in an environment (a `title_blocks` library, RFC 0014), or read
 with `import_title_block`. When a sheet first uses one, its text is copied to
@@ -232,8 +246,9 @@ braces. Values are not searched again for variables, so there is no recursion.
 | Variable | From |
 |---|---|
 | `project.name` | `ProjectInfo` |
-| `project.number`, `.client`, `.address`, `.city`, `.region`, `.country`, `.engineer`, `.license`, `.registration`, `.company`, `.revision`, `.notes` | `Identification` (RFC 0013) |
-| `sheet.number`, `.title`, `.date`, `.drawn_by`, `.checked_by`, `.approved_by` | The sheet |
+| `project.number`, `.client`, `.address`, `.city`, `.region`, `.country`, `.engineer`, `.profession`, `.license`, `.registration`, `.company`, `.revision`, `.notes` | `Identification` (RFC 0013) |
+| `sheet.number`, `.title`, `.date`, `.designed_by`, `.drawn_by`, `.checked_by`, `.approved_by` | The sheet |
+| `sheet.document_type` | The sheet, or else "Structural drawing" |
 | `sheet.revision`, `.revision_date` | Its last revision; empty without one |
 | `sheet.index`, `.count` | Its place in the set and the number of sheets |
 | `sheet.scale` | The scale of its drawings, or "as indicated" when they differ |
@@ -302,7 +317,8 @@ cell of a logo shows the company's name. Accents follow RFC 0016, section 6.
 - `import_title_block {text}`, `import_image {name, data}`, `delete_image {name}`.
 - `set_variable {name, label?, value}`, `delete_variable {name}`: refused while a title block or
   a text uses it.
-- `generate_sheets {plans?, elevations?, details?, format?, title_block?, scales?, pattern?}`.
+- `generate_sheets {plans?, elevations?, details?, tables?, format?, title_block?, scales?,
+  detail_scales?, pattern?}`.
 
 **`generate_sheets`** makes a first set in one transaction: a sheet per plan and elevation, and
 the details of the elements asked for, laid in rows. Each drawing takes the largest scale of
@@ -400,7 +416,7 @@ folder with `--format pdf|dxf`.
 
 ## Open questions
 
-1. Margins and title block fields of NBR 16752:2020, to be read in the standard.
+1. ~~Margins and title block fields of NBR 16752:2020~~: read; see sections 1 and 3.
 2. Whether the Brazilian default should be A1 or A0.
 3. Whether logos also need SVG. PNG is enough at 300 dpi, and SVG brings its own fonts and
    external references to refuse.

@@ -37,6 +37,15 @@ pub enum ViewKind {
     Plan(Id),
     /// Elevation along a grid line.
     Elevation(Id),
+    /// A drawing sheet (RFC 0017), which `sheet_view` draws.
+    Sheet(Id),
+}
+
+impl ViewKind {
+    /// A plan or an elevation.
+    pub fn is_2d(self) -> bool {
+        matches!(self, ViewKind::Plan(_) | ViewKind::Elevation(_))
+    }
 }
 
 /// Pan and zoom of a 2D view: `center` in view coordinates (m), `scale` in px per m.
@@ -390,7 +399,7 @@ enum Frame {
 impl Frame {
     fn of(model: &Model, kind: ViewKind) -> Option<Frame> {
         match kind {
-            ViewKind::ThreeD => None,
+            ViewKind::ThreeD | ViewKind::Sheet(_) => None,
             ViewKind::Plan(l) => model.levels.get(&l).map(|l| Frame::Plan { z: l.elevation }),
             // elevations are along the orthogonal axes only
             ViewKind::Elevation(g) => {
@@ -1852,7 +1861,12 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             }
             _ => true,
         })
-        .filter_map(|a| Some((a, layout(scene.full, a, &value)?)))
+        .filter_map(|a| {
+            Some((
+                a,
+                layout(scene.full, a, scene.full.view_scale(a.view), &value)?,
+            ))
+        })
         .collect();
     let dragged_note = match cam.drag.as_ref().map(|d| &d.moving) {
         Some(Moving::Note(id, _)) => Some(*id),
@@ -2084,7 +2098,12 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
                             offset,
                         },
                     };
-                    if let Some(l) = layout(scene.full, &preview, &value) {
+                    if let Some(l) = layout(
+                        scene.full,
+                        &preview,
+                        scene.full.view_scale(preview.view),
+                        &value,
+                    ) {
                         annot2d::draw(&painter, &sc, &l, SNAP);
                     }
                     annot2d::draw_grips(&painter, &sc, &[pa, pb]);
@@ -2260,7 +2279,12 @@ pub fn show(ui: &mut Ui, cam: &mut Cam2D, scene: &Scene2D) -> Output2D {
             let snap = annot2d::snap(model, view, &sc, p, &underlay_snaps);
             let (from, to) = (drag.anchor, drag.current);
             let after = annot2d::dragged(scene.full, before, part, from, to, &snap.anchor);
-            if let Some(l) = layout(scene.full, &after, &value) {
+            if let Some(l) = layout(
+                scene.full,
+                &after,
+                scene.full.view_scale(after.view),
+                &value,
+            ) {
                 annot2d::draw(&painter, &sc, &l, SNAP);
             }
             if matches!(part, NotePart::Point(_)) {

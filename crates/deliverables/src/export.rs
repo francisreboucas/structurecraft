@@ -19,12 +19,14 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use core_bim::annotation::{TextAlign, layout};
+use core_bim::annotation::{layout, tag_point};
 use core_bim::{
     AnnotationKind, AnnotationState, Element, GridDirection, MaterialFamily, MemberKind, Model,
     SectionRef, ViewPlane, ViewRef,
 };
 use i18n::{Formatter, Quantity};
+
+use crate::drawing::{Drawing, TextAlign, Units};
 
 use analysis_engine::PropertyResolver;
 use environment::resolver::DomainResolver;
@@ -1501,141 +1503,6 @@ enum DxfView {
     Elevation(GridDirection, f64),
 }
 
-pub(crate) struct Dxf {
-    out: String,
-}
-
-impl Dxf {
-    /// Header, a continuous line type, the given layers (name, colour) and the start of the
-    /// entities section.
-    pub(crate) fn begin(layers: &[(&str, i32)]) -> Dxf {
-        let mut d = Dxf { out: String::new() };
-        d.pair(0, "SECTION");
-        d.pair(2, "HEADER");
-        d.pair(9, "$ACADVER");
-        d.pair(1, "AC1009");
-        d.pair(9, "$INSUNITS");
-        d.pair(70, 6);
-        d.pair(0, "ENDSEC");
-        d.pair(0, "SECTION");
-        d.pair(2, "TABLES");
-        d.pair(0, "TABLE");
-        d.pair(2, "LTYPE");
-        d.pair(70, 1);
-        d.pair(0, "LTYPE");
-        d.pair(2, "CONTINUOUS");
-        d.pair(70, 0);
-        d.pair(3, "Solid line");
-        d.pair(72, 65);
-        d.pair(73, 0);
-        d.pair(40, 0.0);
-        d.pair(0, "ENDTAB");
-        d.pair(0, "TABLE");
-        d.pair(2, "LAYER");
-        d.pair(70, layers.len());
-        for (name, color) in layers {
-            d.pair(0, "LAYER");
-            d.pair(2, name);
-            d.pair(70, 0);
-            d.pair(62, color);
-            d.pair(6, "CONTINUOUS");
-        }
-        d.pair(0, "ENDTAB");
-        d.pair(0, "ENDSEC");
-        d.pair(0, "SECTION");
-        d.pair(2, "ENTITIES");
-        d
-    }
-    pub(crate) fn end(mut self) -> String {
-        self.pair(0, "ENDSEC");
-        self.pair(0, "EOF");
-        self.out
-    }
-    fn pair(&mut self, code: i32, v: impl std::fmt::Display) {
-        let _ = writeln!(self.out, "{code}\n{v}");
-    }
-    pub(crate) fn line(&mut self, layer: &str, a: [f64; 2], b: [f64; 2]) {
-        self.pair(0, "LINE");
-        self.pair(8, layer);
-        self.pair(10, a[0]);
-        self.pair(20, a[1]);
-        self.pair(30, 0.0);
-        self.pair(11, b[0]);
-        self.pair(21, b[1]);
-        self.pair(31, 0.0);
-    }
-    pub(crate) fn poly(&mut self, layer: &str, pts: &[[f64; 2]]) {
-        for i in 0..pts.len() {
-            self.line(layer, pts[i], pts[(i + 1) % pts.len()]);
-        }
-    }
-    pub(crate) fn circle(&mut self, layer: &str, c: [f64; 2], r: f64) {
-        self.pair(0, "CIRCLE");
-        self.pair(8, layer);
-        self.pair(10, c[0]);
-        self.pair(20, c[1]);
-        self.pair(30, 0.0);
-        self.pair(40, r);
-    }
-    pub(crate) fn text(&mut self, layer: &str, at: [f64; 2], h: f64, s: &str, centered: bool) {
-        let align = if centered {
-            TextAlign::Centre
-        } else {
-            TextAlign::LowerLeft
-        };
-        self.text_at(layer, at, h, s, 0.0, align);
-    }
-    /// A text turned by `rotation` (degrees, counter-clockwise) about its point.
-    fn text_at(
-        &mut self,
-        layer: &str,
-        at: [f64; 2],
-        h: f64,
-        s: &str,
-        rotation: f64,
-        align: TextAlign,
-    ) {
-        self.pair(0, "TEXT");
-        self.pair(8, layer);
-        self.pair(10, at[0]);
-        self.pair(20, at[1]);
-        self.pair(30, 0.0);
-        self.pair(40, h);
-        self.pair(1, dxf_text(s));
-        if rotation != 0.0 {
-            self.pair(50, rotation);
-        }
-        if align != TextAlign::LowerLeft {
-            self.pair(72, 1);
-            // the middle of the text on the point, or its baseline
-            if align == TextAlign::Centre {
-                self.pair(73, 2);
-            }
-            self.pair(11, at[0]);
-            self.pair(21, at[1]);
-            self.pair(31, 0.0);
-        }
-    }
-}
-
-/// A text as an ASCII DXF writes it: what is outside ASCII as `\U+XXXX` (UTF-16 units, as
-/// CAD programs read it), control characters, which would break the file's lines, as spaces.
-fn dxf_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_control() {
-            out.push(' ');
-        } else if c.is_ascii() {
-            out.push(c);
-        } else {
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                let _ = write!(out, "\\U+{unit:04X}");
-            }
-        }
-    }
-    out
-}
-
 /// A view written as DXF.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DxfExport {
@@ -1649,6 +1516,34 @@ pub struct DxfExport {
 /// dimensions. Fails when the view's level or grid line does not exist, or the line is a free
 /// one.
 pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExport, String> {
+    let v = view_drawing(model, view_ref, fmt, None)?;
+    Ok(DxfExport {
+        text: v.drawing.dxf(Units::Metres),
+        loose: v.loose,
+    })
+}
+
+/// A view as a drawing, in metres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewDrawing {
+    pub drawing: Drawing,
+    /// As in [`DxfExport`].
+    pub loose: usize,
+}
+
+/// The drawing of a plan or an elevation. With `sheet`, the denominator of the scale at which
+/// it is placed on a sheet (RFC 0017), its labels, bubbles and annotations are sized for that
+/// scale, and the slabs, roofs, plates and foundations the view shows are outlined too, which
+/// the DXF of a single view leaves out.
+pub fn view_drawing(
+    model: &Model,
+    view_ref: ViewRef,
+    fmt: &Formatter,
+    sheet: Option<u32>,
+) -> Result<ViewDrawing, String> {
+    let scale = sheet.unwrap_or_else(|| model.view_scale(view_ref));
+    // the labels' sizes in metres are those of a drawing at 1:50
+    let k = sheet.map_or(1.0, |n| f64::from(n) / 50.0);
     let view = match ViewPlane::of(model, view_ref) {
         Some(ViewPlane::Plan { z }) => DxfView::Plan(z),
         Some(ViewPlane::Elevation { direction, offset }) => DxfView::Elevation(direction, offset),
@@ -1658,7 +1553,7 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
     let mut loose = 0;
     let mut drawn = vec![];
     for a in model.annotations_in(view_ref) {
-        let Some(l) = layout(model, a, &value) else {
+        let Some(l) = layout(model, a, scale, &value) else {
             continue;
         };
         loose += usize::from(a.state(model) == AnnotationState::Loose);
@@ -1678,61 +1573,15 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
         ("COLUMNS", 1),
         ("TEXT", 2),
     ];
+    if sheet.is_some() {
+        layers.extend([("SLABS", 4), ("FOUNDATIONS", 8)]);
+    }
     if !drawn.is_empty() {
         layers.extend([("DIMENSIONS", 6), ("NOTES", 4), ("TAGS", 2)]);
     }
 
-    let mut d = Dxf { out: String::new() };
-    d.pair(0, "SECTION");
-    d.pair(2, "HEADER");
-    d.pair(9, "$ACADVER");
-    d.pair(1, "AC1009");
-    d.pair(9, "$INSUNITS");
-    d.pair(70, 6);
-    d.pair(0, "ENDSEC");
-    d.pair(0, "SECTION");
-    d.pair(2, "TABLES");
-    // line types used by the layers
-    d.pair(0, "TABLE");
-    d.pair(2, "LTYPE");
-    d.pair(70, 2);
-    for (name, desc, dashes) in [
-        ("CONTINUOUS", "Solid line", &[][..]),
-        ("DASHDOT", "Dash dot __ . __ .", &[0.8, -0.2, 0.0, -0.2][..]),
-    ] {
-        d.pair(0, "LTYPE");
-        d.pair(2, name);
-        d.pair(70, 0);
-        d.pair(3, desc);
-        d.pair(72, 65);
-        d.pair(73, dashes.len());
-        d.pair(40, dashes.iter().map(|x: &f64| x.abs()).sum::<f64>());
-        for x in dashes {
-            d.pair(49, x);
-        }
-    }
-    d.pair(0, "ENDTAB");
-    d.pair(0, "TABLE");
-    d.pair(2, "LAYER");
-    d.pair(70, layers.len());
-    for (name, color) in layers {
-        d.pair(0, "LAYER");
-        d.pair(2, name);
-        d.pair(70, 0);
-        d.pair(62, color);
-        d.pair(
-            6,
-            if name == "GRID" {
-                "DASHDOT"
-            } else {
-                "CONTINUOUS"
-            },
-        );
-    }
-    d.pair(0, "ENDTAB");
-    d.pair(0, "ENDSEC");
-    d.pair(0, "SECTION");
-    d.pair(2, "ENTITIES");
+    let mut d = Drawing::new(&layers);
+    d.layers[0].dashed = true;
 
     let tol = 0.02;
     let to_view = |p: V3| -> [f64; 2] {
@@ -1785,7 +1634,7 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
         (lo, hi) = ([-5.0, -5.0], [5.0, 5.0]);
     }
     let m = 1.5;
-    let r = 0.3;
+    let r = 0.3 * k;
 
     // free grid lines and arcs (plans): their polyline, a bubble at the end
     if matches!(view, DxfView::Plan(_)) {
@@ -1831,11 +1680,26 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
             d.line("LEVELS", [lo[0] - m, l.elevation], [hi[0] + m, l.elevation]);
             d.text(
                 "TEXT",
-                [lo[0] - m, l.elevation + 0.1],
-                0.2,
+                [lo[0] - m, l.elevation + 0.1 * k],
+                0.2 * k,
                 &format!("{} {:+.3}", l.name, l.elevation),
                 false,
             );
+        }
+    }
+    if sheet.is_some() {
+        for e in model.elements.values() {
+            // where its tag would go: none for what the view does not show
+            if let Some(at) = tag_point(model, view_ref, e) {
+                areas(
+                    &mut d,
+                    e,
+                    &|p| to_view(p3(p)),
+                    at,
+                    !tagged.contains(&e.id),
+                    k,
+                );
+            }
         }
     }
     // members
@@ -1867,8 +1731,33 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
                 (a[1] + b[1]) / 2.0,
                 (a[2] + b[2]) / 2.0,
             ]);
-            if !tagged.contains(&e.id) {
-                d.text("TEXT", [mid[0], mid[1] + 0.15], 0.15, &e.label(), true);
+            if tagged.contains(&e.id) {
+                continue;
+            }
+            if sheet.is_some() {
+                // along the member, clear of its edge
+                let (p, q) = (to_view(a), to_view(b));
+                let mut u = unit([q[0] - p[0], q[1] - p[1], 0.0]);
+                if u[0] < -1e-6 || (u[0].abs() <= 1e-6 && u[1] < 0.0) {
+                    u = u.map(|v| -v);
+                }
+                let clear = half + 0.14 * k;
+                d.text_at(
+                    "TEXT",
+                    [mid[0] - u[1] * clear, mid[1] + u[0] * clear],
+                    0.15 * k,
+                    &e.label(),
+                    u[1].atan2(u[0]).to_degrees(),
+                    TextAlign::Centre,
+                );
+            } else {
+                d.text(
+                    "TEXT",
+                    [mid[0], mid[1] + 0.15 * k],
+                    0.15 * k,
+                    &e.label(),
+                    true,
+                );
             }
         } else if let (DxfView::Plan(z), MemberKind::Column | MemberKind::Wall) = (view, kind) {
             let (zl, zh) = (a[2].min(b[2]), a[2].max(b[2]));
@@ -1880,17 +1769,20 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
                         c[1] + h[1] * depth / 2.0 * sh + w[1] * width / 2.0 * sw,
                     ]
                 };
-                d.poly(
-                    "COLUMNS",
-                    &[
-                        corner(1.0, 1.0),
-                        corner(1.0, -1.0),
-                        corner(-1.0, -1.0),
-                        corner(-1.0, 1.0),
-                    ],
-                );
+                let outline = [
+                    corner(1.0, 1.0),
+                    corner(1.0, -1.0),
+                    corner(-1.0, -1.0),
+                    corner(-1.0, 1.0),
+                ];
+                d.poly("COLUMNS", &outline);
+                let label = match sheet {
+                    None => [c[0] + 0.25, c[1] + 0.25],
+                    // just outside the upper right corner
+                    Some(_) => bounds(&outline).1.map(|v| v + 0.07 * k),
+                };
                 if !tagged.contains(&e.id) {
-                    d.text("TEXT", [c[0] + 0.25, c[1] + 0.25], 0.15, &e.label(), false);
+                    d.text("TEXT", label, 0.15 * k, &e.label(), false);
                 }
             }
         }
@@ -1903,9 +1795,65 @@ pub fn dxf(model: &Model, view_ref: ViewRef, fmt: &Formatter) -> Result<DxfExpor
             d.text_at(layer, t.at, t.height, &t.text, t.rotation, t.align);
         }
     }
-    d.pair(0, "ENDSEC");
-    d.pair(0, "EOF");
-    Ok(DxfExport { text: d.out, loose })
+    Ok(ViewDrawing { drawing: d, loose })
+}
+
+/// The outline of a slab, roof, plate or foundation in a view, and its label.
+fn areas(
+    d: &mut Drawing,
+    e: &Element,
+    to_view: &dyn Fn(&core_bim::Point3) -> [f64; 2],
+    at: [f64; 2],
+    label: bool,
+    k: f64,
+) {
+    use core_bim::{ElementKind as K, TagField};
+    let box_at = |c: [f64; 2], b: f64, l: f64| {
+        [
+            [c[0] - b / 2.0, c[1] - l / 2.0],
+            [c[0] + b / 2.0, c[1] + l / 2.0],
+        ]
+    };
+    let layer = match &e.kind {
+        K::Slab { outline, .. } | K::Roof { outline, .. } | K::Plate { outline, .. } => {
+            let pts: Vec<[f64; 2]> = outline.iter().map(to_view).collect();
+            d.poly("SLABS", &pts);
+            "SLABS"
+        }
+        K::Footing { position, b, l, .. } | K::PileCap { position, b, l, .. } => {
+            d.rect("FOUNDATIONS", box_at(to_view(position), *b, *l));
+            "FOUNDATIONS"
+        }
+        K::StripFooting { axis, b, .. } => {
+            let (p, q) = (to_view(&axis.start), to_view(&axis.end));
+            let u = unit([q[0] - p[0], q[1] - p[1], 0.0]);
+            let n = [-u[1] * b / 2.0, u[0] * b / 2.0];
+            d.poly(
+                "FOUNDATIONS",
+                &[
+                    [p[0] + n[0], p[1] + n[1]],
+                    [q[0] + n[0], q[1] + n[1]],
+                    [q[0] - n[0], q[1] - n[1]],
+                    [p[0] - n[0], p[1] - n[1]],
+                ],
+            );
+            "FOUNDATIONS"
+        }
+        K::Pile { diameter, .. } => {
+            d.circle("FOUNDATIONS", at, diameter / 2.0);
+            return;
+        }
+        K::Member { .. } | K::Connection { .. } => return,
+    };
+    if label {
+        let lines = [TagField::Name, TagField::Section].map(|f| f.text(e));
+        // under a column that stands on a foundation, whose own label is beside it
+        let down = if layer == "FOUNDATIONS" { 0.4 * k } else { 0.0 };
+        for (i, text) in lines.into_iter().flatten().enumerate() {
+            let y = at[1] - down - 0.22 * k * i as f64;
+            d.text("TEXT", [at[0], y], 0.15 * k, &text, true);
+        }
+    }
 }
 
 #[cfg(test)]

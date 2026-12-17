@@ -4,7 +4,7 @@
 format = 1
 id = "brazil"
 aliases = ["br-abnt"]
-version = 1
+version = 2
 order = 10
 title = "Brazil — ABNT"
 description = "NBR 8800 (steel), NBR 6118 (concrete), NBR 8681 combinations, SI/MKS units, W shapes."
@@ -72,3 +72,11 @@ exposure_classes = [1, 2, 3, 4]
 wind_terrain = [1, 2, 3, 4, 5]
 wind_classes = ["A", "B", "C"]
 seismic_zones = [0, 1, 2, 3, 4]
+
+# New drawing sheets (RFC 0017): NBR 16752:2020. Its margins (Table 4) are those of series A.
+[sheets]
+format = "A1"
+title_block = "iso-180"
+series = ["iso-a", "arch"]
+layout = "nbr-16752"
+verified = true

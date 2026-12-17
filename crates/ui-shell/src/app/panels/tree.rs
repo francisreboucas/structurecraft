@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::sheets::TreeDrag;
 use app_api::core_bim::{AnnotationState, ViewRef};
 
 impl StructureApp {
@@ -220,6 +221,10 @@ impl StructureApp {
         }
         let notes_t = tr(l, "ui.tree.annotations");
         let no_view_t = tr(l, "ui.tree.annotations_no_view");
+        let sheets = m.sheet_set();
+        let mut moved_sheet: Option<(Id, u32)> = None;
+        let sheets_t = tr(l, "ui.tree.sheets");
+        let no_sheets = tr(l, "ui.sheet.none");
         let views_t = tr(l, "ui.tree.views");
         let plans_t = tr(l, "ui.tree.plans");
         let elevations_t = tr(l, "ui.tree.elevations");
@@ -297,9 +302,11 @@ impl StructureApp {
                                     icon: Some(Icon::PlanView),
                                     label: &lv.name,
                                     selected: view_kind == k,
+                                    drag: true,
                                     ..Row::default()
                                 },
                             );
+                            r.dnd_set_drag_payload(TreeDrag::View(ViewRef::Plan(lv.id)));
                             if r.clicked() {
                                 go = Some(k);
                             }
@@ -339,9 +346,11 @@ impl StructureApp {
                                     icon: Some(Icon::ElevationView),
                                     label: &label,
                                     selected: view_kind == k,
+                                    drag: true,
                                     ..Row::default()
                                 },
                             );
+                            r.dnd_set_drag_payload(TreeDrag::View(ViewRef::Elevation(g.id)));
                             if r.clicked() {
                                 go = Some(k);
                             }
@@ -350,6 +359,62 @@ impl StructureApp {
                                 note_rows(ui, &at, &notes_t, rows, &node, &mut acts);
                             }
                         }
+                    }
+                }
+                // ---- drawing sheets in the order of the set: click shows the properties,
+                // double click opens it, a drag changes its place
+                let (open, r) = branch(
+                    ui,
+                    "sheets",
+                    true,
+                    false,
+                    Row {
+                        icon: Some(Icon::Sheet),
+                        label: &sheets_t,
+                        count: Some(sheets.len()),
+                        ..Row::default()
+                    },
+                );
+                menus.push((r, RowMenu::Sheet(None)));
+                if open {
+                    if sheets.is_empty() {
+                        empty_row(ui, &[true], &no_sheets);
+                    }
+                    for (i, s) in sheets.iter().enumerate() {
+                        let r = tree_row(
+                            ui,
+                            &Row {
+                                lasts: &[i + 1 == sheets.len()],
+                                icon: Some(Icon::Sheet),
+                                label: &s.number,
+                                detail: &s.title,
+                                selected: view_kind == ViewKind::Sheet(s.id)
+                                    || node == Some(TreeNode::Sheet(s.id)),
+                                drag: true,
+                                ..Row::default()
+                            },
+                        );
+                        r.dnd_set_drag_payload(TreeDrag::Sheet(s.id));
+                        let from = |d: std::sync::Arc<TreeDrag>| match *d {
+                            TreeDrag::Sheet(from) if from != s.id => Some(from),
+                            _ => None,
+                        };
+                        // a line where the sheet dragged over it goes
+                        if let Some(d) = r.dnd_hover_payload::<TreeDrag>().and_then(from) {
+                            let above = sheets.iter().position(|x| x.id == d) > Some(i);
+                            let y = if above { r.rect.top() } else { r.rect.bottom() };
+                            let line = egui::Stroke::new(2.0, t.accent);
+                            ui.painter().hline(r.rect.x_range(), y, line);
+                        }
+                        if let Some(d) = r.dnd_release_payload::<TreeDrag>().and_then(from) {
+                            moved_sheet = Some((d, i as u32 + 1));
+                        }
+                        if r.double_clicked() {
+                            go = Some(ViewKind::Sheet(s.id));
+                        } else if r.clicked() {
+                            pick = Some(TreeNode::Sheet(s.id));
+                        }
+                        menus.push((r, RowMenu::Sheet(Some(s.id))));
                     }
                 }
                 // ---- levels: click shows the properties, double click opens the plan
@@ -531,9 +596,11 @@ impl StructureApp {
                                     detail: &section,
                                     selected: self.multi.contains(&e.id),
                                     dim: hidden,
+                                    drag: true,
                                     ..Row::default()
                                 },
                             );
+                            r.dnd_set_drag_payload(TreeDrag::Element(e.id));
                             if scroll_to == Some(e.id) {
                                 r.scroll_to_me(Some(egui::Align::Center));
                             }
@@ -630,6 +697,9 @@ impl StructureApp {
         if let Some(n) = pick {
             self.select(None, false);
             self.tree_node = n;
+        }
+        if let Some((id, to)) = moved_sheet {
+            self.set_sheet(id, None, Some(to), Default::default());
         }
         if let Some((id, visible)) = underlay_eye {
             self.edit_underlay(
@@ -728,6 +798,9 @@ impl StructureApp {
                 RowMenu::Annotation(id) => {
                     r.context_menu(|ui| self.annotation_menu(ui, id));
                 }
+                RowMenu::Sheet(id) => {
+                    r.context_menu(|ui| self.sheet_menu(ui, id));
+                }
                 RowMenu::LoadCase(case) => {
                     r.context_menu(|ui| {
                         if ui.button(tr(self.locale, "ui.case.edit")).clicked() {
@@ -761,6 +834,8 @@ enum RowMenu {
     /// A level's reference drawing.
     Underlay(Id),
     Annotation(Id),
+    /// A drawing sheet; the branch of the sheets without one.
+    Sheet(Option<Id>),
 }
 
 /// Identity of a navigator group (for its open/closed state).
@@ -797,7 +872,7 @@ impl NavGroup {
     }
 }
 
-fn kind_key(e: &app_api::core_bim::Element) -> &'static str {
+pub(crate) fn kind_key(e: &app_api::core_bim::Element) -> &'static str {
     match (e.member_kind(), &e.kind) {
         (Some(MemberKind::Beam), _) => "ui.kind.beam",
         (Some(MemberKind::Column), _) => "ui.kind.column",
@@ -861,6 +936,9 @@ pub(crate) enum TreeNode {
     Underlay(Id),
     /// An annotation of a plan or an elevation.
     Annotation(Id),
+    /// A drawing sheet, and something placed on one.
+    Sheet(Id),
+    SheetItem(Id, Id),
 }
 
 // ------------------------------------------------------------------ rows
@@ -893,6 +971,8 @@ struct Row<'a> {
     /// Hidden: drawn faint.
     dim: bool,
     strong: bool,
+    /// Can be dragged: onto a sheet, or to another place in the set.
+    drag: bool,
 }
 
 /// Left edge of the icon of a row at `depth`.
@@ -905,7 +985,11 @@ fn tree_row(ui: &mut Ui, row: &Row) -> egui::Response {
     let depth = row.lasts.len();
     let (rect, r) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), crate::theme::space::ROW),
-        egui::Sense::click(),
+        if row.drag {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        },
     );
     r.widget_info(|| {
         egui::WidgetInfo::selected(

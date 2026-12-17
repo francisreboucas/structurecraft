@@ -8,7 +8,7 @@
 use core_bim::{Element, ElementKind, MemberKind, Model, SectionRef};
 use serde::Serialize;
 
-use crate::export::Dxf;
+use crate::drawing::{Drawing, Units};
 
 use steel_domain::material::DENSITY as STEEL_DENSITY;
 
@@ -225,16 +225,29 @@ fn label(m: &BarMark) -> String {
 /// elements (layers CONCRETE, REBAR, STIRRUPS, TEXT) or the shop drawing of a steel member or
 /// connection plate (layers STEEL, HOLES, TEXT).
 pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
+    detail_drawing(model, e, None).map(|d| d.dxf(Units::Metres))
+}
+
+/// Height of the labels of a detail drawing on a sheet (mm).
+const LABEL: f64 = 2.5;
+
+/// The detail drawing of one element, in metres. With `sheet`, the denominator of the scale at
+/// which it is placed on a sheet (RFC 0017), its texts are 2.5 mm high on paper and placed
+/// accordingly; without it they have the fixed sizes of the DXF.
+pub fn detail_drawing(model: &Model, e: &Element, sheet: Option<u32>) -> Result<Drawing, String> {
+    // how much larger than in the DXF, whose labels are `th` metres high
+    let factor = |th: f64| sheet.map_or(1.0, |n| LABEL * f64::from(n) / 1000.0 / th);
     if e.material.family == core_bim::MaterialFamily::Steel {
-        return shop_dxf(model, e);
+        return shop_drawing(model, e, factor(0.04));
     }
+    let k = factor(0.05);
     let bars = element_bars(model, e);
     let (z0, z1) = transverse_zone(model, e);
     if bars.is_empty() {
         return Err(format!("{} has no reinforcement to draw", e.label()));
     }
-    let mut d = Dxf::begin(&[("CONCRETE", 7), ("REBAR", 1), ("STIRRUPS", 3), ("TEXT", 2)]);
-    let th = 0.05;
+    let mut d = Drawing::new(&[("CONCRETE", 7), ("REBAR", 1), ("STIRRUPS", 3), ("TEXT", 2)]);
+    let th = 0.05 * k;
     match &e.kind {
         ElementKind::Member {
             axis,
@@ -245,8 +258,8 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
             let l = axis.length();
             d.text(
                 "TEXT",
-                [0.0, h + 0.25],
-                0.08,
+                [0.0, h + 0.25 * k],
+                0.08 * k,
                 &format!(
                     "{}  {:.0}x{:.0}  {}",
                     e.label(),
@@ -259,15 +272,16 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
             if *kind == MemberKind::Beam
                 && let Some(r) = concrete_domain::reinforcement::get(e)
             {
-                // elevation
+                // elevation; the second row of labels clears the first at any scale
+                let below = -0.15 * k - (k - 1.0) * 0.05;
                 d.poly("CONCRETE", &[[0.0, 0.0], [l, 0.0], [l, *h], [0.0, *h]]);
                 let yb = r.cover + r.stirrup_diameter + r.bottom.diameter / 2.0;
                 d.line("REBAR", [r.cover, yb], [l - r.cover, yb]);
-                d.text("TEXT", [l / 2.0, yb - 0.12], th, &label(&bars[0]), true);
+                d.text("TEXT", [l / 2.0, yb - 0.12 * k], th, &label(&bars[0]), true);
                 if let Some(m) = bars.iter().find(|m| m.role == "top" || m.role == "hangers") {
                     let yt = h - r.cover - r.stirrup_diameter - m.diameter / 2.0;
                     d.line("REBAR", [r.cover, yt], [l - r.cover, yt]);
-                    d.text("TEXT", [l / 2.0, h + 0.08], th, &label(m), true);
+                    d.text("TEXT", [l / 2.0, h + 0.08 * k], th, &label(m), true);
                 }
                 // the scheduled stirrups, from the face of one support towards the other
                 if let Some(m) = bars.iter().find(|m| m.role == "stirrups") {
@@ -279,14 +293,14 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 if let Some(m) = bars.iter().find(|m| m.role == "stirrups") {
                     d.text(
                         "TEXT",
-                        [l / 2.0, -0.15],
+                        [l / 2.0, below],
                         th,
                         &format!("{} c/{:.0}", label(m), r.stirrup_spacing * 100.0),
                         true,
                     );
                 }
                 // section beside it
-                let ox = l + 0.6;
+                let ox = l + 0.6 * k;
                 d.poly(
                     "CONCRETE",
                     &[[ox, 0.0], [ox + b, 0.0], [ox + b, *h], [ox, *h]],
@@ -301,7 +315,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         [ox + c, h - c],
                     ],
                 );
-                let row = |d: &mut Dxf, n: u32, dia: f64, y: f64| {
+                let row = |d: &mut Drawing, n: u32, dia: f64, y: f64| {
                     let x0 = ox + c + r.stirrup_diameter + dia / 2.0;
                     let x1 = ox + b - c - r.stirrup_diameter - dia / 2.0;
                     for i in 0..n {
@@ -322,7 +336,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                         h - c - r.stirrup_diameter - t.diameter / 2.0,
                     );
                 }
-                d.text("TEXT", [ox + b / 2.0, -0.15], th, "A-A", true);
+                d.text("TEXT", [ox + b / 2.0, below], th, "A-A", true);
             }
             if kind.is_vertical()
                 && let Some(cr) = concrete_domain::reinforcement::column(e)
@@ -342,7 +356,13 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                 }
                 for (i, m) in bars.iter().enumerate() {
-                    d.text("TEXT", [0.0, -0.12 - 0.08 * i as f64], th, &label(m), false);
+                    d.text(
+                        "TEXT",
+                        [0.0, (-0.12 - 0.08 * i as f64) * k],
+                        th,
+                        &label(m),
+                        false,
+                    );
                 }
             }
         }
@@ -353,14 +373,14 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
             d.text(
                 "TEXT",
-                [x0, y1 + 0.3],
-                0.12,
+                [x0, y1 + 0.3 * k],
+                if sheet.is_some() { 0.08 * k } else { 0.12 },
                 &format!("{}  {}", e.label(), e.material.grade),
                 false,
             );
             // one representative bar per layer, offset so they do not overlap
             for (i, m) in bars.iter().enumerate() {
-                let off = 0.25 * i as f64;
+                let off = 0.25 * i as f64 * (k / 2.0).max(1.0);
                 let layer = if m.role.starts_with("top") {
                     "STIRRUPS"
                 } else {
@@ -370,7 +390,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     d.line(layer, [x0 + 0.1, cy + off], [x1 - 0.1, cy + off]);
                     d.text(
                         "TEXT",
-                        [cx, cy + off + 0.06],
+                        [cx, cy + off + 0.06 * k],
                         th,
                         &format!("{} ({})", label(m), m.role),
                         true,
@@ -379,7 +399,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     d.line(layer, [cx + off, y0 + 0.1], [cx + off, y1 - 0.1]);
                     d.text(
                         "TEXT",
-                        [cx + off + 0.06, y0 + 0.4],
+                        [cx + off + 0.06 * k, y0 + 0.4],
                         th,
                         &format!("{} ({})", label(m), m.role),
                         false,
@@ -392,8 +412,8 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
             d.poly("CONCRETE", &[[0.0, 0.0], [len, 0.0], [len, *b], [0.0, *b]]);
             d.text(
                 "TEXT",
-                [0.0, b + 0.2],
-                0.08,
+                [0.0, b + 0.2 * k],
+                0.08 * k,
                 &format!(
                     "{}  {:.2}x{:.2}x{:.2}  {}",
                     e.label(),
@@ -408,7 +428,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 d.line("REBAR", [len / 2.0, 0.05], [len / 2.0, b - 0.05]);
                 d.text(
                     "TEXT",
-                    [0.0, -0.12 - 0.08 * i as f64],
+                    [0.0, (-0.12 - 0.08 * i as f64) * k],
                     th,
                     &format!("{} ({})", label(m), m.role),
                     false,
@@ -419,8 +439,8 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
             d.poly("CONCRETE", &[[0.0, 0.0], [*b, 0.0], [*b, *l], [0.0, *l]]);
             d.text(
                 "TEXT",
-                [0.0, l + 0.2],
-                0.08,
+                [0.0, l + 0.2 * k],
+                0.08 * k,
                 &format!(
                     "{}  {:.2}x{:.2}x{:.2}  {}",
                     e.label(),
@@ -439,7 +459,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
                 }
                 d.text(
                     "TEXT",
-                    [0.0, -0.12 - 0.08 * i as f64],
+                    [0.0, (-0.12 - 0.08 * i as f64) * k],
                     th,
                     &format!("{} ({})", label(m), m.role),
                     false,
@@ -448,7 +468,7 @@ pub fn detail_dxf(model: &Model, e: &Element) -> Result<String, String> {
         }
         _ => return Err(format!("{} cannot be drawn", e.label())),
     }
-    Ok(d.end())
+    Ok(d)
 }
 
 /// A hole as drawn: its centre and its sizes along the drawing's x and y (equal for a round
@@ -485,7 +505,7 @@ impl DrawnHole {
         DrawnHole { x, y, sx, sy }
     }
 
-    fn draw(&self, d: &mut Dxf) {
+    fn draw(&self, d: &mut Drawing) {
         if (self.sx - self.sy).abs() < 1e-9 {
             d.circle("HOLES", [self.x, self.y], self.sx / 2.0);
             return;
@@ -573,12 +593,13 @@ fn member_holes(model: &Model, e: &Element, depth: f64) -> Vec<DrawnHole> {
 /// Shop drawing of a steel member that is not an I shape (hollow section or bar): elevation
 /// outline and its section beside it (RFC 0003).
 fn shop_plain(
-    mut d: Dxf,
+    mut d: Drawing,
     e: &Element,
     section: &SectionRef,
     l: f64,
     s: &core_bim::SectionProperties,
-) -> String {
+    k: f64,
+) -> Drawing {
     let depth = s.depth;
     d.poly("STEEL", &[[0.0, 0.0], [l, 0.0], [l, depth], [0.0, depth]]);
     let wall = steel_domain::shape::wall_thickness(s);
@@ -588,8 +609,8 @@ fn shop_plain(
     }
     d.text(
         "TEXT",
-        [0.0, depth + 0.12],
-        0.06,
+        [0.0, depth + 0.12 * k],
+        0.06 * k,
         &format!(
             "{}  {}  {}  L={:.3} m  {:.1} kg",
             e.label(),
@@ -600,7 +621,7 @@ fn shop_plain(
         ),
         false,
     );
-    let ox = l + 0.4;
+    let ox = l + 0.4 * k;
     let (w, h) = (s.width, depth);
     match s.shape {
         core_bim::ShapeClass::Chs => {
@@ -627,7 +648,7 @@ fn shop_plain(
             }
         }
     }
-    d.end()
+    d
 }
 
 /// Shop drawing of a steel member (elevation with holes, section), of a connection's plate or
@@ -711,7 +732,27 @@ impl WeldConvention {
 /// welds on both sides, the size before it (the leg by AWS A2.4, "a" and the throat by ISO
 /// 2553), segment length and pitch after it for intermittent welds, a circle for all-round
 /// welds and a flag for site welds.
-fn weld_symbol(d: &mut Dxf, at: [f64; 2], w: &steel_domain::welds::Weld, conv: WeldConvention) {
+fn weld_symbol(
+    out: &mut Drawing,
+    at: [f64; 2],
+    w: &steel_domain::welds::Weld,
+    (conv, k): (WeldConvention, f64),
+) {
+    let mut d = Drawing::default();
+    weld_symbol_at(&mut d, at, w, conv);
+    // sized for a sheet about the point it marks
+    if k != 1.0 {
+        d = d.placed(k, [at[0] * (1.0 - k), at[1] * (1.0 - k)]);
+    }
+    out.append(d);
+}
+
+fn weld_symbol_at(
+    d: &mut Drawing,
+    at: [f64; 2],
+    w: &steel_domain::welds::Weld,
+    conv: WeldConvention,
+) {
     use steel_domain::welds::{GrooveShape, Weld, WeldSides};
     let (sz, th) = (0.02, 0.025);
     let elbow = [at[0] + 0.06, at[1] + 0.06];
@@ -798,11 +839,11 @@ fn weld_symbol(d: &mut Dxf, at: [f64; 2], w: &steel_domain::welds::Weld, conv: W
     }
 }
 
-fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
+fn shop_drawing(model: &Model, e: &Element, k: f64) -> Result<Drawing, String> {
     use steel_domain::connection::{ConnectionSpec, ConnectionTemplate as T};
-    let mut d = Dxf::begin(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2), ("WELDS", 3)]);
-    let conv = WeldConvention::of(model);
-    let th = 0.04;
+    let mut d = Drawing::new(&[("STEEL", 7), ("HOLES", 1), ("TEXT", 2), ("WELDS", 3)]);
+    let conv = (WeldConvention::of(model), k);
+    let th = 0.04 * k;
     match &e.kind {
         ElementKind::Member { axis, section, .. } => {
             let props =
@@ -811,7 +852,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     e,
                 )?;
             let Some(s) = steel_domain::shape::IShape::from(&props.section) else {
-                return Ok(shop_plain(d, e, section, axis.length(), &props.section));
+                return Ok(shop_plain(d, e, section, axis.length(), &props.section, k));
             };
             let l = axis.length();
             let mass = props.section.area * STEEL_DENSITY * l;
@@ -826,13 +867,17 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             // copes, flange cuts and weld access holes, outlined and dimensioned
             for (x0, x1, y0, y1, text) in member_cuts(model, e, l, s.d) {
                 d.poly("HOLES", &[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-                let ty = if y1 >= s.d - 1e-9 { s.d + 0.02 } else { -0.06 };
+                let ty = if y1 >= s.d - 1e-9 {
+                    s.d + 0.02 * k
+                } else {
+                    -0.06 * k
+                };
                 d.text("TEXT", [x0, ty], th, &text, false);
             }
             d.text(
                 "TEXT",
-                [0.0, s.d + 0.12],
-                0.06,
+                [0.0, s.d + 0.12 * k],
+                0.06 * k,
                 &format!(
                     "{}  {}  {}  L={:.3} m  {:.1} kg",
                     e.label(),
@@ -846,14 +891,14 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             if !holes.is_empty() {
                 d.text(
                     "TEXT",
-                    [0.0, -0.1],
+                    [0.0, -0.1 * k],
                     th,
                     &format!("{} holes {}", holes.len(), holes[0].label()),
                     false,
                 );
             }
             // section beside it
-            let ox = l + 0.4;
+            let ox = l + 0.4 * k;
             let (bf, tw, tf, dd) = (s.bf, s.tw, s.tf, s.d);
             d.poly(
                 "STEEL",
@@ -885,7 +930,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             // each hole at its code's size (RFC 0010); `along_x` says whether the member's axis
             // runs along the drawing's x on this plate (for slots)
             let code = crate::parts3d::hole_code(model);
-            let hole = |d: &mut Dxf,
+            let hole = |d: &mut Drawing,
                         g: &steel_domain::connection::BoltGroup,
                         x: f64,
                         y: f64,
@@ -915,7 +960,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                     d.text(
                         "TEXT",
-                        [0.0, -0.08],
+                        [0.0, -0.08 * k],
                         th,
                         "weld to the support along this edge",
                         false,
@@ -1003,7 +1048,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                     d.text(
                         "TEXT",
-                        [0.0, -0.08],
+                        [0.0, -0.08 * k],
                         th,
                         "anchors welded to the back face",
                         false,
@@ -1047,7 +1092,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     d.line("TEXT", [*angle_leg, 0.0], [*angle_leg, *angle_length]);
                     d.text(
                         "TEXT",
-                        [0.0, -0.08],
+                        [0.0, -0.08 * k],
                         th,
                         if clip {
                             "2 angles, bend on the line"
@@ -1078,7 +1123,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     }
                     d.text(
                         "TEXT",
-                        [0.0, -0.08],
+                        [0.0, -0.08 * k],
                         th,
                         "weld to the joint along this edge",
                         false,
@@ -1124,7 +1169,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
                     d.line("TEXT", [0.0, mid], [w, mid]);
                     d.text(
                         "TEXT",
-                        [0.0, -0.08],
+                        [0.0, -0.08 * k],
                         th,
                         if *inner_plates {
                             "2 outer + 4 inner flange plates, 2 web plates"
@@ -1142,7 +1187,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             d.poly("STEEL", &[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]);
             d.text(
                 "TEXT",
-                [0.0, h + 0.06],
+                [0.0, h + 0.06 * k],
                 th,
                 &format!(
                     "{} ({})  {} {:.0}x{:.0}x{:.0}  {}  {:.1} kg",
@@ -1194,7 +1239,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
             d.poly("STEEL", &pts);
             d.text(
                 "TEXT",
-                [0.0, top + 0.06],
+                [0.0, top + 0.06 * k],
                 th,
                 &format!(
                     "{}  {}  {}  {:.3} m²  {:.1} kg",
@@ -1209,7 +1254,7 @@ fn shop_dxf(model: &Model, e: &Element) -> Result<String, String> {
         }
         _ => return Err(format!("{} cannot be drawn", e.label())),
     }
-    Ok(d.end())
+    Ok(d)
 }
 
 #[cfg(test)]
@@ -1451,9 +1496,9 @@ mod tests {
         );
         assert_eq!(round.label(), "d22");
         // the slot's outline: two half-circles of 8 sides and two straight sides, no circle
-        let mut d = Dxf::begin(&[("HOLES", 1)]);
+        let mut d = Drawing::new(&[("HOLES", 1)]);
         h.draw(&mut d);
-        let text = d.end();
+        let text = d.dxf(Units::Metres);
         assert!(!text.contains("CIRCLE"));
         assert_eq!(text.lines().filter(|l| l.trim() == "LINE").count(), 18);
     }

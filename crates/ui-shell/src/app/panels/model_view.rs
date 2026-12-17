@@ -6,6 +6,9 @@ impl StructureApp {
         if self.session.is_none() {
             return;
         }
+        if let ViewKind::Sheet(id) = self.view_kind {
+            return self.sheet_panel(ui, id);
+        }
         self.refresh_visible_model();
         // any other tool turned on puts the annotation tool away
         if self.tool != Tool::Select

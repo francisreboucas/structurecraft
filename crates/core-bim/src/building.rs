@@ -51,6 +51,9 @@ pub struct Identification {
     /// The engineer responsible for the design.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub engineer: String,
+    /// The engineer's professional title ("Civil engineer").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profession: String,
     /// The engineer's professional licence ("CREA-SP 123456").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub license: String,

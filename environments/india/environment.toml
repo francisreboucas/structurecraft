@@ -4,7 +4,7 @@
 format = 1
 id = "india"
 aliases = ["in"]
-version = 1
+version = 2
 order = 40
 title = "India — IS codes"
 description = "IS 875/IS 456 combinations, E250/E350 steel, M20–M40 concrete. IS 800 and IS 456 not implemented yet."
@@ -63,3 +63,10 @@ occupancies = ["residential", "office", "commercial", "industrial", "warehouse",
 corrosivity = ["C1", "C2", "C3", "C4", "C5", "CX"]
 protection = ["none", "paint", "galvanized", "duplex"]
 fire_resistance = [0, 30, 60, 90, 120, 180]
+
+# New drawing sheets (RFC 0017). The margins are those of ISO 5457; IS 10711 has not been checked.
+[sheets]
+format = "A1"
+title_block = "iso-180"
+series = ["iso-a", "arch"]
+verified = false

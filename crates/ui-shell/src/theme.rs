@@ -363,6 +363,9 @@ pub mod scene {
 
     pub const BG_3D: Color32 = Color32::from_rgb(38, 44, 54);
     pub const BG_2D: Color32 = Color32::from_rgb(34, 38, 46);
+    /// A drawing sheet as it prints.
+    pub const PAPER: Color32 = Color32::WHITE;
+    pub const PAPER_INK: Color32 = Color32::BLACK;
     /// Text drawn on the scene ground.
     pub const INK: Color32 = Color32::WHITE;
     pub const INK_SOFT: Color32 = Color32::from_gray(220);

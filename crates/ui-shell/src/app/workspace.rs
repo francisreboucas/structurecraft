@@ -701,6 +701,10 @@ impl TabViewer for Tabs<'_> {
                     .and_then(|s| s.model().grids.get(&id).map(|g| g.name.clone()))
                     .map(|n| format!("{base} · {}", tra(l, "ui.tree.axis", &[("name", &n)])))
                     .unwrap_or(base),
+                ViewKind::Sheet(id) => s
+                    .and_then(|s| s.model().sheets.get(&id).map(|s| s.number.clone()))
+                    .map(|n| format!("{base} · {n}"))
+                    .unwrap_or(base),
             },
             // the navigator names the project beside its title, muted
             Panel::Navigator => {

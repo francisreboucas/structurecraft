@@ -82,7 +82,7 @@ const CAPITALS: f32 = 0.698;
 pub fn view_ref(kind: crate::view2d::ViewKind) -> Option<ViewRef> {
     use crate::view2d::ViewKind as K;
     match kind {
-        K::ThreeD => None,
+        K::ThreeD | K::Sheet(_) => None,
         K::Plan(id) => Some(ViewRef::Plan(id)),
         K::Elevation(id) => Some(ViewRef::Elevation(id)),
     }
@@ -395,6 +395,7 @@ pub(crate) fn draw(painter: &egui::Painter, sc: &Screen, l: &Layout, color: Colo
         let hold = match t.align {
             TextAlign::LowerLeft => Vec2::new(0.0, baseline),
             TextAlign::LowerCentre => Vec2::new(w / 2.0, baseline),
+            TextAlign::LowerRight => Vec2::new(w, baseline),
             TextAlign::Centre => Vec2::new(w / 2.0, baseline - size * CAPITALS / 2.0),
         };
         let angle = -(t.rotation.to_radians() as f32);
@@ -760,7 +761,9 @@ mod tests {
         ]));
         let m = s.model();
         let a = m.annotations.values().next().unwrap();
-        let l = app_api::core_bim::annotation::layout(m, a, &|_| String::new()).unwrap();
+        let l =
+            app_api::core_bim::annotation::layout(m, a, m.view_scale(a.view), &|_| String::new())
+                .unwrap();
         let sc = screen([3.0, 4.0]);
         assert_eq!(distance(&sc, &l, sc.pos([1.1, 1.05])), 0.0);
         assert!(distance(&sc, &l, sc.pos([1.1, 2.0])) > 20.0);

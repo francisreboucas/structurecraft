@@ -13,6 +13,7 @@ use core_bim::{
 use serde::{Deserialize, Serialize};
 
 use crate::annotations::{AnchorInput, LeaderInput, OffsetInput, ViewInput};
+use crate::sheets::{ContentInput, SheetFields, SheetItemField};
 
 /// The look of a grid line as a command gives it: levels by name or id.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -513,6 +514,155 @@ pub enum Command {
         view: ViewInput,
         scale: u32,
     },
+    /// A drawing sheet (RFC 0017). Sizes and positions on sheets are mm of paper from its lower
+    /// left corner. A title block that the project does not have yet is copied to it.
+    CreateSheet {
+        /// Unique in the project: "EST-001".
+        number: String,
+        #[serde(flatten)]
+        fields: SheetFields,
+    },
+    /// Edits a sheet, given by its number or id; absent fields are kept. A change of format
+    /// leaves the drawings where they are.
+    SetSheet {
+        sheet: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<String>,
+        /// Its place in the set, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<u32>,
+        #[serde(flatten)]
+        fields: SheetFields,
+    },
+    /// A copy with what is placed on it, without its date and revisions, at the end of the set.
+    DuplicateSheet {
+        sheet: String,
+        number: String,
+    },
+    DeleteSheet {
+        sheet: String,
+    },
+    /// Places a drawing, a table, a note or an image: `{"view": {"plan": "L1"}, "scale": 50}`,
+    /// `{"detail": "V101", "scale": 20}`, `{"table": "bending_schedule"}`,
+    /// `{"note": "fck 30 MPa"}`, `{"image": "logo"}`. A change of the model shows on the sheet.
+    PlaceOnSheet {
+        sheet: String,
+        content: ContentInput,
+        /// Lower left corner, the caption under the drawing included (mm).
+        at: [f64; 2],
+        /// Under the drawing, above its scale; a name made from the content when absent, ""
+        /// for none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+    },
+    /// Edits something placed on a sheet, given by its id or a prefix of at least 4 characters
+    /// (MCP `list_sheets` lists them); absent fields are kept.
+    SetSheetItem {
+        sheet: String,
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scale: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crop: Option<[[f64; 2]; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<[u32; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text_height: Option<f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clear: Vec<SheetItemField>,
+    },
+    RemoveFromSheet {
+        sheet: String,
+        item: String,
+    },
+    /// The same revision on several sheets; refused where the code exists. The first revision
+    /// of a sheet without a date gives it its own.
+    AddSheetRevision {
+        sheets: Vec<String>,
+        code: String,
+        /// ISO 8601: "2026-12-17".
+        date: String,
+        /// What changed: a field of the sheet's reference grid ("E8") or the part's name.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reference: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        by: String,
+    },
+    /// Numbers every sheet in the order of the set: "EST-{seq:3}" gives EST-001, EST-002…
+    RenumberSheets {
+        pattern: String,
+        /// 1 when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<u32>,
+    },
+    /// Brings a title block (TOML, RFC 0017 §3) to the project, or a new text of one it has.
+    ImportTitleBlock {
+        text: String,
+    },
+    /// Brings an image, or a new file of one the project has: a PNG in base64, at most 1 MiB
+    /// and 4000 px a side. The built-in title blocks show the one named "logo".
+    ImportImage {
+        name: String,
+        data: String,
+    },
+    /// Refused while the image is on a sheet.
+    DeleteImage {
+        name: String,
+    },
+    /// Creates or edits a variable of the project's own, written `{user.name}` in title
+    /// blocks, captions and notes.
+    SetVariable {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        /// On the sheets that give none of their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
+    },
+    /// Refused while a title block or a text uses it.
+    DeleteVariable {
+        name: String,
+    },
+    /// A first set of sheets: one per plan and elevation, then the details and tables asked
+    /// for, laid in rows. Each drawing takes the largest of `scales` that fits; what is already
+    /// on a sheet is skipped, so that running it again adds only what is missing.
+    GenerateSheets {
+        /// Levels; every plan that shows something when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plans: Option<Vec<String>>,
+        /// Orthogonal grid lines; every elevation that shows something when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elevations: Option<Vec<String>>,
+        /// Elements whose detail drawing to place.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        details: Vec<String>,
+        /// Tables to place, continued on as many sheets as they take.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tables: Vec<core_bim::SheetTable>,
+        /// Denominators for the views; 20, 25, 50, 75, 100 and 200 when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scales: Vec<u32>,
+        /// Denominators for the details; 20, 25 and 50 when empty (5, 10 and 20 for
+        /// connections).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        detail_scales: Vec<u32>,
+        /// Numbers as in `renumber_sheets`, skipping those taken.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<String>,
+        /// Paper, title block and people of the new sheets.
+        #[serde(flatten)]
+        fields: SheetFields,
+    },
     /// Namespaced domain data (e.g. "concrete.reinforcement").
     SetExtension {
         element: String,
@@ -812,6 +962,21 @@ impl Command {
             Command::SetAnnotation { .. } => "set_annotation",
             Command::DeleteAnnotation { .. } => "delete_annotation",
             Command::SetViewScale { .. } => "set_view_scale",
+            Command::CreateSheet { .. } => "create_sheet",
+            Command::SetSheet { .. } => "set_sheet",
+            Command::DuplicateSheet { .. } => "duplicate_sheet",
+            Command::DeleteSheet { .. } => "delete_sheet",
+            Command::PlaceOnSheet { .. } => "place_on_sheet",
+            Command::SetSheetItem { .. } => "set_sheet_item",
+            Command::RemoveFromSheet { .. } => "remove_from_sheet",
+            Command::AddSheetRevision { .. } => "add_sheet_revision",
+            Command::RenumberSheets { .. } => "renumber_sheets",
+            Command::ImportTitleBlock { .. } => "import_title_block",
+            Command::ImportImage { .. } => "import_image",
+            Command::DeleteImage { .. } => "delete_image",
+            Command::SetVariable { .. } => "set_variable",
+            Command::DeleteVariable { .. } => "delete_variable",
+            Command::GenerateSheets { .. } => "generate_sheets",
             Command::CreateConnection { .. } => "create_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
@@ -1594,6 +1759,111 @@ pub const COMMANDS: &[CommandSpec] = &[
         title_key: "cmd.set_view_scale",
         mutating: true,
         aliases: &["escala da vista", "escala", "view scale", "drawing scale"],
+    },
+    CommandSpec {
+        id: "create_sheet",
+        title_key: "cmd.create_sheet",
+        mutating: true,
+        aliases: &["prancha", "folha", "nova prancha", "sheet", "drawing sheet"],
+    },
+    CommandSpec {
+        id: "set_sheet",
+        title_key: "cmd.set_sheet",
+        mutating: true,
+        aliases: &[
+            "editar prancha",
+            "formato da prancha",
+            "edit sheet",
+            "sheet format",
+        ],
+    },
+    CommandSpec {
+        id: "duplicate_sheet",
+        title_key: "cmd.duplicate_sheet",
+        mutating: true,
+        aliases: &["duplicar prancha", "duplicate sheet", "copy sheet"],
+    },
+    CommandSpec {
+        id: "delete_sheet",
+        title_key: "cmd.delete_sheet",
+        mutating: true,
+        aliases: &["excluir prancha", "delete sheet"],
+    },
+    CommandSpec {
+        id: "place_on_sheet",
+        title_key: "cmd.place_on_sheet",
+        mutating: true,
+        aliases: &[
+            "colocar vista",
+            "inserir na prancha",
+            "place view",
+            "viewport",
+        ],
+    },
+    CommandSpec {
+        id: "set_sheet_item",
+        title_key: "cmd.set_sheet_item",
+        mutating: true,
+        aliases: &["editar item da prancha", "edit sheet item"],
+    },
+    CommandSpec {
+        id: "remove_from_sheet",
+        title_key: "cmd.remove_from_sheet",
+        mutating: true,
+        aliases: &["retirar da prancha", "remove from sheet"],
+    },
+    CommandSpec {
+        id: "add_sheet_revision",
+        title_key: "cmd.add_sheet_revision",
+        mutating: true,
+        aliases: &["revisão", "emitir", "revision", "issue"],
+    },
+    CommandSpec {
+        id: "renumber_sheets",
+        title_key: "cmd.renumber_sheets",
+        mutating: true,
+        aliases: &["renumerar", "numeração", "renumber"],
+    },
+    CommandSpec {
+        id: "import_title_block",
+        title_key: "cmd.import_title_block",
+        mutating: true,
+        aliases: &["carimbo", "selo", "legenda", "title block"],
+    },
+    CommandSpec {
+        id: "import_image",
+        title_key: "cmd.import_image",
+        mutating: true,
+        aliases: &["logotipo", "logo", "imagem", "image"],
+    },
+    CommandSpec {
+        id: "delete_image",
+        title_key: "cmd.delete_image",
+        mutating: true,
+        aliases: &["excluir imagem", "delete image"],
+    },
+    CommandSpec {
+        id: "set_variable",
+        title_key: "cmd.set_variable",
+        mutating: true,
+        aliases: &[
+            "variável",
+            "variáveis do carimbo",
+            "variable",
+            "title block variables",
+        ],
+    },
+    CommandSpec {
+        id: "delete_variable",
+        title_key: "cmd.delete_variable",
+        mutating: true,
+        aliases: &["excluir variável", "delete variable"],
+    },
+    CommandSpec {
+        id: "generate_sheets",
+        title_key: "cmd.generate_sheets",
+        mutating: true,
+        aliases: &["gerar pranchas", "pranchas automáticas", "generate sheets"],
     },
     CommandSpec {
         id: "analyze",

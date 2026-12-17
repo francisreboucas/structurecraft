@@ -115,6 +115,23 @@ pub enum Action {
     ThreeD,
     Plan(Id),
     Elevation(Id),
+    /// Drawing sheets (RFC 0017): opens one, or makes, numbers and writes them.
+    Sheet(Id),
+    NewSheet,
+    GenerateSheets,
+    RenumberSheets,
+    /// Title blocks, images and variables.
+    SheetLibrary,
+    SheetRevision,
+    ExportSheets,
+    /// Placed on the sheet on screen.
+    SheetView(app_api::core_bim::ViewRef),
+    SheetDetail,
+    SheetTable(app_api::core_bim::SheetTable),
+    SheetNote,
+    /// An image of the project; `None` brings one from a file.
+    SheetImage(Option<String>),
+    ToggleSheetColor,
     /// Hide the selected elements from the views (view state, not a model change).
     Hide,
     /// Hide everything except the selection.
@@ -160,6 +177,10 @@ pub enum Needs {
     Hidden,
     /// A plan or an elevation is shown.
     View2D,
+    /// A sheet on screen.
+    Sheet,
+    /// A project with sheets.
+    Sheets,
 }
 
 /// The app facts that decide availability.
@@ -171,6 +192,9 @@ pub struct Context {
     pub hidden: usize,
     /// The central view is a plan or an elevation.
     pub view_2d: bool,
+    /// The view is a sheet; the project has sheets.
+    pub sheet: bool,
+    pub sheets: bool,
 }
 
 /// One registered command.
@@ -201,6 +225,9 @@ impl Spec {
             Needs::Hidden if c.hidden == 0 => Err("ui.cmd.need_hidden"),
             Needs::View2D if !c.has_project => Err("ui.cmd.need_project"),
             Needs::View2D if !c.view_2d => Err("ui.cmd.need_2d"),
+            Needs::Sheet | Needs::Sheets if !c.has_project => Err("ui.cmd.need_project"),
+            Needs::Sheet if !c.sheet => Err("ui.cmd.need_sheet"),
+            Needs::Sheets if !c.sheets => Err("ui.sheet.none"),
             _ => Ok(()),
         }
     }
@@ -291,6 +318,7 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     use Action as A;
     use MaterialFamily as MF;
     use MemberKind as MK;
+    use app_api::core_bim::SheetTable;
     [
         // project
         cmd(A::Home, "ui.action.home")
@@ -440,6 +468,62 @@ static REGISTRY: LazyLock<Vec<Spec>> = LazyLock::new(|| {
         cmd(A::RoofWind, "ui.action.roof_wind")
             .icon(Icon::Roof)
             .model("generate_roof_wind"),
+        // drawing sheets
+        cmd(A::NewSheet, "ui.action.sheet_new")
+            .icon(Icon::Sheet)
+            .model("create_sheet"),
+        cmd(A::GenerateSheets, "ui.action.sheet_generate")
+            .icon(Icon::Sheet)
+            .model("generate_sheets"),
+        cmd(A::RenumberSheets, "ui.action.sheet_renumber")
+            .icon(Icon::Sheet)
+            .needs(Needs::Sheets)
+            .model("renumber_sheets"),
+        cmd(A::SheetLibrary, "ui.action.sheet_library")
+            .icon(Icon::TitleBlock)
+            .model("import_title_block"),
+        cmd(A::SheetRevision, "ui.action.sheet_revision")
+            .icon(Icon::Revision)
+            .needs(Needs::Sheets)
+            .model("add_sheet_revision"),
+        cmd(A::ExportSheets, "ui.action.sheet_export")
+            .icon(Icon::Export)
+            .keys(&[ctrl(Key::P)])
+            .needs(Needs::Sheets),
+        cmd(A::SheetDetail, "ui.action.sheet_detail")
+            .icon(Icon::Beam)
+            .needs(Needs::Sheet)
+            .model("place_on_sheet"),
+        cmd(
+            A::SheetTable(SheetTable::BendingSchedule),
+            "ui.action.sheet_bending",
+        )
+        .icon(Icon::Table)
+        .needs(Needs::Sheet)
+        .model("place_on_sheet"),
+        cmd(
+            A::SheetTable(SheetTable::MaterialList),
+            "ui.action.sheet_materials",
+        )
+        .icon(Icon::Table)
+        .needs(Needs::Sheet)
+        .model("place_on_sheet"),
+        cmd(
+            A::SheetTable(SheetTable::SheetIndex),
+            "ui.action.sheet_index",
+        )
+        .icon(Icon::Table)
+        .needs(Needs::Sheet)
+        .model("place_on_sheet"),
+        cmd(A::SheetNote, "ui.action.sheet_note")
+            .icon(Icon::Note)
+            .needs(Needs::Sheet)
+            .model("place_on_sheet"),
+        cmd(A::SheetImage(None), "ui.action.sheet_image")
+            .icon(Icon::Image)
+            .needs(Needs::Sheet)
+            .model("import_image"),
+        cmd(A::ToggleSheetColor, "ui.action.sheet_color").icon(Icon::Theme),
         // selection
         cmd(A::SelectSimilar, "ui.cmd.select_similar")
             .icon(Icon::SelectSimilar)

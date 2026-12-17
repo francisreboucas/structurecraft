@@ -17,11 +17,11 @@
 
 use std::path::PathBuf;
 
-use app_api::core_bim::{Id, MaterialFamily, MemberKind};
+use app_api::core_bim::{Id, MaterialFamily, MemberKind, SheetTable, ViewRef};
 use app_api::i18n::{Locale, UnitSystem};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Stroke, Ui, vec2};
 
-use crate::app::{Layout as DockLayout, Panel};
+use crate::app::{Layout as DockLayout, Panel, table_key};
 use crate::commands;
 use crate::icons::{self, Badge, Icon, IconSize, Tones};
 use crate::view2d::ViewKind;
@@ -39,6 +39,8 @@ pub enum Tab {
     Collaborate,
     /// Contextual tab, shown while elements are selected.
     Selection,
+    /// Contextual tab, shown while a drawing sheet is on screen.
+    Sheet,
 }
 
 pub use crate::commands::Action;
@@ -86,6 +88,11 @@ pub struct State<'a> {
     /// Levels (bottom to top) and grid lines, for the 2D view menus.
     pub levels: Vec<(Id, String)>,
     pub grids: Vec<(Id, String)>,
+    /// The drawing sheets in the order of the set, and the project's images.
+    pub sheets: Vec<(Id, String)>,
+    pub images: Vec<String>,
+    /// Sheets in the layers' colours instead of black.
+    pub sheet_color: bool,
     /// The annotation tool on.
     pub annotating: Option<crate::annot2d::NoteTool>,
     /// A placement tool is active (member buttons start click placement in 2D views).
@@ -697,6 +704,16 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                 *tab = tb;
             }
         }
+        if matches!(st.view_kind, ViewKind::Sheet(_)) {
+            ui.add_space(4.0);
+            let on = *tab == Tab::Sheet && !st.collapsed;
+            if contextual_title(ui, &t("ui.ribbon.tab.sheet"), on) {
+                if st.collapsed {
+                    out = Some(Action::ToggleRibbon);
+                }
+                *tab = Tab::Sheet;
+            }
+        }
         if st.selection > 0 {
             ui.add_space(4.0);
             let label = format!("{} ({})", t("ui.ribbon.tab.selection"), st.selection);
@@ -738,6 +755,7 @@ pub fn show(ui: &mut Ui, tab: &mut Tab, st: &State) -> Option<Action> {
                     Tab::View => view_tab(ui, st, &mut out),
                     Tab::Collaborate => collaborate_tab(ui, st, &mut out),
                     Tab::Selection => selection_tab(ui, st, &mut out),
+                    Tab::Sheet => sheet_tab(ui, st, &mut out),
                 }
             });
         });
@@ -1258,6 +1276,51 @@ fn view_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             out,
         );
     });
+    group(ui, &t("ui.ribbon.group.sheets"), None, |ui| {
+        let on = matches!(st.view_kind, ViewKind::Sheet(_));
+        let r = big_ex(ui, Icon::Sheet, None, &t("ui.rb.sheets"), s, on, true);
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(160.0);
+            for (id, number) in &st.sheets {
+                if ui
+                    .radio(st.view_kind == ViewKind::Sheet(*id), number)
+                    .clicked()
+                {
+                    *out = Some(Action::Sheet(*id));
+                    ui.close();
+                }
+            }
+            if !st.sheets.is_empty() {
+                ui.separator();
+            }
+            for a in [Action::NewSheet, Action::GenerateSheets] {
+                if let Some(spec) = commands::get(&a)
+                    && ui.button(spec.title(l)).clicked()
+                {
+                    *out = Some(a);
+                    ui.close();
+                }
+            }
+        });
+        let any = s && !st.sheets.is_empty();
+        let rows = [
+            (Icon::Sheet, "ui.rb.sheet_new", s, Action::NewSheet),
+            (
+                Icon::TitleBlock,
+                "ui.rb.sheet_library",
+                s,
+                Action::SheetLibrary,
+            ),
+            (
+                Icon::Export,
+                "ui.rb.sheet_export",
+                any,
+                Action::ExportSheets,
+            ),
+        ];
+        let rows = rows.map(|(i, k, on, a)| (i, t(k), on, false, a));
+        stack(ui, rows.into(), out);
+    });
     group(ui, &t("ui.ribbon.group.camera"), None, |ui| {
         let in3d = s && st.view_kind == ViewKind::ThreeD;
         fire(
@@ -1549,6 +1612,112 @@ fn selection_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             Action::Delete,
             out,
         );
+    });
+}
+
+/// The sheet on screen: what to place on it, its revision and the export.
+fn sheet_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
+    let l = st.locale;
+    let t = |k: &str| tr(l, k);
+    let one = |ui: &mut Ui, icon: Icon, key: &str, a: Action, out: &mut Option<Action>| {
+        fire(big(ui, icon, None, &t(key), true, false), a, out);
+    };
+    group(ui, &t("ui.ribbon.group.place"), None, |ui| {
+        let any = !st.levels.is_empty() || !st.grids.is_empty();
+        let label = t("ui.rb.place_view");
+        let r = big_ex(ui, Icon::PlanView, None, &label, any, false, true);
+        egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(160.0);
+            let plans = st
+                .levels
+                .iter()
+                .rev()
+                .map(|(id, n)| (ViewRef::Plan(*id), n));
+            for (view, name) in plans {
+                if ui.button(format!("{} {name}", t("ui.rb.plan"))).clicked() {
+                    *out = Some(Action::SheetView(view));
+                    ui.close();
+                }
+            }
+            if !st.levels.is_empty() && !st.grids.is_empty() {
+                ui.separator();
+            }
+            for (id, name) in &st.grids {
+                let name = format!("{} {name}", t("ui.rb.elevation"));
+                if ui.button(name).clicked() {
+                    *out = Some(Action::SheetView(ViewRef::Elevation(*id)));
+                    ui.close();
+                }
+            }
+        });
+        one(
+            ui,
+            Icon::Beam,
+            "ui.rb.sheet_detail",
+            Action::SheetDetail,
+            out,
+        );
+        let label = t("ui.rb.sheet_table");
+        let r = big_ex(ui, Icon::Table, None, &label, true, false, true);
+        egui::Popup::menu(&r).show(|ui| {
+            for table in SheetTable::ALL {
+                if ui.button(t(table_key(table))).clicked() {
+                    *out = Some(Action::SheetTable(table));
+                    ui.close();
+                }
+            }
+        });
+        one(ui, Icon::Note, "ui.rb.sheet_note", Action::SheetNote, out);
+        let label = t("ui.rb.sheet_image");
+        let r = big_ex(ui, Icon::Image, None, &label, true, false, true);
+        egui::Popup::menu(&r).show(|ui| {
+            for name in &st.images {
+                if ui.button(name).clicked() {
+                    *out = Some(Action::SheetImage(Some(name.clone())));
+                    ui.close();
+                }
+            }
+            if !st.images.is_empty() {
+                ui.separator();
+            }
+            if ui.button(t("ui.sheet.import_image")).clicked() {
+                *out = Some(Action::SheetImage(None));
+                ui.close();
+            }
+        });
+    });
+    group(ui, &t("ui.ribbon.group.sheet_set"), None, |ui| {
+        one(
+            ui,
+            Icon::Revision,
+            "ui.rb.sheet_revision",
+            Action::SheetRevision,
+            out,
+        );
+        let rows = [
+            (Icon::Sheet, "ui.rb.sheet_new", Action::NewSheet),
+            (
+                Icon::TitleBlock,
+                "ui.rb.sheet_library",
+                Action::SheetLibrary,
+            ),
+            (Icon::Labels, "ui.rb.sheet_renumber", Action::RenumberSheets),
+        ];
+        let rows = rows.map(|(i, k, a)| (i, t(k), true, false, a));
+        stack(ui, rows.into(), out);
+    });
+    group(ui, &t("ui.ribbon.group.output"), None, |ui| {
+        one(
+            ui,
+            Icon::Export,
+            "ui.rb.sheet_export",
+            Action::ExportSheets,
+            out,
+        );
+        one(ui, Icon::ZoomFit, "ui.rb.fit", Action::Fit, out);
+        let color = t("ui.sheet.in_color");
+        let a = Action::ToggleSheetColor;
+        checks(ui, vec![(color, true, st.sheet_color, a)], out);
     });
 }
 

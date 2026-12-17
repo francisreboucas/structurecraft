@@ -1408,7 +1408,7 @@ impl Session {
     }
 
     /// The operations of one command, with what its deletions do to the annotations (RFC 0016
-    /// §3) ahead of them.
+    /// §3) and the sheets (RFC 0017 §7) ahead of them.
     fn plan_command(m: &Model, cmd: &Command) -> Result<Vec<Op>, String> {
         let ops = Self::plan_one(m, cmd)?;
         // the commands of a generator come through here one by one
@@ -1416,6 +1416,7 @@ impl Session {
             return Ok(ops);
         }
         let mut all = m.annotation_effects(&ops);
+        all.extend(m.sheet_effects(&ops));
         all.extend(ops);
         Ok(all)
     }
@@ -3061,6 +3062,21 @@ impl Session {
             | Command::SetAnnotation { .. }
             | Command::DeleteAnnotation { .. }
             | Command::SetViewScale { .. } => crate::annotations::plan(m, cmd)?,
+            Command::CreateSheet { .. }
+            | Command::SetSheet { .. }
+            | Command::DuplicateSheet { .. }
+            | Command::DeleteSheet { .. }
+            | Command::PlaceOnSheet { .. }
+            | Command::SetSheetItem { .. }
+            | Command::RemoveFromSheet { .. }
+            | Command::AddSheetRevision { .. }
+            | Command::RenumberSheets { .. }
+            | Command::ImportTitleBlock { .. }
+            | Command::ImportImage { .. }
+            | Command::DeleteImage { .. }
+            | Command::SetVariable { .. }
+            | Command::DeleteVariable { .. }
+            | Command::GenerateSheets { .. } => crate::sheets::plan(m, cmd)?,
             Command::SetExtension {
                 element,
                 key,
@@ -3326,6 +3342,9 @@ impl Session {
                 u.rotation
             ),
             Entity::Annotation(a) => crate::annotations::describe(m, a),
+            Entity::Sheet(_) | Entity::TitleBlock(_) | Entity::Image(_) | Entity::Variable(_) => {
+                crate::sheets::describe(m, e)
+            }
             Entity::ViewSettings(v) => format!(
                 "{} at 1:{}",
                 crate::annotations::view_name(m, v.view),
@@ -3666,7 +3685,7 @@ impl Session {
         };
         let tx = self.doc.commit(meta, ops)?;
         let (tx_id, touched) = (tx.meta.id, tx.ops.len());
-        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        let drawn_only = tx.ops.iter().all(Op::is_drawing_only);
         self.after_commit(tx_id, touched, drawn_only, ctx, intent)?;
         Ok(CommitOutcome {
             tx: tx_id,
@@ -3710,7 +3729,7 @@ impl Session {
         }
         let tx = self.doc.undo(ctx.author.clone(), ctx.origin)?;
         let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
-        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        let drawn_only = tx.ops.iter().all(Op::is_drawing_only);
         self.after_commit(id, n, drawn_only, ctx, &intent)?;
         Ok(intent)
     }
@@ -3723,7 +3742,7 @@ impl Session {
         }
         let tx = self.doc.redo(ctx.author.clone(), ctx.origin)?;
         let (id, n, intent) = (tx.meta.id, tx.ops.len(), tx.meta.intent.clone());
-        let drawn_only = tx.ops.iter().all(Op::is_annotation);
+        let drawn_only = tx.ops.iter().all(Op::is_drawing_only);
         self.after_commit(id, n, drawn_only, ctx, &intent)?;
         Ok(intent)
     }

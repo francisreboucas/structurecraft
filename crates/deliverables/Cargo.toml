@@ -20,10 +20,17 @@ glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+toml.workspace = true
+environment-files.workspace = true
+krilla.workspace = true
+ttf-parser.workspace = true
+png.workspace = true
+base64.workspace = true
 
 # The tests build their models through a session, which sits above this crate.
 [dev-dependencies]
 app-api.workspace = true
+lopdf = { version = "0.48.0", default-features = false }
 
 [lints]
 workspace = true

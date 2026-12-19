@@ -212,7 +212,7 @@ checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
 name = "analysis-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "core-bim",
  "serde",
@@ -311,7 +311,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "acadrust",
  "analysis-engine",
@@ -990,7 +990,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "app-api",
  "clap",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "concrete-domain"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "analysis-engine",
  "core-bim",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "core-bim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ron",
  "schemars",
@@ -1294,7 +1294,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deliverables"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "analysis-engine",
  "app-api",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "design-codes"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "analysis-engine",
  "core-bim",
@@ -1736,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "environment"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "analysis-engine",
  "concrete-domain",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "environment-files"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "sha2 0.10.9",
@@ -2341,7 +2341,7 @@ dependencies = [
 
 [[package]]
 name = "i18n"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
 ]
@@ -3150,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "mcp-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "app-api",
  "serde",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "nonlinear-truss"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4264,7 +4264,7 @@ dependencies = [
 
 [[package]]
 name = "python"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rustpython",
  "rustpython-ruff_python_ast",
@@ -4562,7 +4562,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render3d"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "core-bim",
@@ -5585,7 +5585,7 @@ dependencies = [
 
 [[package]]
 name = "solids"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "core-bim",
  "earcutr",
@@ -5635,7 +5635,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "steel-domain"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "analysis-engine",
  "core-bim",
@@ -6068,7 +6068,7 @@ dependencies = [
 
 [[package]]
 name = "ui-shell"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "app-api",
  "eframe",

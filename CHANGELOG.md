@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
 ### Added
 
 - **Drawing sheets ([RFC 0017](docs/rfcs/0017-sheets.md)).** Sheets in ISO 216 series A, ARCH or a custom size, with a frame, a reference grid and a title block, holding plans and elevations (with their annotations), detail drawings of elements, the bending schedule, the material list, the sheet index, notes and PNG images, each at its scale. *View › Sheets* makes a blank sheet or generates a set from the model, at the largest usual scale that fits; running it again adds only what is missing. The sheet view shows the paper as it will be printed: views and elements are dragged onto it from the navigator or placed from the *Sheet* tab, snap to each other and to the frame, and are moved, cropped and edited in the Properties panel. Title blocks are TOML files, two of them shipped (`iso-180`, `arch-strip`); the project keeps a copy of those it uses, and they are filled in from variables of the project, the sheet and the office's own. Revisions go to one or more sheets at once. Output is PDF at exact scale (one file, or one per sheet; black or in the layers' colours) and DXF, from the app or with `stcad sheet list` and `stcad sheet export`; overlaps, items outside the frame, blank variables and the like are listed before. Commands `create_sheet`, `set_sheet`, `duplicate_sheet`, `delete_sheet`, `place_on_sheet`, `set_sheet_item`, `remove_from_sheet`, `add_sheet_revision`, `renumber_sheets`, `generate_sheets`, `import_title_block`, `import_image`, `delete_image`, `set_variable` and `delete_variable`, and the MCP tool `list_sheets`. Environments may set the format, title block and margins of new sheets (`[sheets]`); in Brazil they follow NBR 16752:2020: its margins, frame lines, reference grid, trimming and folding marks, title block fields and revision table. `.stcad` format 21; older builds cannot read it.
@@ -230,7 +232,8 @@ The first release.
 - The results panel showed such a column with its shear but no moment: its M+ and M− columns are the strong-axis moments. It now also lists the weak-axis moment (`m_minor`).
 - The properties panel no longer spills past its right edge in a narrow window: its two columns share the panel's width, long values and labels wrap, rows of several controls (the type picker and its *Edit* button, coordinates, rotation) wrap inside their cell, and the property grids start afresh when the panel's width changes (egui grids never shrink a column).
 
-[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/francisreboucas/structurecraft/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/francisreboucas/structurecraft/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/francisreboucas/structurecraft/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/francisreboucas/structurecraft/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/francisreboucas/structurecraft/releases/tag/v0.1.0

@@ -869,6 +869,7 @@ impl ConnectionTemplate {
                 "bolts.rows",
                 "bolts.pitch",
                 "bolts.gauge",
+                "edge",
                 "weld.length",
             ],
             "shear_tab" => &[
@@ -877,6 +878,7 @@ impl ConnectionTemplate {
                 "bolts.bolt.diameter",
                 "bolts.rows",
                 "bolts.pitch",
+                "edge",
                 "weld.length",
             ],
             "clip_angle" => &[

@@ -908,11 +908,11 @@ pub fn connection_preset(
     let auto = |id: &str| steel_domain::connection::ConnectionTemplate::auto_paths_for(id).to_vec();
     let mut v = match item.id {
         "shear_tab" => serde_json::json!({"template": "shear_tab",
-            "plate_thickness": lay.tab_thickness, "plate_height": height,
+            "plate_thickness": lay.tab_thickness, "plate_height": height, "edge": edge,
             "bolts": group(bolt, rows, 1, pitch, 0.0), "weld": weld(height),
             "auto": auto("shear_tab")}),
         "end_plate" => serde_json::json!({"template": "end_plate",
-            "plate_thickness": lay.end_plate_thickness,
+            "plate_thickness": lay.end_plate_thickness, "edge": edge,
             "bolts": group(bolt, rows, 2, pitch, lay.end_gauge),
             "weld": weld(height), "auto": auto("end_plate")}),
         "clip_angle" => serde_json::json!({"template": "clip_angle",

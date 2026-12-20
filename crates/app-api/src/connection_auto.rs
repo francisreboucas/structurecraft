@@ -18,6 +18,10 @@ use crate::workspace::Workspace;
 /// The word a spec uses for a value that follows the members.
 pub const AUTO: &str = "auto";
 
+/// Automatic paths that are optional in their template: left out, they keep the template's
+/// default (as before RFC 0019); only `"auto"` or the `auto` list makes them follow the beam.
+const OPTIONAL: &[&str] = &["edge"];
+
 fn get<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(v, |v, k| v.get(k))
 }
@@ -104,7 +108,7 @@ pub fn prepare(spec: &mut Value, ws: &Workspace, det: &Detailing) -> Result<(), 
     }
     for p in paths {
         let is_auto = match get(spec, p) {
-            None => true,
+            None => !OPTIONAL.contains(p),
             Some(Value::String(s)) if s == AUTO => true,
             Some(_) => false,
         };
@@ -139,6 +143,7 @@ fn value_of(template: &str, path: &str, lay: &Layout) -> Option<Value> {
         (_, "bolts.bolt.diameter") => lay.bolt.diameter.into(),
         (_, "bolts.rows") => lay.rows.into(),
         (_, "bolts.pitch") => lay.pitch.into(),
+        ("end_plate" | "shear_tab", "edge") => lay.edge.into(),
         ("end_plate", "bolts.gauge") => lay.end_gauge.into(),
         ("end_plate", "plate_thickness") => lay.end_plate_thickness.into(),
         ("shear_tab", "plate_thickness") => lay.tab_thickness.into(),
@@ -256,25 +261,198 @@ pub fn refresh(m: &Model, done: &[Op]) -> Vec<Op> {
     ops
 }
 
-/// After an editor changed a spec from `before` to `after`, the automatic values the user
-/// typed become fixed: they leave `after`'s `auto` list.
-pub fn fix_edited(before: &Value, after: &mut Value) {
-    let auto = listed(after);
-    if auto.is_empty() {
+/// JSON Merge Patch (RFC 7396): objects merge key by key, `null` removes a key, anything else
+/// replaces.
+fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(p) = patch else {
+        *target = patch.clone();
         return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(Default::default());
     }
-    let kept: Vec<Value> = auto
-        .iter()
-        .filter(|p| get(before, p) == get(after, p))
-        .map(|p| Value::from(p.as_str()))
-        .collect();
-    if let Some(obj) = after.as_object_mut() {
-        if kept.is_empty() {
-            obj.remove("auto");
+    let t = target.as_object_mut().expect("object");
+    for (k, v) in p {
+        if v.is_null() {
+            t.remove(k);
         } else {
-            obj.insert("auto".into(), Value::Array(kept));
+            merge_patch(t.entry(k.clone()).or_insert(Value::Null), v);
         }
     }
+}
+
+/// The spec `set_connection` plans from: the stored `params` with `patch` merged into them
+/// (RFC 0019 §1.5). A value the patch gives a number becomes fixed (it leaves the `auto`
+/// list); `"auto"` (or `null`, the template's default) makes it automatic again, which
+/// [`prepare`] then records. A patch that gives its own `auto` list sets it as it is.
+/// The template cannot change.
+pub fn merge(before: &Value, patch: &Value) -> Result<Value, String> {
+    if !patch.is_object() {
+        return Err("the parameters of a connection are an object".into());
+    }
+    if let Some(t) = patch.get("template")
+        && Some(t) != before.get("template")
+    {
+        return Err(
+            "set_connection cannot change the template: delete the connection and create another"
+                .into(),
+        );
+    }
+    let mut after = before.clone();
+    merge_patch(&mut after, patch);
+    // a patch's own list is taken as it is (an editor sends the values and the list together);
+    // otherwise a path given a value other than "auto" is fixed
+    let kept: Vec<Value> = if patch.get("auto").is_some() {
+        listed(patch).into_iter().map(Value::from).collect()
+    } else {
+        listed(before)
+            .into_iter()
+            .filter(|p| match get(patch, p) {
+                None => true,
+                Some(Value::String(s)) => s == AUTO,
+                Some(_) => false,
+            })
+            .map(Value::from)
+            .collect()
+    };
+    let obj = after.as_object_mut().expect("merged into an object");
+    if kept.is_empty() {
+        obj.remove("auto");
+    } else {
+        obj.insert("auto".into(), Value::Array(kept));
+    }
+    Ok(after)
+}
+
+/// The merge patch that turns `before` into `after` (what an editor sends to
+/// `set_connection`): the changed values, `null` for the removed keys.
+pub fn diff(before: &Value, after: &Value) -> Value {
+    match (before, after) {
+        (Value::Object(b), Value::Object(a)) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in a {
+                match b.get(k) {
+                    Some(old) if old == v => {}
+                    Some(old) if old.is_object() && v.is_object() => {
+                        out.insert(k.clone(), diff(old, v));
+                    }
+                    _ => {
+                        out.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            for k in b.keys().filter(|k| !a.contains_key(*k)) {
+                out.insert(k.clone(), Value::Null);
+            }
+            Value::Object(out)
+        }
+        _ => after.clone(),
+    }
+}
+
+/// The issues of the connections whose fixed values no longer fit their beam (RFC 0019 §1.4):
+/// warnings, so the user sees which connections a change of section left wrong. Automatic
+/// values fit by construction and are not checked.
+pub fn fit_issues(m: &Model) -> Vec<core_bim::Issue> {
+    let mut out = vec![];
+    for e in m.elements.values() {
+        let ElementKind::Connection {
+            members, params, ..
+        } = &e.kind
+        else {
+            continue;
+        };
+        let Ok(spec) = ConnectionSpec::from_params(params) else {
+            continue;
+        };
+        let Some(supported) = members.first().and_then(|id| m.elements.get(id)) else {
+            continue;
+        };
+        if !matches!(
+            spec.template,
+            ConnectionTemplate::EndPlate { .. }
+                | ConnectionTemplate::ShearTab { .. }
+                | ConnectionTemplate::ClipAngle { .. }
+        ) {
+            continue;
+        }
+        let s = crate::parts3d::sizes(supported);
+        let fixed = |p: &str| !spec.is_auto(p);
+        let Some(b) = spec.template.bolts() else {
+            continue;
+        };
+        let d = b.bolt.diameter;
+        let d0 = d + steel_domain::connection::hole_clearance(d);
+        let mut push = |code: &str, args: &[(&str, String)]| {
+            let mut a: BTreeMap<String, String> = args
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect();
+            a.insert("element".into(), e.label());
+            a.insert("member".into(), supported.label());
+            out.push(core_bim::Issue {
+                severity: core_bim::Severity::Warning,
+                code: code.into(),
+                entity: Some(e.id),
+                args: a,
+            });
+        };
+        let mm = |v: f64| format!("{:.0}", v * 1e3);
+        // the bolt group between the flanges, root radii taken as the flange thickness
+        let clear = s.d - 4.0 * s.tf;
+        let edge = match &spec.template {
+            ConnectionTemplate::EndPlate { edge, .. }
+            | ConnectionTemplate::ShearTab { edge, .. } => edge.unwrap_or(1.5 * d0),
+            _ => 1.5 * d0,
+        };
+        let group = b.rows.saturating_sub(1) as f64 * b.pitch + 2.0 * edge;
+        if (fixed("bolts.rows") || fixed("bolts.pitch")) && group > clear + 1e-9 {
+            push(
+                "issue.connection_bolts_outside_web",
+                &[
+                    ("group", mm(group)),
+                    ("clear", mm(clear)),
+                    ("rows", b.rows.to_string()),
+                ],
+            );
+        }
+        match &spec.template {
+            ConnectionTemplate::EndPlate { .. }
+                if fixed("bolts.gauge") && b.cols > 1 && b.gauge > s.bf - 2.0 * edge + 1e-9 =>
+            {
+                push(
+                    "issue.connection_gauge_outside_flange",
+                    &[("gauge", mm(b.gauge)), ("bf", mm(s.bf))],
+                );
+            }
+            ConnectionTemplate::ShearTab {
+                plate_thickness, ..
+            } if fixed("plate_thickness") && *plate_thickness + 1e-9 < s.tw => {
+                push(
+                    "issue.connection_plate_thinner_than_web",
+                    &[
+                        ("t", mm(*plate_thickness)),
+                        ("tw", format!("{:.1}", s.tw * 1e3)),
+                    ],
+                );
+            }
+            ConnectionTemplate::ClipAngle { angle_leg, .. }
+                if fixed("bolts.bolt.diameter") || fixed("angle_leg") =>
+            {
+                let table = crate::components::Detailing::of_model(m).rows;
+                if let Some((_, max)) = table.and_then(|t| t.angle(*angle_leg))
+                    && d > max + 1e-9
+                {
+                    push(
+                        "issue.connection_bolt_too_large_for_leg",
+                        &[("d", mm(d)), ("leg", mm(*angle_leg)), ("max", mm(max))],
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -293,17 +471,51 @@ mod tests {
     }
 
     #[test]
-    fn an_edited_value_becomes_fixed() {
-        let before = serde_json::json!({"bolts": {"rows": 3, "pitch": 0.075},
+    fn a_patch_fixes_values_and_returns_them_to_auto() {
+        let before = serde_json::json!({"template": "end_plate",
+            "bolts": {"rows": 3, "pitch": 0.075, "cols": 2},
             "auto": ["bolts.rows", "bolts.pitch"]});
-        let mut after = before.clone();
-        after["bolts"]["rows"] = 5.into();
-        fix_edited(&before, &mut after);
+        // a number fixes it, the rest stay automatic
+        let after = merge(&before, &serde_json::json!({"bolts": {"rows": 5}})).unwrap();
+        assert_eq!(after["bolts"]["rows"], 5);
+        assert_eq!(after["bolts"]["cols"], 2, "the rest is kept");
         assert_eq!(after["auto"], serde_json::json!(["bolts.pitch"]));
-        after["bolts"]["pitch"] = 0.08.into();
-        let b2 = serde_json::json!({"bolts": {"rows": 5, "pitch": 0.075},
-            "auto": ["bolts.pitch"]});
-        fix_edited(&b2, &mut after);
-        assert!(after.get("auto").is_none());
+        // "auto" keeps it automatic; prepare adds the ones that were fixed
+        let again = merge(&after, &serde_json::json!({"bolts": {"rows": "auto"}})).unwrap();
+        assert_eq!(again["bolts"]["rows"], "auto");
+        // an editor's own list wins over the values it sends with it
+        let listed = merge(
+            &after,
+            &serde_json::json!({"bolts": {"rows": 6}, "auto": ["bolts.rows", "bolts.pitch"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            listed["auto"],
+            serde_json::json!(["bolts.rows", "bolts.pitch"])
+        );
+        // null removes a key (an optional value back to its default)
+        let edged = serde_json::json!({"template": "end_plate", "edge": 0.04});
+        let plain = merge(&edged, &serde_json::json!({"edge": null})).unwrap();
+        assert!(plain.get("edge").is_none());
+        // the template stays
+        let other = serde_json::json!({"template": "shear_tab"});
+        assert!(merge(&before, &other).is_err());
+    }
+
+    #[test]
+    fn an_editor_sends_what_it_changed() {
+        let before = serde_json::json!({"template": "base_plate", "b": 0.3,
+            "stiffeners": {"t": 0.01}, "anchors": {"rows": 2, "cols": 2}});
+        let mut after = before.clone();
+        after["anchors"]["rows"] = 3.into();
+        after.as_object_mut().unwrap().remove("stiffeners");
+        let patch = diff(&before, &after);
+        assert_eq!(
+            patch,
+            serde_json::json!({"anchors": {"rows": 3}, "stiffeners": null})
+        );
+        let mut round = before.clone();
+        merge_patch(&mut round, &patch);
+        assert_eq!(round, after);
     }
 }

@@ -1,6 +1,6 @@
 # RFC 0019: Connections that follow their members: automatic values, bolts by depth and connection rules
 
-- Status: proposed
+- Status: proposed (phases 1 and 2 implemented)
 - Date: 2026-12-19
 - Authors: Francis Rebouças (draft prepared with Claude Code, for review)
 - Touches: `steel_domain::{connection, detailing}` (the list of automatic values, the
@@ -122,11 +122,14 @@ Phase 1 covers the beam-end shear connections, where section changes matter most
 
 | Template | Paths that may be automatic | Computed from |
 |---|---|---|
-| `end_plate` | `plate_thickness`, `bolts.bolt.diameter`, `bolts.rows`, `bolts.pitch`, `bolts.gauge`, `weld.length` | supported beam d, bf, tf; detailing table |
-| `shear_tab` | `plate_thickness`, `plate_height`, `bolts.bolt.diameter`, `bolts.rows`, `bolts.pitch`, `weld.length` | supported beam d, tw, tf; detailing table |
+| `end_plate` | `plate_thickness`, `bolts.bolt.diameter`, `bolts.rows`, `bolts.pitch`, `bolts.gauge`, `edge`, `weld.length` | supported beam d, bf, tf; detailing table |
+| `shear_tab` | `plate_thickness`, `plate_height`, `bolts.bolt.diameter`, `bolts.rows`, `bolts.pitch`, `edge`, `weld.length` | supported beam d, tw, tf; detailing table |
 | `clip_angle` | `angle_leg`, `angle_thickness`, `angle_length`, `bolts.bolt.diameter`, `bolts.rows`, `bolts.pitch` | supported beam; angles of the table |
 
-The optional `edge` and `lever` already follow the bolt when omitted. Later phases extend the
+`edge` is optional in its templates: left out, it keeps its default (1.5 hole diameters), as
+before; it is automatic (the detailing table's edge of the bolt) only when given `"auto"` or
+listed, which the components panel does, so that the plate it draws and the plate the
+layout sized agree. `lever` keeps following the bolt when omitted. Later phases extend the
 list to `seat_angle`, `bolted_splice`, `gusset_plate` and the base and anchor plates (whose
 sizes follow the column), and may give `end_plate` its own `plate_height` and `plate_width`.
 Fields that describe a *choice* rather than a size (bolt standard, number of bolt columns, hole
@@ -174,14 +177,15 @@ connections by themselves; see the open questions.
 ### 1.4 When a fixed value no longer fits
 
 Validation gains issues (warnings, they never block a commit) computed from the connection
-and its members:
+and its members, only where the value in question is fixed (automatic values fit by
+construction):
 
 | Issue code | When |
 |---|---|
-| `issue.connection_bolts_outside_web` | fixed rows × pitch + 2·edge exceed the clear web depth |
-| `issue.connection_gauge_outside_flange` | a fixed gauge puts the bolts outside the flange (end plate) |
-| `issue.connection_plate_thinner_than_web` | a fixed plate thinner than the supported web (shear tab) |
-| `issue.connection_bolt_too_large_for_leg` | a fixed bolt larger than the angle leg's largest (RFC 0010 §5.3) |
+| `issue.connection_bolts_outside_web` | fixed rows or pitch, and (rows − 1)·pitch + 2·edge exceed the web between the flanges, d − 2·tf − 2·r (r taken as tf) |
+| `issue.connection_gauge_outside_flange` | a fixed gauge of an end plate's two columns above bf − 2·edge |
+| `issue.connection_plate_thinner_than_web` | a fixed shear tab thinner than the supported web |
+| `issue.connection_bolt_too_large_for_leg` | a fixed bolt or leg, the bolt above the largest the detailing table gives that leg (RFC 0010 §5.3) |
 
 They play the role of a status colour on a connection symbol: the user sees which connections
 the latest change broke, and the checks still give their verdict.
@@ -196,19 +200,21 @@ A new command changes a connection in place, keeping its id and mark:
 ```
 
 `params` is merged into the stored ones (objects field by field, as JSON Merge Patch, RFC
-7396), so it can fix one value or return it to `"auto"` without restating the rest. The
-template cannot change through it (that is delete + create, or `connect` again). The planner
-validates the merged spec as `create_connection` does. The components panel uses it instead of
-delete + create.
+7396), so it can fix one value or return it to `"auto"` without restating the rest. A value
+given a number leaves the `auto` list; a patch that brings its own `auto` list sets it as it
+is (an editor sends its values and its list together). The template cannot change through it (that is delete + create, or `connect` again). The planner
+validates the merged spec as `create_connection` does, and refuses moving the connection to
+an end that already has one. The components panel uses it instead of delete + create,
+sending only what its editor changed.
 
 ### 1.6 Display
 
-- **Desktop app.** The connection's properties show every value; an automatic one
-  is shown in a muted colour with an "auto" tag. Typing a value fixes it; a small "↺" button
-  returns it to automatic (`set_connection` with `"auto"`).
+- **Desktop app.** The components panel's editor shows every value; an automatic one has a
+  muted "auto" tag. Typing a value fixes it; a small "↺" button returns it to automatic.
 - **CLI.** `stcad connection show <f> V101-B` prints the values and marks the automatic
-  ones; `--json` gives the spec with its `auto` list.
-- **MCP.** The elements resource and `list_elements` give each connection its stored
+  ones; `--json` gives the spec with its `auto` list. `stcad connection set <f> V101-B
+  --params '{…}'` runs `set_connection`.
+- **MCP.** `list_elements` gives each connection its stored
   `params`, with the `auto` paths, so an agent can tell what it changes when it changes a
   section.
 

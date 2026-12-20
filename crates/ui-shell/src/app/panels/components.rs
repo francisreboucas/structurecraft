@@ -1138,6 +1138,13 @@ impl StructureApp {
             Some(Editing::Connection { id, members, name }) => {
                 let mut spec = tool.spec.clone();
                 spec["at"] = serde_json::to_value(tool.at).unwrap_or_default();
+                // the automatic values the user typed over become fixed (RFC 0019)
+                if let Some(ElementKind::Connection { params, .. }) =
+                    m.elements.get(id).map(|e| &e.kind)
+                {
+                    let before = serde_json::Value::Object(params.clone().into_iter().collect());
+                    app_api::connection_auto::fix_edited(&before, &mut spec);
+                }
                 let material = m.elements.get(id).map(|e| e.material.grade.clone());
                 cmds.push(Command::DeleteElement {
                     element: id.to_string(),
@@ -1580,7 +1587,15 @@ fn is_plate(key: &str) -> bool {
 fn hidden(key: &str) -> bool {
     matches!(
         key,
-        "template" | "component" | "at" | "columns" | "supports" | "start" | "end" | "type"
+        "template"
+            | "component"
+            | "at"
+            | "auto"
+            | "columns"
+            | "supports"
+            | "start"
+            | "end"
+            | "type"
     )
 }
 

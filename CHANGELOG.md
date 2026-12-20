@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Connections that follow their beam ([RFC 0019](docs/rfcs/0019-connections-follow-members.md), phase 1).** Shear tabs, end plates and clip angles list in `auto` the sizes they take from the supported beam (bolt diameter, rows, pitch, gauge, plate and angle sizes, weld length). Whenever a command changes the beam (a new section or type, a moved axis, an import, a plugin), those values are recomputed in the same transaction from the detailing table and the plate series; values given by the user stay fixed. `create_connection` accepts `"auto"` for those sizes and treats a size left out as automatic, so `{"template": "end_plate"}` is a complete spec. The components panel creates automatic connections, and a value typed over in its editor becomes fixed. Existing files keep every value fixed; the `.stcad` format does not change.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

@@ -311,6 +311,13 @@ pub struct ConnectionSpec {
     pub cope: Option<crate::cuts::Copes>,
     #[serde(flatten)]
     pub template: ConnectionTemplate,
+    /// The values computed from the members rather than fixed by the user (RFC 0019): paths
+    /// into the template such as `"bolts.rows"` or `"plate_thickness"`, among the template's
+    /// [`ConnectionTemplate::auto_paths`]. The template stores their current values, which the
+    /// planner recomputes whenever the members change; an empty list (every older file) means
+    /// every value is fixed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto: Vec<String>,
 }
 
 impl ConnectionSpec {
@@ -343,8 +350,29 @@ impl ConnectionSpec {
         ))
     }
 
-    /// Geometry and material sanity: positive sizes, at least one bolt, known bolt standard.
+    /// Whether the value at `path` follows the members (RFC 0019).
+    pub fn is_auto(&self, path: &str) -> bool {
+        self.auto.iter().any(|p| p == path)
+    }
+
+    /// Geometry and material sanity: positive sizes, at least one bolt, known bolt standard,
+    /// automatic values the template has.
     pub fn validate(&self) -> Result<(), String> {
+        let allowed = self.template.auto_paths();
+        if let Some(p) = self.auto.iter().find(|p| !allowed.contains(&p.as_str())) {
+            return Err(if allowed.is_empty() {
+                format!(
+                    "{} has no automatic values ('{p}')",
+                    self.template.template_id()
+                )
+            } else {
+                format!(
+                    "'{p}' cannot be automatic in {} (only {})",
+                    self.template.template_id(),
+                    allowed.join(", ")
+                )
+            });
+        }
         let pos = |v: f64| v.is_finite() && v > 0.0;
         let group = |g: &BoltGroup| -> Result<(), String> {
             if g.rows == 0 || g.cols == 0 || !pos(g.bolt.diameter) {
@@ -825,6 +853,44 @@ impl ConnectionTemplate {
         })
     }
 
+    /// The values of the template that may follow its members (RFC 0019 §1.2), as paths into
+    /// its JSON: the sizes a beam-end shear connection takes from the supported beam. Choices
+    /// (bolt standard, number of bolt columns, weld type and throat) are never automatic.
+    pub fn auto_paths(&self) -> &'static [&'static str] {
+        Self::auto_paths_for(self.template_id().trim_start_matches("steel."))
+    }
+
+    /// [`Self::auto_paths`] of a template by its name in a spec (`"end_plate"`).
+    pub fn auto_paths_for(template: &str) -> &'static [&'static str] {
+        match template {
+            "end_plate" => &[
+                "plate_thickness",
+                "bolts.bolt.diameter",
+                "bolts.rows",
+                "bolts.pitch",
+                "bolts.gauge",
+                "weld.length",
+            ],
+            "shear_tab" => &[
+                "plate_thickness",
+                "plate_height",
+                "bolts.bolt.diameter",
+                "bolts.rows",
+                "bolts.pitch",
+                "weld.length",
+            ],
+            "clip_angle" => &[
+                "angle_leg",
+                "angle_thickness",
+                "angle_length",
+                "bolts.bolt.diameter",
+                "bolts.rows",
+                "bolts.pitch",
+            ],
+            _ => &[],
+        }
+    }
+
     /// Whether its bolts are anchor rods (cast into concrete).
     pub fn anchored(&self) -> bool {
         matches!(self, Self::BasePlate { .. } | Self::AnchorPlate { .. })
@@ -895,8 +961,10 @@ mod tests {
             at: Some(MemberEnd::Start),
             cope: None,
             template: c,
+            auto: vec![],
         };
         let (_, p) = spec.to_params();
+        assert!(!p.contains_key("auto"), "no automatic values, no key");
         assert_eq!(ConnectionSpec::from_params(&p).unwrap(), spec);
         assert!(spec.validate().is_ok());
         assert_eq!(bolt_fub("ISO 4014 8.8"), Some(800e6));
@@ -907,6 +975,42 @@ mod tests {
         assert_eq!(bolt_fub("F1554 Gr55"), Some(517e6));
         assert_eq!(bolt_fub("F1554"), Some(400e6));
         assert_eq!(bolt_fub("unknown"), None);
+    }
+
+    /// RFC 0019: the automatic values are a list of paths beside the template's values; the
+    /// template alone (what every reader deserializes) ignores it, and a spec without it keeps
+    /// every value fixed. Paths the template has no automatic value for are refused.
+    #[test]
+    fn automatic_values_are_listed_beside_the_template() {
+        let json = serde_json::json!({"template": "end_plate", "plate_thickness": 0.0125,
+            "bolts": {"bolt": {"standard": "ASTM A325", "diameter": 0.01905},
+                "rows": 3, "cols": 2, "pitch": 0.075, "gauge": 0.09},
+            "weld": {"type": "fillet", "throat": 0.005, "length": 0.22},
+            "auto": ["bolts.rows", "plate_thickness"]});
+        let spec: ConnectionSpec = serde_json::from_value(json.clone()).unwrap();
+        assert!(spec.is_auto("bolts.rows") && !spec.is_auto("bolts.cols"));
+        spec.validate().unwrap();
+        let (_, p) = spec.to_params();
+        assert_eq!(
+            p["auto"],
+            serde_json::json!(["bolts.rows", "plate_thickness"])
+        );
+        // a reader of the template alone sees the same numbers
+        let t = ConnectionTemplate::from_params(&p).unwrap();
+        assert_eq!(t, spec.template);
+        // an older file: no list, every value fixed
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("auto");
+        let old: ConnectionSpec = serde_json::from_value(old).unwrap();
+        assert!(old.auto.is_empty() && old.validate().is_ok());
+        // a choice cannot be automatic, nor can anything of a template without automatic values
+        let mut cols = spec.clone();
+        cols.auto = vec!["bolts.cols".into()];
+        assert!(cols.validate().unwrap_err().contains("bolts.cols"));
+        let splice: ConnectionSpec = serde_json::from_value(serde_json::json!({
+            "template": "welded_splice", "auto": ["stagger"]}))
+        .unwrap();
+        assert!(splice.validate().is_err());
     }
 
     /// A catalog plate in a spec becomes the template's thickness, for every template; the

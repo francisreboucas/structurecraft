@@ -790,35 +790,74 @@ fn group(bolt: &BoltSpec, rows: u32, cols: u32, pitch: f64, gauge: f64) -> serde
     })
 }
 
-/// The connection spec (`create_connection`'s `spec`) of a connection item, sized from the
-/// supported member's section and the workspace's catalogs: bolt diameter, pitch, plate
-/// thicknesses of the series. Every value can be edited afterwards.
-pub fn connection_preset(
-    ws: &Workspace,
-    det: &Detailing,
-    item: &Item,
-    s: Sizes,
-    at: Option<MemberEnd>,
-) -> serde_json::Value {
-    let bolt = det.bolt(ws, false, if s.d > 0.35 { 0.022 } else { 0.019 });
-    let default_bolt = |_: &Workspace, anchor: bool, d: f64| det.bolt(ws, anchor, d);
+/// The values a user (or a rule) fixed in a beam-end shear connection, which the others are
+/// computed around (RFC 0019 §1.3). `None` lets the value follow the supported beam.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Fixed {
+    /// The bolt standard ("ASTM A325"): the diameter is the nearest of its catalog grade.
+    pub standard: Option<String>,
+    /// Bolt diameter (m).
+    pub diameter: Option<f64>,
+    pub rows: Option<u32>,
+    /// Bolt pitch (m).
+    pub pitch: Option<f64>,
+}
+
+/// The sizes of a beam-end shear connection (shear tab, end plate, clip angles) for a supported
+/// beam of section `s`, around the values `fixed`: the bolt and its pitch and edge from the
+/// detailing table (RFC 0010 §5.1), the rows that fill the clear web (§5.2), the height they
+/// take and the plate and angle sizes of the series. The panel's presets and the automatic
+/// values of RFC 0019 both come from here, so they agree.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub bolt: BoltSpec,
+    pub pitch: f64,
+    pub edge: f64,
+    pub rows: u32,
+    /// Height of the bolt group with its edges, rounded up to 10 mm: the shear tab's plate
+    /// height, the clip angles' length, the welds' length.
+    pub height: f64,
+    /// Plate thickness of a shear tab (at least the web) and of an end plate.
+    pub tab_thickness: f64,
+    pub end_plate_thickness: f64,
+    /// Gauge of an end plate's two bolt columns, within the beam's flange.
+    pub end_gauge: f64,
+    pub angle_leg: f64,
+    pub angle_thickness: f64,
+}
+
+pub fn layout(ws: &Workspace, det: &Detailing, s: Sizes, fixed: &Fixed) -> Layout {
+    let target = if s.d > 0.35 { 0.022 } else { 0.019 };
+    // the connection's own bolt standard, the nearest diameter of its grade
+    let mut bolt = match &fixed.standard {
+        Some(standard) => Detailing {
+            bolt: Some(standard.clone()),
+            ..det.clone()
+        }
+        .bolt(ws, false, target),
+        None => det.bolt(ws, false, target),
+    };
+    if let Some(d) = fixed.diameter {
+        bolt.diameter = d;
+    }
     let d0 = bolt.diameter + 0.002;
     // the detailing table's pitch and edge for the bolt (RFC 0010 §5.1), else 3·d and 1.5·d0
     let row = det.rows.and_then(|t| t.size(bolt.diameter));
     let mm = |v: f64| v * 1e-3;
-    let pitch = row
-        .map(|r| mm(r.pitch))
-        .unwrap_or_else(|| round_up(3.0 * bolt.diameter, 0.005).max(0.06));
+    let pitch = fixed.pitch.unwrap_or_else(|| {
+        row.map(|r| mm(r.pitch))
+            .unwrap_or_else(|| round_up(3.0 * bolt.diameter, 0.005).max(0.06))
+    });
     let edge = row
         .map(|r| mm(r.edge))
         .unwrap_or_else(|| round_up(1.5 * d0, 0.005));
     let flat = (s.d - 2.0 * s.tf - 0.04).max(0.08);
     // bolt rows that fill the clear web (§5.2; the root radius taken as tf)
-    let rows = match det.rows {
+    let rows = fixed.rows.unwrap_or_else(|| match det.rows {
         Some(t) => t.rows(s.d, s.tf, s.tf, bolt.diameter).clamp(2, 10),
         None => (((flat * 0.85 - 2.0 * edge) / pitch).floor() as u32 + 1).clamp(2, 8),
-    };
-    let height = round_up((rows - 1) as f64 * pitch + 2.0 * edge, 0.01);
+    });
+    let height = round_up(rows.saturating_sub(1) as f64 * pitch + 2.0 * edge, 0.01);
     let plate = row.map(|r| mm(r.plate)).unwrap_or(0.008);
     let end_gauge = row
         .map(|r| mm(r.gauge))
@@ -827,24 +866,63 @@ pub fn connection_preset(
         .map(|r| (mm(r.angle_leg), mm(r.angle_t)))
         .unwrap_or((if s.d > 0.35 { 0.1016 } else { 0.0762 }, 0.0063));
     let t = |v: f64| plate_at_least(ws, v);
+    Layout {
+        tab_thickness: t(s.tw.max(plate)),
+        end_plate_thickness: t(plate.max(0.0125)),
+        end_gauge: end_gauge.min((s.bf - 2.0 * edge).max(0.08)),
+        angle_leg: clip_leg,
+        angle_thickness: t(clip_t),
+        bolt,
+        pitch,
+        edge,
+        rows,
+        height,
+    }
+}
+
+/// The connection spec (`create_connection`'s `spec`) of a connection item, sized from the
+/// supported member's section and the workspace's catalogs: bolt diameter, pitch, plate
+/// thicknesses of the series. Every value can be edited afterwards. The sizes of shear tabs,
+/// end plates and clip angles are automatic (RFC 0019): they follow the beam until edited.
+pub fn connection_preset(
+    ws: &Workspace,
+    det: &Detailing,
+    item: &Item,
+    s: Sizes,
+    at: Option<MemberEnd>,
+) -> serde_json::Value {
+    let default_bolt = |_: &Workspace, anchor: bool, d: f64| det.bolt(ws, anchor, d);
+    let lay = layout(ws, det, s, &Fixed::default());
+    let Layout {
+        ref bolt,
+        pitch,
+        edge,
+        rows,
+        height,
+        ..
+    } = lay;
+    let flat = (s.d - 2.0 * s.tf - 0.04).max(0.08);
+    let t = |v: f64| plate_at_least(ws, v);
     let weld =
         |length: f64| serde_json::json!({"type": "fillet", "throat": 0.005, "length": length});
+    let auto = |id: &str| steel_domain::connection::ConnectionTemplate::auto_paths_for(id).to_vec();
     let mut v = match item.id {
         "shear_tab" => serde_json::json!({"template": "shear_tab",
-            "plate_thickness": t(s.tw.max(plate)), "plate_height": height,
-            "bolts": group(&bolt, rows, 1, pitch, 0.0), "weld": weld(height)}),
+            "plate_thickness": lay.tab_thickness, "plate_height": height,
+            "bolts": group(bolt, rows, 1, pitch, 0.0), "weld": weld(height),
+            "auto": auto("shear_tab")}),
         "end_plate" => serde_json::json!({"template": "end_plate",
-            "plate_thickness": t(plate.max(0.0125)),
-            "bolts": group(&bolt, rows, 2, pitch, end_gauge.min((s.bf - 2.0 * edge).max(0.08))),
-            "weld": weld(height)}),
+            "plate_thickness": lay.end_plate_thickness,
+            "bolts": group(bolt, rows, 2, pitch, lay.end_gauge),
+            "weld": weld(height), "auto": auto("end_plate")}),
         "clip_angle" => serde_json::json!({"template": "clip_angle",
-            "angle_leg": clip_leg,
-            "angle_thickness": t(clip_t), "angle_length": height,
-            "bolts": group(&bolt, rows, 1, pitch, 0.0)}),
+            "angle_leg": lay.angle_leg,
+            "angle_thickness": lay.angle_thickness, "angle_length": height,
+            "bolts": group(bolt, rows, 1, pitch, 0.0), "auto": auto("clip_angle")}),
         "seat_angle" => serde_json::json!({"template": "seat_angle",
             "angle_leg": 0.1016, "angle_thickness": t(0.0125),
             "angle_length": round_up(s.bf, 0.01).max(0.12),
-            "bolts": group(&bolt, 1, 2, pitch, round_up(s.bf * 0.6, 0.01).max(0.07))}),
+            "bolts": group(bolt, 1, 2, pitch, round_up(s.bf * 0.6, 0.01).max(0.07))}),
         "bolted_splice" => {
             let fb = default_bolt(ws, false, 0.019);
             let cols = if s.bf >= 0.15 { 2 } else { 1 };
@@ -864,7 +942,7 @@ pub fn connection_preset(
             "stagger": round_up(s.bf * 0.5, 0.01)}),
         "gusset_plate" => serde_json::json!({"template": "gusset_plate",
             "plate_thickness": t(0.0095), "b": 0.2, "l": round_up(2.0 * pitch + 3.0 * edge, 0.01),
-            "bolts": group(&bolt, 3, 1, pitch, 0.0), "weld": weld(0.2)}),
+            "bolts": group(bolt, 3, 1, pitch, 0.0), "weld": weld(0.2)}),
         "rod_end" => serde_json::json!({"template": "rod_end", "plate_thickness": t(0.0095),
             "b": 0.08, "l": 0.12, "turnbuckle": true,
             "bolts": group(&default_bolt(ws, false, 0.019), 1, 1, 0.0, 0.0), "weld": weld(0.12)}),

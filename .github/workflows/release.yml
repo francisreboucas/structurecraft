@@ -92,7 +92,7 @@ jobs:
           ext=""
           [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
           cp "target/$TARGET/release/stcad$ext" "target/$TARGET/release/structurecraft$ext" "dist/$name/"
-          cp -r LICENSE README.md README.pt-BR.md CHANGELOG.md examples "dist/$name/"
+          cp -r LICENSE THIRD-PARTY-LICENSES.md README.md README.pt-BR.md CHANGELOG.md examples "dist/$name/"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             archive="$name.zip"

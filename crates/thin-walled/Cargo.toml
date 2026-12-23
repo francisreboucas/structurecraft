@@ -1,0 +1,15 @@
+[package]
+name = "thin-walled"
+description = "Elastic local and distortional buckling of cold-formed sections, by the finite strip method"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cufsm-rs.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

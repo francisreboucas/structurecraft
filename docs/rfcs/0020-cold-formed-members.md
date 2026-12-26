@@ -71,6 +71,12 @@ The adapter converts units and signs, builds the mesh (at least 8 strips in the 
 the result by section, elastic constants, loading and mesh. Going from 8 to 32 strips changed the
 minima by 0.1 % at most in our runs, and one signature curve took 0.04 to 0.13 s.
 
+The adapter chooses the half-wavelengths itself: at least 100 per decade, evenly spaced in
+logarithm, from the smallest to the largest that matter for the section (20 mm to 4 m in our runs).
+The default of `signature_ss` is 100 for the whole curve, about 20 per decade, and it can step over
+a shallow minimum: it misses the local one of Ue 250×85×25×6.30 in compression (1 769 kN at
+236 mm). In our 480 cases, 20 per decade lost two minima, and 50 and 100 per decade lost none.
+
 ## 3. Identifying the buckling modes
 
 ### 3.1 Every minimum is classified
@@ -114,8 +120,9 @@ The cases of `NotApplicable` in this version:
 - **Plain channels.** 9.3 exempts them, except when a panel is attached to the tension flange, which
   is out of scope.
 - **Lipped channels bent about the minor axis with the web compressed.** The lips are in tension.
-  The standard has no explicit exemption, so this is an interpretation of C.2. In the 4 Ue
-  sections of Francis's run, neither the full curve nor the pure distortional one has a D minimum.
+  The standard has no explicit exemption, so this is an interpretation of C.2. In
+  106 Ue sections run in the original CUFSM, neither the full curve nor the pure distortional one
+  has a D minimum.
 
 ### 3.3 When the distortional minimum is missing
 
@@ -151,7 +158,26 @@ The independent reference will be a shell finite element model in open-source so
 same section and the half-wavelength found in step 1. The models and the scripts go into the
 repository.
 
-### 3.4 Bending about the minor axis
+### 3.4 When the local minimum is missing
+
+In thick sections the curve may have no minimum classified as L. This happened in 24 of the 424
+cases of lipped channels run in the original CUFSM (106 sections, 4 loadings): 17 in bending about
+the major axis, 4 about the minor axis with the lips compressed and 3 in compression.
+
+The local mode still has to be checked. In most of these cases it does not lower the resistance,
+but in Ue 300×85×25×6.30 in compression, without global buckling, λℓ is 0.81 to 0.87 for fy from 300
+to 350 MPa, above the limit of 0.776 of C.3.2. The mode must not disappear silently.
+
+The method is that of 3.3, with the pure local curve of the cFSM: its minimum gives the
+half-wavelength, and the critical load is read on the full curve of the real section. The result is
+`Computed`, with `Source::ConstrainedLength`. In the 400 cases of lipped channels that do have a
+local minimum, it was 0 % to 1.9 % above it. A classified minimum always takes precedence. If the
+pure local curve has no minimum either, the result is `Undetermined`.
+
+Unlike in 3.3, the value is used from the start: the comparison above covers all four loadings.
+Ue 300×85×25×6.30 is added to the shell reference of 3.3 all the same.
+
+### 3.5 Bending about the minor axis
 
 The two directions are separate loadings, because they do not have the same modes. For
 Ue 150×60×20×2.00 the critical moment is 3.10 kN·m (local) with the web compressed and
@@ -315,7 +341,8 @@ written in the test.
   own reference. On the rounded section, area, inertias and J agree with the tables within 1 %,
   and the position of the shear centre within 1.6 %, which is the tolerance for it.
 - **Fixed cases:** Ue 300×85×25×2.00 in compression must never lose the distortional mode
-  silently. A plain channel must return `NotApplicable`.
+  silently. Ue 300×85×25×6.30 in compression must never lose the local one, and the local minimum
+  of Ue 250×85×25×6.30 in compression must be found. A plain channel must return `NotApplicable`.
 - **DobraDim** serves as a second opinion, outside the repository. None of its code or results
   is included.
 

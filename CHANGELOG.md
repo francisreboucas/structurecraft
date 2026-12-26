@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Elastic buckling of cold-formed sections ([RFC 0020](docs/rfcs/0020-cold-formed-members.md), phase 1).** The new crate `thin-walled` computes the local and distortional buckling loads of channels and lipped channels in compression and in bending about both axes, by the finite strip method, for the checks to NBR 14762 to come. A mode that the section has but whose minimum the curve does not show is reported, never left out. It is compared with the original CUFSM in 480 cases. No command uses it yet. Releases include `THIRD-PARTY-LICENSES.md`, with the notices of CUFSM and `cufsm-rs`.
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

@@ -2659,6 +2659,7 @@ mod tests {
             }],
             warnings: vec![],
             nodes: vec![],
+            reactions: vec![],
         };
         assert_eq!(governing(&res, id, Diagram::Shear), Some(5_000.0));
         let (pts, _) = profile(&res, id, Diagram::Shear, false).expect("a diagram");

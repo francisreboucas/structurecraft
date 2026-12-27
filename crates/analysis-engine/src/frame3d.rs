@@ -44,7 +44,7 @@ use core_bim::{Combination, Id, LimitState, MemberKind};
 use crate::sparse::{Factor, Sparse, min_degree};
 use crate::{
     AT, ActionKind, AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, NodeResult,
-    Solver, Station,
+    Solver, Station, SupportReaction,
 };
 
 /// Stations per analysis element (including both ends).
@@ -876,6 +876,7 @@ impl Solver for FrameSolver {
                 members: vec![],
                 warnings,
                 nodes: vec![],
+                reactions: vec![],
             };
         }
 
@@ -950,6 +951,7 @@ impl Solver for FrameSolver {
         // ---- solve each combination
         let mut members = vec![];
         let mut node_results = vec![];
+        let mut reactions = vec![];
         for c in combos {
             let q_of = |bar: usize| -> V3 {
                 let mut v = [0.0; 3];
@@ -1165,6 +1167,31 @@ impl Solver for FrameSolver {
 
             // ---- element end forces and stations, gathered per member
             let mut per_bar: BTreeMap<usize, Vec<Station>> = BTreeMap::new();
+            // what the ground gives to each support: the end forces of every piece that meets
+            // there less the loads applied to the joint itself
+            let mut ground_force: BTreeMap<usize, [f64; 6]> = am
+                .nodes
+                .iter()
+                .filter(|n| n.support && used[n.index])
+                .map(|n| (n.index, [0.0; 6]))
+                .collect();
+            for (nl, at) in loads.nodal.iter().zip(&nodal_at) {
+                if let Some(r) = at.and_then(|n| ground_force.get_mut(&n)) {
+                    let k = factor(c, &nl.case);
+                    for d in 0..3 {
+                        r[d] -= k * nl.force[d];
+                        r[3 + d] -= k * nl.moment[d];
+                    }
+                }
+            }
+            for (piece, p, m) in &at_nodes {
+                if let Some(r) = ground_force.get_mut(&elems[*piece].n1) {
+                    for d in 0..3 {
+                        r[d] -= p[d];
+                        r[3 + d] -= m[d];
+                    }
+                }
+            }
             for (pi, ((e, q), kl)) in elems.iter().zip(&ql).zip(kls).enumerate() {
                 let mut ug = [0.0; 12];
                 for d in 0..6 {
@@ -1177,6 +1204,16 @@ impl Solver for FrameSolver {
                 let mut f = [0.0; 12];
                 for i in 0..12 {
                     f[i] = fe[i] + (0..12).map(|j| kl[i][j] * ul[j]).sum::<f64>();
+                }
+                if am.nodes[e.n1].support || am.nodes[e.n2].support {
+                    let fg = transform_back(&f, &e.r);
+                    for (n, at) in [(e.n1, 0), (e.n2, 6)] {
+                        if let Some(r) = ground_force.get_mut(&n) {
+                            for d in 0..6 {
+                                r[d] += fg[at + d];
+                            }
+                        }
+                    }
                 }
                 let st = per_bar.entry(e.bar).or_default();
                 let p = &extra[pi];
@@ -1199,6 +1236,12 @@ impl Solver for FrameSolver {
                     }
                 }
             }
+            reactions.extend(ground_force.into_iter().map(|(n, f)| SupportReaction {
+                combination: c.name.clone(),
+                limit_state: c.limit_state,
+                position: am.nodes[n].position,
+                f,
+            }));
             for (bi, mut st) in per_bar {
                 let bar = &am.bars[bi];
                 // deflection relative to the member's chord (between its end displacements)
@@ -1260,6 +1303,7 @@ impl Solver for FrameSolver {
                 members: vec![],
                 warnings,
                 nodes: vec![],
+                reactions: vec![],
             };
         }
         let mut results = AnalysisResults {
@@ -1269,6 +1313,7 @@ impl Solver for FrameSolver {
             members,
             warnings,
             nodes: node_results,
+            reactions,
         };
         crate::grillage::aggregate(&mut results);
         results
@@ -1998,6 +2043,14 @@ mod tests {
         assert!(c.deflection > 0.0 && c.deflection < top);
         let n = r.nodes.iter().find(|n| n.position.z > 3.9).unwrap();
         assert!((n.u[0] - top).abs() / top < 1e-6, "{} vs {top}", n.u[0]);
+        // the ground holds the whole load, and its moment about global Y
+        let [g] = r.reactions.as_slice() else {
+            panic!("{:?}", r.reactions)
+        };
+        let expected = [-22_000.0, 0.0, 0.0, 0.0, -m_base, 0.0];
+        for (a, b) in g.f.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-3, "{:?}", g.f);
+        }
     }
 
     #[test]

@@ -4364,7 +4364,7 @@ impl Session {
 
 /// Every check of `code` that belongs to element `e` (which may be a modified copy of a model
 /// element): member and slab checks, connection checks with the supported member's forces,
-/// footing checks with the forces of the column on it, punching of a slab around the columns
+/// footing checks with the reaction of the support under the column on it, punching of a slab around the columns
 /// that carry it without beams.
 pub(crate) fn element_checks(
     code: &dyn DesignCode,
@@ -4445,10 +4445,11 @@ pub(crate) fn element_checks(
         }
         ElementKind::Footing { position, .. } => {
             if let Some((col, props)) = footing_column(model, position, tol).and_then(ctx_of) {
+                let at_base = results.at_base(&col, tol);
                 let ctx = CheckContext {
                     element: &col,
                     props: &props,
-                    results: results.for_element(col.id).collect(),
+                    results: at_base.iter().collect(),
                     building: model.building.as_ref(),
                     params,
                 };
@@ -4460,12 +4461,31 @@ pub(crate) fn element_checks(
                 .into_iter()
                 .filter_map(ctx_of)
                 .collect();
+            // members that share a base share its reaction: the first one brings it
+            let mut bases: Vec<core_bim::Point3> = vec![];
+            let forces: Vec<Vec<analysis_engine::MemberResult>> = on
+                .iter()
+                .map(|(m, _)| {
+                    let base = m.axis().map(|a| a.lower());
+                    if base.is_some_and(|b| bases.iter().any(|x| x.approx_eq(&b, tol)))
+                        && results
+                            .reactions
+                            .iter()
+                            .any(|r| base.is_some_and(|b| r.position.approx_eq(&b, tol)))
+                    {
+                        return vec![];
+                    }
+                    bases.extend(base);
+                    results.at_base(m, tol)
+                })
+                .collect();
             let ctxs: Vec<CheckContext> = on
                 .iter()
-                .map(|(m, props)| CheckContext {
+                .zip(&forces)
+                .map(|((m, props), forces)| CheckContext {
                     element: m,
                     props,
-                    results: results.for_element(m.id).collect(),
+                    results: forces.iter().collect(),
                     building: model.building.as_ref(),
                     params,
                 })
@@ -4493,10 +4513,11 @@ pub(crate) fn element_checks(
                     .values()
                     .filter(|p| concrete_domain::pile_cap::under(&cap, p, tol.length))
                     .collect();
+                let at_base = results.at_base(&col, tol);
                 let ctx = CheckContext {
                     element: &col,
                     props: &props,
-                    results: results.for_element(col.id).collect(),
+                    results: at_base.iter().collect(),
                     building: model.building.as_ref(),
                     params,
                 };
@@ -7061,7 +7082,7 @@ mod tests {
                 {"op": "create_footing", "column": "P1", "b": 1.0, "l": 1.0, "h": 0.4,
                  "material": "C30", "soil_pressure": 300000, "name": "S1"},
                 {"op": "add_nodal_load", "position": [0, 0, 3], "case": "G",
-                 "force": [20000, 0, -50000]}
+                 "force": [5000, 0, -50000]}
             ])),
             &ctx,
         )
@@ -7108,7 +7129,8 @@ mod tests {
                 .starts_with("springs rigid/rigid/2.0000e7/1.6667e6/1.6667e6/rigid"),
             "{b:?}"
         );
-        // e = M/N = 60/50 = 1.2 m > B/6: the soil check notes the lift-off
+        // e = (M + V·h)/(N + G) = (15 + 5·0.4)/(50 + 10) = 0.28 m > B/6: the soil check notes
+        // the lift-off
         let checks = s.check("nbr6118").unwrap();
         let soil = checks
             .iter()
@@ -7136,6 +7158,116 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|w| w.contains("column base conditions"))
+        );
+    }
+
+    /// The column of issues #71 to #73 on a 0.60 × 0.60 × 1.00 m footing (G = 9.00 kN) with
+    /// `more` commands, checked to NBR 6118: the results of the footing F1.
+    fn footing_of_a_light_column(more: serde_json::Value) -> Vec<CheckResult> {
+        let mut cmds = serde_json::json!([
+            {"op": "create_level", "name": "L0", "elevation": 0},
+            {"op": "create_level", "name": "L3", "elevation": 3},
+            {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+             "material": "A36", "section": {"type": "parametric", "family": "round_bar", "d": 0.1},
+             "name": "P1", "level": "L0"},
+            {"op": "create_footing", "column": "P1", "b": 0.6, "l": 0.6, "h": 1.0,
+             "material": "C20", "soil_pressure": 200000.0, "name": "F1"},
+            {"op": "create_load_case", "id": "W1", "nature": "wind", "description": "Wind"}
+        ]);
+        cmds.as_array_mut()
+            .unwrap()
+            .extend(more.as_array().unwrap().iter().cloned());
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        let cmds: Vec<Command> = serde_json::from_value(cmds).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Script, "test"))
+            .unwrap();
+        s.explain("F1", Some("nbr6118")).unwrap()
+    }
+
+    fn step(c: &CheckResult, symbol: &str) -> f64 {
+        c.steps.iter().find(|s| s.symbol == symbol).unwrap().value
+    }
+
+    /// Issue #73, by hand: N = 1.81 kN, G = 9.00 kN, V = 0.40 kN and M = 1.20 kN·m at the column
+    /// base; e = (1.20 + 0.40·1.00)/10.81 = 0.148 m and σ = 10.81/(0.60·(0.60 − 2e)) = 59 kPa.
+    /// With 1.60 kN of wind, e = 0.59 m > B/2 = 0.30 m: the footing overturns.
+    #[test]
+    fn footing_eccentricity_is_taken_at_its_underside() {
+        let wind = |h: f64| {
+            footing_of_a_light_column(serde_json::json!([
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": [h, 0, 0]}
+            ]))
+        };
+        let checks = wind(400.0);
+        let soil = checks
+            .iter()
+            .find(|c| c.check == "check.soil_bearing")
+            .unwrap();
+        let n = 7850.0 * 9.80665 * std::f64::consts::PI * 0.05f64.powi(2) * 3.0;
+        assert!((step(soil, "N") - n).abs() < 0.01 * n, "{soil:?}");
+        let e = 1600.0 / (step(soil, "N") + 9000.0);
+        assert!((step(soil, "ex") - e).abs() < 1e-6, "{soil:?}");
+        assert!((soil.demand - 59e3).abs() < 1e3, "{}", soil.demand);
+        assert!(checks.iter().all(|c| c.utilization <= 1.0), "{checks:?}");
+
+        let checks = wind(1600.0);
+        let over = checks
+            .iter()
+            .find(|c| c.check == "check.footing_overturning")
+            .unwrap();
+        assert!(over.utilization > 1.0 && over.capacity == 0.3, "{over:?}");
+        // the pressures left are those of combinations in equilibrium, not of a sliver of base
+        assert!(checks.iter().all(|c| c.demand < 1e9), "{checks:?}");
+    }
+
+    /// Issue #72: 30 kN of upward wind against 1.81 kN of column and 9.00 kN of footing. The
+    /// ultimate twin 1.00G + 1.40W governs: 42 − 1.81 = 40.19 kN of pull.
+    #[test]
+    fn a_footing_in_uplift_fails() {
+        let up = |f: f64| {
+            footing_of_a_light_column(serde_json::json!([
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": [0, 0, f]}
+            ]))
+            .into_iter()
+            .find(|c| c.check == "check.footing_uplift")
+        };
+        let c = up(30e3).unwrap();
+        assert!((c.demand - 40.19e3).abs() < 20.0, "{c:?}");
+        assert!((c.capacity - 9e3).abs() < 1e-6);
+        assert_eq!(c.status, design_codes::CheckStatus::Fail);
+        // 1.4·5 − 1.81 = 5.19 kN: the footing holds it; and nothing pulls under gravity
+        assert_eq!(up(5e3).unwrap().status, design_codes::CheckStatus::Pass);
+        assert!(up(-5e3).is_none());
+    }
+
+    /// Issue #71: the diagonal at the base of P1 pulls 35.46 kN, 29.50 kN of them vertical, and
+    /// its horizontal part reaches the footing with the column's shear. Statics of the frame:
+    /// the wind of 20 kN at 3 m over bases 2 m apart.
+    #[test]
+    fn footings_take_the_braces_that_meet_the_column_base() {
+        let checks = footing_of_a_light_column(serde_json::json!([
+            {"op": "create_member", "kind": "column", "start": [2, 0, 0], "end": [2, 0, 3],
+             "material": "A36", "section": {"type": "parametric", "family": "round_bar", "d": 0.1},
+             "name": "P2", "level": "L0"},
+            {"op": "create_member", "kind": "beam", "start": [0, 0, 3], "end": [2, 0, 3],
+             "material": "A36", "section": {"type": "parametric", "family": "round_bar", "d": 0.1},
+             "name": "V1", "level": "L3",
+             "releases": {"start": {"major": true, "minor": true}, "end": {"major": true, "minor": true}}},
+            {"op": "create_member", "kind": "brace", "start": [0, 0, 0], "end": [2, 0, 3],
+             "material": "A36", "section": {"type": "parametric", "family": "round_bar", "d": 0.03},
+             "name": "D1"},
+            {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": [20e3, 0, 0]}
+        ]));
+        let up = checks
+            .iter()
+            .find(|c| c.check == "check.footing_uplift")
+            .unwrap();
+        assert_eq!(up.status, design_codes::CheckStatus::Fail);
+        // ELS-RARA2: 2.42 − 29.50 = −27.08 kN with 1.0W; the governing twin has 1.4 times the wind
+        assert!(
+            up.demand > 27.08e3 && up.demand < 1.4 * 29.6e3,
+            "{}",
+            up.demand
         );
     }
 

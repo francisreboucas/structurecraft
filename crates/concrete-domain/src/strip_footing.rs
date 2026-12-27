@@ -12,7 +12,7 @@ use design_codes::{CheckContext, CheckResult, CheckStep as S};
 use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
-use crate::footing::{CONCRETE_WEIGHT, Family, as_min, base, default_cover, strength};
+use crate::footing::{CONCRETE_WEIGHT, Family, as_min, base, default_cover, strength, uplift};
 use crate::slab::BarLayer;
 use crate::{ec2, material};
 
@@ -187,6 +187,18 @@ pub fn check(f: Family, code: &str, on: &[CheckContext], footing: &Element) -> V
     let mut out = vec![];
     // soil: service combinations, uniform pressure
     let service = service_state(on.iter());
+    let by_state = [service, LimitState::Uls].map(|ls| (ls, axial_by_combination(on, ls)));
+    out.extend(uplift(
+        f,
+        code,
+        ctx,
+        by_state
+            .iter()
+            .flat_map(|(ls, m)| m.iter().map(|(c, n)| (c.as_str(), *ls, *n))),
+        service,
+        weight,
+        footing,
+    ));
     if let Some((comb, n)) = axial_by_combination(on, service)
         .into_iter()
         .max_by(|a, b| a.1.total_cmp(&b.1))

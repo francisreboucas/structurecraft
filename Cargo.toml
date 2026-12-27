@@ -38,6 +38,9 @@ wgpu = "30.0.1"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 # DXF and DWG reading for the levels' reference drawings (MPL-2.0; DWG code from ACadSharp, MIT)
 acadrust = "0.6.9"
+# The finite strip method, a port of CUFSM, for the NBR 14762 module (RFC 0020). Exact version: it
+# changes only in a PR of its own that passes the validation table of `cold-formed`
+cufsm-rs = "=0.4.2"
 
 # internal crates
 core-bim = { path = "crates/core-bim" }
@@ -53,6 +56,7 @@ app-api = { path = "crates/app-api" }
 mcp-server = { path = "crates/mcp-server" }
 solids = { path = "crates/solids" }
 nonlinear-truss = { path = "crates/nonlinear-truss" }
+cold-formed = { path = "crates/cold-formed" }
 python = { path = "crates/python" }
 render3d = { path = "crates/render3d" }
 

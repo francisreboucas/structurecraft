@@ -1027,6 +1027,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cold-formed"
+version = "0.4.0"
+dependencies = [
+ "cufsm-rs",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "collection_literals"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1279,6 +1287,12 @@ checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
 dependencies = [
  "cmov",
 ]
+
+[[package]]
+name = "cufsm-rs"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9f5deb52450b22afa933925521a6ba12a7da945a28d140db4a3695290865624"
 
 [[package]]
 name = "cursor-icon"

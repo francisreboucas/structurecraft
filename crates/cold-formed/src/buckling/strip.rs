@@ -1,6 +1,7 @@
 //! The finite strip models of a section, in the units used inside: mm, N and MPa.
 
-use crate::{Elastic, Error, Loading, Minimum, ModeKind, Participation, Point, Section};
+use super::{Elastic, Error, Loading, Minimum, ModeKind, Participation, Point};
+use crate::Section;
 use cufsm::analysis::logspace;
 use cufsm::cfsm::{Norm, Orth, Spaces, classify, stripmain_constrained};
 use cufsm::{
@@ -177,7 +178,7 @@ mod tests {
         let steel = Elastic { e: 200e9, nu: 0.3 };
         let mut models: Option<(String, Strips)> = None;
         let mut points = 0;
-        for line in include_str!("../tests/data/cufsm-curve.csv")
+        for line in include_str!("../../tests/data/cufsm-curve.csv")
             .lines()
             .skip(1)
         {

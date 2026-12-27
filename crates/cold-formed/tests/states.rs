@@ -1,7 +1,8 @@
 //! The state of each mode in the fixed cases of RFC 0020, and the behaviour of the interface.
 
-use cold_formed::{
-    Cache, Elastic, Error, Loading, Mode, NotApplicable, Section, Source, Undetermined, analyse,
+use cold_formed::Section;
+use cold_formed::buckling::{
+    Cache, Elastic, Error, Loading, Mode, NotApplicable, Source, Undetermined, analyse,
 };
 use std::sync::Arc;
 

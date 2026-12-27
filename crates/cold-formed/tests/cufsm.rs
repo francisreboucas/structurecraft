@@ -6,8 +6,9 @@
 //! with their cFSM participation; `pureD` is the minimum of the distortional curve alone, and
 //! `method` the signature curve at that half-wavelength.
 
-use cold_formed::{
-    Elastic, Loading, Mode, ModeKind, NotApplicable, Section, Source, Undetermined, analyse,
+use cold_formed::Section;
+use cold_formed::buckling::{
+    Elastic, Loading, Mode, ModeKind, NotApplicable, Source, Undetermined, analyse,
 };
 use std::collections::BTreeMap;
 

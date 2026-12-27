@@ -393,6 +393,15 @@ not resolved:
                 let m = app_api::bom::material_list(self.session.borrow().model());
                 Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
             }
+            "find_clashes" => {
+                let tolerance = args
+                    .get("tolerance")
+                    .and_then(Value::as_f64)
+                    .filter(|t| *t >= 0.0)
+                    .unwrap_or(app_api::clash::DEFAULT_TOLERANCE);
+                let r = app_api::clash::clashes(self.session.borrow().model(), tolerance);
+                Ok(text_result(app_api::clash::clash_text(&r, &f), json!(r)))
+            }
             "bar_schedule" => {
                 let session = self.session.borrow();
                 let m = session.model();
@@ -624,6 +633,11 @@ fn tool_defs(s: &Session) -> Value {
         { "name": "material_list", "title": "Material list",
           "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, formwork area by element type (m², m² per m³, with the measuring rule), reinforcement by diameter (cut lengths with anchorages, hooks and laps) and welded mesh, connection plates and bolts. No waste.",
           "inputSchema": { "type": "object", "properties": {} },
+          "annotations": ro },
+        { "name": "find_clashes", "title": "Clashes within the structure",
+          "description": "Pairs of elements whose solids share space when they should not: a brace through a beam, a member drawn twice, footings on top of each other. Each with its marks, volume in common (m³), mean depth and position (m) and level. Members that meet, slabs over their beams, members of a joint and parts of one component are not clashes. Roofs, plate elements and connections against each other are not looked at.",
+          "inputSchema": { "type": "object", "properties": {
+              "tolerance": { "type": "number", "minimum": 0, "description": "Overlaps no deeper than this are contacts (m, default 0.001)" } } },
           "annotations": ro },
         { "name": "bar_schedule", "title": "Bending schedule",
           "description": "The bending schedule of the concrete elements (RFC 0011): one mark per identical bar of the project (or per element), with its ISO 3766 shape code, dimensions A, B… (m), diameter, grade, count, cut length, mass and the elements it goes in; the steel by grade and diameter with the stock bars to buy; and the anchorages and laps the bars cannot make. Use it to answer how much steel there is or which bars cannot anchor.",
@@ -1074,5 +1088,37 @@ mod tests {
         );
         let areas = &r["result"]["structuredContent"]["formwork"];
         assert!(areas["total"].as_f64().unwrap() > 60.0, "{areas}");
+    }
+
+    /// Agents read the clashes with their marks.
+    #[test]
+    fn clashes_for_agents() {
+        let mut s = server();
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        // a brace through the middle of B1
+        cmds.push(
+            serde_json::from_value(json!({
+                "op": "create_member", "kind": "brace", "start": [2.5, -1, 2.95],
+                "end": [2.5, 1, 2.95], "material": "C30",
+                "section": { "type": "rectangular", "b": 0.1, "h": 0.1 }, "name": "D1"
+            }))
+            .unwrap(),
+        );
+        s.session
+            .execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let r = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "find_clashes", "arguments": {} }),
+        );
+        let r = &r["result"]["structuredContent"];
+        let clash = r["clashes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["labels"] == json!(["B1", "D1"]));
+        assert!(clash.is_some(), "{r}");
     }
 }

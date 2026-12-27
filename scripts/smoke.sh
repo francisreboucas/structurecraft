@@ -159,6 +159,7 @@ grep -q "kg/m³" "$OUT/bom.txt"
 grep -q "m²/m³" "$OUT/bom.txt"
 "$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"
 grep -q '"plates"' "$OUT/bom.json"
+"$STCAD" clash "$OUT/slab-br-abnt.stcad" --fail-on-error
 
 # Another region's code is refused, not silently used.
 if "$STCAD" check "$OUT/eu.stcad" --code nbr8800 2>/dev/null; then

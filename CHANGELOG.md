@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Elastic buckling of cold-formed sections ([RFC 0020](docs/rfcs/0020-cold-formed-members.md), phase 1).** The new crate `cold-formed`, the module of ABNT NBR 14762:2010 and ABNT NBR 6355:2012, starts with the local and distortional buckling loads of channels and lipped channels in compression and in bending about both axes, by the finite strip method, for the checks to NBR 14762 to come. A mode that the section has but whose minimum the curve does not show is reported, never left out. It is compared with the original CUFSM in 480 cases. No command uses it yet. Releases include `THIRD-PARTY-LICENSES.md`, with the notices of CUFSM and `cufsm-rs`.
 - **Section properties of cold-formed channels (RFC 0020, phase 2).** `cold-formed` computes the area, inertias, elastic moduli, torsion and warping constants and shear centre of U and Ue sections from their dimensions, with rounded corners, as defined in NBR 6355:2012. No command uses it yet.
 
+### Fixed
+
+- **Foundations take the whole reaction of the support.** Footings, strip footings and pile caps were checked with the forces of the column alone, so a brace ending at the column base, which is where the wind goes in a braced frame, never reached them. The frame solver now gives the reaction of every support and the checks use it (#71).
+- **Footings in uplift fail.** A new check compares the pull of the structure with the weight of the footing or strip footing, under the service and the ultimate combinations. Soil on top of the footing and sliding are not considered, and a note says so. A pile that ends up in tension is reported as not covered (#72).
+- **Footing eccentricity at the underside.** It is now (M + V·h)/(N + G), with the footing's weight and the moment of the base shear over its height, in the bearing check and in the ultimate net pressure; pile caps take V·h too. When the resultant falls outside the base, the footing fails an overturning check instead of showing a pressure on a sliver of soil. The ultimate checks look at every combination, not only the one with the largest axial force (#73).
+
 ## [0.4.0] - 2026-12-19
 
 ### Added

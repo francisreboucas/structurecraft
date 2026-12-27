@@ -1167,6 +1167,20 @@ pub struct AnalysisResults {
     /// Joint displacements per combination (frame solver), for deformed shapes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<NodeResult>,
+    /// Reaction of every support per combination (frame solver).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<SupportReaction>,
+}
+
+/// What the ground gives to the structure at a support in a combination: every member that meets
+/// there (columns, braces, slab strips) and the loads on the joint itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SupportReaction {
+    pub combination: String,
+    pub limit_state: LimitState,
+    pub position: Point3,
+    /// Forces (N) and moments (N·m) about the global axes, acting on the structure.
+    pub f: [f64; 6],
 }
 
 /// Displacement of a joint in a combination: translations (m) and rotations (rad), global.
@@ -1180,6 +1194,36 @@ pub struct NodeResult {
 impl AnalysisResults {
     pub fn for_element(&self, id: Id) -> impl Iterator<Item = &MemberResult> {
         self.members.iter().filter(move |r| r.element == id)
+    }
+
+    /// The results of a column with the reaction of its support as the first station, for the
+    /// foundation under it: the reaction has the forces of the braces that meet the base, which
+    /// the column's own do not. Axial force along the vertical, shears and moments about the
+    /// column's section axes, with the signs of [`Station`]. Unchanged when the base is not a
+    /// support or the solver gives no reactions.
+    pub fn at_base(&self, column: &Element, tol: &Tolerance) -> Vec<MemberResult> {
+        let base = column.axis().map(|a| a.lower());
+        let there: HashMap<&str, &[f64; 6]> = self
+            .reactions
+            .iter()
+            .filter(|r| base.is_some_and(|b| r.position.approx_eq(&b, tol)))
+            .map(|r| (r.combination.as_str(), &r.f))
+            .collect();
+        let axes = frame3d::local_axes([0.0; 3], [0.0, 0.0, 1.0], column.rotation());
+        let turn = |v: &[f64]| axes.map(|a| a[0] * v[0] + a[1] * v[1] + a[2] * v[2]);
+        self.for_element(column.id)
+            .cloned()
+            .map(|mut m| {
+                if let (Some(f), Some(st)) =
+                    (there.get(m.combination.as_str()), m.stations.first_mut())
+                {
+                    let (p, c) = (turn(&f[..3]), turn(&f[3..]));
+                    (st.n, st.vy, st.vz) = (p[0], p[1], p[2]);
+                    (st.t, st.my, st.mz) = (-c[0], -c[1], -c[2]);
+                }
+                m
+            })
+            .collect()
     }
 }
 
@@ -1564,6 +1608,7 @@ impl Solver for SimpleSpanSolver {
             members,
             warnings,
             nodes: vec![],
+            reactions: vec![],
         }
     }
 }

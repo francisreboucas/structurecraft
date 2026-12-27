@@ -1,7 +1,10 @@
 //! Isolated footings under columns: soil bearing on the effective area (Meyerhof) under the
 //! service combinations, flexure per metre in X and Y at the column faces and punching shear at
-//! each code's control perimeter, with the soil reaction inside it deducted. Forces come from the
-//! base of the supported column (the column whose lower end is at the footing's position).
+//! each code's control perimeter, with the soil reaction inside it deducted. Forces are the
+//! reaction of the support under the column (the column whose lower end is at the footing's
+//! position, with the braces that meet there), taken to the underside of the footing: the base
+//! shear acts over its height and its weight joins the axial force. A footing pulled up by more
+//! than its weight, or whose resultant leaves its base, fails a check of its own.
 //! Design data in `concrete.footing`: allowable soil pressure, bars per direction and cover.
 
 use analysis_engine::MemberResult;
@@ -11,10 +14,13 @@ use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
 use crate::slab::BarLayer;
+use crate::strip_footing::service_state;
 use crate::{aci318, ec2, is456, material};
 
 pub const EXT_KEY: &str = "concrete.footing";
 pub(crate) const CONCRETE_WEIGHT: f64 = 25e3;
+const ECC_X: &str = "(M + V·H)/(N + γg·G) along X";
+const ECC_Y: &str = "(M + V·H)/(N + γg·G) along Y";
 
 pub(crate) fn default_cover() -> f64 {
     0.05
@@ -67,6 +73,91 @@ pub(crate) fn base(r: &MemberResult) -> (f64, f64, f64) {
     match r.stations.first() {
         Some(st) => (st.n, st.mz, st.my),
         None => (r.n, r.m_pos.abs().max(r.m_neg.abs()), r.m_minor),
+    }
+}
+
+/// [`base`] at the underside of a foundation of height `h` below the column's base: the base
+/// shear adds its moment over the height (the column's own diagrams, extrapolated).
+pub(crate) fn base_under(r: &MemberResult, h: f64) -> (f64, f64, f64) {
+    let (n, mz, my) = base(r);
+    match r.stations.first() {
+        Some(st) => (n, mz - st.vy * h, my + st.vz * h),
+        None => (n, mz, my),
+    }
+}
+
+/// The factor of the foundation's weight at the ULS where it helps (holds down an uplift,
+/// brings the resultant back to the centre).
+pub(crate) fn gamma_g_favourable(f: Family) -> f64 {
+    match f {
+        Family::Nbr6118 | Family::Ec2 => 1.0,
+        Family::Aci318 | Family::Is456 => 0.9,
+    }
+}
+
+/// Uplift of a foundation of weight `weight`: the largest pull of the structure (`loads`:
+/// combination, limit state and axial force, compression positive) against the weight, under
+/// the `service` combinations and the ultimate ones. None when nothing pulls.
+pub(crate) fn uplift<'a>(
+    f: Family,
+    code: &str,
+    ctx: &CheckContext,
+    loads: impl Iterator<Item = (&'a str, LimitState, f64)>,
+    service: LimitState,
+    weight: f64,
+    foundation: &Element,
+) -> Option<CheckResult> {
+    let factor = |ls| match ls {
+        LimitState::Uls => gamma_g_favourable(f),
+        _ => 1.0,
+    };
+    let (comb, ls, n) = loads
+        .filter(|(_, ls, n)| (*ls == service || *ls == LimitState::Uls) && *n < -1e-6)
+        .max_by(|a, b| (-a.2 / factor(a.1)).total_cmp(&(-b.2 / factor(b.1))))?;
+    let k = factor(ls);
+    Some(
+        ctx.result(
+            code,
+            "equilibrium",
+            "check.footing_uplift",
+            comb,
+            Quantity::Force,
+            -n,
+            k * weight,
+            &["note.footing_weight_only"],
+        )
+        .with_steps(vec![
+            S::q("N", "step.n_sd", "compression +", n, Quantity::Force),
+            S::q(
+                "G",
+                "step.footing_weight",
+                "γc·volume",
+                weight,
+                Quantity::Force,
+            ),
+            S::number("γg", "step.gamma_g_favourable", "", k, 2),
+            S::q("γg·G", "step.holding_down", "", k * weight, Quantity::Force),
+        ])
+        .on(foundation),
+    )
+}
+
+/// The forces at the underside of a footing in a combination.
+struct Under<'a> {
+    r: &'a MemberResult,
+    /// Column load and the weight counted with it.
+    n: f64,
+    g: f64,
+    ex: f64,
+    ey: f64,
+    /// Effective area B′·L′; none when nothing presses on the soil or the resultant falls
+    /// outside the base.
+    area: Option<f64>,
+}
+
+impl Under<'_> {
+    fn total(&self) -> f64 {
+        self.n + self.g
     }
 }
 
@@ -350,51 +441,118 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
         ctx.props.section.depth,
         ctx.props.section.width,
     );
-    let ecc = |r: &MemberResult| {
-        let (n, mz, my) = base(r);
-        let n = n.max(1e-9);
-        (
-            (mz / n * s).abs() + (my / n * co).abs(),
-            (mz / n * co).abs() + (my / n * s).abs(),
-        )
-    };
     let weight = CONCRETE_WEIGHT * b * l * h;
     let mut out = vec![];
-    // soil: service combinations, effective area
-    let soil = |r: &MemberResult| {
-        let (n, _, _) = base(r);
-        let (ex, ey) = ecc(r);
-        let (bx, ly) = ((b - 2.0 * ex).max(1e-6), (l - 2.0 * ey).max(1e-6));
-        ((n + weight) / (bx * ly), ex, ey, bx, ly, n)
-    };
     // characteristic (rare) service combinations; the serviceability ones when there are none
-    let service = if ctx
-        .results
-        .iter()
-        .any(|r| r.limit_state == LimitState::Characteristic)
-    {
-        LimitState::Characteristic
-    } else {
-        LimitState::Sls
+    let service = service_state(std::iter::once(ctx));
+    let under = |r: &'_ MemberResult, g: f64| -> (f64, f64, Option<f64>) {
+        let (n, mz, my) = base_under(r, h);
+        let nt = n + g;
+        if nt <= 0.0 {
+            return (0.0, 0.0, None);
+        }
+        let ex = (mz / nt * s).abs() + (my / nt * co).abs();
+        let ey = (mz / nt * co).abs() + (my / nt * s).abs();
+        let inside = 2.0 * ex <= b && 2.0 * ey <= l;
+        let area = (b - 2.0 * ex).max(1e-6) * (l - 2.0 * ey).max(1e-6);
+        (ex, ey, inside.then_some(area))
     };
-    if let Some(r) = ctx
-        .results
+    let of = |ls: LimitState, g: f64| -> Vec<Under> {
+        ctx.results
+            .iter()
+            .copied()
+            .filter(|r| r.limit_state == ls)
+            .map(|r| {
+                let (ex, ey, area) = under(r, g);
+                Under {
+                    r,
+                    n: base(r).0,
+                    g,
+                    ex,
+                    ey,
+                    area,
+                }
+            })
+            .collect()
+    };
+    let in_service = of(service, weight);
+    // the footing's weight spreads the load at the ULS too: taken where it helps, which gives
+    // the larger net pressure
+    let ultimate = of(LimitState::Uls, gamma_g_favourable(f) * weight);
+    // with springs from the subgrade modulus (RFC 0004), a footing that lifts off under some
+    // service combination is stiffer in the analysis than in reality
+    let lifts_off = des.subgrade_modulus.is_some()
+        && in_service
+            .iter()
+            .any(|u| u.total() <= 0.0 || u.ex > b / 6.0 || u.ey > l / 6.0);
+
+    // ---- equilibrium: uplift, and a resultant outside the base
+    out.extend(uplift(
+        f,
+        code,
+        ctx,
+        ctx.results
+            .iter()
+            .map(|r| (r.combination.as_str(), r.limit_state, base(r).0)),
+        service,
+        weight,
+        footing,
+    ));
+    let reach = |u: &Under| (2.0 * u.ex / b).max(2.0 * u.ey / l);
+    if let Some(u) = in_service
         .iter()
-        .filter(|r| r.limit_state == service)
-        .max_by(|a, b| soil(a).0.total_cmp(&soil(b).0))
+        .chain(&ultimate)
+        .filter(|u| u.total() > 0.0 && u.area.is_none())
+        .max_by(|a, b| reach(a).total_cmp(&reach(b)))
     {
-        let (sigma, ex, ey, bx, ly, n) = soil(r);
-        // with springs from the subgrade modulus (RFC 0004), a footing that lifts off under some
-        // service combination is stiffer in the analysis than in reality
-        let lifts_off = des.subgrade_modulus.is_some()
-            && ctx
-                .results
-                .iter()
-                .filter(|r| r.limit_state == service)
-                .any(|r| {
-                    let (ex, ey) = ecc(r);
-                    ex > b / 6.0 || ey > l / 6.0
-                });
+        let (e, half) = if u.ex / b >= u.ey / l {
+            (u.ex, b / 2.0)
+        } else {
+            (u.ey, l / 2.0)
+        };
+        let mut notes = vec!["note.footing_weight_only"];
+        if lifts_off {
+            notes.push("note.springs_lift_off");
+        }
+        out.push(
+            ctx.result(
+                code,
+                "equilibrium",
+                "check.footing_overturning",
+                &u.r.combination,
+                Quantity::SectionLength,
+                e,
+                half,
+                &notes,
+            )
+            .with_steps(vec![
+                S::q("N", "step.n_sd", "", u.n, Quantity::Force),
+                S::q("γg·G", "step.footing_weight", "", u.g, Quantity::Force),
+                S::q(
+                    "ex",
+                    "step.eccentricity",
+                    ECC_X,
+                    u.ex,
+                    Quantity::SectionLength,
+                ),
+                S::q(
+                    "ey",
+                    "step.eccentricity",
+                    ECC_Y,
+                    u.ey,
+                    Quantity::SectionLength,
+                ),
+            ])
+            .on(footing),
+        );
+    }
+
+    // ---- soil: service combinations, effective area
+    if let Some((u, area, sigma)) = in_service
+        .iter()
+        .filter_map(|u| u.area.map(|a| (u, a, u.total() / a)))
+        .max_by(|a, b| a.2.total_cmp(&b.2))
+    {
         let mut notes = vec!["note.soil_meyerhof"];
         if lifts_off {
             notes.push("note.springs_lift_off");
@@ -404,14 +562,14 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
                 code,
                 "Meyerhof (effective area)",
                 "check.soil_bearing",
-                &r.combination,
+                &u.r.combination,
                 Quantity::Stress,
                 sigma,
                 des.soil_pressure,
                 &notes,
             )
             .with_steps(vec![
-                S::q("N", "step.n_sd", "service", n, Quantity::Force),
+                S::q("N", "step.n_sd", "service", u.n, Quantity::Force),
                 S::q(
                     "G",
                     "step.footing_weight",
@@ -422,22 +580,22 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
                 S::q(
                     "ex",
                     "step.eccentricity",
-                    "M/N along X",
-                    ex,
+                    ECC_X,
+                    u.ex,
                     Quantity::SectionLength,
                 ),
                 S::q(
                     "ey",
                     "step.eccentricity",
-                    "M/N along Y",
-                    ey,
+                    ECC_Y,
+                    u.ey,
                     Quantity::SectionLength,
                 ),
                 S::q(
                     "B′·L′",
                     "step.area",
                     "(B − 2ex)·(L − 2ey)",
-                    bx * ly,
+                    area,
                     Quantity::Area,
                 ),
                 S::q(
@@ -458,21 +616,17 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
             .on(footing),
         );
     }
-    // ULS: net pressure (the footing's own weight does not bend it)
-    let Some(r) = ctx
-        .results
+
+    // ---- ULS: net pressure (the footing's own weight does not bend it)
+    let net: Vec<(&Under, f64)> = ultimate
         .iter()
-        .filter(|r| r.limit_state == LimitState::Uls)
-        .max_by(|a, b| base(a).0.total_cmp(&base(b).0))
-    else {
+        .filter_map(|u| u.area.map(|a| (u, u.total() / a - u.g / (b * l))))
+        .filter(|(_, q)| *q > 0.0)
+        .collect();
+    let Some(&(u, q)) = net.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
         return out;
     };
-    let (nu, _, _) = base(r);
-    if nu <= 0.0 {
-        return out;
-    }
-    let (ex, ey) = ecc(r);
-    let q = nu / ((b - 2.0 * ex).max(1e-6) * (l - 2.0 * ey).max(1e-6));
+    let r = u.r;
     let dia_x = des.bars_x.map_or(0.0125, |l| l.diameter);
     let dia_y = des.bars_y.map_or(0.0125, |l| l.diameter);
     let dx = h - des.cover - dia_x / 2.0;
@@ -494,7 +648,27 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
         rho.push(as_ / d);
         let (m_rd, rec) = strength(f, d, as_, fck, fyk);
         let mut steps = vec![
-            S::q("qu", "step.pressure", "Nu/(B′·L′)", q, Quantity::Stress),
+            S::q(
+                "ex",
+                "step.eccentricity",
+                ECC_X,
+                u.ex,
+                Quantity::SectionLength,
+            ),
+            S::q(
+                "ey",
+                "step.eccentricity",
+                ECC_Y,
+                u.ey,
+                Quantity::SectionLength,
+            ),
+            S::q(
+                "qu",
+                "step.pressure",
+                "(Nu + γg·G)/(B′·L′) − γg·G/(B·L)",
+                q,
+                Quantity::Stress,
+            ),
             S::q(
                 "a",
                 "step.projection",
@@ -523,24 +697,34 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
             .on(footing),
         );
     }
-    let p = Punch {
-        cx,
-        cy,
-        d: (dx + dy) / 2.0,
-        rho: (rho[0] * rho[1]).sqrt(),
-        q,
-        n: nu,
-        fck,
+    let d = (dx + dy) / 2.0;
+    let Some((u, (demand, cap, clause, mut steps))) = net
+        .iter()
+        .filter(|(u, _)| u.n > 0.0)
+        .map(|&(u, q)| {
+            let p = Punch {
+                cx,
+                cy,
+                d,
+                rho: (rho[0] * rho[1]).sqrt(),
+                q,
+                n: u.n,
+                fck,
+            };
+            (u, punching(f, &p))
+        })
+        .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
+    else {
+        return out;
     };
-    let (demand, cap, clause, mut steps) = punching(f, &p);
-    steps.insert(0, S::q("N", "step.n_sd", "", nu, Quantity::Force));
+    steps.insert(0, S::q("N", "step.n_sd", "", u.n, Quantity::Force));
     steps.insert(
         1,
         S::q(
             "d",
             "step.effective_depth",
             "(dx + dy)/2",
-            p.d,
+            d,
             Quantity::SectionLength,
         ),
     );
@@ -549,7 +733,7 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
             code,
             clause,
             "check.punching",
-            &r.combination,
+            &u.r.combination,
             Quantity::Stress,
             demand,
             cap,

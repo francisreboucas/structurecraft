@@ -10,7 +10,9 @@
 //!   and Y across the column's centre lines against `bars_x`/`bars_y` (per metre, spread over
 //!   the cap's width), and the strut stresses at the column (CCC node) and at the piles (CCT).
 //!
-//! Forces come from the base of the column on the cap.
+//! Forces are the reaction of the support under the column (with the braces that meet there),
+//! with the moment of the base shear over the cap's height. A pile that ends up in tension is
+//! reported as not covered.
 
 use analysis_engine::MemberResult;
 use core_bim::{Element, ElementKind, LimitState};
@@ -18,7 +20,9 @@ use design_codes::{CheckContext, CheckResult, CheckStep as S};
 use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
-use crate::footing::{CONCRETE_WEIGHT, Family, base, column_plan, default_cover};
+use crate::footing::{
+    CONCRETE_WEIGHT, Family, base, base_under, column_plan, default_cover, gamma_g_favourable,
+};
 use crate::slab::BarLayer;
 use crate::strip_footing::service_state;
 use crate::{ec2, material};
@@ -233,7 +237,7 @@ pub fn check(
         ctx.props.section.width,
     );
     let ecc = |r: &MemberResult| {
-        let (n, mz, my) = base(r);
+        let (n, mz, my) = base_under(r, h);
         let n = n.abs().max(1e-9);
         (
             (mz / n * s).abs() + (my / n * co).abs(),
@@ -286,14 +290,14 @@ pub fn check(
                     S::q(
                         "ex",
                         "step.eccentricity",
-                        "M/N along X",
+                        "(M + V·H)/N along X",
                         ex,
                         Quantity::SectionLength,
                     ),
                     S::q(
                         "ey",
                         "step.eccentricity",
-                        "M/N along Y",
+                        "(M + V·H)/N along Y",
                         ey,
                         Quantity::SectionLength,
                     ),
@@ -314,6 +318,41 @@ pub fn check(
                 ])
                 .on(pile),
             );
+        }
+    }
+
+    // ---- piles in tension under some combination: no check covers them
+    for (i, pile) in piles.iter().enumerate() {
+        let least = ctx
+            .results
+            .iter()
+            .filter_map(|r| {
+                let g = match r.limit_state {
+                    LimitState::Uls => gamma_g_favourable(f),
+                    ls if ls == service => 1.0,
+                    _ => return None,
+                } * weight;
+                let mean = (base(r).0 + g) / at.len() as f64;
+                // the moments with the sign that lifts the pile
+                let least = 2.0 * mean - pile_loads(r, ecc(r), &at, g)[i];
+                Some((r, least))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((r, load)) = least
+            && load < -1e-6
+        {
+            let mut res = ctx
+                .not_covered(code, "note.pile_tension")
+                .with_steps(vec![S::q(
+                    "Ri",
+                    "step.pile_load",
+                    "(N + γg·G)/n − N·ex·|xi|/Σx² − N·ey·|yi|/Σy²",
+                    load,
+                    Quantity::Force,
+                )])
+                .on(pile);
+            res.combination = r.combination.clone();
+            out.push(res);
         }
     }
 

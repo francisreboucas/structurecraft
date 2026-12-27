@@ -686,6 +686,15 @@ pub enum Command {
         #[serde(default)]
         name: Option<String>,
     },
+    /// Changes a connection in place, keeping its id and mark (RFC 0019 §1.5). `params` is
+    /// merged into the stored ones as a JSON Merge Patch (RFC 7396): objects field by field,
+    /// `null` removes an optional value. A number fixes a value; `"auto"` makes a size follow
+    /// the supported member again, e.g. `{"bolts": {"rows": 4}, "plate_thickness": "auto"}`.
+    /// The template cannot change.
+    SetConnection {
+        connection: String,
+        params: serde_json::Value,
+    },
     /// An isolated footing (B along X, L along Y, height H; m) under a column, centred on its
     /// base. `soil_pressure` is the allowable soil pressure under service loads (Pa); bars and
     /// cover go in the extension `concrete.footing`.
@@ -978,6 +987,7 @@ impl Command {
             Command::DeleteVariable { .. } => "delete_variable",
             Command::GenerateSheets { .. } => "generate_sheets",
             Command::CreateConnection { .. } => "create_connection",
+            Command::SetConnection { .. } => "set_connection",
             Command::CreateSlab { .. } => "create_slab",
             Command::CreateFooting { .. } => "create_footing",
             Command::CreateWall { .. } => "create_wall",
@@ -1419,6 +1429,19 @@ pub const COMMANDS: &[CommandSpec] = &[
             "espessura da chapa",
             "thickness",
             "plate thickness",
+        ],
+    },
+    CommandSpec {
+        id: "set_connection",
+        title_key: "cmd.set_connection",
+        mutating: true,
+        aliases: &[
+            "editar ligação",
+            "parafusos",
+            "automático",
+            "edit connection",
+            "bolts",
+            "auto",
         ],
     },
     CommandSpec {

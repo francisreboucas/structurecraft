@@ -10,6 +10,7 @@ pub mod bench;
 pub mod building;
 pub mod command;
 pub mod components;
+pub mod connection_auto;
 pub mod detailing;
 pub mod error;
 pub mod ifc_import;

@@ -34,12 +34,8 @@ pub(crate) struct ComponentsState {
 /// What an Apply replaces.
 #[derive(Clone)]
 pub(crate) enum Editing {
-    /// A connection element, with the members it joins (as references) and its mark.
-    Connection {
-        id: Id,
-        members: Vec<String>,
-        name: Option<String>,
-    },
+    /// A connection element, changed in place by `set_connection` (RFC 0019 §1.5).
+    Connection { id: Id },
     /// A component, by its mark.
     Component(String),
 }
@@ -1135,18 +1131,20 @@ impl StructureApp {
         // editing a connection keeps its members; a component keeps its picks unless new
         // ones are selected
         match &tool.editing {
-            Some(Editing::Connection { id, members, name }) => {
+            Some(Editing::Connection { id }) => {
                 let mut spec = tool.spec.clone();
                 spec["at"] = serde_json::to_value(tool.at).unwrap_or_default();
-                let material = m.elements.get(id).map(|e| e.material.grade.clone());
-                cmds.push(Command::DeleteElement {
-                    element: id.to_string(),
-                });
-                cmds.push(Command::CreateConnection {
-                    members: members.clone(),
-                    material: material.unwrap_or_else(|| "A36".into()),
-                    spec,
-                    name: name.clone(),
+                // only what the editor changed: the values typed over become fixed, the
+                // automatic ones keep following the beam (RFC 0019)
+                let Some(ElementKind::Connection { params, .. }) =
+                    m.elements.get(id).map(|e| &e.kind)
+                else {
+                    return;
+                };
+                let before = serde_json::Value::Object(params.clone().into_iter().collect());
+                cmds.push(Command::SetConnection {
+                    connection: id.to_string(),
+                    params: app_api::connection_auto::diff(&before, &spec),
                 });
             }
             Some(Editing::Component(name)) => {
@@ -1331,10 +1329,7 @@ impl StructureApp {
             });
             return;
         }
-        let ElementKind::Connection {
-            members, params, ..
-        } = &e.kind
-        else {
+        let ElementKind::Connection { params, .. } = &e.kind else {
             return;
         };
         let Ok(spec) = ConnectionSpec::from_params(params) else {
@@ -1364,16 +1359,7 @@ impl StructureApp {
                 )
                 .clicked()
             {
-                let members = members.iter().map(|id| id.to_string()).collect();
-                self.start_component(
-                    it,
-                    Some(value),
-                    Some(Editing::Connection {
-                        id: e.id,
-                        members,
-                        name: e.name.clone(),
-                    }),
-                );
+                self.start_component(it, Some(value), Some(Editing::Connection { id: e.id }));
             }
         }
     }
@@ -1580,7 +1566,15 @@ fn is_plate(key: &str) -> bool {
 fn hidden(key: &str) -> bool {
     matches!(
         key,
-        "template" | "component" | "at" | "columns" | "supports" | "start" | "end" | "type"
+        "template"
+            | "component"
+            | "at"
+            | "auto"
+            | "columns"
+            | "supports"
+            | "start"
+            | "end"
+            | "type"
     )
 }
 
@@ -1634,6 +1628,13 @@ fn params_editor(
             },
         );
     }
+    // the values that follow the beam (RFC 0019), tagged in their rows
+    let mut tags = AutoTags {
+        allowed: app_api::steel_domain::connection::ConnectionTemplate::auto_paths_for(
+            item.creates,
+        ),
+        on: app_api::connection_auto::listed(&serde_json::Value::Object(obj.clone())),
+    };
     let mut groups = vec![];
     category(
         ui,
@@ -1650,7 +1651,7 @@ fn params_editor(
                     groups.push(k.clone());
                     continue;
                 }
-                value_row(ui, l, ws, k, v);
+                tags.row(ui, l, ws, k, k, v);
             }
         },
     );
@@ -1665,19 +1666,33 @@ fn params_editor(
                         inner.push(k.clone());
                         continue;
                     }
-                    value_row(ui, l, ws, k, v);
+                    tags.row(ui, l, ws, k, &format!("{g}.{k}"), v);
                 }
                 for k in inner {
                     if let Some(o2) = o.get_mut(&k).and_then(|x| x.as_object_mut()) {
                         for (k2, v2) in o2.iter_mut() {
                             if !hidden(k2) {
-                                value_row(ui, l, ws, k2, v2);
+                                tags.row(ui, l, ws, k2, &format!("{g}.{k}.{k2}"), v2);
                             }
                         }
                     }
                 }
             }
         });
+    }
+    if !tags.allowed.is_empty() {
+        if tags.on.is_empty() {
+            obj.remove("auto");
+        } else {
+            let list = tags
+                .allowed
+                .iter()
+                .filter(|p| tags.on.iter().any(|o| o == *p));
+            obj.insert(
+                "auto".into(),
+                list.map(|p| serde_json::Value::from(*p)).collect(),
+            );
+        }
     }
 }
 
@@ -1820,16 +1835,79 @@ fn plugin_params_editor(
 }
 
 /// One parameter row.
+/// The automatic values of the connection being edited (RFC 0019): the paths its template
+/// lets follow the beam, and those that do.
+struct AutoTags {
+    allowed: &'static [&'static str],
+    on: Vec<String>,
+}
+
+impl AutoTags {
+    /// A parameter row; at a path that may be automatic, with its tag or its reset button.
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        l: Locale,
+        ws: &'static app_api::workspace::Workspace,
+        key: &str,
+        path: &str,
+        v: &mut serde_json::Value,
+    ) {
+        if !self.allowed.contains(&path) {
+            return value_row(ui, l, ws, key, v, None);
+        }
+        let mut on = self.on.iter().any(|p| p == path);
+        value_row(ui, l, ws, key, v, Some(&mut on));
+        self.on.retain(|p| p != path);
+        if on {
+            self.on.push(path.to_string());
+        }
+    }
+}
+
+/// One parameter: its label and its field. With `auto`, the value may follow the beam: an
+/// "auto" tag while it does (typing a value fixes it), a button that returns it otherwise.
 fn value_row(
     ui: &mut Ui,
     l: Locale,
     ws: &'static app_api::workspace::Workspace,
     key: &str,
     v: &mut serde_json::Value,
+    auto: Option<&mut bool>,
+) {
+    label(ui, &param_label(l, key));
+    let tag = crate::theme::space::FIELD + 8.0;
+    let w = value_width(ui) - if auto.is_some() { tag } else { 0.0 };
+    ui.horizontal(|ui| {
+        let before = v.clone();
+        value_field(ui, l, ws, key, v, w);
+        let Some(on) = auto else { return };
+        if *v != before {
+            *on = false;
+        }
+        if *on {
+            ui.label(RichText::new(tr(l, "comp.ui.auto")).weak().small())
+                .on_hover_text(tr(l, "comp.ui.auto_hint"));
+        } else if ui
+            .small_button("↺")
+            .on_hover_text(tr(l, "comp.ui.auto_reset"))
+            .clicked()
+        {
+            *on = true;
+        }
+    });
+    ui.end_row();
+}
+
+fn value_field(
+    ui: &mut Ui,
+    l: Locale,
+    ws: &'static app_api::workspace::Workspace,
+    key: &str,
+    v: &mut serde_json::Value,
+    w: f32,
 ) {
     use serde_json::Value as J;
-    label(ui, &param_label(l, key));
-    let w = value_width(ui);
     let h = crate::theme::space::FIELD;
     match v {
         J::Bool(b) => {
@@ -1990,7 +2068,6 @@ fn value_row(
             ui.label(RichText::new(section_text(v)).weak());
         }
     }
-    ui.end_row();
 }
 
 /// A section spec as its designation, for the parameter rows.

@@ -146,6 +146,10 @@ pub struct ElementView {
     pub section: Option<String>,
     pub length: Option<f64>,
     pub level: Option<String>,
+    /// A connection's parameters, with `auto` listing the values that follow the supported
+    /// member (RFC 0019).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2079,11 +2083,8 @@ impl Session {
                     .ok_or_else(|| format!("'{material}' is not a steel grade"))?;
                 // a catalog plate ("CH 25") gives the template its thickness
                 let mut spec = spec.clone();
-                let plates = crate::workspace::of(m).plates();
-                steel_domain::connection::apply_plate(&mut spec, plates)?;
-                let spec: ConnectionSpec = serde_json::from_value(spec)
-                    .map_err(|e| format!("invalid connection spec: {e}"))?;
-                spec.validate()?;
+                let ws = crate::workspace::of(m);
+                steel_domain::connection::apply_plate(&mut spec, ws.plates())?;
                 if members.is_empty() {
                     return Err("a connection needs its supported member".into());
                 }
@@ -2092,6 +2093,13 @@ impl Session {
                     .map(|r| el(r).map(|e| e.id))
                     .collect::<Result<Vec<_>, _>>()?;
                 let supported = el(&members[0])?;
+                // values left out or "auto" follow the supported member (RFC 0019)
+                let det = crate::components::Detailing::of_model(m);
+                crate::connection_auto::prepare(&mut spec, ws, &det)?;
+                crate::connection_auto::resolve(m, &supported, &mut spec)?;
+                let spec: ConnectionSpec = serde_json::from_value(spec)
+                    .map_err(|e| format!("invalid connection spec: {e}"))?;
+                spec.validate()?;
                 let Some(kind) = supported.member_kind() else {
                     return Err("the first member of a connection must be a member".into());
                 };
@@ -2167,6 +2175,71 @@ impl Session {
                         },
                         ext: Default::default(),
                     }),
+                }]
+            }
+            Command::SetConnection { connection, params } => {
+                use steel_domain::connection::ConnectionSpec;
+                let before = el(connection)?;
+                let ElementKind::Connection {
+                    members,
+                    params: stored,
+                    ..
+                } = &before.kind
+                else {
+                    return Err(format!("{} is not a connection", before.label()));
+                };
+                let old = serde_json::Value::Object(stored.clone().into_iter().collect());
+                let mut spec = crate::connection_auto::merge(&old, params)?;
+                let ws = crate::workspace::of(m);
+                steel_domain::connection::apply_plate(&mut spec, ws.plates())?;
+                let supported = members
+                    .first()
+                    .and_then(|id| m.elements.get(id))
+                    .ok_or("the connection has lost its supported member")?;
+                let det = crate::components::Detailing::of_model(m);
+                crate::connection_auto::prepare(&mut spec, ws, &det)?;
+                crate::connection_auto::resolve(m, supported, &mut spec)?;
+                let spec: ConnectionSpec = serde_json::from_value(spec)
+                    .map_err(|e| format!("invalid connection spec: {e}"))?;
+                spec.validate()?;
+                // moved to the other end: that end must be free
+                if let Some(axis) = supported.axis() {
+                    let (z0, z1) = (axis.start.z, axis.end.z);
+                    let here = spec.end(z0, z1);
+                    let taken = m.elements.values().find(|e| match &e.kind {
+                        ElementKind::Connection {
+                            members: ms,
+                            params: p,
+                            ..
+                        } => {
+                            e.id != before.id
+                                && ms.first() == Some(&supported.id)
+                                && ConnectionSpec::from_params(p)
+                                    .is_ok_and(|s| s.end(z0, z1) == here)
+                        }
+                        _ => false,
+                    });
+                    if let Some(other) = taken {
+                        return Err(format!(
+                            "{} already has a connection at that end ({})",
+                            supported.label(),
+                            other.label()
+                        ));
+                    }
+                }
+                let (template, fresh) = spec.to_params();
+                if &fresh == stored {
+                    return Ok(vec![]);
+                }
+                let mut after = before.clone();
+                after.kind = ElementKind::Connection {
+                    template,
+                    members: members.clone(),
+                    params: fresh,
+                };
+                vec![Op::Update {
+                    before: Entity::Element(before),
+                    after: Entity::Element(after),
                 }]
             }
             Command::CreateComponent { spec, name } => {
@@ -3304,10 +3377,16 @@ impl Session {
                 op: cmd.op_name().into(),
                 msg,
             };
-            let ops = Self::plan_command(&scratch, &cmd.normalized()).map_err(invalid)?;
+            let mut ops = Self::plan_command(&scratch, &cmd.normalized()).map_err(invalid)?;
             for op in &ops {
                 scratch.apply_op(op).map_err(|e| invalid(e.to_string()))?;
             }
+            // connections with automatic values follow the members the command changed
+            let follow = crate::connection_auto::refresh(&scratch, &ops);
+            for op in &follow {
+                scratch.apply_op(op).map_err(|e| invalid(e.to_string()))?;
+            }
+            ops.extend(follow);
             all.extend(ops);
         }
         Ok((all, scratch))
@@ -3756,6 +3835,7 @@ impl Session {
         let mut out = self.doc.model.validate(&self.tol);
         out.extend(env_missing_items(&self.doc.model));
         out.extend(self.bolt_issues());
+        out.extend(crate::connection_auto::fit_issues(&self.doc.model));
         let Some(series) = self.workspace().plates() else {
             return out;
         };
@@ -3882,6 +3962,10 @@ impl Session {
                     .level
                     .and_then(|l| m.levels.get(&l))
                     .map(|l| l.name.clone()),
+                params: match &e.kind {
+                    ElementKind::Connection { params, .. } => Some(params.clone()),
+                    _ => None,
+                },
             })
             .collect()
     }
@@ -5944,6 +6028,169 @@ mod tests {
             s.validate()
                 .iter()
                 .any(|i| i.entity == Some(ap3) && i.code == "issue.plate_grade_not_supplied")
+        );
+    }
+
+    /// RFC 0019: a connection created with its sizes left out follows its beam. An end plate
+    /// given only its template gets the bolts and plate of the beam; a deeper section gives it
+    /// more rows in the same transaction (undone together); values given are fixed and kept.
+    #[test]
+    fn automatic_connections_follow_their_beam() {
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
+        let conn = |members: &[&str], name: &str, spec: serde_json::Value| {
+            serde_json::from_value::<Command>(serde_json::json!({
+                "op": "create_connection", "members": members, "material": "A36",
+                "name": name, "spec": spec
+            }))
+            .unwrap()
+        };
+        cmds.push(conn(
+            &["SB1", "SC2"],
+            "EP",
+            serde_json::json!({"template": "end_plate", "at": "end"}),
+        ));
+        cmds.push(conn(
+            &["SB1", "SC1"],
+            "ST",
+            serde_json::json!({"template": "shear_tab", "at": "start",
+                "bolts": {"rows": 2, "pitch": "auto"}, "plate_height": "auto"}),
+        ));
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        let spec = |s: &Session, name: &str| {
+            let id = s.model().resolve(name).unwrap();
+            let ElementKind::Connection { params, .. } = &s.model().elements[&id].kind else {
+                panic!("a connection");
+            };
+            steel_domain::connection::ConnectionSpec::from_params(params).unwrap()
+        };
+        let rows = |s: &Session, name: &str| spec(s, name).template.bolts().unwrap().rows;
+        let ep = spec(&s, "EP");
+        assert!(ep.is_auto("bolts.rows") && ep.is_auto("plate_thickness"));
+        assert!(!ep.is_auto("bolts.cols"), "a choice is never automatic");
+        // the same sizes as the panel's preset for that beam
+        let det = crate::components::Detailing::of_model(s.model());
+        let sb1 = s.model().resolve("SB1").unwrap();
+        let sizes = crate::parts3d::sizes(&s.model().elements[&sb1]);
+        let lay = crate::components::layout(s.workspace(), &det, sizes, &Default::default());
+        let b = ep.template.bolts().unwrap();
+        assert_eq!(
+            (b.rows, b.cols, b.bolt.diameter),
+            (lay.rows, 2, lay.bolt.diameter)
+        );
+        assert_eq!(ep.template.plate_thickness(), lay.end_plate_thickness);
+        let st = spec(&s, "ST");
+        assert!(!st.is_auto("bolts.rows") && st.is_auto("bolts.pitch"));
+        assert_eq!(rows(&s, "ST"), 2);
+        // a W530 instead of the W250: more rows on the end plate, the tab keeps its two
+        let before = rows(&s, "EP");
+        let deeper: Command = serde_json::from_value(serde_json::json!({
+            "op": "set_section", "element": "SB1",
+            "section": {"type": "catalog", "designation": "W530x66"}}))
+        .unwrap();
+        s.execute(&[deeper], &h).unwrap();
+        let after = rows(&s, "EP");
+        assert!(after > before, "{before} → {after} rows");
+        assert_eq!(rows(&s, "ST"), 2);
+        let ElementKind::Connection { params, .. } =
+            &s.model().elements[&s.model().resolve("ST").unwrap()].kind
+        else {
+            unreachable!()
+        };
+        let tab = steel_domain::connection::ConnectionTemplate::from_params(params).unwrap();
+        let [_, _, h_tab] = tab.plate_size();
+        let pitch = tab.bolts().unwrap().pitch;
+        assert!(
+            h_tab > pitch,
+            "the automatic height fits the two fixed rows"
+        );
+        // one undo brings the beam and its connection back together
+        s.undo(&h).unwrap();
+        assert_eq!(rows(&s, "EP"), before);
+        // a spec cannot make a choice automatic
+        let bad = conn(
+            &["SB1", "SC2"],
+            "X",
+            serde_json::json!({"template": "end_plate", "auto": ["bolts.cols"]}),
+        );
+        assert!(s.execute(&[bad], &h).is_err());
+    }
+
+    /// RFC 0019 §1.4–1.5: `set_connection` changes a connection in place (same id): a number
+    /// fixes a value, `"auto"` returns it to the beam; fixed values that no longer fit the beam
+    /// are warned about; the template cannot change.
+    #[test]
+    fn connections_are_edited_in_place() {
+        let mut cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        cmds.retain(|c| !matches!(c, Command::CreateConnection { name: Some(n), .. } if n.starts_with("CN")));
+        let json = |v: serde_json::Value| serde_json::from_value::<Command>(v).unwrap();
+        cmds.push(json(serde_json::json!({"op": "create_connection",
+            "members": ["SB1", "SC2"], "material": "A36", "name": "EP",
+            "spec": {"template": "end_plate", "at": "end"}})));
+        cmds.push(json(serde_json::json!({"op": "create_connection",
+            "members": ["SB1", "SC1"], "material": "A36", "name": "ST",
+            "spec": {"template": "shear_tab", "at": "start"}})));
+        let mut s = Session::new_in("t", "pt-BR", "br-abnt");
+        let h = ExecContext::local_human(Origin::Cli, "t");
+        s.execute(&cmds, &h).unwrap();
+        let id = s.model().resolve("EP").unwrap();
+        let spec = |s: &Session, name: &str| {
+            let e = &s.model().elements[&s.model().resolve(name).unwrap()];
+            let ElementKind::Connection { params, .. } = &e.kind else {
+                panic!("a connection")
+            };
+            steel_domain::connection::ConnectionSpec::from_params(params).unwrap()
+        };
+        let set = |name: &str, params: serde_json::Value| {
+            json(
+                serde_json::json!({"op": "set_connection", "connection": name,
+                "params": params}),
+            )
+        };
+        let warned = |s: &Session, code: &str| s.validate().iter().any(|i| i.code == code);
+        let auto_rows = spec(&s, "EP").template.bolts().unwrap().rows;
+        assert!(!warned(&s, "issue.connection_bolts_outside_web"));
+        // six rows fixed: more than the W250's web takes
+        s.execute(&[set("EP", serde_json::json!({"bolts": {"rows": 6}}))], &h)
+            .unwrap();
+        assert_eq!(s.model().resolve("EP").unwrap(), id, "the same element");
+        let ep = spec(&s, "EP");
+        assert_eq!(ep.template.bolts().unwrap().rows, 6);
+        assert!(!ep.is_auto("bolts.rows") && ep.is_auto("bolts.pitch"));
+        assert_eq!(ep.template.bolts().unwrap().cols, 2, "the rest is kept");
+        assert!(warned(&s, "issue.connection_bolts_outside_web"));
+        // back to automatic: the beam's rows, no warning
+        s.execute(
+            &[set("EP", serde_json::json!({"bolts": {"rows": "auto"}}))],
+            &h,
+        )
+        .unwrap();
+        assert!(spec(&s, "EP").is_auto("bolts.rows"));
+        assert_eq!(spec(&s, "EP").template.bolts().unwrap().rows, auto_rows);
+        assert!(!warned(&s, "issue.connection_bolts_outside_web"));
+        // a tab thinner than the web
+        s.execute(
+            &[set("ST", serde_json::json!({"plate_thickness": 0.00476}))],
+            &h,
+        )
+        .unwrap();
+        assert!(warned(&s, "issue.connection_plate_thinner_than_web"));
+        // the template stays; an unknown connection and a member are refused
+        for bad in [
+            set("EP", serde_json::json!({"template": "shear_tab"})),
+            set("SB1", serde_json::json!({"bolts": {"rows": 3}})),
+            set("EP", serde_json::json!({"auto": ["bolts.cols"]})),
+        ] {
+            assert!(s.execute(&[bad], &h).is_err());
+        }
+        // the end it sits at is taken by the tab
+        assert!(
+            s.execute(&[set("EP", serde_json::json!({"at": "start"}))], &h)
+                .is_err()
         );
     }
 

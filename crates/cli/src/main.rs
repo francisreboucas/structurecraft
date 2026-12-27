@@ -593,6 +593,23 @@ enum ConnectionCmd {
     },
     /// Lists connections.
     Ls { file: PathBuf },
+    /// Shows a connection's values, marking those that follow the supported member (RFC 0019).
+    Show {
+        file: PathBuf,
+        /// Connection mark, UUID or prefix.
+        connection: String,
+    },
+    /// Changes a connection in place. `--params` is merged into its values (JSON Merge Patch):
+    /// a number fixes a value, "auto" makes it follow the beam again, e.g.
+    /// '{"bolts":{"rows":4},"plate_thickness":"auto"}' (SI units).
+    Set {
+        file: PathBuf,
+        connection: String,
+        #[arg(long)]
+        params: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1739,6 +1756,66 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             };
             run_commands(&mut s, &out, vec![cmd], "create connection", *dry_run)?;
         }
+        Cmd::Connection(ConnectionCmd::Set {
+            file,
+            connection,
+            params,
+            dry_run,
+        }) => {
+            let (mut s, out) = open(cli, file)?;
+            let params: serde_json::Value = serde_json::from_str(params)
+                .map_err(|e| ApiError::Other(format!("--params is not JSON: {e}")))?;
+            let cmd = Command::SetConnection {
+                connection: connection.clone(),
+                params,
+            };
+            run_commands(&mut s, &out, vec![cmd], "set connection", *dry_run)?;
+        }
+        Cmd::Connection(ConnectionCmd::Show { file, connection }) => {
+            let (s, out) = open(cli, file)?;
+            let m = s.model();
+            let id = m
+                .resolve(connection)
+                .map_err(|e| ApiError::Other(e.to_string()))?;
+            let e = &m.elements[&id];
+            let app_api::core_bim::ElementKind::Connection {
+                template,
+                members,
+                params,
+            } = &e.kind
+            else {
+                return Err(ApiError::Other(format!(
+                    "{} is not a connection",
+                    e.label()
+                )));
+            };
+            let value = serde_json::Value::Object(params.clone().into_iter().collect());
+            let auto = app_api::connection_auto::listed(&value);
+            let members: Vec<String> = members
+                .iter()
+                .map(|id| m.elements.get(id).map_or(id.short(), |x| x.label()))
+                .collect();
+            let doc = serde_json::json!({
+                "name": e.label(), "template": template, "material": e.material.grade,
+                "members": members, "params": value, "auto": auto,
+            });
+            out.print(&doc, || {
+                let mut leaves = vec![];
+                connection_leaves("", &value, &mut leaves);
+                let mut text = format!(
+                    "{} {} {} — {}\n",
+                    e.label(),
+                    template,
+                    e.material.grade,
+                    members.join(", ")
+                );
+                for (path, v) in leaves {
+                    let tag = if auto.contains(&path) { "  (auto)" } else { "" };
+                    text.push_str(&format!("  {path:<24} {v}{tag}\n"));
+                }
+                text
+            });
+        }
         Cmd::Connection(ConnectionCmd::Ls { file }) => {
             let (s, out) = open(cli, file)?;
             let m = s.model();
@@ -2860,6 +2937,27 @@ fn main() -> ExitCode {
         .expect("cannot start the CLI thread")
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The values of a connection's parameters by their dotted path (the `auto` list aside).
+fn connection_leaves(prefix: &str, v: &serde_json::Value, out: &mut Vec<(String, String)>) {
+    match v {
+        serde_json::Value::Object(o) => {
+            for (k, x) in o {
+                if prefix.is_empty() && k == "auto" {
+                    continue;
+                }
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
+                connection_leaves(&path, x, out);
+            }
+        }
+        serde_json::Value::String(s) => out.push((prefix.to_string(), s.clone())),
+        other => out.push((prefix.to_string(), other.to_string())),
+    }
 }
 
 #[cfg(test)]

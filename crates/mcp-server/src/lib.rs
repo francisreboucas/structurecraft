@@ -622,7 +622,7 @@ fn tool_defs(s: &Session) -> Value {
           "inputSchema": { "type": "object", "required": ["code"], "properties": {
               "code": { "type": "string", "enum": codes } } } },
         { "name": "material_list", "title": "Material list",
-          "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, reinforcement by diameter (cut lengths with anchorages, hooks and laps) and welded mesh, connection plates and bolts. No waste.",
+          "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, formwork area by element type (m², m² per m³, with the measuring rule), reinforcement by diameter (cut lengths with anchorages, hooks and laps) and welded mesh, connection plates and bolts. No waste.",
           "inputSchema": { "type": "object", "properties": {} },
           "annotations": ro },
         { "name": "bar_schedule", "title": "Bending schedule",
@@ -1056,5 +1056,23 @@ mod tests {
             .as_object()
             .unwrap();
         assert!(steel.keys().any(|k| k.starts_with("CA-50")), "{steel:?}");
+    }
+
+    /// Agents read the formwork areas.
+    #[test]
+    fn formwork_for_agents() {
+        let mut s = server();
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/slab-floor.json")).unwrap();
+        s.session
+            .execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let r = call(
+            &mut s,
+            "tools/call",
+            json!({ "name": "material_list", "arguments": {} }),
+        );
+        let areas = &r["result"]["structuredContent"]["formwork"];
+        assert!(areas["total"].as_f64().unwrap() > 60.0, "{areas}");
     }
 }

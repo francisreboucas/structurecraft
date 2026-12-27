@@ -240,6 +240,31 @@ fn materials_html(m: &crate::bom::MaterialList, t: &dyn Fn(&str) -> String) -> S
         }
         h += "</table>";
     }
+    if !m.formwork.lines.is_empty() || m.formwork.not_counted > 0 {
+        h += &format!(
+            "<h3>{}</h3><table><tr><th>{}</th><th>m²</th><th>m²/m³</th></tr>",
+            t("bom.formwork"),
+            t("bom.element")
+        );
+        for l in &m.formwork.lines {
+            h += &format!(
+                "<tr><td>{}</td><td>{:.2}</td><td>{:.2}</td></tr>",
+                t(&format!("bom.kind.{}", l.kind)),
+                l.area,
+                l.m2_per_m3
+            );
+        }
+        h += &format!(
+            "<tr><td><b>{}</b></td><td>{:.2}</td><td>{:.2}</td></tr></table><p class=\"muted\">{}</p>",
+            t("bom.formwork_total"),
+            m.formwork.total,
+            m.formwork.m2_per_m3,
+            t("bom.formwork_rule")
+        );
+        if let Some(x) = crate::bom::formwork_left_out(&m.formwork, t) {
+            h += &format!("<p class=\"muted\">{x}</p>");
+        }
+    }
     if !m.rebar.is_empty() {
         h += &format!(
             "<h3>{}</h3><table><tr><th>ϕ (mm)</th><th>L (m)</th><th>kg</th></tr>",

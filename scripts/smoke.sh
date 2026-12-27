@@ -156,6 +156,7 @@ for el in SB1 CN1 BP1; do
 done
 "$STCAD" bom "$OUT/slab-br-abnt.stcad" | tee "$OUT/bom.txt"
 grep -q "kg/m³" "$OUT/bom.txt"
+grep -q "m²/m³" "$OUT/bom.txt"
 "$STCAD" --json bom "$OUT/br-abnt.stcad" > "$OUT/bom.json"
 grep -q '"plates"' "$OUT/bom.json"
 

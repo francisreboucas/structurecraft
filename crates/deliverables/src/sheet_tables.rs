@@ -131,6 +131,13 @@ fn materials(model: &Model, f: &Formatter) -> Data {
         let r = [l.class.clone(), kind, none(), of(l.volume, 3, "m³"), none()];
         add("bom.concrete", r);
     }
+    for l in &m.formwork.lines {
+        let kind = tr(&format!("bom.kind.{}", l.kind));
+        add(
+            "bom.formwork",
+            [none(), kind, none(), of(l.area, 2, "m²"), none()],
+        );
+    }
     for l in &m.rebar {
         let d = format!("ϕ {}", of(l.diameter * 1e3, 1, "mm"));
         add(

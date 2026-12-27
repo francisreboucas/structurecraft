@@ -1,13 +1,12 @@
 //! Material lists (quantity takeoff): steel members by grade and profile, concrete volume by class
 //! and element type, reinforcement by diameter, plates (connection plates and plate elements,
 //! also grouped by grade and thickness under the workspace's names, RFC 0003) and bolts. Net
-//! quantities:
-//! member lengths between nodes; bars from the bar schedule ([`crate::drawings`]: no laps or
+//! quantities: formwork areas by type of element ([`crate::formwork`]); member lengths between nodes; bars from the bar schedule ([`crate::drawings`]: no laps or
 //! anchorages, stirrups and ties with two hooks); no waste.
 
 use std::collections::BTreeMap;
 
-use core_bim::{ElementKind, MaterialFamily, MemberKind, Model, SectionRef};
+use core_bim::{ElementKind, MaterialFamily, Model, SectionRef};
 use serde::Serialize;
 
 use analysis_engine::PropertyResolver;
@@ -194,6 +193,8 @@ pub struct Totals {
 pub struct MaterialList {
     pub steel: Vec<SteelLine>,
     pub concrete: Vec<ConcreteLine>,
+    /// Formwork areas of the cast-in-place concrete.
+    pub formwork: crate::formwork::Formwork,
     pub rebar: Vec<RebarLine>,
     /// Welded mesh by mesh (RFC 0011 §7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -303,13 +304,13 @@ pub fn material_list(model: &Model) -> MaterialList {
     let mut welds: BTreeMap<(bool, u64, bool), (f64, f64)> = BTreeMap::new();
     let mut cladding: Vec<CladdingLine> = vec![];
     for e in model.elements.values() {
+        if let Some((kind, volume)) = crate::formwork::concrete_volume(e) {
+            *concrete
+                .entry((e.material.grade.clone(), kind.into()))
+                .or_default() += volume;
+        }
         match &e.kind {
-            ElementKind::Member {
-                kind,
-                axis,
-                section,
-                ..
-            } => {
+            ElementKind::Member { axis, section, .. } => {
                 let l = axis.length();
                 match (e.material.family, section) {
                     (MaterialFamily::Steel, sec @ SectionRef::Parametric(_))
@@ -333,48 +334,15 @@ pub fn material_list(model: &Model) -> MaterialList {
                         line.length += l;
                         line.mass += area * STEEL_DENSITY * l;
                     }
-                    (MaterialFamily::Concrete, SectionRef::Rectangular { b, h }) => {
-                        let kind_name = match kind {
-                            MemberKind::Beam => "beams",
-                            MemberKind::Column => "columns",
-                            MemberKind::Brace => "braces",
-                            MemberKind::Wall => "walls",
-                        };
-                        *concrete
-                            .entry((e.material.grade.clone(), kind_name.into()))
-                            .or_default() += b * h * l;
-                    }
                     _ => {}
                 }
             }
-            ElementKind::Slab { outline, thickness } => {
-                let area = polygon_area(outline);
-                *concrete
-                    .entry((e.material.grade.clone(), "slabs".into()))
-                    .or_default() += area * thickness;
-            }
-            ElementKind::Footing { b, l, h, .. } => {
-                *concrete
-                    .entry((e.material.grade.clone(), "footings".into()))
-                    .or_default() += b * l * h;
-            }
-            ElementKind::StripFooting { axis, b, h } => {
-                *concrete
-                    .entry((e.material.grade.clone(), "strip_footings".into()))
-                    .or_default() += axis.length() * b * h;
-            }
-            ElementKind::PileCap { b, l, h, .. } => {
-                *concrete
-                    .entry((e.material.grade.clone(), "pile_caps".into()))
-                    .or_default() += b * l * h;
-            }
-            ElementKind::Pile {
-                diameter, length, ..
-            } => {
-                *concrete
-                    .entry((e.material.grade.clone(), "piles".into()))
-                    .or_default() += std::f64::consts::PI * diameter * diameter / 4.0 * length;
-            }
+            // concrete, by volume above
+            ElementKind::Slab { .. }
+            | ElementKind::Footing { .. }
+            | ElementKind::StripFooting { .. }
+            | ElementKind::PileCap { .. }
+            | ElementKind::Pile { .. } => {}
             // a roof is a load panel: the roofing is not listed (RFC 0015)
             ElementKind::Roof { .. } => {}
             ElementKind::Connection { params, .. } => {
@@ -590,6 +558,7 @@ pub fn material_list(model: &Model) -> MaterialList {
     MaterialList {
         steel,
         concrete,
+        formwork: crate::formwork::formwork(model),
         rebar,
         meshes,
         plates,
@@ -601,20 +570,19 @@ pub fn material_list(model: &Model) -> MaterialList {
     }
 }
 
-/// Area of a plan polygon (shoelace), any orientation.
-fn polygon_area(pts: &[core_bim::Point3]) -> f64 {
-    let n = pts.len();
-    if n < 3 {
-        return 0.0;
-    }
-    (0..n)
-        .map(|i| {
-            let (a, b) = (&pts[i], &pts[(i + 1) % n]);
-            a.x * b.y - b.x * a.y
-        })
-        .sum::<f64>()
-        .abs()
-        / 2.0
+/// The parts of components the formwork leaves out: "6 parts, 1.25 m³"; none when there are none.
+pub fn formwork_left_out(
+    f: &crate::formwork::Formwork,
+    t: &dyn Fn(&str) -> String,
+) -> Option<String> {
+    (f.not_counted > 0).then(|| {
+        format!(
+            "{}: {} ({:.3} m³)",
+            t("bom.formwork_not_counted"),
+            f.not_counted,
+            f.not_counted_m3
+        )
+    })
 }
 
 /// Plain-text material list for the terminal.
@@ -639,6 +607,27 @@ pub fn material_text(m: &MaterialList, f: &i18n::Formatter) -> String {
                 t(&format!("bom.kind.{}", l.kind)),
                 l.volume
             );
+        }
+    }
+    if !m.formwork.lines.is_empty() || m.formwork.not_counted > 0 {
+        s += &format!("{}\n", t("bom.formwork"));
+        for l in &m.formwork.lines {
+            s += &format!(
+                "  {:<21} {:>10.2} m²  {:>8.2} m²/m³\n",
+                t(&format!("bom.kind.{}", l.kind)),
+                l.area,
+                l.m2_per_m3
+            );
+        }
+        s += &format!(
+            "  {:<21} {:>10.2} m²  {:>8.2} m²/m³\n",
+            t("bom.formwork_total"),
+            m.formwork.total,
+            m.formwork.m2_per_m3
+        );
+        s += &format!("  {}\n", t("bom.formwork_rule"));
+        if let Some(x) = formwork_left_out(&m.formwork, &t) {
+            s += &format!("  {x}\n");
         }
     }
     if !m.rebar.is_empty() {

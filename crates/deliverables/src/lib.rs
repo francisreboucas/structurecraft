@@ -16,6 +16,7 @@ pub mod drawing;
 pub mod drawings;
 pub mod export;
 pub mod fonts;
+pub mod formwork;
 pub mod images;
 pub mod model_solids;
 pub mod paper;

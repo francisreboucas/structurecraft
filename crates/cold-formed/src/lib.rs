@@ -1,4 +1,6 @@
-//! Elastic buckling of cold-formed sections (RFC 0020).
+//! Cold-formed steel members: ABNT NBR 14762:2010 checks, with the series and section properties of
+//! ABNT NBR 6355:2012 (RFC 0020). So far it holds the elastic buckling the checks start from; the
+//! `nbr6355` and `nbr14762` modules come in the next phases.
 //!
 //! The direct strength method needs the elastic local and distortional buckling loads of the
 //! gross section. They come from the finite strip method, through `cufsm-rs`, a port of CUFSM.

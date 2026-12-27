@@ -1027,6 +1027,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cold-formed"
+version = "0.4.0"
+dependencies = [
+ "cufsm-rs",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "collection_literals"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5826,14 +5834,6 @@ name = "thin-vec"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6a4b9ba8738cb4a4f399d37e266becfd475e75eb73425b87a05a2f2039ba63e"
-
-[[package]]
-name = "thin-walled"
-version = "0.4.0"
-dependencies = [
- "cufsm-rs",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "thiserror"

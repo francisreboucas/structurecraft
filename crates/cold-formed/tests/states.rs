@@ -1,9 +1,9 @@
 //! The state of each mode in the fixed cases of RFC 0020, and the behaviour of the interface.
 
-use std::sync::Arc;
-use thin_walled::{
+use cold_formed::{
     Cache, Elastic, Error, Loading, Mode, NotApplicable, Section, Source, Undetermined, analyse,
 };
+use std::sync::Arc;
 
 const STEEL: Elastic = Elastic { e: 200e9, nu: 0.3 };
 

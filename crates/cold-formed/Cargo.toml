@@ -1,6 +1,6 @@
 [package]
-name = "thin-walled"
-description = "Elastic local and distortional buckling of cold-formed sections, by the finite strip method"
+name = "cold-formed"
+description = "Cold-formed steel members: NBR 14762 checks and NBR 6355 sections (today, their elastic buckling)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

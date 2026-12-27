@@ -6,10 +6,10 @@
 //! with their cFSM participation; `pureD` is the minimum of the distortional curve alone, and
 //! `method` the signature curve at that half-wavelength.
 
-use std::collections::BTreeMap;
-use thin_walled::{
+use cold_formed::{
     Elastic, Loading, Mode, ModeKind, NotApplicable, Section, Source, Undetermined, analyse,
 };
+use std::collections::BTreeMap;
 
 const STEEL: Elastic = Elastic { e: 200e9, nu: 0.3 };
 
@@ -165,7 +165,7 @@ fn agrees_with_cufsm() {
 }
 
 /// The whole table. Run it when the version of `cufsm-rs` or the mesh changes:
-/// `cargo test -p thin-walled -- --ignored`.
+/// `cargo test -p cold-formed -- --ignored`.
 #[test]
 #[ignore = "takes minutes"]
 fn agrees_with_cufsm_in_every_case() {

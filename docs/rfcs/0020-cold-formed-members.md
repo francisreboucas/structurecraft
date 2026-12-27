@@ -1,24 +1,32 @@
-# RFC 0020: Cold-formed steel members (NBR 14762, direct strength method)
+# RFC 0020: Cold-formed steel members (NBR 14762 and NBR 6355)
 
-- Status: proposed
-- Date: 2026-12-23
+- Status: proposed (phase 1 merged)
+- Date: 2026-12-23; amended 2026-12-26 (the module defined by its two standards, the crate renamed
+  from `thin-walled` to `cold-formed`, equations and section properties written out)
 - Authors: Sergio Santos de Assis (SSA Engenharia), with Francis Rebouças
-- Touches: a new crate `thin-walled`; `steel_domain` (new module `nbr14762`);
+- Touches: the crate `cold-formed` (modules `nbr6355`, `buckling` and `nbr14762`);
   `core_bim::{ParametricSection, SectionProperties, ShapeClass}`; the `.stcad` format (a new
-  version); `design_codes::Coverage`; `app_api::session` (which code checks a member);
-  `environments/brazil/` (`[codes]`, a new profile library); the CLI, the MCP server, the desktop
-  app, `i18n` and the release package
+  version); `design_codes::Coverage`; `environment` (section properties); `app_api::session` (which
+  code checks a member); `environments/brazil/` (`[codes]`, a new profile library); the CLI, the MCP
+  server, the desktop app, `i18n` and the release package
 
 ## Summary
 
-StructureCraft checks cold-formed channels (U) and lipped channels (Ue) to ABNT NBR 14762:2010
-by the direct strength method (Annex C). The method needs the elastic local and distortional
-buckling loads of the section. They come from the finite strip method, through the crate
-[`cufsm-rs`](https://github.com/mageaustralia/cufsm-rs), a Rust port of CUFSM. It is used as a
-dependency at an exact version, behind an adapter crate of our own.
+This RFC adds a module for **steel structures made of cold-formed sections**. Two standards define
+it:
 
-The first version covers single prismatic members: tension, compression, bending about both
-axes, shear, their interaction, and deflection. Z sections come in the next version.
+- **ABNT NBR 14762:2010**, *Dimensionamento de estruturas de aço constituídas por perfis formados a
+  frio*: every check, partial factor and limit;
+- **ABNT NBR 6355:2012**, *Perfis estruturais de aço formados a frio — Padronização*: the series, the
+  designations, the corner radii and the geometric properties of the sections.
+
+The first version checks single prismatic members of plain channels (U) and lipped channels (Ue):
+tension, compression, bending about both axes, shear, their interaction, and deflection. The
+resistances in compression and bending follow the direct strength method, which NBR 14762 gives in
+its Annex C. That method starts from the elastic local and distortional buckling loads of the
+section, computed by the finite strip method with
+[`cufsm-rs`](https://github.com/mageaustralia/cufsm-rs), a Rust port of CUFSM. The finite strips are
+a means, internal to the module; they are not its subject.
 
 ## Motivation
 
@@ -31,19 +39,57 @@ axes, shear, their interaction, and deflection. Z sections come in the next vers
   elastic buckling loads depend on the section and the type of loading, not on the member. They
   can be computed once per section and reused in every member and combination.
 
-## 1. Dependency: `cufsm-rs`
+## 1. The module
+
+### 1.1 What it is, and what it is not
+
+The scope is that of NBR 14762 and is set by **how the section is made** (`Fabrication::ColdFormed`)
+and by its series, never by how slender its walls are. It is not a general thin-walled tool:
+
+- a welded or rolled section with slender walls stays with NBR 8800, whatever its slenderness;
+- a cold-formed section is checked by this module even when it is stocky and yields before it
+  buckles;
+- there is no general analysis of thin-walled bars (warping as a seventh degree of freedom,
+  distortion along the member, arbitrary open sections);
+- buckling loads are not offered as a result on their own, except to explain a check (section 7).
+
+This is why the crate is called `cold-formed`. Phase 1 was merged as `thin-walled`, a name that
+described the numerical method and suggested a wider scope.
+
+### 1.2 Organisation
+
+One crate, in the design codes layer, beside `steel-domain` and `concrete-domain`:
+
+| Module of `cold_formed` | Standard | Responsibility |
+|---|---|---|
+| `nbr6355` | ABNT NBR 6355:2012 | series, designations, corner radius, geometric properties (section 5) |
+| `buckling` | input of NBR 14762, Annex C | elastic local and distortional buckling (sections 2 and 3) |
+| `nbr14762` | ABNT NBR 14762:2010 | `impl DesignCode`: resistances, limits, notes and calculation record (section 4) |
+
+- `nbr14762` uses the other two; `nbr6355` and `buckling` do not know each other nor the checks.
+- The crate depends on `design-codes`, `core-bim` and `steel-domain` (steel grades and the
+  `steel.design` extension). `steel-domain` does not depend on it, and nothing of NBR 14762 goes into
+  `nbr8800`.
+- The section properties are asked for in one place, `environment`, which sends U and Ue to
+  `cold_formed::nbr6355` and the other families to `steel_domain::shape::parametric`. The three
+  callers of today (`environment::resolver`, `deliverables::section_outline` and the section preview
+  of the desktop app) go through it.
+- The `buckling` code is at the root of the crate today. It moves into its module in phase 2,
+  with no change in behaviour.
+
+### 1.3 The dependency `cufsm-rs`
 
 - Exact version in the workspace manifest: `cufsm-rs = "=0.4.2"`. It has no dependencies of its
   own and is MIT licensed, like CUFSM.
-- Its types appear only inside `thin-walled`. No other crate names them.
+- Its types appear only inside `cold_formed::buckling`. No other module or crate names them.
 - Our validation table (section 8) lives in our repository and runs in our CI. The version is
   changed only in a PR of its own that passes the table.
-- If the crate stops being maintained, its license lets us keep a copy inside `thin-walled`
+- If the crate stops being maintained, its license lets us keep a copy inside `cold-formed`
   without changing the other crates.
 
 At version 0.4.2 its 58 tests pass on our side, and it needs no addition for U and Ue sections.
 
-## 2. The adapter: `thin-walled`
+## 2. Elastic buckling: `cold_formed::buckling`
 
 Input: the section dimensions, the elastic constants and the type of loading. Output, in SI:
 
@@ -184,7 +230,7 @@ Ue 150×60×20×2.00 the critical moment is 3.10 kN·m (local) with the web comp
 5.66 kN·m (distortional) with the lips compressed. The sign of the minor-axis moment in each
 combination selects the loading.
 
-## 4. The code module: `steel_domain::nbr14762`
+## 4. The checks: `cold_formed::nbr14762`
 
 `impl DesignCode`, id `nbr14762:2010`, alias `nbr14762`. The clauses were read in the 2010
 edition, the one in force.
@@ -201,6 +247,58 @@ edition, the one in force.
 | Bending and shear | 9.8.4 | – |
 | Axial force and bending | 9.9 | – |
 | Deflection, with the effective inertia | C.5, limits of Annex A | – |
+
+### 4.1 Resistances
+
+The equations the module implements. fy and fu are those of the steel, E = 200 GPa and G = 77 GPa
+(they come from the material); A and W are those of the gross section, x is the axis of symmetry of
+the channel (the major axis) and y the minor one.
+
+**Compression (C.3)**, γ = 1.20, Nc,Rd = min(Nc,Re; Nc,Rℓ; Nc,Rdist) / γ:
+
+| Mode | Slenderness | Characteristic resistance |
+|---|---|---|
+| Global | λ0 = √(A·fy / Ne) | λ0 ≤ 1.5: Nc,Re = 0.658^(λ0²)·A·fy; above: Nc,Re = 0.877·A·fy / λ0² |
+| Local | λℓ = √(Nc,Re / Nℓ) | λℓ ≤ 0.776: Nc,Rℓ = Nc,Re; above: (1 − 0.15/λℓ^0.8)·Nc,Re / λℓ^0.8 |
+| Distortional | λdist = √(A·fy / Ndist) | λdist ≤ 0.561: Nc,Rdist = A·fy; above: (1 − 0.25/λdist^1.2)·A·fy / λdist^1.2 |
+
+Ne (9.7.2), for a section with one axis of symmetry, is the least of:
+
+- Ney = π²·E·Iy / (Ky·Ly)²
+- Nexz = (Nex + Nez) / (2·[1 − (x0/r0)²]) · {1 − √(1 − 4·Nex·Nez·[1 − (x0/r0)²] / (Nex + Nez)²)}
+
+with Nex = π²·E·Ix / (Kx·Lx)², Nez = [π²·E·Cw / (Kz·Lz)² + G·J] / r0², x0 the distance from the
+centroid to the shear centre and r0² = rx² + ry² + x0².
+
+**Bending (C.4)**, γ = 1.10, MRd = min(MRe; MRℓ; MRdist) / γ:
+
+| Mode | Slenderness | Characteristic resistance |
+|---|---|---|
+| Lateral-torsional | λ0 = √(W·fy / Me) | λ0 ≤ 0.6: MRe = W·fy; up to 1.336: 1.11·(1 − 0.278·λ0²)·W·fy; above: W·fy / λ0² |
+| Local | λℓ = √(MRe / Mℓ) | λℓ ≤ 0.776: MRℓ = MRe; above: (1 − 0.15/λℓ^0.8)·MRe / λℓ^0.8 |
+| Distortional | λdist = √(W·fy / Mdist) | λdist ≤ 0.673: MRdist = W·fy; above: (1 − 0.22/λdist)·W·fy / λdist |
+
+About the axis of symmetry, Me = Cb·r0·√(Ney·Nez), with Ky·Ly and Kz·Lz the unbraced lengths. About
+the minor axis, Me comes from 9.8.2.2 with the asymmetry parameter of Annex E.
+
+**Shear (9.8.3)**, γ = 1.10, h being the flat width of the web and kv = 5.0 without stiffeners:
+
+| h/t | VRd |
+|---|---|
+| ≤ 1.08·√(E·kv/fy) | 0.6·fy·h·t / γ |
+| ≤ 1.40·√(E·kv/fy) | 0.65·t²·√(kv·fy·E) / γ |
+| above | 0.905·E·kv·t³ / (h·γ) |
+
+**Interactions.** Bending and shear without stiffeners: (MSd/M0,Rd)² + (VSd/VRd)² ≤ 1. Axial force and
+bending: NSd/NRd + Mx,Sd/Mx,Rd + My,Sd/My,Rd ≤ 1.
+
+**How far these are confirmed.** The local and distortional expressions of compression give, for
+Ue 300×85×25×2.00 with fy = 300 MPa, the values of section 3.3. The others were written down in the
+amendment of 2026-12-26 without the text of the standard at hand. Before phase 3 (compression) and
+phase 4 (bending, shear, interactions), each one is compared with the 2010 edition, clause by
+clause, and the comparison is recorded in the PR.
+
+### 4.2 Clauses that need a decision
 
 - Annex C covers concentric compression and bending only. Tension, shear and the interactions
   come from the main text, as the table shows.
@@ -225,7 +323,7 @@ edition, the one in force.
 Every step is recorded in the calculation record, with the state and the source of each
 elastic buckling load.
 
-### Limitations stated in the notes
+### 4.3 Limitations stated in the notes
 
 - The frame analysis takes the loads as applied through the shear centre. The torsion that comes
   from their eccentricity in a channel is not computed.
@@ -235,9 +333,23 @@ elastic buckling load.
 - Members with holes, built-up members (9.7.5) and the increase of fy by cold work (Annex B) are
   not covered.
 
-## 5. Sections and data
+## 5. Sections and data: `cold_formed::nbr6355`
 
-### Sections
+### 5.1 Series
+
+| Series of NBR 6355:2012 | Designation | In this RFC |
+|---|---|---|
+| Plain channel | `U h×b×t` | yes |
+| Lipped channel | `Ue h×b×d×t` | yes |
+| Lipped Z, lips at 90° or 45° | `Ze 90`, `Ze 45` | next version (section 9) |
+| Angle | `L` | later; reported as not covered |
+| Hat | `Cr` | later; reported as not covered |
+
+Dimensions in the designation are out to out, in millimetres: `U 150x50x3` and
+`Ue 200x75x25x2.65`. A section that is not in the tables is still accepted, since the shops bend any
+size: it has the same properties and checks, and is shown as non-standard.
+
+### 5.2 Model
 
 Two families are added to `ParametricSection`, with the inner corner radius:
 
@@ -246,23 +358,48 @@ Channel       { h: f64, b: f64, t: f64, r: f64 },
 LippedChannel { h: f64, b: f64, d: f64, t: f64, r: f64 },
 ```
 
-Dimensions are out to out, in metres. The designations are `U 150x50x3` and
-`Ue 200x75x20x2.65`, as in NBR 6355.
+- **Corner radius.** r = t for t ≤ 6.3 mm and 1.5·t above, as in NBR 6355. It is not in the
+  designation. A project may give another r, and the section is then non-standard.
+- **Precision of the thickness.** `ParametricSection` rounds every dimension, and writes it, to
+  0.1 mm. That loses the sheet thicknesses of the standard, such as 2.25, 2.65 and 4.75 mm: 2.65 would
+  become 2.7, which raises J by 5.7 % in Ue 200×75×25. The two new families round and write to
+  0.01 mm. The others stay as they are, so no saved designation changes.
+- **Validation.** Web, flanges and lips must have a flat part, and the lips must not meet: the rules
+  `cold_formed::Section` already applies. Limits of width to thickness are a check
+  (9.1.2), not a reason to refuse the section.
+- `ShapeClass` gains `Channel` and `LippedChannel`, and `Fabrication::ColdFormed`, which already
+  exists, is set for them.
+- `SectionProperties` gains optional fields: the position of the shear centre, and the elastic
+  modulus about the minor axis for each extreme fibre. J and Cw use the existing fields.
+- The `.stcad` format goes up one version, since older builds cannot read the new families. Existing
+  projects open unchanged.
 
-`ShapeClass` gains `Channel` and `LippedChannel`, and `Fabrication::ColdFormed`, which already
-exists, is set for them. `SectionProperties` gains optional fields: the position of the shear
-centre and the elastic modulus about the minor axis for each extreme fibre. J and Cw use the
-existing fields.
+### 5.3 Geometric properties
 
-The `.stcad` format goes up one version, since older builds cannot read the new families. Existing
-projects open unchanged.
+They are computed from the dimensions and never read from a table; the tables of NBR 6355 are the
+test (section 8). The section is its mid-line, with thickness t and corners as arcs of radius r + t/2:
 
-### Environment
+| Property | Definition |
+|---|---|
+| A | t·Σℓ, over the segments and arcs of the mid-line |
+| Centroid, Ix, Iy | integrals along the mid-line |
+| Wx; Wy for each side | inertia over the distance to the outer face, not to the mid-line |
+| J | t³·Σℓ / 3 |
+| Shear centre x0 | the pole for which ∫ω·y·t ds = 0, ω being the sectorial coordinate |
+| Cw | ∫ω²·t ds, with that pole and ω normalised to zero mean |
+| r0 | √(rx² + ry² + x0²) |
 
-`environments/brazil/` gains a profile library with the sections of NBR 6355:2012. The steels
-are entered with their own fy and fu.
+The same code computes both families, and Z sections later, since nothing in it depends on the shape.
+Cw is that of the rounded section, which is lower than the value of the tables (section 8). Units are
+SI, as everywhere in the model; the tables show cm, cm², cm⁴ and cm⁶.
 
-### Unbraced lengths
+### 5.4 Environment
+
+`environments/brazil/` gains two profile libraries, `u-shapes.toml` and `ue-shapes.toml`, with
+`fabrication = "cold_formed"`, the designations of NBR 6355:2012 and their nominal mass. `U` and `Ue`
+enter `profile_series`. The steels are entered with their own fy and fu.
+
+### 5.5 Unbraced lengths
 
 The extension `steel.design` has `lb` and `cb` today. It gains the effective lengths `kx_lx`,
 `ky_ly` and `kz_lz`. The defaults are the member length and K = 1.0. For Kz, 9.7.2.1 requires 1.0
@@ -354,17 +491,20 @@ written in the test.
   moment was 37 % to 50 % lower in free bending.
 - Purlins with sheeting (Annex F), hat, rack and sigma sections, built-up members.
 - Connections (section 10) and concentrated forces on the web (Annex D).
-- The effective width and effective section methods.
+- The effective width and effective section methods. NBR 14762 allows them; the module uses only
+  Annex C.
+- Sections that are not cold-formed, however slender their walls (section 1.1).
 
 ## Phases
 
 Each phase is one or more small PRs, and starts when the previous one is accepted. Phases 1 and
 2 may run in parallel.
 
-1. **Adapter.** `thin-walled` with U and Ue, the classification, the three states, the validation
-   against CUFSM, and the license notices in the package.
-2. **Sections.** The two families, the NBR 6355 library, properties, drawing, quantities and the
-   file format.
+1. **Elastic buckling** (merged in #70, as `thin-walled`). U and Ue, the classification, the three
+   states, the validation against CUFSM, and the license notices in the package. The crate is renamed
+   to `cold-formed` with this amendment.
+2. **Sections (NBR 6355).** The module `nbr6355`: the two families, the libraries, properties,
+   drawing, quantities and the file format. `buckling` becomes a module of the crate.
 3. **Tension and compression**, with the choice of code per member (section 6).
 4. **Bending, shear, interactions and deflection.**
 5. **Integration.** Desktop, CLI, MCP and report, with a portal frame whose bracing is given by
@@ -375,8 +515,8 @@ sections without a distortional minimum stay `Undetermined`.
 
 ## Maintenance
 
-Sergio maintains the code module, the validation cases and `thin-walled`, which depends closely on
-the validation. Francis maintains the integration with the program.
+Sergio maintains the crate `cold-formed` and its validation cases. Francis maintains the integration
+with the program.
 
 ## Open questions
 

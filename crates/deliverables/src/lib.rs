@@ -11,6 +11,7 @@
 pub mod bar_checks;
 pub mod bars;
 pub mod bom;
+pub mod clash;
 pub mod component_parts;
 pub mod drawing;
 pub mod drawings;

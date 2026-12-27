@@ -1030,6 +1030,9 @@ bom.total_plates = Plates
 bom.total_concrete = Concrete
 bom.total_rebar = Reinforcement
 bom.note = Net quantities: member lengths between nodes; bars from the bar schedule at their cut lengths (anchorages, hooks and laps included); welded mesh as laid, laps included; no waste.
+clash.title = Clashes
+clash.none = No clashes
+clash.undecided = too complex to compare, look at it by hand
 
 ## Report traceability
 report.trace = Traceability

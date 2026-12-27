@@ -1029,6 +1029,9 @@ bom.total_plates = Chapas
 bom.total_concrete = Concreto
 bom.total_rebar = Armadura
 bom.note = Quantidades líquidas: comprimentos entre nós; barras do quadro de ferros pelo comprimento de corte (com ancoragens, ganchos e traspasses); telas soldadas como colocadas, com traspasses; sem perdas.
+clash.title = Interferências
+clash.none = Nenhuma interferência
+clash.undecided = complexo demais para comparar, verifique à mão
 
 ## Rastreabilidade do relatório
 report.trace = Rastreabilidade

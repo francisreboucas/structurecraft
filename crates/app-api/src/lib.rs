@@ -25,7 +25,8 @@ pub mod wind;
 // The deliverables and the environment live in their own crates (below this one); their
 // modules keep the paths they had here.
 pub use deliverables::{
-    bar_checks, bars, bom, drawings, export, model_solids, parts3d, schedule, section_outline,
+    bar_checks, bars, bom, clash, drawings, export, model_solids, parts3d, schedule,
+    section_outline,
 };
 pub use environment::{resolver, workspace};
 

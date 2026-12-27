@@ -175,6 +175,16 @@ enum Cmd {
     Bom {
         file: PathBuf,
     },
+    /// Clashes within the structure: elements whose solids share space when they should not.
+    Clash {
+        file: PathBuf,
+        /// Overlaps no deeper than this are contacts (mm)
+        #[arg(long, default_value_t = app_api::clash::DEFAULT_TOLERANCE * 1e3)]
+        tolerance: f64,
+        /// Exits with code 3 when there are clashes (CI)
+        #[arg(long)]
+        fail_on_error: bool,
+    },
     /// Lists elements.
     Ls {
         file: PathBuf,
@@ -1459,6 +1469,21 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, out) = open(cli, file)?;
             let m = app_api::bom::material_list(s.model());
             out.print(&m, || app_api::bom::material_text(&m, &out.fmt));
+        }
+        Cmd::Clash {
+            file,
+            tolerance,
+            fail_on_error,
+        } => {
+            if !(tolerance.is_finite() && *tolerance >= 0.0) {
+                return Err(ApiError::Other("the tolerance must be zero or more".into()));
+            }
+            let (s, out) = open(cli, file)?;
+            let r = app_api::clash::clashes(s.model(), tolerance / 1e3);
+            out.print(&r, || app_api::clash::clash_text(&r, &out.fmt));
+            if *fail_on_error && !r.clashes.is_empty() {
+                return Ok(ExitCode::from(3));
+            }
         }
         Cmd::Info { file } => {
             let (s, out) = open(cli, file)?;

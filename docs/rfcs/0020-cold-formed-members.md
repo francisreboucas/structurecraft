@@ -74,8 +74,8 @@ One crate, in the design codes layer, beside `steel-domain` and `concrete-domain
   `cold_formed::nbr6355` and the other families to `steel_domain::shape::parametric`. The three
   callers of today (`environment::resolver`, `deliverables::section_outline` and the section preview
   of the desktop app) go through it.
-- The `buckling` code is at the root of the crate today. It moves into its module in phase 2,
-  with no change in behaviour.
+- The type `Section` (family and dimensions, with the rules that refuse an impossible section) is at
+  the root of the crate, since `nbr6355` and `buckling` both start from it.
 
 ### 1.3 The dependency `cufsm-rs`
 
@@ -474,9 +474,15 @@ written in the test.
   library follows it.
 - **Cw.** The values of the NBR 6355 tables are those of the section with sharp corners: `cufsm-rs`
   gives them to within 0.1 % on that model, in the 9 sections compared. With the real corners Cw is
-  2.4 % to 4.3 % lower. The checks use the lower value, and the test compares each model with its
-  own reference. On the rounded section, area, inertias and J agree with the tables within 1 %,
-  and the position of the shear centre within 1.6 %, which is the tolerance for it.
+  lower: by 1.3 % to 21 % over the 211 sections of Tables A.2 and A.3, 4.7 % in the median, and most
+  in thick, small ones (U 100×75×8). The checks use the lower value, and the test compares each
+  model with its own reference. The distance x0 changes by −1.1 % to +4.4 %.
+- **Properties against the tables.** `nbr6355` was compared with the 211 sections of Tables A.2 and
+  A.3. With sharp corners, Cw and the position of the shear centre agree in all of them within the
+  rounding of the printed values. With the real corners, the area, the centroid, the inertias, the
+  elastic moduli and J agree within 0.3 % besides that rounding, and r0, which includes x0, within
+  about 1 %. Most of the difference in Ix comes from the expressions of the standard, which write
+  0.042 for 1/24. The repository holds a sample of 8 sections.
 - **Fixed cases:** Ue 300×85×25×2.00 in compression must never lose the distortional mode
   silently. Ue 300×85×25×6.30 in compression must never lose the local one, and the local minimum
   of Ue 250×85×25×6.30 in compression must be found. A plain channel must return `NotApplicable`.

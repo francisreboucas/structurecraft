@@ -1,4 +1,5 @@
-use crate::{Analysis, Elastic, Error, Loading, Section, analyse};
+use super::{Analysis, Elastic, Error, Loading, analyse};
+use crate::Section;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 

@@ -1,14 +1,9 @@
 use thiserror::Error;
 
-#[derive(Debug, Clone, PartialEq, Error)]
-pub enum Error {
-    #[error("invalid section: {0}")]
-    Section(&'static str),
-    #[error("invalid elastic constants: {0}")]
-    Elastic(&'static str),
-    #[error("finite strip analysis failed: {0}")]
-    Analysis(String),
-}
+/// The dimensions do not describe a section; the text says why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("invalid section: {0}")]
+pub struct InvalidSection(pub &'static str);
 
 /// A cold-formed section. Dimensions are out to out, in metres; `r` is the inner corner radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,13 +23,6 @@ pub enum Section {
     },
 }
 
-/// Young's modulus (Pa) and Poisson's ratio.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Elastic {
-    pub e: f64,
-    pub nu: f64,
-}
-
 impl Section {
     /// h, b, d, t and r; d is zero in a plain channel.
     pub(crate) fn dimensions(self) -> [f64; 5] {
@@ -44,41 +32,29 @@ impl Section {
         }
     }
 
-    pub(crate) fn validate(self) -> Result<(), Error> {
+    pub(crate) fn validate(self) -> Result<(), InvalidSection> {
         let [h, b, d, t, r] = self.dimensions();
         let lipped = matches!(self, Section::LippedChannel { .. });
         if ![h, b, d, t, r].iter().all(|x| x.is_finite()) {
-            return Err(Error::Section("a dimension is not a finite number"));
+            return Err(InvalidSection("a dimension is not a finite number"));
         }
         if t <= 0.0 || r < 0.0 {
-            return Err(Error::Section(
+            return Err(InvalidSection(
                 "the thickness must be positive and the corner radius not negative",
             ));
         }
         let corner = r + t;
         if h <= 2.0 * corner {
-            return Err(Error::Section("the web has no flat part"));
+            return Err(InvalidSection("the web has no flat part"));
         }
         if b <= if lipped { 2.0 * corner } else { corner } {
-            return Err(Error::Section("the flange has no flat part"));
+            return Err(InvalidSection("the flange has no flat part"));
         }
         if lipped && d <= corner {
-            return Err(Error::Section("the lip has no flat part"));
+            return Err(InvalidSection("the lip has no flat part"));
         }
         if lipped && 2.0 * d >= h {
-            return Err(Error::Section("the lips meet"));
-        }
-        Ok(())
-    }
-}
-
-impl Elastic {
-    pub(crate) fn validate(self) -> Result<(), Error> {
-        if !(self.e.is_finite() && self.e > 0.0) {
-            return Err(Error::Elastic("Young's modulus must be positive"));
-        }
-        if !(self.nu >= 0.0 && self.nu < 0.5) {
-            return Err(Error::Elastic("Poisson's ratio must be from 0 to 0.5"));
+            return Err(InvalidSection("the lips meet"));
         }
         Ok(())
     }

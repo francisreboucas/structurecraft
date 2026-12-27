@@ -39,7 +39,7 @@ so adapters keep a single entry point. The tests of `deliverables` build their m
 | engines | `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
 | design codes | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
 | design codes | `steel-domain` | sections, steel grades, parametric connections, NBR 8800 | low (evolves fast) |
-| design codes | `cold-formed` | cold-formed steel members (RFC 0020): checks to NBR 14762:2010, series and section properties of NBR 6355:2012. Today it holds the elastic local and distortional buckling of U and Ue sections, through `cufsm-rs`, a port of CUFSM; the only crate that names its types | low |
+| design codes | `cold-formed` | cold-formed steel members (RFC 0020): checks to NBR 14762:2010, series and section properties of NBR 6355:2012. Today it holds the geometric properties of U and Ue sections (`nbr6355`) and their elastic local and distortional buckling (`buckling`), through `cufsm-rs`, a port of CUFSM; the only crate that names its types | low |
 | design codes | `concrete-domain` | concrete classes, typed reinforcement, NBR 6118 | low |
 | environment | `environment` | the regional workspace built from an environment (codes, combination rules, units, materials, catalogs, marks) and `DomainResolver`, the model's section and material properties for the analysis | medium |
 | deliverables | `deliverables` | reinforcing bars and their checks, bills of materials, schedules, shop and general drawings, IFC and DXF export, 3D parts and solids; reads the model, changes nothing | low |

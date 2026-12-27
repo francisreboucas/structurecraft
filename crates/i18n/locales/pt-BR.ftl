@@ -43,6 +43,7 @@ note.no_second_order = Efeitos de 2ª ordem (esbeltez) não considerados.
 note.as_min_assumed = Adotada armadura longitudinal mínima (0,4% Ac).
 note.nbr8681_uncategorized = Casos de carga sem categoria da NBR 8681 usam os coeficientes simplificados: γ = 1,4 (1,0 para ações permanentes favoráveis; 1,3 / 1,2 para ações permanentes e 1,2 / 1,0 para variáveis nas combinações especiais e excepcionais, como na Tabela 11.1 da NBR 6118), ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (vento 0,6 / 0,3 / 0). Defina a categoria de cada caso para usar a sua linha das tabelas.
 note.nbr8681_psi_not_tabulated = Ações truncadas e de construção não têm linha na Tabela 6 da NBR 8681: adotados ψ0 = 0,7, ψ1 = 0,4, ψ2 = 0,3 (defina psi0, psi1 e psi2 no caso de carga). Água em silos e reservatórios usa a categoria silo_reservoir (ψ = 1,0, nota d da Tabela 6).
+note.wind_cases_together = Dois ou mais casos de vento atuam juntos nestas combinações. Se forem direções do mesmo vento, dê a eles o mesmo grupo exclusivo (por exemplo, vento), para que atue um de cada vez.
 note.nbr8681_special_psi0 = Combinações especiais e de construção usam ψ0,ef = ψ0 (NBR 8681 5.1.3.2); defina special_companions como psi2 quando a ação principal tem duração muito curta.
 
 ## Status
@@ -1749,6 +1750,8 @@ report.combination_settings = Configuração das combinações (NBR 8681)
 report.combinations = Combinações
 report.yes = Sim
 report.no = Não
+load_case.exclusive_group = Grupo exclusivo
+ui.case.exclusive_hint = Casos do mesmo grupo nunca atuam juntos numa combinação: as direções do vento, um reservatório cheio ou vazio.
 ui.case.category = Categoria
 ui.case.overrides = Valores próprios
 ui.case.table = tabela

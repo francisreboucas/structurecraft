@@ -1898,6 +1898,9 @@ impl StructureApp {
                 if let Some(cat) = c.category {
                     rows.push((tr(l, "ui.case.category"), format!("{cat:?}")));
                 }
+                if let Some(g) = &c.exclusive_group {
+                    rows.push((tr(l, "load_case.exclusive_group"), g.clone()));
+                }
                 rows.push((tr(l, "ui.props.loads"), n.to_string()));
                 let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
                 if filter.shows(&cat, &names) {

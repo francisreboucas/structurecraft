@@ -2015,6 +2015,19 @@ impl Session {
                 ops.extend(wind.loads.into_iter().map(|l| Op::Insert {
                     after: Entity::PanelLoad(l),
                 }));
+                // one direction at a time (RFC 0021)
+                for before in cases.keys().filter_map(|c| m.load_cases.get(c)) {
+                    let after = LoadCase {
+                        exclusive_group: Some("wind".into()),
+                        ..before.clone()
+                    };
+                    if before.exclusive_group.is_none() && after.validate().is_ok() {
+                        ops.push(Op::Update {
+                            before: Entity::LoadCase(before.clone()),
+                            after: Entity::LoadCase(after),
+                        });
+                    }
+                }
                 ops
             }
             Command::SetPlateThickness { element, thickness } => {
@@ -2689,6 +2702,7 @@ impl Session {
                 psi1,
                 psi2,
                 reverses_permanent,
+                exclusive_group,
             } => {
                 let id = id.trim();
                 if id.is_empty() || id.contains(char::is_whitespace) {
@@ -2705,6 +2719,7 @@ impl Session {
                     psi1: *psi1,
                     psi2: *psi2,
                     reverses_permanent: *reverses_permanent,
+                    exclusive_group: exclusive_group.clone(),
                     ..LoadCase::new(id, *nature, description.clone())
                 };
                 case.validate()?;
@@ -2722,6 +2737,7 @@ impl Session {
                 psi1,
                 psi2,
                 reverses_permanent,
+                exclusive_group,
                 clear,
             } => {
                 use crate::LoadCaseField as F;
@@ -2738,6 +2754,7 @@ impl Session {
                     (F::Psi0, psi0.is_some()),
                     (F::Psi1, psi1.is_some()),
                     (F::Psi2, psi2.is_some()),
+                    (F::ExclusiveGroup, exclusive_group.is_some()),
                 ];
                 if let Some((f, _)) = given.iter().find(|(f, set)| *set && clear.contains(f)) {
                     return Err(format!(
@@ -2761,6 +2778,7 @@ impl Session {
                         F::Psi0 => after.psi0 = None,
                         F::Psi1 => after.psi1 = None,
                         F::Psi2 => after.psi2 = None,
+                        F::ExclusiveGroup => after.exclusive_group = None,
                     }
                 }
                 if let Some(d) = description {
@@ -2773,6 +2791,9 @@ impl Session {
                 after.psi1 = psi1.or(after.psi1);
                 after.psi2 = psi2.or(after.psi2);
                 after.reverses_permanent = reverses_permanent.unwrap_or(after.reverses_permanent);
+                if exclusive_group.is_some() {
+                    after.exclusive_group = exclusive_group.clone();
+                }
                 after.validate()?;
                 if &after == before {
                     vec![]
@@ -7268,6 +7289,66 @@ mod tests {
             up.demand > 27.08e3 && up.demand < 1.4 * 29.6e3,
             "{}",
             up.demand
+        );
+    }
+
+    /// Issue #74: a 3 m column with 10 kN of wind along X (W1) and Y (W2) at the top. In one
+    /// group, the base moment is 1.40·10·3 = 42.0 kN·m about one axis and none about the other.
+    #[test]
+    fn exclusive_winds_bend_the_column_one_way_at_a_time() {
+        let ctx = ExecContext::local_human(Origin::Script, "test");
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        let run = |s: &mut Session, v: serde_json::Value| {
+            let cmds: Vec<Command> = serde_json::from_value(v).unwrap();
+            s.execute(&cmds, &ctx)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        run(
+            &mut s,
+            serde_json::json!([
+                {"op": "create_level", "name": "L0", "elevation": 0},
+                {"op": "create_level", "name": "L3", "elevation": 3},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "A36", "section": {"type": "parametric", "family": "round_bar", "d": 0.1},
+                 "name": "P1", "level": "L0"},
+                {"op": "create_load_case", "id": "W1", "nature": "wind"},
+                {"op": "create_load_case", "id": "W2", "nature": "wind"},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": [10000, 0, 0]},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W2", "force": [0, 10000, 0]}
+            ]),
+        )
+        .unwrap();
+        let largest = |s: &mut Session| {
+            s.analyze()
+                .members
+                .iter()
+                .filter(|m| m.limit_state == core_bim::LimitState::Uls)
+                .map(|m| {
+                    let b = m.stations[0];
+                    (b.my.abs().max(b.mz.abs()), b.my.abs().min(b.mz.abs()))
+                })
+                .fold((0.0f64, 0.0f64), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+        };
+        let both = largest(&mut s);
+        assert!((both.0 - 42e3).abs() < 1.0 && (both.1 - 25.2e3).abs() < 1.0);
+        assert!(s.combination_notes().contains(&"note.wind_cases_together"));
+        let group = |id: &str| serde_json::json!([{"op": "update_load_case", "id": id, "exclusive_group": "wind"}]);
+        run(&mut s, group("W1")).unwrap();
+        run(&mut s, group("W2")).unwrap();
+        let one = largest(&mut s);
+        assert!((one.0 - 42e3).abs() < 1.0 && one.1 < 1.0, "{one:?}");
+        assert!(!s.combination_notes().contains(&"note.wind_cases_together"));
+        run(
+            &mut s,
+            serde_json::json!([{"op": "update_load_case", "id": "W2", "clear": ["exclusive_group"]}]),
+        )
+        .unwrap();
+        assert_eq!(s.model().load_cases["W2"].exclusive_group, None);
+        assert!(
+            run(&mut s, group("G"))
+                .unwrap_err()
+                .contains("exclusive_group")
         );
     }
 

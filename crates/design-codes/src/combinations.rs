@@ -140,6 +140,9 @@ impl Table {
             Engine::PartialFactor(_) => vec![],
         };
         out.extend(self.notes.iter().copied());
+        if winds_combined(cases) {
+            out.push("note.wind_cases_together");
+        }
         out
     }
 }
@@ -186,6 +189,76 @@ pub fn parse(text: &str) -> Result<Table, String> {
     })
 }
 
+/// The sets of variable cases that may act together: one case of each exclusive group
+/// (RFC 0021) and every case without a group, in the order of `var`. With a leading case, its
+/// group is taken by it. Without groups there is one set, `var` itself.
+pub(crate) fn acting_together<'a>(
+    var: &[&'a LoadCase],
+    leader: Option<&LoadCase>,
+) -> Vec<Vec<&'a LoadCase>> {
+    let mut groups: Vec<(&str, Vec<&str>)> = vec![];
+    for c in var {
+        let Some(g) = c.exclusive_group.as_deref() else {
+            continue;
+        };
+        match groups.iter_mut().find(|(k, _)| *k == g) {
+            Some((_, ids)) => ids.push(&c.id),
+            None => groups.push((g, vec![&c.id])),
+        }
+    }
+    if let Some(l) = leader
+        && let Some(g) = l.exclusive_group.as_deref()
+        && let Some((_, ids)) = groups.iter_mut().find(|(k, _)| *k == g)
+    {
+        ids.retain(|id| *id == l.id);
+    }
+    let mut picks: Vec<Vec<&str>> = vec![vec![]];
+    for (_, ids) in &groups {
+        picks = picks
+            .iter()
+            .flat_map(|p| ids.iter().map(move |id| [p.as_slice(), &[*id]].concat()))
+            .collect();
+    }
+    picks
+        .into_iter()
+        .map(|p| {
+            var.iter()
+                .copied()
+                .filter(|c| c.exclusive_group.is_none() || p.contains(&c.id.as_str()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Adds `t` unless it is there already (sets that differ only in a case whose factor is 0).
+pub(crate) fn add_new<T: PartialEq>(out: &mut Vec<T>, t: T) {
+    if !out.contains(&t) {
+        out.push(t);
+    }
+}
+
+/// `name`, or `name1`, `name2`… when there are `of` > 1 of them.
+pub(crate) fn numbered(name: &str, i: usize, of: usize) -> String {
+    if of > 1 {
+        format!("{name}{}", i + 1)
+    } else {
+        name.to_string()
+    }
+}
+
+/// Whether two wind cases may act together: without an exclusive group, two directions do.
+fn winds_combined(cases: &[LoadCase]) -> bool {
+    let wind: Vec<&LoadCase> = cases
+        .iter()
+        .filter(|c| c.nature == LoadNature::Wind)
+        .collect();
+    wind.iter().enumerate().any(|(i, a)| {
+        wind[i + 1..]
+            .iter()
+            .any(|b| a.exclusive_group.is_none() || a.exclusive_group != b.exclusive_group)
+    })
+}
+
 fn label(factors: &[(String, f64)]) -> String {
     factors
         .iter()
@@ -224,46 +297,59 @@ pub fn combinations(cases: &[LoadCase], r: &Rules) -> Vec<Combination> {
     }
     let lead = |v: &LoadCase| if wind(v) { r.gamma_w } else { r.gamma_q };
     let mut twins = Vec::new();
-    for i in 0..var.len() {
-        let mut f = base.clone();
-        for (j, v) in var.iter().enumerate() {
-            let k = if i == j {
-                lead(v)
-            } else if wind(v) {
-                r.gamma_w * r.psi0_wind
-            } else {
-                r.gamma_q * r.psi0
-            };
-            if k > 0.0 {
-                f.push((v.id.clone(), k));
+    for v in &var {
+        let mut sets = Vec::new();
+        for acting in acting_together(&var, Some(v)) {
+            let mut f = base.clone();
+            for c in acting {
+                let k = if c.id == v.id {
+                    lead(c)
+                } else if wind(c) {
+                    r.gamma_w * r.psi0_wind
+                } else {
+                    r.gamma_q * r.psi0
+                };
+                if k > 0.0 {
+                    f.push((c.id.clone(), k));
+                }
             }
+            add_new(&mut sets, f);
         }
         // permanent actions favourable, other variable actions 0 (e.g. ASCE 7 Eq. 2.3-5)
-        if wind(var[i]) {
+        if wind(v) {
             let mut t: Vec<(String, f64)> =
                 perm.iter().map(|c| (c.id.clone(), r.gamma_g_fav)).collect();
-            t.push((var[i].id.clone(), r.gamma_w));
-            if t != f {
+            t.push((v.id.clone(), r.gamma_w));
+            if !sets.contains(&t) {
                 twins.push(t);
             }
         }
-        push(f, &mut out);
+        for f in sets {
+            push(f, &mut out);
+        }
     }
     for t in twins {
         push(t, &mut out);
     }
-    let mut s: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
-    for v in &var {
-        let k = if wind(v) { r.psi2_wind } else { r.psi2 };
-        if k > 0.0 {
-            s.push((v.id.clone(), k));
+    let mut service = Vec::new();
+    for acting in acting_together(&var, None) {
+        let mut s: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
+        for v in acting {
+            let k = if wind(v) { r.psi2_wind } else { r.psi2 };
+            if k > 0.0 {
+                s.push((v.id.clone(), k));
+            }
         }
+        add_new(&mut service, s);
     }
-    out.push(Combination {
-        name: format!("{}: {}", r.sls, label(&s)),
-        limit_state: LimitState::Sls,
-        factors: s,
-    });
+    let count = service.len();
+    for (i, s) in service.into_iter().enumerate() {
+        out.push(Combination {
+            name: format!("{}: {}", numbered(&r.sls, i, count), label(&s)),
+            limit_state: LimitState::Sls,
+            factors: s,
+        });
+    }
     // characteristic service combinations: G + Q1 + Σ ψ0·Qj (EN 1990 6.14b)
     let base: Vec<(String, f64)> = perm.iter().map(|c| (c.id.clone(), 1.0)).collect();
     if var.is_empty() {
@@ -273,25 +359,33 @@ pub fn combinations(cases: &[LoadCase], r: &Rules) -> Vec<Combination> {
             factors: base.clone(),
         });
     }
-    for i in 0..var.len() {
-        let mut f = base.clone();
-        for (j, v) in var.iter().enumerate() {
-            let k = if i == j {
-                1.0
-            } else if wind(v) {
-                r.psi0_wind
-            } else {
-                r.psi0
-            };
-            if k > 0.0 {
-                f.push((v.id.clone(), k));
+    let mut n = 0;
+    for v in &var {
+        let mut sets = Vec::new();
+        for acting in acting_together(&var, Some(v)) {
+            let mut f = base.clone();
+            for c in acting {
+                let k = if c.id == v.id {
+                    1.0
+                } else if wind(c) {
+                    r.psi0_wind
+                } else {
+                    r.psi0
+                };
+                if k > 0.0 {
+                    f.push((c.id.clone(), k));
+                }
             }
+            add_new(&mut sets, f);
         }
-        out.push(Combination {
-            name: format!("CHAR{}: {}", i + 1, label(&f)),
-            limit_state: LimitState::Characteristic,
-            factors: f,
-        });
+        for f in sets {
+            n += 1;
+            out.push(Combination {
+                name: format!("CHAR{n}: {}", label(&f)),
+                limit_state: LimitState::Characteristic,
+                factors: f,
+            });
+        }
     }
     out
 }
@@ -371,6 +465,41 @@ mod tests {
         let mut c = cases();
         c.push(LoadCase::new("W", LoadNature::Wind, ""));
         c
+    }
+
+    /// RFC 0021 by hand for EN 1990: two wind directions in a group never meet; the one that
+    /// does not lead is left out, and each accompanies the live load in turn.
+    #[test]
+    fn exclusive_winds_never_meet() {
+        let mut c = cases();
+        for id in ["Wx", "Wy"] {
+            let mut w = LoadCase::new(id, LoadNature::Wind, "");
+            w.exclusive_group = Some("wind".into());
+            c.push(w);
+        }
+        assert!(!winds_combined(&c));
+        let names: Vec<_> = combinations(&c, &en1990())
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "ULS1: 1.35G+1.50Q+0.90Wx",
+                "ULS2: 1.35G+1.50Q+0.90Wy",
+                "ULS3: 1.35G+1.05Q+1.50Wx",
+                "ULS4: 1.35G+1.05Q+1.50Wy",
+                "ULS5: 1.00G+1.50Wx",
+                "ULS6: 1.00G+1.50Wy",
+                "SLS-QP: 1.00G+0.30Q",
+                "CHAR1: 1.00G+1.00Q+0.60Wx",
+                "CHAR2: 1.00G+1.00Q+0.60Wy",
+                "CHAR3: 1.00G+0.70Q+1.00Wx",
+                "CHAR4: 1.00G+0.70Q+1.00Wy",
+            ]
+        );
+        c[3].exclusive_group = None;
+        assert!(winds_combined(&c));
     }
 
     fn uls(r: &Rules) -> Vec<String> {

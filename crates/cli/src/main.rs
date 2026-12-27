@@ -874,10 +874,15 @@ enum LoadCmd {
         /// A variable action that can reverse the permanent ones (earth or liquid pressure).
         #[arg(long, num_args = 0..=1, default_missing_value = "true", value_name = "BOOL")]
         reverses_permanent: Option<bool>,
+        /// Group of variable or wind cases that never act together, e.g. `wind` for its
+        /// directions.
+        #[arg(long)]
+        exclusive_group: Option<String>,
         /// Edits the existing case instead of creating one.
         #[arg(long)]
         update: bool,
-        /// With --update: fields to clear (category, gamma, gamma_fav, psi0, psi1, psi2).
+        /// With --update: fields to clear (category, gamma, gamma_fav, psi0, psi1, psi2,
+        /// exclusive_group).
         #[arg(long, value_delimiter = ',', requires = "update")]
         clear: Vec<String>,
     },
@@ -2278,6 +2283,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             psi1,
             psi2,
             reverses_permanent,
+            exclusive_group,
             update,
             clear,
         }) => {
@@ -2310,6 +2316,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     psi1: *psi1,
                     psi2: *psi2,
                     reverses_permanent: *reverses_permanent,
+                    exclusive_group: exclusive_group.clone(),
                     clear,
                 };
                 (cmd, format!("update load case {id}"))
@@ -2337,6 +2344,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     psi1: *psi1,
                     psi2: *psi2,
                     reverses_permanent: reverses_permanent.unwrap_or(false),
+                    exclusive_group: exclusive_group.clone(),
                 };
                 (cmd, format!("create load case {id}"))
             };
@@ -2596,6 +2604,9 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                     }
                     if c.reverses_permanent {
                         extra.push("reverses permanent".into());
+                    }
+                    if let Some(g) = &c.exclusive_group {
+                        extra.push(format!("exclusive group {g}"));
                     }
                     t += &format!("  case {}: {}\n", c.id, extra.join(", "));
                 }

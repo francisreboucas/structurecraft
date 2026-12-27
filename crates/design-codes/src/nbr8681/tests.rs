@@ -675,3 +675,61 @@ fn notes_report_mvp_factors_and_untabulated_psi() {
     };
     assert!(notes(&residential_building(Cat::Residential), &chosen).is_empty());
 }
+
+/// RFC 0021, the case of issue #74 by hand: with one wind at a time, no combination has both,
+/// and each wind accompanies the live load in turn. Wind has ψ2 = 0, so the quasi-permanent
+/// combination stays one.
+#[test]
+fn exclusive_cases_never_meet() {
+    let wind = |id: &str| LoadCase {
+        exclusive_group: Some("wind".into()),
+        ..case(id, LoadNature::Wind)
+    };
+    let mut cases = vec![
+        case("G", LoadNature::Permanent),
+        case("Q", LoadNature::Variable),
+        wind("W1"),
+        wind("W2"),
+    ];
+    let s = Nbr8681Settings::default();
+    assert_eq!(
+        names(&cases, &s),
+        [
+            "ELU1: 1.40G+1.40Q+0.84W1",
+            "ELU2: 1.40G+1.40Q+0.84W2",
+            "ELU3: 1.40G+0.98Q+1.40W1",
+            "ELU4: 1.40G+0.98Q+1.40W2",
+            "ELU5: 1.00G+1.40W1",
+            "ELU6: 1.00G+1.40W2",
+            "ELS-QP: 1.00G+0.30Q",
+            "ELS-FREQ1: 1.00G+0.40Q",
+            "ELS-FREQ2: 1.00G+0.30Q+0.30W1",
+            "ELS-FREQ3: 1.00G+0.30Q+0.30W2",
+            "ELS-RARA1: 1.00G+1.00Q+0.30W1",
+            "ELS-RARA2: 1.00G+1.00Q+0.30W2",
+            "ELS-RARA3: 1.00G+0.40Q+1.00W1",
+            "ELS-RARA4: 1.00G+0.40Q+1.00W2",
+        ]
+    );
+    // a second group (a tank full or half full) multiplies the choices, and an accidental
+    // action meets each state of the tank once
+    for id in ["T1", "T2"] {
+        let mut t = cat(id, Cat::SiloReservoir);
+        t.exclusive_group = Some("tank".into());
+        cases.push(t);
+    }
+    cases.push(case("A", LoadNature::Accidental));
+    let all = combinations(&cases, &s);
+    for c in &all {
+        let has = |id: &str| c.factors.iter().any(|(k, _)| k == id);
+        assert!(
+            !(has("W1") && has("W2")) && !(has("T1") && has("T2")),
+            "{}",
+            c.name
+        );
+    }
+    let count = |p: &str| all.iter().filter(|c| c.name.starts_with(p)).count();
+    // led by Q: 2 × 2; by each wind: 2 tanks; by each tank: 2 winds; and a twin per wind
+    assert_eq!(count("ELU") - count("ELU-EXC"), 4 + 4 + 4 + 2);
+    assert_eq!((count("ELU-EXC"), count("ELS-QP")), (2, 2));
+}

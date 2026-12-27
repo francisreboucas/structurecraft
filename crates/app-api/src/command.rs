@@ -274,6 +274,8 @@ pub enum Command {
     /// the table values in every combination type: `gamma` (unfavourable γ, ≥ 0), `gamma_fav`
     /// (favourable γ, ≥ 0), `psi0`, `psi1`, `psi2` (0 to 1). `reverses_permanent` marks a
     /// variable action that can reverse the permanent ones (earth or liquid pressure).
+    /// Variable and wind cases with the same `exclusive_group` ("wind", "tank") never act
+    /// together in a combination (RFC 0021): the directions of the wind, a tank full or empty.
     CreateLoadCase {
         id: String,
         nature: LoadNature,
@@ -293,6 +295,8 @@ pub enum Command {
         psi2: Option<f64>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reverses_permanent: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exclusive_group: Option<String>,
     },
     /// Edits a load case (its nature cannot change): the fields given are set, the fields
     /// listed in `clear` go back to none (the table values), e.g.
@@ -316,6 +320,8 @@ pub enum Command {
         psi2: Option<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverses_permanent: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exclusive_group: Option<String>,
         /// Fields to clear.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         clear: Vec<LoadCaseField>,
@@ -830,7 +836,8 @@ pub enum Command {
     /// (default `[0.2, -0.3]`), as a normal pressure. `cases` maps each wind case to the
     /// direction the wind blows towards, degrees counter-clockwise from +X in plan. It replaces
     /// every panel load the roofs (`roofs`, default all) had in those cases. Example: `{"op":
-    /// "generate_roof_wind", "cases": {"W1": 0, "W2": 90}}`.
+    /// "generate_roof_wind", "cases": {"W1": 0, "W2": 90}}`. The cases without an
+    /// `exclusive_group` join the group `wind`: the wind blows in one direction at a time.
     GenerateRoofWind {
         cases: std::collections::BTreeMap<String, f64>,
         #[serde(default = "default_cpi")]
@@ -926,6 +933,7 @@ impl Command {
             psi1: None,
             psi2: None,
             reverses_permanent: false,
+            exclusive_group: None,
         }
     }
 
@@ -1039,16 +1047,18 @@ pub enum LoadCaseField {
     Psi0,
     Psi1,
     Psi2,
+    ExclusiveGroup,
 }
 
 impl LoadCaseField {
-    pub const ALL: [LoadCaseField; 6] = [
+    pub const ALL: [LoadCaseField; 7] = [
         LoadCaseField::Category,
         LoadCaseField::Gamma,
         LoadCaseField::GammaFav,
         LoadCaseField::Psi0,
         LoadCaseField::Psi1,
         LoadCaseField::Psi2,
+        LoadCaseField::ExclusiveGroup,
     ];
 
     pub fn id(self) -> &'static str {
@@ -1059,6 +1069,7 @@ impl LoadCaseField {
             LoadCaseField::Psi0 => "psi0",
             LoadCaseField::Psi1 => "psi1",
             LoadCaseField::Psi2 => "psi2",
+            LoadCaseField::ExclusiveGroup => "exclusive_group",
         }
     }
 }

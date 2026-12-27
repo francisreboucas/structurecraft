@@ -212,6 +212,10 @@ pub struct LoadCase {
     /// pressure): it gets favourable twins like wind.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reverses_permanent: bool,
+    /// Variable or wind cases with the same group never act together (RFC 0021): the wind
+    /// directions, a tank full or empty, the positions of a crane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclusive_group: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -232,6 +236,7 @@ impl LoadCase {
             psi1: None,
             psi2: None,
             reverses_permanent: false,
+            exclusive_group: None,
         }
     }
 
@@ -288,6 +293,20 @@ impl LoadCase {
                  not {} ones",
                 self.nature.id()
             ));
+        }
+        if let Some(g) = &self.exclusive_group {
+            if !matches!(self.nature, LoadNature::Variable | LoadNature::Wind) {
+                return Err(format!(
+                    "load case '{id}': exclusive_group applies only to variable and wind load \
+                     cases, not {} ones",
+                    self.nature.id()
+                ));
+            }
+            if g.is_empty() || g.contains(char::is_whitespace) {
+                return Err(format!(
+                    "load case '{id}': exclusive_group is a short name without spaces, e.g. 'wind'"
+                ));
+            }
         }
         Ok(())
     }

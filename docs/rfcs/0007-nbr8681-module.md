@@ -329,7 +329,8 @@ of category `self_weight_steel` (1.25 / 1.0 in normal combinations).
   whose values come from the specific standards: a later project-level factor.
 - Mutually exclusive variable cases (two wind directions, tank cells full or empty) and
   leaving out a favourable companion (5.1.4.2): today every variable case accompanies every
-  other one. A follow-up.
+  other one. A follow-up; exclusive cases came with
+  [RFC 0021](0021-exclusive-load-cases.md).
 - The 2003 edition.
 - Categories for the other regions' rule sets (ASCE 7 L vs Lr, EN 1990 categories A–H).
 

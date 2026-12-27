@@ -485,7 +485,15 @@ pub fn loads_html(model: &Model, f: &Formatter) -> String {
         h += &format!(
             "<tr><td>{}</td><td>{}</td>",
             esc(&c.id),
-            t(&format!("ui.nature.{}", c.nature.id()))
+            match &c.exclusive_group {
+                Some(g) => format!(
+                    "{} ({} {})",
+                    t(&format!("ui.nature.{}", c.nature.id())),
+                    t("load_case.exclusive_group"),
+                    esc(g)
+                ),
+                None => t(&format!("ui.nature.{}", c.nature.id())),
+            }
         );
         if nbr {
             let over = overrides_text(c, f);

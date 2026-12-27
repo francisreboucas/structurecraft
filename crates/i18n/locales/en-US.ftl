@@ -44,6 +44,7 @@ note.no_second_order = Second-order (slenderness) effects not considered.
 note.as_min_assumed = Minimum longitudinal reinforcement (0.4% Ac) assumed.
 note.nbr8681_uncategorized = Load cases without an NBR 8681 category use the simplified factors: γ = 1.4 (1.0 for favourable permanent actions; 1.3 / 1.2 for permanent and 1.2 / 1.0 for variable actions in special and exceptional combinations, as NBR 6118 Table 11.1), ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 (wind 0.6 / 0.3 / 0). Set each case's category to use its row of the tables.
 note.nbr8681_psi_not_tabulated = Truncated and construction actions have no row in NBR 8681 Table 6: ψ0 = 0.7, ψ1 = 0.4, ψ2 = 0.3 assumed (set psi0, psi1 and psi2 on the load case). Water in silos and reservoirs takes the silo_reservoir category (ψ = 1.0, Table 6 note d).
+note.wind_cases_together = Two or more wind cases act together in these combinations. If they are directions of the same wind, give them the same exclusive group (e.g. wind), so that one blows at a time.
 note.nbr8681_special_psi0 = Special and construction combinations take ψ0,ef = ψ0 (NBR 8681 5.1.3.2); set special_companions to psi2 when the leading action lasts a very short time.
 
 ## Status
@@ -1750,6 +1751,8 @@ report.combination_settings = NBR 8681 combination settings
 report.combinations = Combinations
 report.yes = Yes
 report.no = No
+load_case.exclusive_group = Exclusive group
+ui.case.exclusive_hint = Cases with the same group never act together in a combination: the directions of the wind, a tank full or empty.
 ui.case.category = Category
 ui.case.overrides = Overrides
 ui.case.table = table

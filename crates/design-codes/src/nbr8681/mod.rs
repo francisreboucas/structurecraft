@@ -23,6 +23,10 @@
 //! - ELS-FREQ (frequent, 5.1.5.3): ΣG + ψ1·Q1 + Σ ψ2j·Qj, every variable action leading.
 //! - ELS-RARA (rare, 5.1.5.4): ΣG + Q1 + Σ ψ1j·Qj, every variable action leading.
 //!
+//! Cases with the same `exclusive_group` never act together (RFC 0021): where a combination
+//! above has every other variable action, there is one per choice of a case from each group,
+//! the leading action taking its own group.
+//!
 //! The ultimate combinations share one numbering (ELU1, ELU2, …, then ELU-ESPn, ELU-EXCn), so
 //! the ELU combinations keep their numbers whatever else the model has. A factor that comes
 //! from a per-case override is marked in the name (`1.60Q*`); a factor of 0 is left out.
@@ -40,6 +44,7 @@ use core_bim::{
     Nbr8681Settings, SpecialCompanions, TwinRule,
 };
 
+use crate::combinations::{acting_together, add_new, numbered};
 pub use tables::Tables;
 use tables::{Kind, gamma_g, gamma_g_fav, gamma_q, psi};
 
@@ -128,24 +133,28 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings, tb: &Tables) -> Vec
         );
     }
     for a in &acc {
-        let mut t = Terms::new();
-        for p in &perm {
-            push(&mut t, p, gamma_g(tb, p, Kind::Exceptional, s));
+        let mut sets = Vec::new();
+        for acting in acting_together(&var, None) {
+            let mut t = Terms::new();
+            for p in &perm {
+                push(&mut t, p, gamma_g(tb, p, Kind::Exceptional, s));
+            }
+            push(&mut t, a, (1.0, false));
+            for v in acting {
+                let (g, go) = gamma_q(tb, v, Kind::Exceptional, s);
+                let (p, po) = match s.exceptional_companions {
+                    ExceptionalCompanions::Psi2 => psi(tb, v, 2),
+                    ExceptionalCompanions::Psi0 => psi(tb, v, 0),
+                    ExceptionalCompanions::Fire => {
+                        let (p2, po) = psi(tb, v, 2);
+                        (0.7 * p2, po)
+                    }
+                };
+                push(&mut t, v, (g * p, go || po));
+            }
+            add_new(&mut sets, t);
         }
-        push(&mut t, a, (1.0, false));
-        for v in &var {
-            let (g, go) = gamma_q(tb, v, Kind::Exceptional, s);
-            let (p, po) = match s.exceptional_companions {
-                ExceptionalCompanions::Psi2 => psi(tb, v, 2),
-                ExceptionalCompanions::Psi0 => psi(tb, v, 0),
-                ExceptionalCompanions::Fire => {
-                    let (p2, po) = psi(tb, v, 2);
-                    (0.7 * p2, po)
-                }
-            };
-            push(&mut t, v, (g * p, go || po));
-        }
-        uls.push(("ELU-EXC", t));
+        uls.extend(sets.into_iter().map(|t| ("ELU-EXC", t)));
     }
     let mut out: Vec<Combination> = uls
         .into_iter()
@@ -161,20 +170,48 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings, tb: &Tables) -> Vec
         t
     };
     // quasi-permanent combination (5.1.5.1): ΣG + Σ ψ2·Qj
-    let mut qp = base();
-    for v in &var {
-        push(&mut qp, v, psi(tb, v, 2));
+    let mut qp = Vec::new();
+    for acting in acting_together(&var, None) {
+        let mut t = base();
+        for v in acting {
+            push(&mut t, v, psi(tb, v, 2));
+        }
+        add_new(&mut qp, t);
     }
-    out.push(combination("ELS-QP".into(), LimitState::Sls, qp));
+    let count = qp.len();
+    for (i, t) in qp.into_iter().enumerate() {
+        out.push(combination(
+            numbered("ELS-QP", i, count),
+            LimitState::Sls,
+            t,
+        ));
+    }
+    // a service combination per leading action and set of companions
+    let led = |lead: &dyn Fn(&LoadCase) -> (f64, bool), companion: usize| {
+        let mut all = Vec::new();
+        for l in &var {
+            let mut sets = Vec::new();
+            for acting in acting_together(&var, Some(l)) {
+                let mut t = base();
+                for v in acting {
+                    let k = if v.id == l.id {
+                        lead(v)
+                    } else {
+                        psi(tb, v, companion)
+                    };
+                    push(&mut t, v, k);
+                }
+                add_new(&mut sets, t);
+            }
+            all.extend(sets);
+        }
+        all
+    };
     // frequent combinations (5.1.5.2): ΣG + ψ1·Q1 + Σ ψ2·Qj
     if var.is_empty() {
         out.push(combination("ELS-FREQ".into(), LimitState::Frequent, base()));
     }
-    for i in 0..var.len() {
-        let mut t = base();
-        for (j, v) in var.iter().enumerate() {
-            push(&mut t, v, psi(tb, v, if i == j { 1 } else { 2 }));
-        }
+    for (i, t) in led(&|v| psi(tb, v, 1), 2).into_iter().enumerate() {
         out.push(combination(
             format!("ELS-FREQ{}", i + 1),
             LimitState::Frequent,
@@ -189,11 +226,7 @@ pub fn combinations(cases: &[LoadCase], s: &Nbr8681Settings, tb: &Tables) -> Vec
             base(),
         ));
     }
-    for i in 0..var.len() {
-        let mut t = base();
-        for (j, v) in var.iter().enumerate() {
-            push(&mut t, v, if i == j { (1.0, false) } else { psi(tb, v, 1) });
-        }
+    for (i, t) in led(&|_| (1.0, false), 1).into_iter().enumerate() {
         out.push(combination(
             format!("ELS-RARA{}", i + 1),
             LimitState::Characteristic,
@@ -227,15 +260,19 @@ fn ultimate<'a>(
     }
     let mut twins = Vec::new();
     for leader in leaders {
-        let mut t = base.clone();
-        for v in var {
-            if v.id == leader.id {
-                push(&mut t, v, gamma_q(tb, v, k, s));
-            } else {
-                let (g, go) = gamma_q(tb, v, k, s);
-                let (p0, po) = psi(tb, v, companion_psi(k, s));
-                push(&mut t, v, (g * p0, go || po));
+        let mut sets = Vec::new();
+        for acting in acting_together(var, Some(leader)) {
+            let mut t = base.clone();
+            for v in acting {
+                if v.id == leader.id {
+                    push(&mut t, v, gamma_q(tb, v, k, s));
+                } else {
+                    let (g, go) = gamma_q(tb, v, k, s);
+                    let (p0, po) = psi(tb, v, companion_psi(k, s));
+                    push(&mut t, v, (g * p0, go || po));
+                }
             }
+            add_new(&mut sets, t);
         }
         let reverses = leader.nature == LoadNature::Wind || leader.reverses_permanent;
         if reverses || s.favourable_twins == TwinRule::All {
@@ -245,11 +282,11 @@ fn ultimate<'a>(
                 push(&mut twin, p, gamma_g_fav(tb, p, k));
             }
             push(&mut twin, leader, gamma_q(tb, leader, k, s));
-            if twin != t {
+            if !sets.contains(&twin) {
                 twins.push(twin);
             }
         }
-        out.push((prefix, t));
+        out.extend(sets.into_iter().map(|t| (prefix, t)));
     }
     out.extend(twins.into_iter().map(|t| (prefix, t)));
 }

@@ -31,6 +31,8 @@ pub(crate) struct CaseFields {
     /// γ, γ fav, ψ0, ψ1, ψ2.
     pub overrides: [String; 5],
     pub reverses: bool,
+    /// Exclusive group (RFC 0021), empty for none.
+    pub group: String,
 }
 
 fn number_text(v: Option<f64>) -> String {
@@ -43,6 +45,7 @@ impl CaseFields {
             category: c.category,
             overrides: [c.gamma, c.gamma_fav, c.psi0, c.psi1, c.psi2].map(number_text),
             reverses: c.reverses_permanent,
+            group: c.exclusive_group.clone().unwrap_or_default(),
         }
     }
 
@@ -87,6 +90,15 @@ impl CaseFields {
         if nature != LoadNature::Variable {
             self.reverses = false;
         }
+        if !matches!(nature, LoadNature::Variable | LoadNature::Wind) {
+            self.group.clear();
+        }
+    }
+
+    /// The exclusive group as the commands take it: a name without spaces, or none.
+    fn group(&self) -> Option<String> {
+        let g = self.group.split_whitespace().collect::<Vec<_>>().join("-");
+        (!g.is_empty()).then_some(g)
     }
 
     /// `create_load_case` for a new case `id` of `nature` with these fields.
@@ -105,6 +117,7 @@ impl CaseFields {
             psi1,
             psi2,
             reverses_permanent: f.reverses,
+            exclusive_group: f.group(),
         })
     }
 
@@ -137,7 +150,14 @@ impl CaseFields {
             _ => {}
         }
         let reverses_permanent = (f.reverses != before.reverses_permanent).then_some(f.reverses);
+        let mut exclusive_group = None;
+        match (&before.exclusive_group, f.group()) {
+            (Some(_), None) => clear.push(LoadCaseField::ExclusiveGroup),
+            (a, Some(b)) if a.as_ref() != Some(&b) => exclusive_group = Some(b),
+            _ => {}
+        }
         if category.is_none()
+            && exclusive_group.is_none()
             && clear.is_empty()
             && set.iter().all(Option::is_none)
             && reverses_permanent.is_none()
@@ -155,6 +175,7 @@ impl CaseFields {
             psi1,
             psi2,
             reverses_permanent,
+            exclusive_group,
             clear,
         }))
     }
@@ -201,6 +222,15 @@ pub(crate) fn case_fields_ui(
         });
     if nature == LoadNature::Variable {
         ui.checkbox(&mut f.reverses, t("load_category.reverses"));
+    }
+    if matches!(nature, LoadNature::Variable | LoadNature::Wind) {
+        dialog::field(ui, &t("load_case.exclusive_group"), None, |ui| {
+            ui.add_sized(
+                [96.0, crate::theme::space::FIELD],
+                egui::TextEdit::singleline(&mut f.group),
+            )
+            .on_hover_text(t("ui.case.exclusive_hint"));
+        });
     }
     if let Err(k) = f.values() {
         let tk = crate::theme::of(ui);
@@ -496,11 +526,16 @@ mod tests {
                         "".into(),
                     ],
                     reverses: true,
+                    group: "wind".into(),
                 };
                 draw(|ui| case_fields_ui(ui, &mut f, n, l, "t"));
                 // what does not fit the nature is dropped
                 assert_eq!(f.category.is_some(), n == LoadNature::Variable);
                 assert_eq!(f.reverses, n == LoadNature::Variable);
+                assert_eq!(
+                    f.group.is_empty(),
+                    !matches!(n, LoadNature::Variable | LoadNature::Wind)
+                );
             }
         }
     }
@@ -584,12 +619,14 @@ mod tests {
                 "0.8".into(),
             ],
             reverses: true,
+            group: " tank 1 ".into(),
         };
         let Command::CreateLoadCase {
             category,
             psi2,
             reverses_permanent,
             gamma,
+            exclusive_group,
             ..
         } = f.create("Q2", LoadNature::Variable).unwrap()
         else {
@@ -597,6 +634,7 @@ mod tests {
         };
         assert_eq!(category, Some(LoadCategory::Storage));
         assert_eq!((psi2, gamma, reverses_permanent), (Some(0.8), None, true));
+        assert_eq!(exclusive_group.as_deref(), Some("tank-1"));
         // a permanent case does not take a variable category nor the reversing flag
         let Command::CreateLoadCase {
             category,
@@ -615,12 +653,14 @@ mod tests {
         before.category = Some(LoadCategory::Commercial);
         before.psi2 = Some(0.5);
         before.gamma = Some(1.6);
+        before.exclusive_group = Some("tank".into());
         let f = CaseFields::of(&before);
         assert_eq!(f.update(&before), Ok(None));
         let mut f2 = f.clone();
         f2.overrides[4].clear(); // ψ2 back to the table
         f2.overrides[2] = "0.6".into(); // new ψ0
         f2.category = None;
+        f2.group.clear();
         let cmd = f2.update(&before).unwrap().unwrap();
         let Command::UpdateLoadCase {
             id,
@@ -637,7 +677,14 @@ mod tests {
         };
         assert_eq!(id, "Q9");
         assert_eq!((category, gamma, psi0, psi2), (None, None, Some(0.6), None));
-        assert_eq!(clear, [LoadCaseField::Category, LoadCaseField::Psi2]);
+        assert_eq!(
+            clear,
+            [
+                LoadCaseField::Category,
+                LoadCaseField::Psi2,
+                LoadCaseField::ExclusiveGroup
+            ]
+        );
         assert_eq!(reverses_permanent, None);
         // the command applies
         let mut s = Session::new("t", "pt-BR");

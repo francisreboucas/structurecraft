@@ -2,7 +2,8 @@
 
 - Status: proposed (phase 1 merged)
 - Date: 2026-12-23; amended 2026-12-26 (the module defined by its two standards, the crate renamed
-  from `thin-walled` to `cold-formed`, equations and section properties written out)
+  from `thin-walled` to `cold-formed`, equations and section properties written out) and 2026-12-27
+  (equations compared with the standard, the section modulus chosen, the formulas of Annex E)
 - Authors: Sergio Santos de Assis (SSA Engenharia), with Francis Rebouças
 - Touches: the crate `cold-formed` (modules `nbr6355`, `buckling` and `nbr14762`);
   `core_bim::{ParametricSection, SectionProperties, ShapeClass}`; the `.stcad` format (a new
@@ -252,7 +253,8 @@ edition, the one in force.
 
 The equations the module implements. fy and fu are those of the steel, E = 200 GPa and G = 77 GPa
 (they come from the material); A and W are those of the gross section, x is the axis of symmetry of
-the channel (the major axis) and y the minor one.
+the channel (the major axis) and y the minor one. W is the modulus for the extreme fibre that yields
+first (4.2).
 
 **Compression (C.3)**, γ = 1.20, Nc,Rd = min(Nc,Re; Nc,Rℓ; Nc,Rdist) / γ:
 
@@ -278,8 +280,21 @@ centroid to the shear centre and r0² = rx² + ry² + x0².
 | Local | λℓ = √(MRe / Mℓ) | λℓ ≤ 0.776: MRℓ = MRe; above: (1 − 0.15/λℓ^0.8)·MRe / λℓ^0.8 |
 | Distortional | λdist = √(W·fy / Mdist) | λdist ≤ 0.673: MRdist = W·fy; above: (1 − 0.22/λdist)·W·fy / λdist |
 
-About the axis of symmetry, Me = Cb·r0·√(Ney·Nez), with Ky·Ly and Kz·Lz the unbraced lengths. About
-the minor axis, Me comes from 9.8.2.2 with the asymmetry parameter of Annex E.
+About the axis of symmetry, Me = Cb·r0·√(Ney·Nez), with Ky·Ly and Kz·Lz the unbraced lengths.
+
+About the minor axis, Me comes from Annex E:
+
+- Me = (Cs·Nex / Cm)·[j + Cs·√(j² + r0²·Nez/Nex)]
+- Cs = +1 when the web is compressed and −1 when the lips, or the free edges of a plain channel, are.
+  The shear centre of a channel is on the side of the web.
+- Cm = 0.6 − 0.4·(M1/M2), M1 being the smaller and M2 the larger of the moments at the ends of the
+  unbraced length. M1/M2 is positive in reverse curvature. Cm = 1 when a moment between the ends is
+  larger than M2.
+- j = (∫x³ dA + ∫x·y² dA) / (2·Iy) + x0, with x measured from the centroid towards the free edges and
+  x0 positive.
+
+`nbr6355` computes j with the other properties, from the same mid-line, so that the corners are arcs
+in it too. With sharp corners it equals the closed forms that Annex E gives for U and Ue.
 
 **Shear (9.8.3)**, γ = 1.10, h being the flat width of the web and kv = 5.0 without stiffeners:
 
@@ -292,11 +307,23 @@ the minor axis, Me comes from 9.8.2.2 with the asymmetry parameter of Annex E.
 **Interactions.** Bending and shear without stiffeners: (MSd/M0,Rd)² + (VSd/VRd)² ≤ 1. Axial force and
 bending: NSd/NRd + Mx,Sd/Mx,Rd + My,Sd/My,Rd ≤ 1.
 
-**How far these are confirmed.** The local and distortional expressions of compression give, for
-Ue 300×85×25×2.00 with fy = 300 MPa, the values of section 3.3. The others were written down in the
-amendment of 2026-12-26 without the text of the standard at hand. Before phase 3 (compression) and
-phase 4 (bending, shear, interactions), each one is compared with the 2010 edition, clause by
-clause, and the comparison is recorded in the PR.
+**How far these are confirmed.** On 2026-12-27 every expression above, with its limits and partial
+factors, was compared with the text of the 2010 edition: 9.6.2, 9.7.2, 9.7.4, 9.8.2.2, 9.8.3, 9.8.4,
+9.9, C.3, C.4 and Annex E. None had to change.
+
+The elastic loads were also compared with the finite strip method, for a single half-wave in long
+members, where only the global mode is left: Ue 150×60×20×2.00, Ue 200×75×25×2.65,
+Ue 300×85×25×6.30 and U 150×50×3.00.
+
+| Elastic load | Length | Largest difference |
+|---|---|---|
+| Ne | 5 m and 8 m | 0.6 % |
+| Me about the major axis | 5 m and 8 m | 0.4 % |
+| Me about the minor axis, lips or free edges compressed | 5 m and 8 m | 0.3 % |
+| Me about the minor axis, web compressed | 8 m, in the U and the Ue 150 | 1.2 % |
+
+With the web compressed the global moment is high, and in shorter or larger members another mode
+comes first, so the comparison is not possible there.
 
 ### 4.2 Clauses that need a decision
 
@@ -310,6 +337,12 @@ clause, and the comparison is recorded in the PR.
   point. Lateral-torsional buckling depends on the unbraced length, not on the section at that
   point, so it stays out of this interaction and is checked separately. This is our reading, and
   the calculation record says so.
+- **Section modulus.** Annex C defines W for the extreme fibre that yields; 9.8.2.2 uses the
+  compressed one. About the minor axis they differ when the web is compressed: in Ue 200×75×25×2.65 W
+  is 33.8 cm³ for the web and 15.2 cm³ for the free edges. Annex C replaces 9.8.2, so we use its
+  definition, in the three modes: the smaller of the two moduli. The same W enters λ0. The
+  resistances grow with W, or stay equal where the elastic load governs, so this is never on the
+  unsafe side of the other choice (apart from steps of 0.1 % where the expressions of C.4.1 meet).
 - **Tension** needs data that the model does not have: holes and the coefficient Ct of the
   connection. Without them, only yielding of the gross section is checked and rupture is reported
   as not covered.
@@ -388,6 +421,7 @@ test (section 8). The section is its mid-line, with thickness t and corners as a
 | Shear centre x0 | the pole for which ∫ω·y·t ds = 0, ω being the sectorial coordinate |
 | Cw | ∫ω²·t ds, with that pole and ω normalised to zero mean |
 | r0 | √(rx² + ry² + x0²) |
+| j | (∫x³ dA + ∫x·y² dA) / (2·Iy) + x0, for Me about the minor axis (4.1) |
 
 The same code computes both families, and Z sections later, since nothing in it depends on the shape.
 Cw is that of the rounded section, which is lower than the value of the tables (section 8). Units are

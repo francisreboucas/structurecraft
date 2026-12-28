@@ -55,7 +55,7 @@ impl PropertyResolver for DomainResolver {
             (MaterialFamily::Steel, SectionRef::Catalog { designation }) => {
                 let g = steel_domain::material::any_grade(&e.material.grade)
                     .ok_or_else(|| format!("unknown steel grade '{}'", e.material.grade))?;
-                let s = steel_domain::catalog::lookup(designation)
+                let s = crate::section::of_catalog(designation)
                     .ok_or_else(|| format!("unknown profile '{designation}'"))?;
                 Ok(MemberProperties {
                     section: s,
@@ -67,9 +67,8 @@ impl PropertyResolver for DomainResolver {
             (MaterialFamily::Steel, SectionRef::Parametric(p)) => {
                 let g = steel_domain::material::any_grade(&e.material.grade)
                     .ok_or_else(|| format!("unknown steel grade '{}'", e.material.grade))?;
-                p.validate()?;
                 Ok(MemberProperties {
-                    section: steel_domain::shape::parametric(p),
+                    section: crate::section::of_parametric(p)?,
                     e_modulus: g.e,
                     unit_weight: g.unit_weight,
                     thermal_expansion: g.thermal_expansion,

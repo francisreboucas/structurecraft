@@ -48,6 +48,7 @@ pub fn rect_props(b: f64, h: f64) -> SectionProperties {
         width: b,
         web_thickness: None,
         shape: core_bim::ShapeClass::Solid,
+        channel: None,
         ..Default::default()
     }
 }

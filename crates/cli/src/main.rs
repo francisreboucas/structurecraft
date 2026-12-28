@@ -963,7 +963,7 @@ fn parse_section(material: Option<&str>, s: &str) -> Result<SectionRef, ApiError
     let is_concrete =
         material.is_some_and(|m| app_api::concrete_domain::material::grade(m).is_some());
     if !is_concrete
-        && app_api::steel_domain::catalog::lookup(s).is_none()
+        && !app_api::steel_domain::catalog::contains(s)
         && let Some(p) = app_api::core_bim::ParametricSection::parse(s)
     {
         return Ok(SectionRef::Parametric(p));
@@ -1291,7 +1291,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 concrete,
                 is_steel_grade: &|g| app_api::steel_domain::material::grade(g).is_some(),
                 is_concrete_class: &|g| app_api::concrete_domain::material::grade(g).is_some(),
-                is_profile: &|p| app_api::steel_domain::catalog::lookup(p).is_some(),
+                is_profile: &|p| app_api::steel_domain::catalog::contains(p),
             };
             let imp = app_api::ifc_import::import(&text, &defaults).map_err(ApiError::Other)?;
             for msg in &imp.skipped {

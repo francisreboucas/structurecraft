@@ -10,13 +10,15 @@
 //! environment's business, not this module's.
 //!
 //! Format 1 rows give d, bf, tw and the properties. Format 2 (RFC 0003) adds the optional
-//! columns `tf`, `r`, `t`, `j` and `iw`, the file-level `fabrication` and `shape_class`, and
+//! columns `tf`, `r`, `t`, `lip`, `j` and `iw`, the file-level `fabrication` and `shape_class`, and
 //! rows given by their dimensions alone (the properties are then computed, and checked against
 //! the dimensions when both are given). A format 2 file with `kind = "plate_series"` lists the
 //! commercial plate thicknesses of a region instead of shapes, and one with
 //! `kind = "bolt_series"` its bolts and anchor rods: standard, fub and commercial diameters.
 
-use core_bim::{Fabrication, SectionProperties, ShapeClass};
+use core_bim::{
+    Fabrication, ParametricSection, SectionProperties, ShapeClass, default_corner_radius,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::shape;
@@ -54,7 +56,9 @@ pub struct CatalogFile {
     /// How the shapes are made (format 2); rolled by default.
     #[serde(default)]
     pub fabrication: Fabrication,
-    /// Geometric family of the shapes (format 2): i (default), rhs or chs.
+    /// Geometric family of the shapes (format 2): i (default), rhs, chs, channel or
+    /// lipped_channel. The last two are cold-formed (RFC 0020) and their rows give `d`, `bf`, `t`
+    /// and `lip`; the inner corner radius `r` follows NBR 6355 when it is omitted.
     #[serde(default)]
     pub shape_class: ShapeClass,
     /// Slope of tapered flanges in percent (format 2; 0 for parallel flanges): American
@@ -257,12 +261,15 @@ pub struct Shape {
     pub tw: Option<f64>,
     #[serde(default)]
     pub tf: Option<f64>,
-    /// Root radius (rolled I).
+    /// Root radius (rolled I) or inner corner radius (cold-formed channels).
     #[serde(default)]
     pub r: Option<f64>,
-    /// Wall thickness (hollow sections).
+    /// Wall thickness (hollow and cold-formed sections).
     #[serde(default)]
     pub t: Option<f64>,
+    /// Lip depth, out to out (lipped channels).
+    #[serde(default)]
+    pub lip: Option<f64>,
     #[serde(default)]
     pub area: Option<f64>,
     #[serde(default)]
@@ -279,12 +286,62 @@ pub struct Shape {
     pub iw: Option<f64>,
     /// Resolved properties (SI), filled in by [`parse`].
     #[serde(skip)]
-    props: SectionProperties,
+    props: Option<SectionProperties>,
+    /// The section of a cold-formed row, filled in by [`parse`].
+    #[serde(skip)]
+    cold_formed: Option<ParametricSection>,
 }
 
 impl Shape {
-    pub fn properties(&self) -> SectionProperties {
+    /// The properties of the row; `None` for a cold-formed one, which has only its dimensions
+    /// here ([`Shape::cold_formed`]). `environment::section` serves both.
+    pub fn properties(&self) -> Option<SectionProperties> {
         self.props
+    }
+
+    /// The section of a cold-formed row (RFC 0020).
+    pub fn cold_formed(&self) -> Option<ParametricSection> {
+        self.cold_formed
+    }
+
+    /// Reads a row of cold-formed channels: its dimensions, and nothing else, must describe a
+    /// real section.
+    fn read_cold_formed(&self, file: &CatalogFile) -> Result<ParametricSection, String> {
+        let name = &self.designation;
+        if file.fabrication != Fabrication::ColdFormed {
+            return Err(format!(
+                "{name}: channels need fabrication = \"cold_formed\""
+            ));
+        }
+        let others = [
+            self.tw, self.tf, self.area, self.ix, self.iy, self.wx, self.zx, self.j, self.iw,
+        ];
+        if others.iter().any(Option::is_some) || file.flange_slope != 0.0 {
+            return Err(format!(
+                "{name}: channels are given by d, bf, lip, t and r alone"
+            ));
+        }
+        let mm = |v: f64| v * 1e-3;
+        let (Some(b), Some(t)) = (self.bf, self.t) else {
+            return Err(format!("{name}: bf or t is missing"));
+        };
+        let (h, b, t) = (mm(self.d), mm(b), mm(t));
+        let r = self.r.map_or_else(|| default_corner_radius(t), mm);
+        let section = match (file.shape_class, self.lip) {
+            (ShapeClass::LippedChannel, Some(lip)) => ParametricSection::LippedChannel {
+                h,
+                b,
+                d: mm(lip),
+                t,
+                r,
+            },
+            (ShapeClass::LippedChannel, None) => return Err(format!("{name}: lip is missing")),
+            (_, None) => ParametricSection::Channel { h, b, t, r },
+            (_, Some(_)) => return Err(format!("{name}: a plain channel has no lip")),
+        }
+        .normalized();
+        section.validate().map_err(|e| format!("{name}: {e}"))?;
+        Ok(section)
     }
 
     /// Resolves the row: properties from the table, from the dimensions, or both (checked).
@@ -297,6 +354,7 @@ impl Shape {
             self.tf,
             self.r,
             self.t,
+            self.lip,
             self.area,
             self.ix,
             self.iy,
@@ -307,6 +365,13 @@ impl Shape {
         ];
         if all.iter().flatten().any(|v| !v.is_finite() || *v <= 0.0) {
             return Err(format!("{name}: every value must be positive"));
+        }
+        if matches!(
+            file.shape_class,
+            ShapeClass::Channel | ShapeClass::LippedChannel
+        ) {
+            self.cold_formed = Some(self.read_cold_formed(file)?);
+            return Ok(());
         }
         let mm = |v: f64| v * 1e-3;
         // properties from the dimensions, when the row gives enough of them
@@ -327,7 +392,9 @@ impl Shape {
                 _ => None,
             },
             ShapeClass::Chs => self.t.map(|t| shape::chs(mm(self.d), mm(t))),
-            ShapeClass::Solid => return Err(format!("{name}: solid shapes are not catalogued")),
+            ShapeClass::Channel | ShapeClass::LippedChannel | ShapeClass::Solid => {
+                return Err(format!("{name}: solid shapes are not catalogued"));
+            }
         };
         let table = [self.area, self.ix, self.iy, self.wx, self.zx];
         let mut p = match (computed, table) {
@@ -357,6 +424,7 @@ impl Shape {
                     warping_constant: c.and_then(|c| c.warping_constant),
                     fabrication: file.fabrication,
                     shape: file.shape_class,
+                    channel: None,
                 };
                 if let Some(c) = c.filter(|_| file.flange_slope == 0.0) {
                     let pairs = [
@@ -397,7 +465,7 @@ impl Shape {
         if let Some(iw) = self.iw {
             p.warping_constant = Some(iw * 1e-12);
         }
-        self.props = p;
+        self.props = Some(p);
         Ok(())
     }
 }
@@ -820,8 +888,15 @@ fn find(designation: &str) -> Option<(&'static CatalogFile, &'static Shape)> {
     })
 }
 
+/// The properties of a catalog shape. It is `None` also for a cold-formed one
+/// ([`Shape::properties`]): use [`contains`] to know whether the catalogs have a designation.
 pub fn lookup(designation: &str) -> Option<SectionProperties> {
-    find(designation).map(|(_, s)| s.properties())
+    find(designation).and_then(|(_, s)| s.properties())
+}
+
+/// Whether some catalog has this designation.
+pub fn contains(designation: &str) -> bool {
+    find(designation).is_some()
 }
 
 /// The root radius of a rolled shape (m), when its table gives one.
@@ -876,14 +951,15 @@ pub fn designations() -> Vec<&'static str> {
 }
 
 /// Designations made of one of `prefixes` followed by the size ("W", "IPE", "HEA", "I"), for
-/// regional lists: "I" takes I127x14.8 but not IPE200 or ISMB300.
+/// regional lists: "I" takes I127x14.8 but not IPE200 or ISMB300, and "U" takes "U 150x50x3" but
+/// not "Ue 200x75x25x2.65".
 pub fn designations_with(prefixes: &[&str]) -> Vec<&'static str> {
     designations()
         .into_iter()
         .filter(|d| {
             prefixes.iter().any(|p| {
                 d.strip_prefix(p)
-                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                    .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
             })
         })
         .collect()
@@ -1124,6 +1200,31 @@ mod tests {
         assert!(super::parse(&dims_only.replace("format = 1", "format = 2")).is_ok());
     }
 
+    /// RFC 0020: the commercial channels of NBR 6355 are given by their dimensions, and a row
+    /// that is not a real cold-formed section is refused.
+    #[test]
+    fn cold_formed_channels_come_from_their_dimensions() {
+        let count = |series: &str| super::designations_with(&[series]).len();
+        assert_eq!((count("U"), count("Ue")), (126, 85));
+        for d in ["Ue 200x75x25x2.65", "ue200x75x25x2,65", "U 150x50x3"] {
+            let (file, row) = super::entry(d).unwrap();
+            assert_eq!(file.fabrication, Fabrication::ColdFormed);
+            assert_eq!(row.cold_formed(), core_bim::ParametricSection::parse(d));
+            // its properties are not this crate's
+            assert!(super::contains(d) && super::lookup(d).is_none(), "{d}");
+        }
+        assert_eq!(super::series_of("Ue 200x75x25x2.65"), "UE");
+        let file = |rows: &str| {
+            super::parse(&format!(
+                "format = 2\nname = \"x\"\nsource = \"y\"\nstatus = \"official\"\nfabrication = \"cold_formed\"\nshape_class = \"lipped_channel\"\n[[shape]]\ndesignation = \"Ue 1\"\n{rows}"
+            ))
+        };
+        assert!(file("d = 200\nbf = 75\nlip = 25\nt = 2.65\n").is_ok());
+        assert!(file("d = 200\nbf = 75\nt = 2.65\n").is_err());
+        assert!(file("d = 200\nbf = 75\nlip = 4\nt = 2.65\n").is_err());
+        assert!(file("d = 200\nbf = 75\nlip = 25\nt = 2.65\narea = 10.14\n").is_err());
+    }
+
     /// The W shapes are Gerdau's official table: exact flange thickness, J and Cw.
     #[test]
     fn w_shapes_are_the_official_gerdau_table() {
@@ -1182,7 +1283,7 @@ tf = 8.28
             )
         };
         let ok = super::parse(&row(8356.0)).unwrap();
-        let p = ok.shapes[0].properties();
+        let p = ok.shapes[0].properties().unwrap();
         assert!((p.flange_thickness.unwrap() - 0.0107).abs() < 1e-12);
         assert!((p.torsion_constant.unwrap() - 20.12e-8).abs() < 1e-14);
         assert!(super::parse(&row(9000.0)).is_err());

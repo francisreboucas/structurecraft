@@ -29,7 +29,7 @@ fn geometry(section: &SectionRef) -> Option<Geometry> {
         SectionRef::Catalog { designation } => {
             let (file, row) = catalog::entry(designation)?;
             (
-                row.properties(),
+                app_api::environment::section::of_shape(row)?,
                 row.r.unwrap_or(0.0) * 1e-3,
                 file.flange_slope / 100.0,
                 false,
@@ -37,7 +37,7 @@ fn geometry(section: &SectionRef) -> Option<Geometry> {
             )
         }
         SectionRef::Parametric(ps) => (
-            shape::parametric(ps),
+            app_api::environment::section::of_parametric(ps).ok()?,
             0.0,
             0.0,
             matches!(ps, ParametricSection::RoundBar { .. }),
@@ -128,6 +128,21 @@ fn draw(ui: &Ui, rect: Rect, g: &Geometry, f: &Formatter) {
     let (b, h) = (bf / 2.0, d / 2.0);
     let rect_pts = |b: f64, h: f64| vec![(-b, -h), (b, -h), (b, h), (-b, h)];
     match (g.p.shape, g.p.web_thickness, g.wall) {
+        (ShapeClass::Channel | ShapeClass::LippedChannel, _, _) => {
+            let extra = app_api::section_outline::Extra {
+                r: 0.0,
+                slope: 0.0,
+                round: false,
+            };
+            let ring = app_api::section_outline::rings_of(&g.p, &extra).outer;
+            let pts: Vec<glam::DVec2> = ring.iter().map(|p| glam::DVec2::from(*p)).collect();
+            for t in solids::polygon::triangulate_with_holes(&pts, &[]) {
+                poly(&mut sh, &v, &t.map(|p| (p.x, p.y)), fill);
+            }
+            let mut l: Vec<Pos2> = ring.iter().map(|p| v.at(p[0], p[1])).collect();
+            l.push(l[0]);
+            sh.push(Shape::line(l, edge));
+        }
         (ShapeClass::I, Some(tw), _) => {
             let tf = g
                 .p
@@ -274,6 +289,15 @@ fn table(ui: &mut Ui, g: &Geometry, f: &Formatter, steel: bool) {
             rows.push(("r".into(), format!("{} mm", mm(g.r))));
         }
     }
+    if let Some(c) = p.channel {
+        if c.lip > 0.0 {
+            rows.push(("D".into(), format!("{} mm", mm(c.lip))));
+        }
+        if let Some(t) = p.web_thickness {
+            rows.push(("t".into(), format!("{} mm", mm(t))));
+        }
+        rows.push(("ri".into(), format!("{} mm", mm(c.corner_radius))));
+    }
     if let Some(t) = g.wall {
         rows.push(("t".into(), format!("{} mm", mm(t))));
     }
@@ -298,7 +322,22 @@ fn table(ui: &mut Ui, g: &Geometry, f: &Formatter, steel: bool) {
         format!("{} cm³", f.number(p.z_pl_major * 1e6, 1)),
     ));
     if let Some(j) = p.torsion_constant {
-        rows.push(("J".into(), format!("{} cm⁴", f.number(j * 1e8, 2))));
+        // thin walls: a few hundredths of cm⁴
+        let digits = if p.channel.is_some() { 3 } else { 2 };
+        rows.push(("J".into(), format!("{} cm⁴", f.number(j * 1e8, digits))));
+    }
+    if let Some(c) = p.channel {
+        if let Some(cw) = p.warping_constant {
+            rows.push(("Cw".into(), format!("{} cm⁶", f.number(cw * 1e12, 0))));
+        }
+        rows.push((
+            "xg".into(),
+            format!("{} cm", f.number(c.centroid * 100.0, 2)),
+        ));
+        rows.push((
+            "x0".into(),
+            format!("{} cm", f.number(c.shear_centre * 100.0, 2)),
+        ));
     }
     egui::Grid::new(ui.next_auto_id())
         .num_columns(2)
@@ -345,6 +384,9 @@ pub(crate) fn section_card(ui: &mut Ui, section: &SectionRef, f: &Formatter, wid
                 (ShapeClass::I, Fabrication::Welded, _) => Some("ui.section.welded"),
                 (ShapeClass::I, _, _) if steel => Some("ui.section.rolled"),
                 (ShapeClass::Rhs | ShapeClass::Chs, _, _) => Some("ui.section.hollow"),
+                (ShapeClass::Channel | ShapeClass::LippedChannel, _, _) => {
+                    Some("ui.section.cold_formed")
+                }
                 _ => None,
             };
             if let Some(k) = kind {

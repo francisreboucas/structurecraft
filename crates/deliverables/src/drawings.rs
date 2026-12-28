@@ -624,6 +624,16 @@ fn shop_plain(
     let ox = l + 0.4 * k;
     let (w, h) = (s.width, depth);
     match s.shape {
+        core_bim::ShapeClass::Channel | core_bim::ShapeClass::LippedChannel => {
+            if let Some(r) = crate::section_outline::rings(section) {
+                let ring: Vec<[f64; 2]> = r
+                    .outer
+                    .iter()
+                    .map(|p| [ox + w / 2.0 + p[0], h / 2.0 + p[1]])
+                    .collect();
+                d.poly("STEEL", &ring);
+            }
+        }
         core_bim::ShapeClass::Chs => {
             d.circle("STEEL", [ox + w / 2.0, h / 2.0], w / 2.0);
             if let Some(t) = wall {

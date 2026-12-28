@@ -58,8 +58,8 @@ pub use model::{
     Entity, EntityKey, EnvironmentSnapshot, GridDirection, GridLine, Issue, Level, MemberType,
     Model, Op, ProjectInfo, RoofPlane, Severity, WallFrame, on_panel, panel_outline,
 };
-pub use parametric::ParametricSection;
-pub use section::{Fabrication, MemberProperties, SectionProperties, ShapeClass};
+pub use parametric::{ParametricSection, default_corner_radius};
+pub use section::{ChannelGeometry, Fabrication, MemberProperties, SectionProperties, ShapeClass};
 pub use sheet::{
     ImageFile, Margins, Paper, Sheet, SheetContent, SheetItem, SheetRevision, SheetTable,
     TitleBlockFile, Variable,

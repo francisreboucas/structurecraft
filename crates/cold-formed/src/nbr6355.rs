@@ -21,6 +21,8 @@ pub struct Properties {
     pub iy: f64,
     /// Elastic modulus about the major axis.
     pub wx: f64,
+    /// Plastic modulus about the major axis.
+    pub zx: f64,
     /// Elastic modulus about the minor axis for the outer face of the web.
     pub wy_web: f64,
     /// Elastic modulus about the minor axis for the free side of the flanges.
@@ -75,7 +77,8 @@ fn product(l: f64, f: [f64; 2], g: [f64; 2]) -> f64 {
 
 fn from_middle_line(h: f64, b: f64, d: f64, t: f64, rm: f64) -> Properties {
     let line = middle_line(h, b, d, t, rm);
-    let (mut length, mut sx, mut sxx, mut syy, mut swy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut length, mut sx, mut sy) = (0.0, 0.0, 0.0);
+    let (mut sxx, mut syy, mut swy) = (0.0, 0.0, 0.0);
     // The sectorial coordinate about mid-web on the outer face. It is zero at mid-web and
     // antisymmetric, so its mean over the section is zero.
     let mut omega = vec![0.0];
@@ -84,6 +87,7 @@ fn from_middle_line(h: f64, b: f64, d: f64, t: f64, rm: f64) -> Properties {
         let l = (x1 - x0).hypot(y1 - y0);
         length += l;
         sx += l * (x0 + x1) / 2.0;
+        sy += l * (y0 + y1) / 2.0;
         sxx += product(l, [x0, x1], [x0, x1]);
         syy += product(l, [y0, y1], [y0, y1]);
         omega.push(omega[i] + x0 * y1 - x1 * y0);
@@ -112,6 +116,7 @@ fn from_middle_line(h: f64, b: f64, d: f64, t: f64, rm: f64) -> Properties {
         ix,
         iy,
         wx: 2.0 * ix / h,
+        zx: 2.0 * t * sy,
         wy_web: iy / centroid,
         wy_free: iy / (b - centroid),
         j: area * t * t / 3.0,
@@ -188,8 +193,8 @@ mod tests {
     }
 
     /// U 100×50×2 with sharp corners, by hand on its middle line (a = 98 mm, b = 49 mm): the
-    /// shear centre is 3b²/(a + 6b) outside the web, Cw = t·a²·b³/12·(2a + 3b)/(a + 6b) and
-    /// J = t³·(a + 2b)/3.
+    /// shear centre is 3b²/(a + 6b) outside the web, Cw = t·a²·b³/12·(2a + 3b)/(a + 6b),
+    /// Zx = t·(a²/4 + a·b) and J = t³·(a + 2b)/3.
     #[test]
     fn a_sharp_channel_matches_the_closed_forms() {
         let (a, b, t) = (0.098, 0.049, 0.002);
@@ -201,6 +206,7 @@ mod tests {
         ));
         let cw = t * a * a * b.powi(3) / 12.0 * (2.0 * a + 3.0 * b) / (a + 6.0 * b);
         assert!(close(p.cw, cw));
+        assert!(close(p.zx, t * (a * a / 4.0 + a * b)));
         assert!(close(p.j, t.powi(3) * (a + 2.0 * b) / 3.0));
         assert!(close(p.wy_web * p.centroid, p.iy));
         let polar = (p.ix + p.iy) / p.area + p.x0 * p.x0;

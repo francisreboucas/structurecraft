@@ -73,7 +73,9 @@ One crate, in the design codes layer, beside `steel-domain` and `concrete-domain
 - The section properties are asked for in one place, `environment`, which sends U and Ue to
   `cold_formed::nbr6355` and the other families to `steel_domain::shape::parametric`. The three
   callers of today (`environment::resolver`, `deliverables::section_outline` and the section preview
-  of the desktop app) go through it.
+  of the desktop app) go through it. The catalogs are read by `steel-domain`, which does not know
+  `cold-formed`: a cold-formed row holds only its dimensions, and `environment` asks `nbr6355` for its
+  properties.
 - The type `Section` (family and dimensions, with the rules that refuse an impossible section) is at
   the root of the crate, since `nbr6355` and `buckling` both start from it.
 
@@ -359,7 +361,8 @@ LippedChannel { h: f64, b: f64, d: f64, t: f64, r: f64 },
 ```
 
 - **Corner radius.** r = t for t ≤ 6.3 mm and 1.5·t above, as in NBR 6355. It is not in the
-  designation. A project may give another r, and the section is then non-standard.
+  designation. A project may give another r: the section is then non-standard, and the radius is
+  written at the end, `Ue 200x75x25x2.65 r4`, so that two different sections never share a name.
 - **Precision of the thickness.** `ParametricSection` rounds every dimension, and writes it, to
   0.1 mm. That loses the sheet thicknesses of the standard, such as 2.25, 2.65 and 4.75 mm: 2.65 would
   become 2.7, which raises J by 5.7 % in Ue 200×75×25. The two new families round and write to
@@ -369,8 +372,11 @@ LippedChannel { h: f64, b: f64, d: f64, t: f64, r: f64 },
   (9.1.2), not a reason to refuse the section.
 - `ShapeClass` gains `Channel` and `LippedChannel`, and `Fabrication::ColdFormed`, which already
   exists, is set for them.
-- `SectionProperties` gains optional fields: the position of the shear centre, and the elastic
-  modulus about the minor axis for each extreme fibre. J and Cw use the existing fields.
+- `SectionProperties` gains one optional field, `channel`, with the lip, the corner radius, the
+  centroid, the position of the shear centre and the elastic modulus about the minor axis for each
+  extreme fibre. J and Cw use the existing fields.
+- The member's axis stays at the centre of the section's box, as in every family: the drawings do
+  not shift a channel to its centroid.
 - The `.stcad` format goes up one version, since older builds cannot read the new families. Existing
   projects open unchanged.
 
@@ -396,8 +402,10 @@ SI, as everywhere in the model; the tables show cm, cm², cm⁴ and cm⁶.
 ### 5.4 Environment
 
 `environments/brazil/` gains two profile libraries, `u-shapes.toml` and `ue-shapes.toml`, with
-`fabrication = "cold_formed"`, the designations of NBR 6355:2012 and their nominal mass. `U` and `Ue`
-enter `profile_series`. The steels are entered with their own fy and fu.
+`fabrication = "cold_formed"`, the designations of NBR 6355:2012 and their nominal dimensions: the
+126 plain channels of Table A.2 and the 85 lipped ones of Table A.3. The mass comes from the area, as
+in the other families. `U` and `Ue` enter `profile_series`. The steels are entered with their own fy
+and fu.
 
 ### 5.5 Unbraced lengths
 

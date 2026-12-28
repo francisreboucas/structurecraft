@@ -1,0 +1,769 @@
+# Cold-formed U channels, uncoated steel, ABNT NBR 6355:2012, format 2 (RFC 0020)
+# Source: the nominal dimensions of the commercial series listed in Table A.2 of the standard.
+# Only dimensions are given: every property is computed from them (`cold_formed::nbr6355`),
+# with the inner corner radius of the standard, t up to 6.3 mm and 1.5 t above.
+# Units: mm. Dimensions are out to out.
+
+format = 2
+name = "Cold-formed U channels (ABNT NBR 6355)"
+source = "ABNT NBR 6355:2012, Table A.2: nominal dimensions; properties computed"
+status = "official"
+family = "U"
+fabrication = "cold_formed"
+shape_class = "channel"
+
+[[shape]]
+designation = "U 50x25x1.2"
+d = 50.0
+bf = 25.0
+t = 1.2
+
+[[shape]]
+designation = "U 50x25x1.5"
+d = 50.0
+bf = 25.0
+t = 1.5
+
+[[shape]]
+designation = "U 50x25x2"
+d = 50.0
+bf = 25.0
+t = 2.0
+
+[[shape]]
+designation = "U 50x25x2.25"
+d = 50.0
+bf = 25.0
+t = 2.25
+
+[[shape]]
+designation = "U 50x25x2.65"
+d = 50.0
+bf = 25.0
+t = 2.65
+
+[[shape]]
+designation = "U 50x25x3"
+d = 50.0
+bf = 25.0
+t = 3.0
+
+[[shape]]
+designation = "U 75x40x1.2"
+d = 75.0
+bf = 40.0
+t = 1.2
+
+[[shape]]
+designation = "U 75x40x1.5"
+d = 75.0
+bf = 40.0
+t = 1.5
+
+[[shape]]
+designation = "U 75x40x2"
+d = 75.0
+bf = 40.0
+t = 2.0
+
+[[shape]]
+designation = "U 75x40x2.25"
+d = 75.0
+bf = 40.0
+t = 2.25
+
+[[shape]]
+designation = "U 75x40x2.65"
+d = 75.0
+bf = 40.0
+t = 2.65
+
+[[shape]]
+designation = "U 75x40x3"
+d = 75.0
+bf = 40.0
+t = 3.0
+
+[[shape]]
+designation = "U 75x40x3.35"
+d = 75.0
+bf = 40.0
+t = 3.35
+
+[[shape]]
+designation = "U 75x40x3.75"
+d = 75.0
+bf = 40.0
+t = 3.75
+
+[[shape]]
+designation = "U 75x40x4.25"
+d = 75.0
+bf = 40.0
+t = 4.25
+
+[[shape]]
+designation = "U 75x40x4.75"
+d = 75.0
+bf = 40.0
+t = 4.75
+
+[[shape]]
+designation = "U 100x40x1.2"
+d = 100.0
+bf = 40.0
+t = 1.2
+
+[[shape]]
+designation = "U 100x40x1.5"
+d = 100.0
+bf = 40.0
+t = 1.5
+
+[[shape]]
+designation = "U 100x40x2"
+d = 100.0
+bf = 40.0
+t = 2.0
+
+[[shape]]
+designation = "U 100x40x2.25"
+d = 100.0
+bf = 40.0
+t = 2.25
+
+[[shape]]
+designation = "U 100x40x2.65"
+d = 100.0
+bf = 40.0
+t = 2.65
+
+[[shape]]
+designation = "U 100x40x3"
+d = 100.0
+bf = 40.0
+t = 3.0
+
+[[shape]]
+designation = "U 100x40x3.35"
+d = 100.0
+bf = 40.0
+t = 3.35
+
+[[shape]]
+designation = "U 100x40x3.75"
+d = 100.0
+bf = 40.0
+t = 3.75
+
+[[shape]]
+designation = "U 100x40x4.25"
+d = 100.0
+bf = 40.0
+t = 4.25
+
+[[shape]]
+designation = "U 100x40x4.75"
+d = 100.0
+bf = 40.0
+t = 4.75
+
+[[shape]]
+designation = "U 100x40x6.3"
+d = 100.0
+bf = 40.0
+t = 6.3
+
+[[shape]]
+designation = "U 100x50x1.2"
+d = 100.0
+bf = 50.0
+t = 1.2
+
+[[shape]]
+designation = "U 100x50x1.5"
+d = 100.0
+bf = 50.0
+t = 1.5
+
+[[shape]]
+designation = "U 100x50x2"
+d = 100.0
+bf = 50.0
+t = 2.0
+
+[[shape]]
+designation = "U 100x50x2.25"
+d = 100.0
+bf = 50.0
+t = 2.25
+
+[[shape]]
+designation = "U 100x50x2.65"
+d = 100.0
+bf = 50.0
+t = 2.65
+
+[[shape]]
+designation = "U 100x50x3"
+d = 100.0
+bf = 50.0
+t = 3.0
+
+[[shape]]
+designation = "U 100x50x3.35"
+d = 100.0
+bf = 50.0
+t = 3.35
+
+[[shape]]
+designation = "U 100x50x3.75"
+d = 100.0
+bf = 50.0
+t = 3.75
+
+[[shape]]
+designation = "U 100x50x4.25"
+d = 100.0
+bf = 50.0
+t = 4.25
+
+[[shape]]
+designation = "U 100x50x4.75"
+d = 100.0
+bf = 50.0
+t = 4.75
+
+[[shape]]
+designation = "U 100x50x6.3"
+d = 100.0
+bf = 50.0
+t = 6.3
+
+[[shape]]
+designation = "U 100x75x2.65"
+d = 100.0
+bf = 75.0
+t = 2.65
+
+[[shape]]
+designation = "U 100x75x3"
+d = 100.0
+bf = 75.0
+t = 3.0
+
+[[shape]]
+designation = "U 100x75x3.35"
+d = 100.0
+bf = 75.0
+t = 3.35
+
+[[shape]]
+designation = "U 100x75x3.75"
+d = 100.0
+bf = 75.0
+t = 3.75
+
+[[shape]]
+designation = "U 100x75x4.25"
+d = 100.0
+bf = 75.0
+t = 4.25
+
+[[shape]]
+designation = "U 100x75x4.75"
+d = 100.0
+bf = 75.0
+t = 4.75
+
+[[shape]]
+designation = "U 100x75x6.3"
+d = 100.0
+bf = 75.0
+t = 6.3
+
+[[shape]]
+designation = "U 100x75x8"
+d = 100.0
+bf = 75.0
+t = 8.0
+
+[[shape]]
+designation = "U 125x50x1.2"
+d = 125.0
+bf = 50.0
+t = 1.2
+
+[[shape]]
+designation = "U 125x50x1.5"
+d = 125.0
+bf = 50.0
+t = 1.5
+
+[[shape]]
+designation = "U 125x50x2"
+d = 125.0
+bf = 50.0
+t = 2.0
+
+[[shape]]
+designation = "U 125x50x2.25"
+d = 125.0
+bf = 50.0
+t = 2.25
+
+[[shape]]
+designation = "U 125x50x2.65"
+d = 125.0
+bf = 50.0
+t = 2.65
+
+[[shape]]
+designation = "U 125x50x3"
+d = 125.0
+bf = 50.0
+t = 3.0
+
+[[shape]]
+designation = "U 125x50x3.35"
+d = 125.0
+bf = 50.0
+t = 3.35
+
+[[shape]]
+designation = "U 125x50x3.75"
+d = 125.0
+bf = 50.0
+t = 3.75
+
+[[shape]]
+designation = "U 125x50x4.25"
+d = 125.0
+bf = 50.0
+t = 4.25
+
+[[shape]]
+designation = "U 125x50x4.75"
+d = 125.0
+bf = 50.0
+t = 4.75
+
+[[shape]]
+designation = "U 125x50x6.3"
+d = 125.0
+bf = 50.0
+t = 6.3
+
+[[shape]]
+designation = "U 125x75x2.65"
+d = 125.0
+bf = 75.0
+t = 2.65
+
+[[shape]]
+designation = "U 125x75x3"
+d = 125.0
+bf = 75.0
+t = 3.0
+
+[[shape]]
+designation = "U 125x75x3.35"
+d = 125.0
+bf = 75.0
+t = 3.35
+
+[[shape]]
+designation = "U 125x75x3.75"
+d = 125.0
+bf = 75.0
+t = 3.75
+
+[[shape]]
+designation = "U 125x75x4.25"
+d = 125.0
+bf = 75.0
+t = 4.25
+
+[[shape]]
+designation = "U 125x75x4.75"
+d = 125.0
+bf = 75.0
+t = 4.75
+
+[[shape]]
+designation = "U 125x75x6.3"
+d = 125.0
+bf = 75.0
+t = 6.3
+
+[[shape]]
+designation = "U 125x75x8"
+d = 125.0
+bf = 75.0
+t = 8.0
+
+[[shape]]
+designation = "U 150x50x2"
+d = 150.0
+bf = 50.0
+t = 2.0
+
+[[shape]]
+designation = "U 150x50x2.25"
+d = 150.0
+bf = 50.0
+t = 2.25
+
+[[shape]]
+designation = "U 150x50x2.65"
+d = 150.0
+bf = 50.0
+t = 2.65
+
+[[shape]]
+designation = "U 150x50x3"
+d = 150.0
+bf = 50.0
+t = 3.0
+
+[[shape]]
+designation = "U 150x50x3.35"
+d = 150.0
+bf = 50.0
+t = 3.35
+
+[[shape]]
+designation = "U 150x50x3.75"
+d = 150.0
+bf = 50.0
+t = 3.75
+
+[[shape]]
+designation = "U 150x50x4.25"
+d = 150.0
+bf = 50.0
+t = 4.25
+
+[[shape]]
+designation = "U 150x50x4.75"
+d = 150.0
+bf = 50.0
+t = 4.75
+
+[[shape]]
+designation = "U 150x50x6.3"
+d = 150.0
+bf = 50.0
+t = 6.3
+
+[[shape]]
+designation = "U 150x50x8"
+d = 150.0
+bf = 50.0
+t = 8.0
+
+[[shape]]
+designation = "U 150x75x2.65"
+d = 150.0
+bf = 75.0
+t = 2.65
+
+[[shape]]
+designation = "U 150x75x3"
+d = 150.0
+bf = 75.0
+t = 3.0
+
+[[shape]]
+designation = "U 150x75x3.35"
+d = 150.0
+bf = 75.0
+t = 3.35
+
+[[shape]]
+designation = "U 150x75x3.75"
+d = 150.0
+bf = 75.0
+t = 3.75
+
+[[shape]]
+designation = "U 150x75x4.25"
+d = 150.0
+bf = 75.0
+t = 4.25
+
+[[shape]]
+designation = "U 150x75x4.75"
+d = 150.0
+bf = 75.0
+t = 4.75
+
+[[shape]]
+designation = "U 150x75x6.3"
+d = 150.0
+bf = 75.0
+t = 6.3
+
+[[shape]]
+designation = "U 150x75x8"
+d = 150.0
+bf = 75.0
+t = 8.0
+
+[[shape]]
+designation = "U 200x50x2"
+d = 200.0
+bf = 50.0
+t = 2.0
+
+[[shape]]
+designation = "U 200x50x2.25"
+d = 200.0
+bf = 50.0
+t = 2.25
+
+[[shape]]
+designation = "U 200x50x2.65"
+d = 200.0
+bf = 50.0
+t = 2.65
+
+[[shape]]
+designation = "U 200x50x3"
+d = 200.0
+bf = 50.0
+t = 3.0
+
+[[shape]]
+designation = "U 200x50x3.35"
+d = 200.0
+bf = 50.0
+t = 3.35
+
+[[shape]]
+designation = "U 200x50x3.75"
+d = 200.0
+bf = 50.0
+t = 3.75
+
+[[shape]]
+designation = "U 200x50x4.25"
+d = 200.0
+bf = 50.0
+t = 4.25
+
+[[shape]]
+designation = "U 200x50x4.75"
+d = 200.0
+bf = 50.0
+t = 4.75
+
+[[shape]]
+designation = "U 200x50x6.3"
+d = 200.0
+bf = 50.0
+t = 6.3
+
+[[shape]]
+designation = "U 200x50x8"
+d = 200.0
+bf = 50.0
+t = 8.0
+
+[[shape]]
+designation = "U 200x75x2.65"
+d = 200.0
+bf = 75.0
+t = 2.65
+
+[[shape]]
+designation = "U 200x75x3"
+d = 200.0
+bf = 75.0
+t = 3.0
+
+[[shape]]
+designation = "U 200x75x3.35"
+d = 200.0
+bf = 75.0
+t = 3.35
+
+[[shape]]
+designation = "U 200x75x3.75"
+d = 200.0
+bf = 75.0
+t = 3.75
+
+[[shape]]
+designation = "U 200x75x4.25"
+d = 200.0
+bf = 75.0
+t = 4.25
+
+[[shape]]
+designation = "U 200x75x4.75"
+d = 200.0
+bf = 75.0
+t = 4.75
+
+[[shape]]
+designation = "U 200x75x6.3"
+d = 200.0
+bf = 75.0
+t = 6.3
+
+[[shape]]
+designation = "U 200x75x8"
+d = 200.0
+bf = 75.0
+t = 8.0
+
+[[shape]]
+designation = "U 200x100x2.65"
+d = 200.0
+bf = 100.0
+t = 2.65
+
+[[shape]]
+designation = "U 200x100x3"
+d = 200.0
+bf = 100.0
+t = 3.0
+
+[[shape]]
+designation = "U 200x100x3.35"
+d = 200.0
+bf = 100.0
+t = 3.35
+
+[[shape]]
+designation = "U 200x100x3.75"
+d = 200.0
+bf = 100.0
+t = 3.75
+
+[[shape]]
+designation = "U 200x100x4.25"
+d = 200.0
+bf = 100.0
+t = 4.25
+
+[[shape]]
+designation = "U 200x100x4.75"
+d = 200.0
+bf = 100.0
+t = 4.75
+
+[[shape]]
+designation = "U 200x100x6.3"
+d = 200.0
+bf = 100.0
+t = 6.3
+
+[[shape]]
+designation = "U 200x100x8"
+d = 200.0
+bf = 100.0
+t = 8.0
+
+[[shape]]
+designation = "U 250x100x2.65"
+d = 250.0
+bf = 100.0
+t = 2.65
+
+[[shape]]
+designation = "U 250x100x3"
+d = 250.0
+bf = 100.0
+t = 3.0
+
+[[shape]]
+designation = "U 250x100x3.35"
+d = 250.0
+bf = 100.0
+t = 3.35
+
+[[shape]]
+designation = "U 250x100x3.75"
+d = 250.0
+bf = 100.0
+t = 3.75
+
+[[shape]]
+designation = "U 250x100x4.25"
+d = 250.0
+bf = 100.0
+t = 4.25
+
+[[shape]]
+designation = "U 250x100x4.75"
+d = 250.0
+bf = 100.0
+t = 4.75
+
+[[shape]]
+designation = "U 250x100x6.3"
+d = 250.0
+bf = 100.0
+t = 6.3
+
+[[shape]]
+designation = "U 250x100x6.35"
+d = 250.0
+bf = 100.0
+t = 6.35
+
+[[shape]]
+designation = "U 250x100x8"
+d = 250.0
+bf = 100.0
+t = 8.0
+
+[[shape]]
+designation = "U 300x100x2.65"
+d = 300.0
+bf = 100.0
+t = 2.65
+
+[[shape]]
+designation = "U 300x100x3"
+d = 300.0
+bf = 100.0
+t = 3.0
+
+[[shape]]
+designation = "U 300x100x3.35"
+d = 300.0
+bf = 100.0
+t = 3.35
+
+[[shape]]
+designation = "U 300x100x3.75"
+d = 300.0
+bf = 100.0
+t = 3.75
+
+[[shape]]
+designation = "U 300x100x4.25"
+d = 300.0
+bf = 100.0
+t = 4.25
+
+[[shape]]
+designation = "U 300x100x4.75"
+d = 300.0
+bf = 100.0
+t = 4.75
+
+[[shape]]
+designation = "U 300x100x6.3"
+d = 300.0
+bf = 100.0
+t = 6.3
+
+[[shape]]
+designation = "U 300x100x8"
+d = 300.0
+bf = 100.0
+t = 8.0

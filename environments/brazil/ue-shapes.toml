@@ -1,0 +1,608 @@
+# Cold-formed Ue lipped channels, uncoated steel, ABNT NBR 6355:2012, format 2 (RFC 0020)
+# Source: the nominal dimensions of the commercial series listed in Table A.3 of the standard.
+# Only dimensions are given: every property is computed from them (`cold_formed::nbr6355`),
+# with the inner corner radius of the standard, t up to 6.3 mm and 1.5 t above.
+# Units: mm. Dimensions are out to out.
+
+format = 2
+name = "Cold-formed Ue lipped channels (ABNT NBR 6355)"
+source = "ABNT NBR 6355:2012, Table A.3: nominal dimensions; properties computed"
+status = "official"
+family = "Ue"
+fabrication = "cold_formed"
+shape_class = "lipped_channel"
+
+[[shape]]
+designation = "Ue 50x25x10x1.2"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 1.2
+
+[[shape]]
+designation = "Ue 50x25x10x1.5"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 1.5
+
+[[shape]]
+designation = "Ue 50x25x10x2"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 50x25x10x2.25"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 50x25x10x2.65"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 50x25x10x3"
+d = 50.0
+bf = 25.0
+lip = 10.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 75x40x15x1.2"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 1.2
+
+[[shape]]
+designation = "Ue 75x40x15x1.5"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 1.5
+
+[[shape]]
+designation = "Ue 75x40x15x2"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 75x40x15x2.25"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 75x40x15x2.65"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 75x40x15x3"
+d = 75.0
+bf = 40.0
+lip = 15.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 100x40x17x1.2"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 1.2
+
+[[shape]]
+designation = "Ue 100x40x17x1.5"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 1.5
+
+[[shape]]
+designation = "Ue 100x40x17x2"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 100x40x17x2.25"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 100x40x17x2.65"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 100x40x17x3"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 100x40x17x3.35"
+d = 100.0
+bf = 40.0
+lip = 17.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 100x50x17x1.2"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 1.2
+
+[[shape]]
+designation = "Ue 100x50x17x1.5"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 1.5
+
+[[shape]]
+designation = "Ue 100x50x17x2"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 100x50x17x2.25"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 100x50x17x2.65"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 100x50x17x3"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 100x50x17x3.35"
+d = 100.0
+bf = 50.0
+lip = 17.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 125x50x17x2"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 125x50x17x2.25"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 125x50x17x2.65"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 125x50x17x3"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 125x50x17x3.35"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 125x50x17x3.75"
+d = 125.0
+bf = 50.0
+lip = 17.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 150x60x20x2"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 150x60x20x2.25"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 150x60x20x2.65"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 150x60x20x3"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 150x60x20x3.35"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 150x60x20x3.75"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 150x60x20x4.25"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 150x60x20x4.75"
+d = 150.0
+bf = 60.0
+lip = 20.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 200x75x20x2"
+d = 200.0
+bf = 75.0
+lip = 20.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 200x75x20x2.25"
+d = 200.0
+bf = 75.0
+lip = 20.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 200x75x25x2.65"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 200x75x25x3"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 200x75x25x3.35"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 200x75x25x3.75"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 200x75x25x4.25"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 200x75x25x4.75"
+d = 200.0
+bf = 75.0
+lip = 25.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 200x75x30x6.3"
+d = 200.0
+bf = 75.0
+lip = 30.0
+t = 6.3
+
+[[shape]]
+designation = "Ue 200x100x25x2.65"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 200x100x25x3"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 200x100x25x3.35"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 200x100x25x3.75"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 200x100x25x4.25"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 200x100x25x4.75"
+d = 200.0
+bf = 100.0
+lip = 25.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 250x85x25x2"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 250x85x25x2.25"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 250x85x25x2.65"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 250x85x25x3"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 250x85x25x3.35"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 250x85x25x3.75"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 250x85x25x4.25"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 250x85x25x4.75"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 250x85x25x6.3"
+d = 250.0
+bf = 85.0
+lip = 25.0
+t = 6.3
+
+[[shape]]
+designation = "Ue 250x100x25x2.65"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 250x100x25x3"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 250x100x25x3.35"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 250x100x25x3.75"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 250x100x25x4.25"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 250x100x25x4.75"
+d = 250.0
+bf = 100.0
+lip = 25.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 300x85x25x2"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 2.0
+
+[[shape]]
+designation = "Ue 300x85x25x2.25"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 2.25
+
+[[shape]]
+designation = "Ue 300x85x25x2.65"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 300x85x25x3"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 300x85x25x3.35"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 300x85x25x3.75"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 300x85x25x4.25"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 300x85x25x4.75"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 4.75
+
+[[shape]]
+designation = "Ue 300x85x25x6.3"
+d = 300.0
+bf = 85.0
+lip = 25.0
+t = 6.3
+
+[[shape]]
+designation = "Ue 300x100x25x2.65"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 2.65
+
+[[shape]]
+designation = "Ue 300x100x25x3"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 3.0
+
+[[shape]]
+designation = "Ue 300x100x25x3.35"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 3.35
+
+[[shape]]
+designation = "Ue 300x100x25x3.75"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 3.75
+
+[[shape]]
+designation = "Ue 300x100x25x4.25"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 4.25
+
+[[shape]]
+designation = "Ue 300x100x25x4.75"
+d = 300.0
+bf = 100.0
+lip = 25.0
+t = 4.75

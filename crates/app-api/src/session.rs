@@ -5864,7 +5864,8 @@ mod tests {
 
     /// Parametric sections are rounded to 0.1 mm, share types when equal, are refused when
     /// impossible, and a welded I is design-checked while a hollow section reports
-    /// `check.not_covered` (RFC 0003).
+    /// `check.not_covered` (RFC 0003). So does a cold-formed channel, from the catalog or not: it
+    /// is never checked to NBR 8800 (RFC 0020).
     #[test]
     fn parametric_sections_are_typed_checked_or_reported() {
         let mut s = Session::new("t", "en-US");
@@ -5888,8 +5889,17 @@ mod tests {
                 beam("V1", parametric("PS 500x250x8x16")),
                 beam("V2", off),
                 beam("V3", parametric("RHS 200x100x8")),
+                beam("V5", parametric("Ue 200x75x20x2.65")),
+                beam(
+                    "V6",
+                    SectionRef::Catalog {
+                        designation: "U 150x50x3".into(),
+                    },
+                ),
                 Command::uniform_load("V1", "Q", 10_000.0, Default::default()),
                 Command::uniform_load("V3", "Q", 1_000.0, Default::default()),
+                Command::uniform_load("V5", "Q", 1_000.0, Default::default()),
+                Command::uniform_load("V6", "Q", 1_000.0, Default::default()),
             ],
             &h,
         )
@@ -5912,10 +5922,12 @@ mod tests {
             checks.iter().filter(|c| c.element_label == n).collect()
         };
         assert!(of("V1").iter().any(|c| c.check == "check.bending"));
-        let v3 = of("V3");
-        assert_eq!(v3.len(), 1);
-        assert_eq!(v3[0].check, "check.not_covered");
-        assert_eq!(v3[0].status, design_codes::CheckStatus::NotApplicable);
+        for name in ["V3", "V5", "V6"] {
+            let v = of(name);
+            assert_eq!(v.len(), 1, "{name}");
+            assert_eq!(v[0].check, "check.not_covered");
+            assert_eq!(v[0].status, design_codes::CheckStatus::NotApplicable);
+        }
     }
 
     /// Plates: created in a plane, thickness changed, a thickness outside the workspace's series

@@ -14,6 +14,7 @@ analysis-engine.workspace = true
 design-codes.workspace = true
 environment-files.workspace = true
 steel-domain.workspace = true
+cold-formed.workspace = true
 concrete-domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true

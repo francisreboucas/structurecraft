@@ -23,12 +23,14 @@ pub(crate) enum PickFor {
 }
 
 /// A parametric family offered for new profiles: prefix, i18n key, parameter names.
-const PARAM_FAMILIES: [(&str, &str, &[&str]); 5] = [
+const PARAM_FAMILIES: [(&str, &str, &[&str]); 7] = [
     ("PS", "ui.pick.param_welded_i", &["d", "bf", "tw", "tf"]),
     ("RHS", "ui.pick.param_rhs", &["h", "b", "t"]),
     ("CHS", "ui.pick.param_chs", &["d", "t"]),
     ("FB", "ui.pick.param_flat", &["b", "t"]),
     ("RB", "ui.pick.param_round", &["d"]),
+    ("U", "ui.pick.param_channel", &["h", "b", "t"]),
+    ("Ue", "ui.pick.param_lipped", &["h", "b", "D", "t"]),
 ];
 
 /// State of the open profile picker.
@@ -132,6 +134,8 @@ fn shape_group_key(c: ShapeClass) -> &'static str {
         ShapeClass::Rhs => "ui.pick.group_rhs",
         ShapeClass::Chs => "ui.pick.group_chs",
         ShapeClass::Solid => "ui.pick.group_solid",
+        ShapeClass::Channel => "ui.pick.group_channel",
+        ShapeClass::LippedChannel => "ui.pick.group_lipped",
     }
 }
 
@@ -243,7 +247,7 @@ impl StructureApp {
                 egui::Panel::bottom("profile-picker-buttons").show(ui, |ui| {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        let known = catalog::lookup(&pk.chosen).is_some()
+                        let known = catalog::contains(&pk.chosen)
                             || ParametricSection::parse(&pk.chosen)
                                 .is_some_and(|p| p.validate().is_ok());
                         if ui
@@ -462,7 +466,7 @@ impl StructureApp {
                                                 egui::DragValue::new(&mut pk.dims[i])
                                                     .range(1.0..=5000.0)
                                                     .speed(0.5)
-                                                    .max_decimals(1)
+                                                    .max_decimals(2)
                                                     .suffix(" mm"),
                                             );
                                         }

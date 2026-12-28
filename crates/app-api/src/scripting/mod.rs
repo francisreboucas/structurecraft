@@ -106,7 +106,7 @@ impl<'a> ScriptHost<'a> {
             }
             "section" => {
                 let d = text("designation").ok_or("section(designation): give a designation")?;
-                let p = steel_domain::catalog::lookup(d)
+                let p = environment::section::of_catalog(d)
                     .ok_or_else(|| format!("no catalog section '{d}'"))?;
                 let mut out = serde_json::to_value(p).map_err(|e| e.to_string())?;
                 if let Some((source, status)) = steel_domain::catalog::provenance(d) {

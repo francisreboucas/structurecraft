@@ -549,7 +549,7 @@ pub(crate) fn coords(ui: &mut Ui, p: &mut [f64; 3], n: usize, unit: &str, k: f64
 /// session then refuses as an unknown profile).
 pub(crate) fn steel_section(text: &str) -> SectionRef {
     let text = text.trim();
-    if app_api::steel_domain::catalog::lookup(text).is_none()
+    if !app_api::steel_domain::catalog::contains(text)
         && let Some(p) = app_api::core_bim::ParametricSection::parse(text)
     {
         return SectionRef::Parametric(p);
@@ -593,7 +593,7 @@ pub(crate) fn section_combo(
                 r.request_focus();
             }
             ui.separator();
-            if app_api::steel_domain::catalog::lookup(&q).is_none()
+            if !app_api::steel_domain::catalog::contains(&q)
                 && let Some(p) = app_api::core_bim::ParametricSection::parse(&q)
             {
                 match p.validate() {

@@ -1352,7 +1352,7 @@ mod tests {
         let env = read_folder(&dir).unwrap();
         assert_eq!(env.id(), "acme-brazil");
         assert!(env.spec.aliases.is_empty() && env.spec.version == 1);
-        assert_eq!(env.spec.based_on.as_deref(), Some("brazil@2"));
+        assert_eq!(env.spec.based_on.as_deref(), Some("brazil@3"));
         assert!(
             env.spec
                 .libraries

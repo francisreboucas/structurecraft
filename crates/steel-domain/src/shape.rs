@@ -126,6 +126,7 @@ pub fn i_from_dims(
         warping_constant: Some(iy * (d - tf).powi(2) / 4.0),
         fabrication: fab,
         shape: ShapeClass::I,
+        channel: None,
     }
 }
 
@@ -150,6 +151,7 @@ pub fn rhs(h: f64, b: f64, t: f64) -> SectionProperties {
         warping_constant: None,
         fabrication: Fabrication::Rolled,
         shape: ShapeClass::Rhs,
+        channel: None,
     }
 }
 
@@ -171,6 +173,7 @@ pub fn chs(d: f64, t: f64) -> SectionProperties {
         warping_constant: None,
         fabrication: Fabrication::Rolled,
         shape: ShapeClass::Chs,
+        channel: None,
     }
 }
 
@@ -190,14 +193,16 @@ pub fn wall_thickness(s: &SectionProperties) -> Option<f64> {
     }
 }
 
-/// Properties of a parametric section (RFC 0003).
-pub fn parametric(p: &ParametricSection) -> SectionProperties {
-    match *p {
+/// Properties of a parametric section (RFC 0003); `None` for the cold-formed channels, which are
+/// computed by `cold_formed::nbr6355` (RFC 0020). `environment::section` serves every family.
+pub fn parametric(p: &ParametricSection) -> Option<SectionProperties> {
+    Some(match *p {
         ParametricSection::WeldedI { d, bf, tw, tf } => {
             i_from_dims(d, bf, tw, tf, 0.0, Fabrication::Welded)
         }
         ParametricSection::Rhs { h, b, t } => rhs(h, b, t),
         ParametricSection::Chs { d, t } => chs(d, t),
+        ParametricSection::Channel { .. } | ParametricSection::LippedChannel { .. } => return None,
         ParametricSection::FlatBar { b, t } => {
             let (s, l) = (t.min(b), t.max(b));
             SectionProperties {
@@ -216,6 +221,7 @@ pub fn parametric(p: &ParametricSection) -> SectionProperties {
                 warping_constant: None,
                 fabrication: Fabrication::Rolled,
                 shape: ShapeClass::Solid,
+                channel: None,
             }
         }
         ParametricSection::RoundBar { d } => {
@@ -234,9 +240,10 @@ pub fn parametric(p: &ParametricSection) -> SectionProperties {
                 warping_constant: None,
                 fabrication: Fabrication::Rolled,
                 shape: ShapeClass::Solid,
+                channel: None,
             }
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -278,7 +285,7 @@ mod tests {
             tw: 0.008,
             tf: 0.016,
         };
-        let s = parametric(&p);
+        let s = parametric(&p).unwrap();
         assert!(close(s.area, 117.44e-4, 1e-6));
         let ix = (25.0 * 50f64.powi(3) - 24.2 * 46.8f64.powi(3)) / 12.0 * 1e-8;
         assert!(close(s.i_major, ix, 1e-9));
@@ -295,13 +302,15 @@ mod tests {
             h: 0.2,
             b: 0.1,
             t: 0.008,
-        });
+        })
+        .unwrap();
         assert!(close(r.area, 4544e-6, 1e-9));
         assert!(IShape::from(&r).is_none());
         let c = parametric(&ParametricSection::Chs {
             d: 0.1683,
             t: 0.0064,
-        });
+        })
+        .unwrap();
         assert!(close(c.area, 3255.0e-6, 0.001));
         assert!(IShape::from(&c).is_none());
         assert!((wall_thickness(&r).unwrap() - 0.008).abs() < 1e-9);

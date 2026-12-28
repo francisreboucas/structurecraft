@@ -399,7 +399,8 @@ mod tests {
             bf: 0.3,
             tw: 0.008,
             tf: 0.0125,
-        });
+        })
+        .unwrap();
         if !welded {
             s.fabrication = core_bim::Fabrication::Rolled;
         }

@@ -796,7 +796,8 @@ mod tests {
             bf: 0.3,
             tw: 0.008,
             tf: 0.0125,
-        });
+        })
+        .unwrap();
         if !welded {
             s.fabrication = core_bim::Fabrication::Rolled;
         }
@@ -827,14 +828,15 @@ mod tests {
     #[test]
     fn weak_axis_shear_follows_5_4_3_5() {
         let welded = |bf: f64, tf: f64| {
-            IShape::from(&crate::shape::parametric(
-                &core_bim::ParametricSection::WeldedI {
+            IShape::from(
+                &crate::shape::parametric(&core_bim::ParametricSection::WeldedI {
                     d: 0.5,
                     bf,
                     tw: 0.008,
                     tf,
-                },
-            ))
+                })
+                .unwrap(),
+            )
             .unwrap()
         };
         for (bf, tf, expected) in [

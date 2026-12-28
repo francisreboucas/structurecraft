@@ -4,7 +4,7 @@
 //! smooth surface. Coordinates in metres, origin at the centre of the section's box, x across
 //! the width and y up the depth.
 
-use core_bim::{ParametricSection, SectionProperties, SectionRef, ShapeClass};
+use core_bim::{ChannelGeometry, ParametricSection, SectionProperties, SectionRef, ShapeClass};
 
 /// Sides of a full circle (round bars, circular hollow sections).
 pub const CIRCLE_SIDES: usize = 24;
@@ -35,12 +35,13 @@ pub struct Extra {
 
 /// The properties and extra data of a section, from the catalogs or its dimensions.
 pub fn properties(section: &SectionRef) -> Option<(SectionProperties, Extra)> {
-    use steel_domain::{catalog, shape};
+    use environment::section;
+    use steel_domain::catalog;
     let (p, extra) = match section {
         SectionRef::Catalog { designation } => {
             let (file, row) = catalog::entry(designation)?;
             (
-                row.properties(),
+                section::of_shape(row)?,
                 Extra {
                     r: row.r.unwrap_or(0.0) * 1e-3,
                     slope: file.flange_slope / 100.0,
@@ -49,7 +50,7 @@ pub fn properties(section: &SectionRef) -> Option<(SectionProperties, Extra)> {
             )
         }
         SectionRef::Parametric(ps) => (
-            shape::parametric(ps),
+            section::of_parametric(ps).ok()?,
             Extra {
                 r: 0.0,
                 slope: 0.0,
@@ -107,6 +108,36 @@ pub fn i_outline(e: &Extra, d: f64, bf: f64, tw: f64, tf: f64) -> Vec<[f64; 2]> 
     q
 }
 
+/// The outline of a cold-formed channel (closed, counter-clockwise), the web on the left, with
+/// its rounded corners.
+fn channel_outline(c: &ChannelGeometry, h: f64, b: f64, t: f64) -> Vec<[f64; 2]> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let (x0, x1, top) = (-b / 2.0, b / 2.0, h / 2.0);
+    let ro = c.corner_radius + t;
+    // the upper half from mid-web, first the outer face, then back along the inner one
+    let arc = |q: &mut Vec<[f64; 2]>, cx: f64, r: f64, from: f64, to: f64| {
+        for i in 0..=FILLET_SIDES {
+            let a = from + (to - from) * i as f64 / FILLET_SIDES as f64;
+            q.push([cx + r * a.cos(), top - ro + r * a.sin()]);
+        }
+    };
+    let mut half = vec![];
+    arc(&mut half, x0 + ro, ro, PI, FRAC_PI_2);
+    if c.lip > 0.0 {
+        arc(&mut half, x1 - ro, ro, FRAC_PI_2, 0.0);
+        half.extend([[x1, top - c.lip], [x1 - t, top - c.lip]]);
+        arc(&mut half, x1 - ro, c.corner_radius, 0.0, FRAC_PI_2);
+    } else {
+        half.extend([[x1, top], [x1, top - t]]);
+    }
+    arc(&mut half, x0 + ro, c.corner_radius, FRAC_PI_2, PI);
+    // the lower half mirrors it; reversed, the ring runs counter-clockwise
+    let mut q: Vec<[f64; 2]> = half.iter().map(|p| [p[0], -p[1]]).collect();
+    q.extend(half.iter().rev());
+    q.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12);
+    q
+}
+
 fn rect(b: f64, h: f64) -> Vec<[f64; 2]> {
     vec![[-b, -h], [b, -h], [b, h], [-b, h]]
 }
@@ -125,8 +156,8 @@ fn reversed(mut v: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     v
 }
 
-/// The rings of a section: I shapes with their fillets, hollow sections with their hole, round
-/// bars as circles, anything else as its bounding rectangle.
+/// The rings of a section: I shapes with their fillets, cold-formed channels with their corners,
+/// hollow sections with their hole, round bars as circles, anything else as its bounding rectangle.
 pub fn rings(section: &SectionRef) -> Option<SectionRings> {
     let (p, e) = properties(section)?;
     Some(rings_of(&p, &e))
@@ -137,6 +168,13 @@ pub fn rings_of(p: &SectionProperties, e: &Extra) -> SectionRings {
     let (d, bf) = (p.depth, p.width);
     let (b, h) = (bf / 2.0, d / 2.0);
     let wall = steel_domain::shape::wall_thickness(p);
+    if let (Some(c), Some(t)) = (&p.channel, p.web_thickness) {
+        return SectionRings {
+            outer: channel_outline(c, d, bf, t),
+            holes: vec![],
+            curved: true,
+        };
+    }
     match (p.shape, p.web_thickness, wall) {
         (ShapeClass::I, Some(tw), _) if tw < bf => {
             let tf = flange_thickness(p, tw);
@@ -206,6 +244,13 @@ mod tests {
         let net = area(&chs.outer) + area(&chs.holes[0]);
         let exact = std::f64::consts::PI * (0.05f64.powi(2) - 0.045f64.powi(2));
         assert!((net - exact).abs() / exact < 0.02);
+        for d in ["U 150x50x3", "Ue 200x75x25x2.65", "U 200x75x8"] {
+            let p = ParametricSection::parse(d).unwrap();
+            let r = rings(&SectionRef::Parametric(p)).unwrap();
+            let a = area(&r.outer);
+            let exact = environment::section::of_parametric(&p).unwrap().area;
+            assert!((a - exact).abs() / exact < 0.005, "{d}: {a} vs {exact}");
+        }
         let rb = rings(&SectionRef::Parametric(ParametricSection::RoundBar {
             d: 0.02,
         }))

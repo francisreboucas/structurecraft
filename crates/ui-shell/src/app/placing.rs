@@ -125,7 +125,7 @@ impl PlaceSettings {
             self.grade = std.grade;
         }
         if family == MaterialFamily::Steel
-            && app_api::steel_domain::catalog::lookup(&self.profile).is_none()
+            && !app_api::steel_domain::catalog::contains(&self.profile)
             && app_api::core_bim::ParametricSection::parse(&self.profile).is_none()
         {
             self.profile = std.profile;

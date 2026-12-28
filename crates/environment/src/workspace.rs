@@ -203,9 +203,9 @@ fn contents(env: &'static Environment) -> Result<Contents, String> {
                 c.designations.extend(cat.shapes.iter().filter_map(|sh| {
                     let offered = s.libraries.profile_series.is_empty()
                         || s.libraries.profile_series.iter().any(|p| {
-                            sh.designation
-                                .strip_prefix(p.as_str())
-                                .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                            sh.designation.strip_prefix(p.as_str()).is_some_and(|rest| {
+                                rest.trim_start().starts_with(|c: char| c.is_ascii_digit())
+                            })
                         });
                     offered.then(|| leak(&sh.designation))
                 }));
@@ -805,7 +805,11 @@ mod tests {
                 "ABNT NBR 8681",
                 &["A572-50", "A36", "AR350"],
                 &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],
-                &["W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I"],
+                &[
+                    "W", "HP", "CVS", "CS", "VS", "CE", "CVE", "VE", "I",
+                    // cold-formed channels, added by RFC 0020
+                    "U", "Ue",
+                ],
                 ["V", "P", "CV"],
                 "br",
                 BoltSystem::Inch,
@@ -951,6 +955,8 @@ mod tests {
     fn a_workspace_offers_only_its_environment() {
         let br = find("brazil").unwrap();
         let eu = find("europe").unwrap();
+        assert!(br.offers_profile("Ue 200x75x25x2.65") && br.offers_profile("U 150x50x3"));
+        assert!(!eu.offers_profile("Ue 200x75x25x2.65"));
         assert!(br.offers_profile("W310x38.7") && br.offers_profile("w 310 x 38,7"));
         assert!(!br.offers_profile("IPE200") && eu.offers_profile("IPE200"));
         assert!(br.offers_steel("A572 Gr 50") && !br.offers_steel("S355"));

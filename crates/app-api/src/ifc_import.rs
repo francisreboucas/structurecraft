@@ -729,6 +729,50 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
                     }
                 }
             }
+            "IFCCSHAPEPROFILEDEF" | "IFCUSHAPEPROFILEDEF" => {
+                let lipped = profile.kind == "IFCCSHAPEPROFILEDEF";
+                let name = profile.args.get(1).and_then(Value::as_str).unwrap_or("");
+                let (Some(h), Some(b), Some(t)) = (dim(3), dim(4), dim(5)) else {
+                    out.skipped
+                        .push(format!("{who}: channel '{name}' without dimensions"));
+                    continue;
+                };
+                // a channel with flanges thicker than its web, or tapered, is a rolled one
+                let slope = profile.args.get(9).and_then(Value::as_num);
+                if !lipped
+                    && (dim(6).is_none_or(|tf| (tf - t).abs() > 1e-5)
+                        || slope.is_some_and(|s| s.abs() > 1e-9))
+                {
+                    out.skipped.push(format!(
+                        "{who}: rolled channel '{name}' not supported (only cold-formed ones)"
+                    ));
+                    continue;
+                }
+                let r = dim(7).unwrap_or_else(|| core_bim::default_corner_radius(t));
+                let p = if lipped {
+                    let Some(d) = dim(6) else {
+                        out.skipped
+                            .push(format!("{who}: lipped channel '{name}' without its lips"));
+                        continue;
+                    };
+                    core_bim::ParametricSection::LippedChannel { h, b, d, t, r }
+                } else {
+                    core_bim::ParametricSection::Channel { h, b, t, r }
+                };
+                // the same section as one of the catalogs takes its name there
+                let designation = p.normalized().to_string();
+                if (defaults.is_profile)(&designation) {
+                    SectionRef::Catalog { designation }
+                } else {
+                    match parametric(p) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            out.skipped.push(format!("{who}: {e}"));
+                            continue;
+                        }
+                    }
+                }
+            }
             "IFCRECTANGLEHOLLOWPROFILEDEF" => {
                 let (Some(b), Some(h), Some(t)) = (dim(3), dim(4), dim(5)) else {
                     out.skipped
@@ -790,6 +834,15 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
         // section rotation: profile X is the section width; depth h = axis × X
         let u = unit(sub(end, start));
         let x = unit(sub(pf.x, mul(u, dot(pf.x, u))));
+        // IFC puts the web of a channel at −X, the exporter at +X: half a turn
+        let x = if matches!(
+            profile.kind.as_str(),
+            "IFCCSHAPEPROFILEDEF" | "IFCUSHAPEPROFILEDEF"
+        ) {
+            mul(x, -1.0)
+        } else {
+            x
+        };
         // the exporter writes X = −w, so Y = u × X = h (the section depth direction)
         let h = cross(u, x);
         let mut h0 = [-u[0] * u[2], -u[1] * u[2], 1.0 - u[2] * u[2]];
@@ -1359,7 +1412,7 @@ mod tests {
                 concrete: "C25",
                 is_steel_grade: &|g| steel_domain::material::grade(g).is_some(),
                 is_concrete_class: &|g| concrete_domain::material::grade(g).is_some(),
-                is_profile: &|p| steel_domain::catalog::lookup(p).is_some(),
+                is_profile: &|p| steel_domain::catalog::contains(p),
             };
             let imp = import(&text, &defaults).unwrap();
             assert!(imp.skipped.is_empty(), "{:?}", imp.skipped);
@@ -1444,6 +1497,8 @@ mod tests {
             "CHS 168.3x6.4",
             "FB 100x12.5",
             "RB 25",
+            "U 150x50x3 r5",
+            "Ue 200x75x20x2.65",
         ];
         let cmds: Vec<Command> = sections
             .iter()
@@ -1471,7 +1526,7 @@ mod tests {
             concrete: "C25",
             is_steel_grade: &|g| steel_domain::material::grade(g).is_some(),
             is_concrete_class: &|g| concrete_domain::material::grade(g).is_some(),
-            is_profile: &|p| steel_domain::catalog::lookup(p).is_some(),
+            is_profile: &|p| steel_domain::catalog::contains(p),
         };
         let imp = import(&text, &defaults).unwrap();
         assert!(imp.skipped.is_empty(), "{:?}", imp.skipped);
@@ -1487,6 +1542,69 @@ mod tests {
         got.sort();
         let mut want: Vec<String> = sections.iter().map(|d| format!("A36 {d}")).collect();
         want.sort();
+        assert_eq!(got, want);
+    }
+
+    /// RFC 0020: a channel is not symmetric about its web, so the side it opens to survives the
+    /// export and the import: the rotation comes back. A section of the catalog keeps its name.
+    #[test]
+    fn channels_keep_their_side() {
+        use crate::{ExecContext, Session};
+        use core_bim::{Author, MemberKind, Origin};
+        let ctx = ExecContext {
+            author: Author::Human { user: "t".into() },
+            origin: Origin::Cli,
+            intent: "t".into(),
+        };
+        let cmds: Vec<Command> = [0.0, 90.0, 180.0]
+            .iter()
+            .enumerate()
+            .map(|(i, rotation)| Command::CreateMember {
+                member_type: None,
+                kind: MemberKind::Beam,
+                start: [0.0, i as f64, 3.0],
+                end: [5.0, i as f64, 3.0],
+                material: "A36".into(),
+                section: SectionRef::Catalog {
+                    designation: "Ue 200x75x25x2.65".into(),
+                },
+                name: Some(format!("B{i}")),
+                level: None,
+                rotation: *rotation,
+                releases: None,
+            })
+            .collect();
+        let mut a = Session::new("a", "en-US");
+        a.execute(&cmds, &ctx).unwrap();
+        let text = crate::export::ifc(a.model(), "test");
+        let defaults = Defaults {
+            steel: "A572-50",
+            concrete: "C25",
+            is_steel_grade: &|g| steel_domain::material::grade(g).is_some(),
+            is_concrete_class: &|g| concrete_domain::material::grade(g).is_some(),
+            is_profile: &|p| steel_domain::catalog::contains(p),
+        };
+        let imp = import(&text, &defaults).unwrap();
+        assert!(imp.skipped.is_empty(), "{:?}", imp.skipped);
+        let mut got: Vec<(String, String, f64)> = imp
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Command::CreateMember {
+                    name,
+                    section,
+                    rotation,
+                    ..
+                } => Some((name.clone().unwrap(), section.to_string(), *rotation)),
+                _ => None,
+            })
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        let want: Vec<(String, String, f64)> = [0.0, 90.0, 180.0]
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (format!("B{i}"), "Ue 200x75x25x2.65".to_string(), *r))
+            .collect();
         assert_eq!(got, want);
     }
 }

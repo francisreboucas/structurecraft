@@ -744,6 +744,7 @@ pub fn ifc(model: &Model, generator: &str) -> String {
         let props = DomainResolver.resolve(e).ok().map(|p| p.section);
         let shape = props.map(|p| p.shape).unwrap_or_default();
         let wall = props.and_then(|p| steel_domain::shape::wall_thickness(&p));
+        let channel = props.and_then(|p| p.channel);
         let round_bar = matches!(
             e.section(),
             Some(SectionRef::Parametric(
@@ -771,6 +772,35 @@ pub fn ifc(model: &Model, generator: &str) -> String {
                     real(d / 2.0),
                     real(wall.unwrap_or_default())
                 ))
+            }
+            (MaterialFamily::Steel, _, _) if channel.is_some() => {
+                // IFC puts the web of a channel at −X; here it is at +X (X = −w): half a turn
+                let c = channel.unwrap_or_default();
+                let t = props.and_then(|p| p.web_thickness).unwrap_or_default();
+                let zero = st.add("IFCCARTESIANPOINT((0.,0.))");
+                let back = st.add("IFCDIRECTION((-1.,0.))");
+                let pos = st.add(format!("IFCAXIS2PLACEMENT2D(#{zero},#{back})"));
+                if c.lip > 0.0 {
+                    st.add(format!(
+                        "IFCCSHAPEPROFILEDEF(.AREA.,{},#{pos},{},{},{},{},{})",
+                        step_str(&section),
+                        real(d),
+                        real(b),
+                        real(t),
+                        real(c.lip),
+                        real(c.corner_radius)
+                    ))
+                } else {
+                    st.add(format!(
+                        "IFCUSHAPEPROFILEDEF(.AREA.,{},#{pos},{},{},{},{},{},$,$)",
+                        step_str(&section),
+                        real(d),
+                        real(b),
+                        real(t),
+                        real(t),
+                        real(c.corner_radius)
+                    ))
+                }
             }
             (MaterialFamily::Steel, _, _) if round_bar => st.add(format!(
                 "IFCCIRCLEPROFILEDEF(.AREA.,{},$,{})",

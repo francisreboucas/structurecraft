@@ -386,6 +386,7 @@ impl DesignCode for Nbr6118 {
     fn coverage(&self) -> design_codes::Coverage {
         design_codes::Coverage {
             max_fck: Some(50e6),
+            ..Default::default()
         }
     }
 

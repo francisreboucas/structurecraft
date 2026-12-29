@@ -361,6 +361,7 @@ pub fn footing_column<'a>(
 fn builtin_codes() -> Vec<Box<dyn DesignCode>> {
     vec![
         Box::new(steel_domain::nbr8800::Nbr8800),
+        Box::new(cold_formed::nbr14762::Nbr14762),
         Box::new(concrete_domain::nbr6118::Nbr6118),
         Box::new(steel_domain::aisc360::Aisc360),
         Box::new(steel_domain::ec3::Ec3),
@@ -4281,13 +4282,32 @@ impl Session {
             .combination_notes(&cases, &m.combination_settings)
     }
 
-    /// Checks of every registered design code.
+    /// Checks of every design code of the environment, each on its own members.
     pub fn check_all(&mut self) -> Vec<CheckResult> {
         let ids = self.active_codes();
         ids.into_iter()
-            .filter_map(|c| self.check(c).ok())
+            .filter_map(|c| self.check_with(c, false).ok())
             .flatten()
             .collect()
+    }
+
+    /// The code that checks a steel member when the environment names two (RFC 0020, 6): the
+    /// `cold_formed` one for the cold-formed shapes it covers, the `steel` one for the rest. In an
+    /// environment without a `cold_formed` code every member goes to `steel`, which reports the
+    /// shapes it does not cover. `None` when there is nothing to choose.
+    fn steel_code_of(&self, e: &Element) -> Option<&'static str> {
+        if e.material.family != core_bim::MaterialFamily::Steel || e.member_kind().is_none() {
+            return None;
+        }
+        let codes = &self.workspace().environment.spec.codes;
+        let cold = self.codes.get(codes.cold_formed.as_deref()?)?;
+        let section = DomainResolver.resolve(e).ok()?.section;
+        if section.fabrication == core_bim::Fabrication::ColdFormed
+            && cold.coverage().cold_formed_shapes.contains(&section.shape)
+        {
+            return Some(cold.id());
+        }
+        Some(self.codes.get(codes.steel.as_deref()?)?.id())
     }
 
     /// Checks of one element (by mark, UUID or prefix) with their calculation records,
@@ -4305,7 +4325,13 @@ impl Session {
         Ok(checks.into_iter().filter(|c| c.element == id).collect())
     }
 
+    /// Checks to one code. The steel members that belong to the environment's other steel code
+    /// are listed as not covered by this one.
     pub fn check(&mut self, code: &str) -> Result<Vec<CheckResult>, ApiError> {
+        self.check_with(code, true)
+    }
+
+    fn check_with(&mut self, code: &str, list_others: bool) -> Result<Vec<CheckResult>, ApiError> {
         let Some(found) = self.codes.get(code) else {
             if self.workspace().codes.contains(&code) {
                 return Err(ApiError::Other(format!(
@@ -4335,7 +4361,18 @@ impl Session {
         let model = &self.doc.model;
         let mut out = Vec::new();
         for e in model.elements.values() {
-            out.extend(element_checks(code, model, results, &self.tol, e));
+            // a concrete code has no steel member to give away
+            let other = code.family() == core_bim::MaterialFamily::Steel
+                && self.steel_code_of(e).is_some_and(|id| id != code.id());
+            if !other {
+                out.extend(element_checks(code, model, results, &self.tol, e));
+            } else if list_others {
+                out.push(CheckResult::not_covered(
+                    e,
+                    code.id(),
+                    "note.checked_by_other_code",
+                ));
+            }
         }
         Ok(out)
     }
@@ -5928,6 +5965,94 @@ mod tests {
             assert_eq!(v[0].check, "check.not_covered");
             assert_eq!(v[0].status, design_codes::CheckStatus::NotApplicable);
         }
+    }
+
+    /// Each steel member goes to one code: NBR 14762 for U and Ue sections, NBR 8800 for the rest,
+    /// a hollow section included (RFC 0020, 6). An environment without a `cold_formed` code keeps
+    /// the channels with its steel code, which does not cover them.
+    #[test]
+    fn each_steel_member_has_one_code() {
+        let h = ExecContext::local_human(Origin::Cli, "codes");
+        let beams = |s: &mut Session, steel: &str, sections: &[(&str, &str)]| {
+            let commands: Vec<Command> = sections
+                .iter()
+                .flat_map(|(name, section)| {
+                    let mut c = beam_cmd(name);
+                    if let Command::CreateMember {
+                        section: sec,
+                        material,
+                        ..
+                    } = &mut c
+                    {
+                        *sec = parametric(section);
+                        *material = steel.into();
+                    }
+                    [
+                        c,
+                        Command::uniform_load(name, "Q", 1_000.0, Default::default()),
+                    ]
+                })
+                .collect();
+            s.set_solver(SolverKind::SimpleSpan);
+            s.execute(&commands, &h).unwrap();
+        };
+        let of = |checks: &[CheckResult], name: &str| -> Vec<(String, String, String)> {
+            checks
+                .iter()
+                .filter(|c| c.element_label == name)
+                .map(|c| (c.code.clone(), c.check.clone(), c.notes.join(",")))
+                .collect()
+        };
+        let one = |code: &str, note: &str| {
+            vec![(
+                code.to_string(),
+                "check.not_covered".to_string(),
+                note.to_string(),
+            )]
+        };
+
+        let mut s = Session::new_in("t", "en-US", "brazil");
+        beams(
+            &mut s,
+            "A572-50",
+            &[
+                ("V1", "PS 500x250x8x16"),
+                ("V2", "Ue 200x75x20x2.65"),
+                ("V3", "U 150x50x3"),
+                ("V4", "RHS 200x100x8"),
+            ],
+        );
+        // without a code: each member once, with its own
+        let all = s.check_all();
+        assert!(
+            of(&all, "V1")
+                .iter()
+                .all(|(code, check, _)| code == "nbr8800:2008" && check != "check.not_covered")
+        );
+        let pending = one("nbr14762:2010", "note.nbr14762_not_connected");
+        assert_eq!(of(&all, "V2"), pending);
+        assert_eq!(of(&all, "V3"), pending);
+        assert_eq!(
+            of(&all, "V4"),
+            one("nbr8800:2008", "note.section_not_covered")
+        );
+        // with a code: the members of the other one are listed
+        let steel = s.check("nbr8800").unwrap();
+        let other = "note.checked_by_other_code";
+        assert_eq!(of(&steel, "V2"), one("nbr8800:2008", other));
+        let cold = s.check("nbr14762").unwrap();
+        assert_eq!(of(&cold, "V1"), one("nbr14762:2010", other));
+        assert_eq!(of(&cold, "V4"), one("nbr14762:2010", other));
+        assert_eq!(of(&cold, "V2"), pending);
+
+        let mut s = Session::new_in("t", "en-US", "europe");
+        beams(&mut s, "S355", &[("V2", "Ue 200x75x20x2.65")]);
+        let all = s.check_all();
+        assert_eq!(
+            of(&all, "V2"),
+            one("en1993-1-1:2005", "note.section_not_covered")
+        );
+        assert!(s.check("nbr14762").is_err());
     }
 
     /// Plates: created in a plane, thickness changed, a thickness outside the workspace's series

@@ -302,8 +302,9 @@ enum Cmd {
     /// Design code checks.
     Check {
         file: PathBuf,
+        /// One code of the environment (nbr8800); without it, each code checks its own members.
         #[arg(long)]
-        code: String,
+        code: Option<String>,
         /// Exits with code 3 if any check fails (CI).
         #[arg(long)]
         fail_on_error: bool,
@@ -2690,7 +2691,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         } => {
             let (mut s, out) = open(cli, file)?;
             if let Some(element) = explain {
-                let checks = s.explain(element, Some(code))?;
+                let checks = s.explain(element, code.as_deref())?;
                 out.print(&checks, || {
                     checks
                         .iter()
@@ -2700,7 +2701,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 });
                 return Ok(ExitCode::SUCCESS);
             }
-            let checks = s.check(code)?;
+            let checks = match code {
+                Some(c) => s.check(c)?,
+                None => s.check_all(),
+            };
             out.print(&checks, || report::checks_table(&checks, &out.fmt));
             if *fail_on_error && checks.iter().any(|c| c.status == CheckStatus::Fail) {
                 return Ok(ExitCode::from(3));

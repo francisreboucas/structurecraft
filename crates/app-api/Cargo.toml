@@ -15,6 +15,7 @@ i18n.workspace = true
 analysis-engine.workspace = true
 design-codes.workspace = true
 steel-domain.workspace = true
+cold-formed.workspace = true
 concrete-domain.workspace = true
 environment.workspace = true
 deliverables.workspace = true

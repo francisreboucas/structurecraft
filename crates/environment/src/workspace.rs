@@ -800,8 +800,9 @@ mod tests {
                 "br-abnt",
                 UnitSystem::SiKn,
                 "pt-BR",
-                &["nbr8800:2008", "nbr6118:2023"],
-                &["NBR 14762", "NBR 7190", "NBR 6122"],
+                // cold-formed channels, added by RFC 0020
+                &["nbr8800:2008", "nbr6118:2023", "nbr14762:2010"],
+                &["NBR 7190", "NBR 6122"],
                 "ABNT NBR 8681",
                 &["A572-50", "A36", "AR350"],
                 &["C20", "C25", "C30", "C35", "C40", "C45", "C50"],

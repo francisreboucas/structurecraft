@@ -3,7 +3,8 @@
 - Status: proposed (phase 1 merged)
 - Date: 2026-12-23; amended 2026-12-26 (the module defined by its two standards, the crate renamed
   from `thin-walled` to `cold-formed`, equations and section properties written out) and 2026-12-27
-  (equations compared with the standard, the section modulus chosen, the formulas of Annex E)
+  (equations compared with the standard, the section modulus chosen, the formulas of Annex E) and
+  2026-12-29 (the shell reference of 3.3, its tolerance and its range)
 - Authors: Sergio Santos de Assis (SSA Engenharia), with Francis Rebouças
 - Touches: the crate `cold-formed` (modules `nbr6355`, `buckling` and `nbr14762`);
   `core_bim::{ParametricSection, SectionProperties, ShapeClass}`; the `.stcad` format (a new
@@ -203,9 +204,49 @@ The rules are:
   it is a case of `NotApplicable`). The validation states the range it covers, and outside that
   range the result stays `Undetermined`.
 
-The independent reference will be a shell finite element model in open-source software, with the
-same section and the half-wavelength found in step 1. The models and the scripts go into the
-repository.
+The independent reference is a shell finite element model in CalculiX, with the same section and the
+half-wavelength found in step 1. The scripts are in `tools/shell_reference`, with the results.
+
+**Critical load.** The 14 lipped channels of NBR 6355 without a distortional minimum in compression
+were run: every one with a 300 mm web and t up to 4.75 mm. The shell is below the method in all of
+them, by 0.2 % at most. The accepted difference is **5 %**, in either direction.
+
+**Range.** The validation covers uniform compression of lipped channels with bw = 300 mm, bf from 85
+to 100 mm, D = 25 mm, t from 2.00 to 4.75 mm and inner radius t.
+
+**What the shell does not prove.** It confirms the critical load at a given half-wavelength. The choice
+of that half-wavelength comes from the cFSM. Whether the resistance that follows is safe is another
+question, and the collapse loads below address it.
+
+**Collapse load.** The same sections were taken to collapse, with imperfections and yielding at
+fy = 300 MPa, without global buckling. The table compares the largest load with the characteristic
+resistance of Annex C, the lower of the local and the distortional one, without γ. The loads are in
+kN, and 50 % and 95 % are the levels of imperfection of Zeinoddini and Schafer (2012). Two senses of
+the local imperfection were run, and the lower load is shown.
+
+| Section | Local | Distortional | Collapse, 50 % | Collapse, 95 % | Collapse / resistance |
+|---|---|---|---|---|---|
+| Ue 300×85×25×2.00 | 134.5 | 140.3 | 172.8 | 171.4 | 1.27 to 1.28 |
+| Ue 300×85×25×2.25 | 164.5 | 168.5 | 199.8 | 197.3 | 1.20 to 1.21 |
+| Ue 300×85×25×2.65 | 217.2 | 217.1 | 250.0 | 252.9 | 1.15 to 1.16 |
+| Ue 300×85×25×3.00 | 267.6 | 262.8 | 293.2 | 300.0 | 1.12 to 1.14 |
+| Ue 300×85×25×3.35 | 321.6 | 311.1 | 331.7 | 350.2 | 1.07 to 1.13 |
+| Ue 300×85×25×3.75 | 387.3 | 369.3 | 382.5 | 398.1 | 1.04 to 1.08 |
+| Ue 300×85×25×4.25 | 474.7 | 445.7 | 446.9 | 447.1 | 1.00 |
+| Ue 300×85×25×4.75 | 567.0 | 525.5 | 511.2 | 489.3 | 0.93 to 0.97 |
+| Ue 300×100×25×2.65 | 229.0 | 233.9 | 263.0 | 264.8 | 1.15 to 1.16 |
+| Ue 300×100×25×3.00 | 282.3 | 282.9 | 312.4 | 318.6 | 1.11 to 1.13 |
+| Ue 300×100×25×3.35 | 339.6 | 334.6 | 359.8 | 368.3 | 1.08 to 1.10 |
+| Ue 300×100×25×3.75 | 409.3 | 396.8 | 410.3 | 428.1 | 1.03 to 1.08 |
+| Ue 300×100×25×4.25 | 502.3 | 478.3 | 480.9 | 486.1 | 1.01 to 1.02 |
+| Ue 300×100×25×4.75 | 601.0 | 563.5 | 551.4 | 534.1 | 0.95 to 0.98 |
+
+Up to t = 4.25 mm the section reaches the characteristic resistance or more. At t = 4.75 mm the
+collapse load is up to 7 % below it, and still at least 12 % above the design resistance (γ = 1.20).
+Ue 300×85×25×6.30 does have a distortional minimum, and collapses at 0.97 of its characteristic
+resistance with the imperfections of 75 %. This points to the thick sheet in the model, and not to the
+method of this section. The model has one yield stress and no residual stresses, and no published
+tests of these sections were found.
 
 ### 3.4 When the local minimum is missing
 
@@ -495,7 +536,7 @@ written in the test.
 | Warping constant Cw | NBR 6355 tables | see below |
 | Local buckling in compression | Coefficients kℓ of NBR 14762, Table 10 | see below |
 | Distortional buckling with a minimum | The original CUFSM | 1 % |
-| Distortional buckling without a minimum | Shell finite elements, open-source software | to be set with the first results |
+| Distortional buckling without a minimum | Shell finite elements, CalculiX (3.3) | 5 % |
 | Resistances | Published worked examples and hand calculation | 1 % |
 | Member in a frame | Independent spreadsheet, from the analysis forces | 1 % |
 
@@ -558,8 +599,8 @@ Each phase is one or more small PRs, and starts when the previous one is accepte
 5. **Integration.** Desktop, CLI, MCP and report, with a portal frame whose bracing is given by
    the user as unbraced lengths. The module stays marked as experimental until this phase ends.
 
-The shell reference for 3.3 can be done at any time from phase 1 on. Until it is accepted, the
-sections without a distortional minimum stay `Undetermined`.
+The shell reference for 3.3 is done. Once it is accepted, the sections in its range become `Computed`,
+with `Source::ConstrainedLength`, in a PR of its own. Until then they stay `Undetermined`.
 
 ## Maintenance
 
@@ -571,4 +612,3 @@ with the program.
 - **Web-compressed bending about the minor axis:** is the interpretation of C.2 in 3.2 accepted?
 - **Rectangular hollow sections**, when cold-formed: stay with NBR 8800 or move to NBR 14762 in a
   later version?
-- **Tolerance of the shell reference:** which difference is acceptable for the method of 3.3?

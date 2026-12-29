@@ -29,6 +29,32 @@ fn a_hidden_distortional_mode_is_never_lost() {
     assert!((estimate.half_wavelength / 1.016 - 1.0).abs() < 0.01);
 }
 
+/// The 14 lipped channels of NBR 6355 without a distortional minimum in compression, against the
+/// shell reference of RFC 0020, 3.3 (`tools/shell_reference`). The RFC accepts 5 %. The largest
+/// difference is 0.2 %, and the test keeps it below 0.5 %.
+#[test]
+fn the_hidden_distortional_mode_agrees_with_the_shell_reference() {
+    let mut sections = 0;
+    for row in include_str!("data/shell.csv")
+        .lines()
+        .filter(|line| !line.starts_with(['#', 'h']))
+    {
+        let v: Vec<f64> = row.split(',').map(|x| x.parse().unwrap()).collect();
+        let result = analyse(lipped(v[0], v[1], v[2], v[3]), STEEL, Loading::Compression).unwrap();
+        let estimate = result.distortional_estimate.unwrap();
+        assert!(
+            (estimate.half_wavelength * 1e3 / v[4] - 1.0).abs() < 0.001,
+            "{row}: {estimate:?}"
+        );
+        assert!(
+            (estimate.critical / (v[6] * 1e3) - 1.0).abs() < 0.005,
+            "{row}: {estimate:?}"
+        );
+        sections += 1;
+    }
+    assert_eq!(sections, 14);
+}
+
 #[test]
 fn a_hidden_local_mode_is_never_lost() {
     let result = analyse(lipped(300.0, 85.0, 25.0, 6.3), STEEL, Loading::Compression).unwrap();

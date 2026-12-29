@@ -484,9 +484,10 @@ and fu.
 
 ### 5.5 Unbraced lengths
 
-The extension `steel.design` has `lb` and `cb` today. It gains the effective lengths `kx_lx`,
-`ky_ly` and `kz_lz`. The defaults are the member length and K = 1.0. For Kz, 9.7.2.1 requires 1.0
-unless warping is prevented.
+The extension `steel.design` has `lb` and `cb`, and the effective lengths `kx_lx`, `ky_ly` and
+`kz_lz` (m). The defaults are the member length and K = 1.0. For Kz, 9.7.2.1 requires 1.0 unless
+warping is prevented. The three lengths are accepted only in channels: the checks of the other
+sections take K = 1.0 and would not read them.
 
 ## 6. Which code checks each member
 

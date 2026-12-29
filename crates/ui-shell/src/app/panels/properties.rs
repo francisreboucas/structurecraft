@@ -1205,53 +1205,86 @@ impl StructureApp {
                     // ---- steel design parameters (lateral-torsional buckling, NBR 8800 Annex G)
                     let cat = tr(l, "ui.props.cat.design");
                     let f_lb = tr(l, "ui.props.lb");
+                    // the effective lengths only where a check reads them (RFC 0020, 5.5)
+                    let channel =
+                        app_api::PropertyResolver::resolve(&app_api::resolver::DomainResolver, &e)
+                            .is_ok_and(|p| p.section.channel.is_some());
                     if e.material.family == MaterialFamily::Steel
-                        && filter.shows(&cat, &[&f_lb, "cb"])
+                        && (filter.shows(&cat, &[&f_lb, "cb"])
+                            || channel && filter.shows(&cat, &["KxLx", "KyLy", "KzLz"]))
                     {
                         category(ui, "design", &cat, false, filter.active(), |ui| {
                             let br = app_api::steel_domain::nbr8800::bracing(&e);
+                            // a length in the user's unit; 0 stands for the member's length
+                            let length = |ui: &mut Ui, name: &str, hint: &str, v: Option<f64>| {
+                                label(ui, name);
+                                let mut user = v.unwrap_or(0.0) * lk;
+                                let r = number(
+                                    ui,
+                                    egui::DragValue::new(&mut user)
+                                        .range(0.0..=100.0)
+                                        .speed(0.05)
+                                        .suffix(format!(" {lu}"))
+                                        .custom_formatter(|v, _| {
+                                            if v == 0.0 {
+                                                "L".into()
+                                            } else {
+                                                format!("{v:.2}")
+                                            }
+                                        }),
+                                )
+                                .on_hover_text(tr(l, hint));
+                                ui.end_row();
+                                (r, user / lk)
+                            };
+                            let done = |r: &egui::Response| r.drag_stopped() || r.lost_focus();
+                            // (key, new value, value when the key is absent)
+                            let mut set: Vec<(&str, f64, f64)> = vec![];
+                            let (r, v) = length(ui, &f_lb, "ui.props.lb_hint", br.lb);
+                            if done(&r) && (v - br.lb.unwrap_or(0.0)).abs() > 1e-9 {
+                                set.push(("lb", v, 0.0));
+                            }
                             let mut cb = br.cb.unwrap_or(1.0);
-                            label(ui, &f_lb);
-                            let mut lb_user = br.lb.unwrap_or(0.0) * lk;
-                            let r1 = number(
-                                ui,
-                                egui::DragValue::new(&mut lb_user)
-                                    .range(0.0..=100.0)
-                                    .speed(0.05)
-                                    .suffix(format!(" {lu}"))
-                                    .custom_formatter(|v, _| {
-                                        if v == 0.0 {
-                                            "L".into()
-                                        } else {
-                                            format!("{v:.2}")
-                                        }
-                                    }),
-                            )
-                            .on_hover_text(tr(l, "ui.props.lb_hint"));
-                            let lb = lb_user / lk;
-                            ui.end_row();
                             label(ui, "Cb");
-                            let r2 = number(
+                            let r = number(
                                 ui,
                                 egui::DragValue::new(&mut cb).range(1.0..=3.0).speed(0.01),
                             );
                             ui.end_row();
-                            let done = |r: &egui::Response| r.drag_stopped() || r.lost_focus();
-                            if (done(&r1) && (lb - br.lb.unwrap_or(0.0)).abs() > 1e-9)
-                                || (done(&r2) && (cb - br.cb.unwrap_or(1.0)).abs() > 1e-9)
-                            {
-                                let mut v = serde_json::Map::new();
-                                if lb > 0.0 {
-                                    v.insert("lb".into(), lb.into());
+                            if done(&r) && (cb - br.cb.unwrap_or(1.0)).abs() > 1e-9 {
+                                set.push(("cb", cb, 1.0));
+                            }
+                            if channel {
+                                for (name, key, hint, old) in [
+                                    ("KxLx", "kx_lx", "ui.props.kx_lx_hint", br.kx_lx),
+                                    ("KyLy", "ky_ly", "ui.props.ky_ly_hint", br.ky_ly),
+                                    ("KzLz", "kz_lz", "ui.props.kz_lz_hint", br.kz_lz),
+                                ] {
+                                    let (r, v) = length(ui, name, hint, old);
+                                    if done(&r) && (v - old.unwrap_or(0.0)).abs() > 1e-9 {
+                                        set.push((key, v, 0.0));
+                                    }
                                 }
-                                if cb != 1.0 {
-                                    v.insert("cb".into(), cb.into());
+                            }
+                            if !set.is_empty() {
+                                let ext = app_api::steel_domain::nbr8800::DESIGN_EXT;
+                                let mut v = e
+                                    .ext
+                                    .get(ext)
+                                    .and_then(|v| v.as_object().cloned())
+                                    .unwrap_or_default();
+                                for (key, new, absent) in set {
+                                    if new == absent {
+                                        v.remove(key);
+                                    } else {
+                                        v.insert(key.into(), new.into());
+                                    }
                                 }
                                 cmds.push((
                                     tra(l, "ui.intent.bracing", &[("element", &e.label())]),
                                     Command::SetExtension {
                                         element: id.to_string(),
-                                        key: app_api::steel_domain::nbr8800::DESIGN_EXT.into(),
+                                        key: ext.into(),
                                         value: serde_json::Value::Object(v),
                                     },
                                 ));

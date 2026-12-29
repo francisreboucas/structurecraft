@@ -599,6 +599,9 @@ step.lambda_web = Esbeltez da alma
 step.m_fla = Momento resistente à FLA
 ui.props.lb = Comprimento destravado Lb
 ui.props.lb_hint = Distância entre travamentos laterais da mesa comprimida; L = comprimento da barra.
+ui.props.kx_lx_hint = Comprimento de flambagem K·L por flexão em torno do eixo de maior inércia; L = comprimento da barra (K = 1,0).
+ui.props.ky_ly_hint = Comprimento de flambagem K·L por flexão em torno do eixo de menor inércia; L = comprimento da barra (K = 1,0).
+ui.props.kz_lz_hint = Comprimento de flambagem K·L por torção; L = comprimento da barra (K = 1,0). K menor que 1,0 exige empenamento impedido nas extremidades.
 ui.intent.bracing = Travamento lateral de { $element }
 
 ## AISC 360 and EN 1993-1-1

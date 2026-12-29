@@ -3367,12 +3367,27 @@ impl Session {
                 if key == steel_domain::nbr8800::DESIGN_EXT {
                     let b: steel_domain::nbr8800::Bracing = serde_json::from_value(value.clone())
                         .map_err(|_| {
-                        "value does not match steel.design: {\"lb\": m, \"cb\": 1–3}".to_string()
+                        "value does not match steel.design: {\"lb\": m, \"cb\": 1–3, \"kx_lx\": m, \"ky_ly\": m, \"kz_lz\": m}".to_string()
                     })?;
                     if b.lb.is_some_and(|l| !(l.is_finite() && l > 0.0))
                         || b.cb.is_some_and(|c| !(1.0..=3.0).contains(&c))
                     {
                         return Err("steel.design needs lb > 0 (m) and 1 ≤ cb ≤ 3".into());
+                    }
+                    if [b.kx_lx, b.ky_ly, b.kz_lz]
+                        .iter()
+                        .flatten()
+                        .any(|l| !(l.is_finite() && *l > 0.0))
+                    {
+                        return Err("steel.design needs kx_lx, ky_ly and kz_lz > 0 (m)".into());
+                    }
+                    // the other sections are checked with K = 1.0: a length nobody reads is refused
+                    if b.has_effective_lengths()
+                        && !DomainResolver
+                            .resolve(&el(element)?)
+                            .is_ok_and(|p| p.section.channel.is_some())
+                    {
+                        return Err("steel.design: kx_lx, ky_ly and kz_lz are for cold-formed channels (U, Ue); the checks of the other sections take K = 1.0".into());
                     }
                 }
                 let before = el(element)?;
@@ -5860,6 +5875,59 @@ mod tests {
 
     fn parametric(text: &str) -> SectionRef {
         SectionRef::Parametric(core_bim::ParametricSection::parse(text).unwrap())
+    }
+
+    /// The effective lengths of a channel (RFC 0020, 5.5): those given, else the member's length.
+    /// A length that is not positive, or on a section whose checks take K = 1.0, is refused.
+    #[test]
+    fn effective_lengths_are_for_channels() {
+        let mut s = Session::new("t", "en-US");
+        let h = ExecContext::local_human(Origin::Cli, "lengths");
+        let beam = |name: &str, section: &str| {
+            let mut c = beam_cmd(name);
+            if let Command::CreateMember { section: sec, .. } = &mut c {
+                *sec = parametric(section);
+            }
+            c
+        };
+        s.execute(
+            &[
+                beam("V1", "Ue 200x75x20x2.65"),
+                beam("V2", "PS 500x250x8x16"),
+            ],
+            &h,
+        )
+        .unwrap();
+        let design = |element: &str, value: serde_json::Value| Command::SetExtension {
+            element: element.into(),
+            key: steel_domain::nbr8800::DESIGN_EXT.into(),
+            value,
+        };
+        s.execute(
+            &[design(
+                "V1",
+                serde_json::json!({ "lb": 1.5, "ky_ly": 2.0, "kz_lz": 2.5 }),
+            )],
+            &h,
+        )
+        .unwrap();
+        let of = |s: &Session, name: &str| {
+            let e = s.model().elements.values().find(|e| e.label() == name);
+            steel_domain::nbr8800::bracing(e.unwrap())
+        };
+        assert_eq!(of(&s, "V1").effective_lengths(6.0), [6.0, 2.0, 2.5]);
+        assert_eq!(of(&s, "V1").lb, Some(1.5));
+        assert_eq!(of(&s, "V2").effective_lengths(6.0), [6.0; 3]);
+        for refused in [
+            design("V1", serde_json::json!({ "kx_lx": 0.0 })),
+            design("V1", serde_json::json!({ "kz_lz": -1.0 })),
+            design("V2", serde_json::json!({ "ky_ly": 2.0 })),
+        ] {
+            assert!(s.execute(&[refused], &h).is_err());
+        }
+        // the lateral bracing alone is still accepted in any section
+        s.execute(&[design("V2", serde_json::json!({ "lb": 2.0 }))], &h)
+            .unwrap();
     }
 
     /// Parametric sections are rounded to 0.1 mm, share types when equal, are refused when

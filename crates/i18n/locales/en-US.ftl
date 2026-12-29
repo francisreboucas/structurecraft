@@ -600,6 +600,9 @@ step.lambda_web = Web slenderness
 step.m_fla = Web local buckling resistance
 ui.props.lb = Unbraced length Lb
 ui.props.lb_hint = Distance between lateral braces of the compression flange; L = member length.
+ui.props.kx_lx_hint = Effective length K·L for flexural buckling about the major axis; L = member length (K = 1.0).
+ui.props.ky_ly_hint = Effective length K·L for flexural buckling about the minor axis; L = member length (K = 1.0).
+ui.props.kz_lz_hint = Effective length K·L for torsional buckling; L = member length (K = 1.0). K below 1.0 needs warping prevented at the ends.
 ui.intent.bracing = Lateral bracing of { $element }
 
 ## AISC 360 and EN 1993-1-1

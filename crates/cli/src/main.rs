@@ -17,6 +17,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[macro_use]
 mod output;
 
+mod buckling;
 mod env;
 mod modal;
 mod plugin;
@@ -303,6 +304,10 @@ enum Cmd {
     /// --spectrum, a response spectrum analysis (NBR 15421, Eurocode 8, ASCE 7 or a table)
     /// combined with CQC or SRSS. Exit status 1 when no mode is found.
     Modal(modal::ModalArgs),
+    /// Linear buckling of the 3D frame: the factors by which the loads of each ultimate
+    /// combination would have to grow to reach the elastic critical load, and where the structure
+    /// buckles. Flexural buckling only, with the gross stiffness. Exit status 1 when it cannot run.
+    Buckling(buckling::BucklingArgs),
     /// Design code checks.
     Check {
         file: PathBuf,
@@ -2681,6 +2686,10 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
         Cmd::Modal(a) => {
             let (s, out) = open(cli, &a.file)?;
             return modal::run(&s, a, out.json);
+        }
+        Cmd::Buckling(a) => {
+            let (s, out) = open(cli, &a.file)?;
+            return buckling::run(&s, a, out.json);
         }
         Cmd::Analyze { file } => {
             let (mut s, out) = open(cli, file)?;

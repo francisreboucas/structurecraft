@@ -349,6 +349,18 @@ impl<S: BorrowMut<Session>> McpServer<S> {
                 let text = report::analysis_table(&r, self.session.borrow().model(), &f);
                 Ok(text_result(text, json!(r)))
             }
+            "run_buckling" => {
+                let modes = match args.get("modes") {
+                    None => 3,
+                    Some(v) => v.as_u64().filter(|m| (1..=50).contains(m)).ok_or_else(|| {
+                        ToolError::Protocol(-32602, "modes: a whole number from 1 to 50".into())
+                    })? as usize,
+                };
+                let mut r = self.session.borrow().buckling(modes);
+                // the shapes are for drawing: far too long for an answer
+                r.clear_shapes();
+                Ok(text_result(report::buckling_table(&r), json!(r)))
+            }
             "run_design_checks" => {
                 let code = arg_str(args, "code")?;
                 let only_failing = args
@@ -619,6 +631,11 @@ fn tool_defs(s: &Session) -> Value {
           "description": "Derives the analytical model and solves all load combinations with the linear 3D frame solver (fixed column bases by default) or the didactic simple-span solver. Does not change the model. Results include internal-force stations along each member and warnings such as mechanisms (missing supports).",
           "inputSchema": { "type": "object", "properties": {
               "solver": { "type": "string", "enum": ["frame", "frame-pinned", "frame-pdelta", "frame-pinned-pdelta", "simple"] } } },
+          "annotations": ro },
+        { "name": "run_buckling", "title": "Run linear buckling",
+          "description": "Linear buckling of the 3D frame: for each ultimate combination, the lowest factors by which its loads would have to grow to reach the elastic critical load, and where the structure buckles (joint_share near 1: sway of the structure; near 0: a member between its joints). Does not change the model. Assumptions to report: flexural buckling only (no lateral-torsional, torsional or local buckling), elastic, gross stiffness (concrete cracking lowers the factors), and bracing that is not in the 3D model does not hold the members.",
+          "inputSchema": { "type": "object", "properties": {
+              "modes": { "type": "integer", "minimum": 1, "maximum": 50, "default": 3, "description": "Modes per combination" } } },
           "annotations": ro },
         { "name": "run_design_checks", "title": "Run design checks",
           "description": "Code checks with clause references, utilization ratios and the simplifying assumptions used.",
@@ -1091,6 +1108,30 @@ mod tests {
     }
 
     /// Agents read the clashes with their marks.
+    /// Buckling answers with the load factors and without the shapes, and refuses a bad count.
+    #[test]
+    fn buckling_over_mcp() {
+        let mut s = server();
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.session
+            .execute(&cmds, &ExecContext::local_human(Origin::Gui, "frame"))
+            .unwrap();
+        let mut run = |args: Value| {
+            call(
+                &mut s,
+                "tools/call",
+                json!({ "name": "run_buckling", "arguments": args }),
+            )
+        };
+        let r = run(json!({ "modes": 2 }));
+        let c = &r["result"]["structuredContent"]["combinations"][0];
+        assert_eq!(c["modes"].as_array().unwrap().len(), 2, "{r}");
+        assert!(c["modes"][0]["factor"].as_f64().unwrap() > 0.0);
+        assert!(c["modes"][0]["shape"].as_array().unwrap().is_empty());
+        assert_eq!(run(json!({ "modes": 0 }))["error"]["code"], -32602);
+    }
+
     #[test]
     fn clashes_for_agents() {
         let mut s = server();

@@ -4207,6 +4207,31 @@ impl Session {
         )
     }
 
+    /// Linear buckling of the current model (3D frame; the bases follow the solver setting):
+    /// the `modes` lowest load factors of every ultimate combination.
+    pub fn buckling(&self, modes: usize) -> analysis_engine::buckling::BucklingResults {
+        let m = &self.doc.model;
+        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
+        let combos: Vec<_> = self
+            .combinations()
+            .into_iter()
+            .filter(|c| c.limit_state == core_bim::LimitState::Uls)
+            .collect();
+        analysis_engine::buckling::buckling(
+            &am,
+            &loads,
+            &combos,
+            &analysis_engine::buckling::BucklingOptions {
+                modes,
+                pinned_bases: matches!(
+                    self.solver,
+                    SolverKind::FramePinned | SolverKind::FramePinnedPDelta
+                ),
+            },
+        )
+    }
+
     /// The mass source [`Session::modal`] takes by default: the permanent cases at 1.0, and
     /// the self-weight case `G` when the self weight is on.
     pub fn default_mass_source(&self) -> Vec<(String, f64)> {
@@ -5893,6 +5918,34 @@ mod tests {
             "{first} → {second}"
         );
         assert_eq!("p-delta".parse::<SolverKind>(), Ok(SolverKind::FramePDelta));
+    }
+
+    /// Buckling runs on a project: every ultimate combination has its load factors in
+    /// ascending order, and pinned bases lower the critical one.
+    #[test]
+    fn buckling_runs_on_a_project() {
+        let mut s = Session::new("t", "en-US");
+        let cmds: Vec<Command> =
+            serde_json::from_str(include_str!("../../../examples/mixed-frame.json")).unwrap();
+        s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "t"))
+            .unwrap();
+        let fixed = s.buckling(3);
+        assert!(fixed.solved, "{:?}", fixed.warnings);
+        let uls = s
+            .combinations()
+            .iter()
+            .filter(|c| c.limit_state == core_bim::LimitState::Uls)
+            .count();
+        assert!(uls > 0 && fixed.combinations.len() == uls);
+        for c in &fixed.combinations {
+            assert_eq!(c.modes.len(), 3, "{}", c.combination);
+            assert!(c.modes.windows(2).all(|w| w[0].factor <= w[1].factor));
+        }
+        s.set_solver(SolverKind::FramePinned);
+        let pinned = s.buckling(1);
+        let factor =
+            |r: &analysis_engine::buckling::BucklingResults| r.critical().unwrap().1.factor;
+        assert!(factor(&pinned) < factor(&fixed));
     }
 
     #[test]

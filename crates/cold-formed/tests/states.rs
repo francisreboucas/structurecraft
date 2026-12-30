@@ -14,19 +14,55 @@ fn lipped(h: f64, b: f64, d: f64, t: f64) -> Section {
     Section::LippedChannel { h, b, d, t, r: t }
 }
 
+/// Inside the range of the shell reference (RFC 0020, 3.3) the value is used; outside it, whatever
+/// the dimension that leaves the range, the mode stays undetermined.
 #[test]
 fn a_hidden_distortional_mode_is_never_lost() {
-    let result = analyse(lipped(300.0, 85.0, 25.0, 2.0), STEEL, Loading::Compression).unwrap();
-    assert_eq!(
-        result.buckling.distortional,
-        Mode::Undetermined {
-            reason: Undetermined::NotValidated
-        }
-    );
-    // The shell reference of RFC 0020, 3.3 (CalculiX, S8R elements): 106.2 kN at 1016 mm.
-    let estimate = result.distortional_estimate.unwrap();
-    assert!((estimate.critical / 106.2e3 - 1.0).abs() < 0.005);
-    assert!((estimate.half_wavelength / 1.016 - 1.0).abs() < 0.01);
+    let distortional = |section, elastic| {
+        analyse(section, elastic, Loading::Compression)
+            .unwrap()
+            .buckling
+            .distortional
+    };
+    let Mode::Computed {
+        critical,
+        half_wavelength,
+        source: Source::ConstrainedLength,
+    } = distortional(lipped(300.0, 85.0, 25.0, 2.0), STEEL)
+    else {
+        panic!("Ue 300x85x25x2.00 must have a distortional load");
+    };
+    // The shell reference (CalculiX, S8R elements): 106.2 kN at 1016 mm.
+    assert!((critical / 106.2e3 - 1.0).abs() < 0.005);
+    assert!((half_wavelength / 1.016 - 1.0).abs() < 0.01);
+
+    let sharper = Section::LippedChannel {
+        h: 0.300,
+        b: 0.085,
+        d: 0.025,
+        t: 0.003,
+        r: 0.002,
+    };
+    for (section, elastic) in [
+        (lipped(300.0, 85.0, 25.0, 1.5), STEEL),
+        (lipped(301.0, 85.0, 25.0, 2.0), STEEL),
+        (lipped(300.0, 84.0, 25.0, 2.0), STEEL),
+        (lipped(300.0, 101.0, 25.0, 2.0), STEEL),
+        (lipped(300.0, 85.0, 24.0, 2.0), STEEL),
+        (sharper, STEEL),
+        (
+            lipped(300.0, 85.0, 25.0, 2.0),
+            Elastic { nu: 0.29, ..STEEL },
+        ),
+    ] {
+        assert_eq!(
+            distortional(section, elastic),
+            Mode::Undetermined {
+                reason: Undetermined::NotValidated
+            },
+            "{section:?}"
+        );
+    }
 }
 
 /// The 14 lipped channels of NBR 6355 without a distortional minimum in compression, against the
@@ -49,6 +85,15 @@ fn the_hidden_distortional_mode_agrees_with_the_shell_reference() {
         assert!(
             (estimate.critical / (v[6] * 1e3) - 1.0).abs() < 0.005,
             "{row}: {estimate:?}"
+        );
+        assert_eq!(
+            result.buckling.distortional,
+            Mode::Computed {
+                critical: estimate.critical,
+                half_wavelength: estimate.half_wavelength,
+                source: Source::ConstrainedLength,
+            },
+            "{row}"
         );
         sections += 1;
     }

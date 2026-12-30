@@ -103,8 +103,8 @@ pub enum NotApplicable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Undetermined {
-    /// The signature curve has no minimum of this mode, and the value that replaces it has not
-    /// been validated yet ([`Analysis::distortional_estimate`]).
+    /// The signature curve has no minimum of this mode, and the section is outside the range in
+    /// which the value that replaces it was validated ([`Analysis::distortional_estimate`]).
     NotValidated,
     /// Neither the signature curve nor the curve of this mode alone has a minimum.
     NoMinimum,
@@ -157,8 +157,8 @@ pub struct Analysis {
     pub minima: Vec<Minimum>,
     pub buckling: ElasticBuckling,
     /// When the curve has no distortional minimum: its value at the half-wavelength of the
-    /// distortional mode alone. It is here to be validated and shown. The checks do not use it:
-    /// [`ElasticBuckling::distortional`] stays `Undetermined`.
+    /// distortional mode alone. [`ElasticBuckling::distortional`] takes it only in the range in
+    /// which it was validated (RFC 0020, 3.3), and is `Undetermined` outside it.
     pub distortional_estimate: Option<Point>,
 }
 
@@ -192,6 +192,9 @@ pub fn analyse(section: Section, elastic: Elastic, loading: Loading) -> Result<A
         None => {
             distortional_estimate = strips.at_constrained_length(ModeKind::Distortional)?;
             match (distortional_estimate, exempt(section, loading)) {
+                (Some(at), _) if validated(section, elastic, loading) => {
+                    computed(at, Source::ConstrainedLength)
+                }
                 (Some(_), _) => undetermined(Undetermined::NotValidated),
                 (None, Some(reason)) => Mode::NotApplicable { reason },
                 (None, None) => undetermined(Undetermined::NoMinimum),
@@ -212,6 +215,26 @@ pub fn analyse(section: Section, elastic: Elastic, loading: Loading) -> Result<A
         },
         distortional_estimate,
     })
+}
+
+/// The range of the shell reference of RFC 0020, 3.3 (`tools/shell_reference`): lipped channels in
+/// uniform compression with a 300 mm web, flanges from 85 to 100 mm, 25 mm lips, t from 2.00 to
+/// 4.75 mm and an inner radius t. Young's modulus only scales the loads; Poisson's ratio is 0.3.
+fn validated(section: Section, elastic: Elastic, loading: Loading) -> bool {
+    /// A thousandth of a millimetre, for the rounding of the dimensions.
+    const ROUNDING: f64 = 1e-6;
+    let Section::LippedChannel { h, b, d, t, r } = section else {
+        return false;
+    };
+    let is = |x: f64, value: f64| (x - value).abs() < ROUNDING;
+    let within = |x: f64, from: f64, to: f64| x > from - ROUNDING && x < to + ROUNDING;
+    loading == Loading::Compression
+        && (elastic.nu - 0.3).abs() < 1e-9
+        && is(h, 0.300)
+        && within(b, 0.085, 0.100)
+        && is(d, 0.025)
+        && within(t, 0.002, 0.00475)
+        && is(r, t)
 }
 
 /// The cases in which a missing distortional mode means that the section does not have it.

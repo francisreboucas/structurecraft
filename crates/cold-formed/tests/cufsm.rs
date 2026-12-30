@@ -131,9 +131,14 @@ fn compare(case: &Case, reference: &Reference) -> Vec<String> {
             },
             None,
         ) if !plain && name == "MyWeb" => {}
+        // Inside or outside the range of the shell reference, the value is the one of CUFSM.
         (
             Mode::Undetermined {
                 reason: Undetermined::NotValidated,
+            }
+            | Mode::Computed {
+                source: Source::ConstrainedLength,
+                ..
             },
             None,
         ) if !plain && name == "N" => {

@@ -393,7 +393,7 @@ mod tests {
         within(tension_yielding(area, fy), 90.909e3, 1e-4, "tension");
     }
 
-    /// Ue 300x85x25x2 has a distortional mode without a validated load (RFC 0020, 3.3): no
+    /// Ue 300x85x25x1.5 has a distortional mode without a validated load (RFC 0020, 3.3): no
     /// resistance may come out. A plain channel does not have the mode, and has a resistance.
     #[test]
     fn an_undetermined_mode_gives_no_resistance() {
@@ -403,8 +403,8 @@ mod tests {
             h: 300.0 * mm,
             b: 85.0 * mm,
             d: 25.0 * mm,
-            t: 2.0 * mm,
-            r: 2.0 * mm,
+            t: 1.5 * mm,
+            r: 1.5 * mm,
         };
         let elastic = analyse(lipped, steel, Loading::Compression).unwrap();
         let error = Compression::new(1e-3, 300e6, 1e6, &elastic.buckling).unwrap_err();
@@ -418,6 +418,37 @@ mod tests {
         let elastic = analyse(plain, steel, Loading::Compression).unwrap();
         let c = Compression::new(7.2e-4, 300e6, 1e6, &elastic.buckling).unwrap();
         assert!(c.distortional.is_none() && c.local.is_some());
+    }
+
+    /// The table of RFC 0020, 3.3, without global buckling and with fy = 300 MPa: 134.5 kN in the
+    /// local mode and 140.3 kN in the distortional one for Ue 300x85x25x2, 567.0 and 525.5 kN for
+    /// Ue 300x85x25x4.75. By hand, from the elastic loads of the original CUFSM.
+    #[test]
+    fn sections_of_the_shell_reference_have_a_resistance() {
+        let steel = Elastic { e: E, nu: 0.3 };
+        for (t, local, distortional, governing) in [
+            (0.002, 134.5e3, 140.3e3, Governing::Local),
+            (0.00475, 567.0e3, 525.5e3, Governing::Distortional),
+        ] {
+            let section = Section::LippedChannel {
+                h: 0.300,
+                b: 0.085,
+                d: 0.025,
+                t,
+                r: t,
+            };
+            let area = properties(section).unwrap().area;
+            let elastic = analyse(section, steel, Loading::Compression).unwrap();
+            let c = Compression::new(area, 300e6, 1e12, &elastic.buckling).unwrap();
+            within(c.local.unwrap().nominal, local, 0.001, "Nc,Rl");
+            within(
+                c.distortional.unwrap().nominal,
+                distortional,
+                0.001,
+                "Nc,Rdist",
+            );
+            assert_eq!(c.governing().0, governing);
+        }
     }
 
     /// By hand: Ue 200x75x25x2.65 has flats of 189.4, 64.4 and 19.7 mm; r = 2.476 cm about y when

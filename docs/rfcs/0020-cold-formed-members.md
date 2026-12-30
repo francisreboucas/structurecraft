@@ -199,10 +199,9 @@ The rules are:
 - a classified minimum always takes precedence over the method;
 - the load of the pure cFSM curve is never used as the critical load (it was 7 % to 21 % above
   the minimum of the full curve);
-- until the method is validated against an independent reference, **every section without a
-  distortional minimum in the full curve** returns `Undetermined`, whatever its dimensions (unless
-  it is a case of `NotApplicable`). The validation states the range it covers, and outside that
-  range the result stays `Undetermined`.
+- in the range validated against the independent reference below, a section without a distortional
+  minimum in the full curve is `Computed`, with `Source::ConstrainedLength`. Outside that range it
+  is `Undetermined`, whatever its dimensions (unless it is a case of `NotApplicable`).
 
 The independent reference is a shell finite element model in CalculiX, with the same section and the
 half-wavelength found in step 1. The scripts are in `tools/shell_reference`, with the results.
@@ -599,8 +598,7 @@ Each phase is one or more small PRs, and starts when the previous one is accepte
 5. **Integration.** Desktop, CLI, MCP and report, with a portal frame whose bracing is given by
    the user as unbraced lengths. The module stays marked as experimental until this phase ends.
 
-The shell reference for 3.3 is done. Once it is accepted, the sections in its range become `Computed`,
-with `Source::ConstrainedLength`, in a PR of its own. Until then they stay `Undetermined`.
+The shell reference for 3.3 was accepted in #87, and the sections in its range are `Computed`.
 
 ## Maintenance
 

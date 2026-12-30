@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **`stcad` in a pipe whose reader stops early.** `stcad catalog | head` ended in a panic ("failed printing to stdout", exit code 101), and so could `stcad … | grep -q` in a script. The output nobody reads is now dropped and the command finishes: changes are saved and the exit code is the command's own.
 - **Foundations take the whole reaction of the support.** Footings, strip footings and pile caps were checked with the forces of the column alone, so a brace ending at the column base, which is where the wind goes in a braced frame, never reached them. The frame solver now gives the reaction of every support and the checks use it (#71).
 - **Footings in uplift fail.** A new check compares the pull of the structure with the weight of the footing or strip footing, under the service and the ultimate combinations. Soil on top of the footing and sliding are not considered, and a note says so. A pile that ends up in tension is reported as not covered (#72).
 - **Footing eccentricity at the underside.** It is now (M + V·h)/(N + G), with the footing's weight and the moment of the base shear over its height, in the bearing check and in the ultimate net pressure; pile caps take V·h too. When the resultant falls outside the base, the footing fails an overturning check instead of showing a pressure on a sliver of soil. The ultimate checks look at every combination, not only the one with the largest axial force (#73).

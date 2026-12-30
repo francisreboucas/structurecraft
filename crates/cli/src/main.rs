@@ -13,6 +13,10 @@ use app_api::i18n::{self, Formatter, Locale, UnitSystem};
 use app_api::{AgentMode, ApiError, CheckStatus, Command, ExecContext, Session, report};
 use clap::{Parser, Subcommand, ValueEnum};
 
+// First, so that its `println!` and the like replace the standard ones in every module.
+#[macro_use]
+mod output;
+
 mod env;
 mod modal;
 mod plugin;

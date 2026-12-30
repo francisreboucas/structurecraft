@@ -411,6 +411,19 @@ not resolved:
                 let m = app_api::bom::material_list(self.session.borrow().model());
                 Ok(text_result(app_api::bom::material_text(&m, &f), json!(m)))
             }
+            "section_properties" => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Args {
+                    outline: Vec<[f64; 2]>,
+                    #[serde(default)]
+                    holes: Vec<Vec<[f64; 2]>>,
+                }
+                let a: Args = serde_json::from_value(args.clone())
+                    .map_err(|e| ToolError::Protocol(-32602, e.to_string()))?;
+                let r = app_api::section_props::of_outline(&a.outline, &a.holes)?;
+                Ok(text_result(app_api::section_props::text(&r), json!(r)))
+            }
             "find_clashes" => {
                 let tolerance = args
                     .get("tolerance")
@@ -657,6 +670,12 @@ fn tool_defs(s: &Session) -> Value {
         { "name": "material_list", "title": "Material list",
           "description": "Quantity takeoff of the model: steel members by grade and profile (length, mass), concrete volume by class and element type, formwork area by element type (m², m² per m³, with the measuring rule), reinforcement by diameter (cut lengths with anchorages, hooks and laps) and welded mesh, connection plates and bolts. No waste.",
           "inputSchema": { "type": "object", "properties": {} },
+          "annotations": ro },
+        { "name": "section_properties", "title": "Properties of a section",
+          "description": "Properties of a section of any outline, with holes: area, second moments and principal axes, elastic and plastic moduli and, by finite elements, the torsion constant J, the shear centre (from the centroid) and the warping constant Cw. Results in SI (m). One homogeneous material, elastic, gross section. Does not read or change the model.",
+          "inputSchema": { "type": "object", "required": ["outline"], "properties": {
+              "outline": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "description": "Points [x, y] in metres" },
+              "holes": { "type": "array", "items": { "type": "array", "minItems": 3, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } }, "description": "The points of each hole" } } },
           "annotations": ro },
         { "name": "find_clashes", "title": "Clashes within the structure",
           "description": "Pairs of elements whose solids share space when they should not: a brace through a beam, a member drawn twice, footings on top of each other. Each with its marks, volume in common (m³), mean depth and position (m) and level. Members that meet, slabs over their beams, members of a joint and parts of one component are not clashes. Roofs, plate elements and connections against each other are not looked at.",
@@ -1137,6 +1156,23 @@ mod tests {
         assert!(c["modes"][0]["factor"].as_f64().unwrap() > 0.0);
         assert!(c["modes"][0]["shape"].as_array().unwrap().is_empty());
         assert_eq!(run(json!({ "modes": 0 }))["error"]["code"], -32602);
+    }
+
+    /// RFC 0023, phase 3: a 100 × 10 mm flat, by its points.
+    #[test]
+    fn section_properties_for_agents() {
+        let mut s = server();
+        let mut run = |args: Value| {
+            call(
+                &mut s,
+                "tools/call",
+                json!({ "name": "section_properties", "arguments": args }),
+            )
+        };
+        let r = run(json!({ "outline": [[0, 0], [0.1, 0], [0.1, 0.01], [0, 0.01]] }));
+        let p = &r["result"]["structuredContent"]["outline"];
+        assert!((p["area"].as_f64().unwrap() - 1e-3).abs() < 1e-12, "{r}");
+        assert_eq!(run(json!({}))["error"]["code"], -32602);
     }
 
     #[test]

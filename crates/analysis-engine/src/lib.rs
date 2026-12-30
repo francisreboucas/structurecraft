@@ -13,6 +13,7 @@ pub mod dynamics;
 pub mod frame3d;
 pub mod grillage;
 pub mod roof;
+pub mod section;
 pub mod shell;
 mod sparse;
 

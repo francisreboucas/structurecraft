@@ -1,11 +1,13 @@
 # RFC 0023: Numerics from FieldCraft: linear buckling, shell elements and section properties
 
-- Status: phases 1 and 2 implemented; phase 3 proposed
+- Status: phases 1, 2 and 3 implemented
 - Date: 2026-12-29
 - Authors: Francis Rebouças
 - Touches: `analysis_engine::{buckling, frame3d, dynamics}`, `app_api::{session, report}`, the CLI
   (`stcad buckling`), the MCP server (`run_buckling`); in phase 2 `analysis_engine::{shell,
-  grillage}`, `concrete_domain::slab`, the CLI (`--slabs`), `run_analysis` and the desktop app
+  grillage}`, `concrete_domain::slab`, the CLI (`--slabs`), `run_analysis` and the desktop app; in
+  phase 3 `analysis_engine::section`, `app_api::section_props`, the CLI (`stcad section`) and the
+  MCP server (`section_properties`)
 - Roadmap: items 1 and 3
 
 ## Summary
@@ -109,7 +111,37 @@ the grillage, on the two example floors:
 | Moment at the top | −2 to −5 % | +7 % |
 | Deflection | −7 to −10 % | −4 % |
 
-## Phase 3: properties of any section (proposed)
+## Phase 3: properties of any section (implemented)
 
-A port of `solver/section.rs` over a small planar triangulation, used where a parametric section
-has no closed form, and as a test of the closed forms in use.
+`analysis_engine::section::properties` takes the points of an outline and of its holes. Area,
+second moments, principal axes and elastic and plastic moduli are exact for the polygon. The
+torsion constant, the shear centre and the warping constant come from the Saint-Venant warping
+function, with six-node triangles refined until the torsion constant settles; the change in the
+last refinement is part of the result.
+
+It is reached with `stcad section`, from points in mm (`--outline`, `--hole`) or from the name of
+a section, and with the MCP tool `section_properties`. For a named section the values in use are
+shown beside the computed ones.
+
+Decisions:
+
+- **The values in use stay the closed forms and the catalogs'.** The finite elements test them;
+  they do not replace them.
+- **Members cannot take a section given by its points yet.** That needs a new kind of section in
+  the model, with its drawings, IFC and code checks.
+
+Limits: one homogeneous material, elastic, gross section. Arcs of named sections are drawn with
+short straight sides, so round sections come out up to 3 % smaller.
+
+The closed forms in use against the finite elements (area, second moments and moduli agree
+within 1 %):
+
+| Section | Torsion constant | Warping constant |
+|---|---|---|
+| Welded I, PS 500×250×8×16 | within 3 % | within 2 % |
+| Rectangular tube, RHS 200×100×8 | within 3 % | not in use |
+| Flat bar, FB 100×12.5 | within 1 % | not in use |
+| Channel, U 150×50×3 | within 2 % | within 3 % |
+| Lipped channel, Ue 200×75×25×2.65 | within 2 % | within 3 % |
+| Rolled I, IPE300 (catalog) | within 4 % | within 3 % |
+

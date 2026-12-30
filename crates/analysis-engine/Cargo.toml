@@ -9,8 +9,10 @@ authors.workspace = true
 
 [dependencies]
 core-bim.workspace = true
+glam.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+solids.workspace = true
 
 [lints]
 workspace = true

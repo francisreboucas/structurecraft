@@ -266,7 +266,7 @@ impl PieceLoads {
 
 /// Cubic Hermite shape functions of a beam element (deflection at ξ = x/l from the end
 /// displacements and rotations) and their slopes d/dx.
-fn hermite(xi: f64, l: f64) -> ([f64; 4], [f64; 4]) {
+pub(crate) fn hermite(xi: f64, l: f64) -> ([f64; 4], [f64; 4]) {
     let (x2, x3) = (xi * xi, xi * xi * xi);
     (
         [
@@ -632,6 +632,15 @@ pub(crate) struct Disc {
     pub(crate) blocks: Vec<usize>,
 }
 
+/// The equations of a set of elements ([`FrameSolver::number`]); the fields are [`Disc`]'s.
+pub(crate) struct Equations {
+    pub(crate) eq: Vec<[Option<usize>; 6]>,
+    pub(crate) used: Vec<bool>,
+    pub(crate) neq: usize,
+    pub(crate) who: Vec<(usize, usize)>,
+    pub(crate) blocks: Vec<usize>,
+}
+
 impl FrameSolver {
     pub(crate) fn discretize(&self, am: &AnalyticalModel) -> Disc {
         let pos = |n: usize| -> V3 {
@@ -714,7 +723,31 @@ impl FrameSolver {
             all_bars.entry(b.element).or_default().push(bi);
         }
 
-        // ---- equations: restrained DOFs at supports, minimum-degree node order
+        let nn = am.nodes.len();
+        let Equations {
+            eq,
+            used,
+            neq,
+            who,
+            blocks,
+        } = self.number(am, &elems);
+        Disc {
+            elems,
+            pieces,
+            bar_of,
+            all_bars,
+            nn,
+            eq,
+            used,
+            neq,
+            who,
+            blocks,
+        }
+    }
+
+    /// The equations of the free degrees of freedom of the joints `elems` meet at, in
+    /// minimum-degree joint order; the supports restrain theirs.
+    pub(crate) fn number(&self, am: &AnalyticalModel, elems: &[Elem]) -> Equations {
         let nn = am.nodes.len();
         let order = min_degree(nn, &elems.iter().map(|e| (e.n1, e.n2)).collect::<Vec<_>>());
         let mut eq: Vec<[Option<usize>; 6]> = vec![[None; 6]; nn];
@@ -723,7 +756,7 @@ impl FrameSolver {
         let mut next = 0;
         let used: Vec<bool> = {
             let mut u = vec![false; nn];
-            for e in &elems {
+            for e in elems {
                 u[e.n1] = true;
                 u[e.n2] = true;
             }
@@ -760,12 +793,7 @@ impl FrameSolver {
         let blocks: Vec<usize> = (0..neq)
             .filter(|&e| e == 0 || who[e].0 != who[e - 1].0)
             .collect();
-        Disc {
-            elems,
-            pieces,
-            bar_of,
-            all_bars,
-            nn,
+        Equations {
             eq,
             used,
             neq,
@@ -838,6 +866,21 @@ impl Solver for FrameSolver {
         am: &AnalyticalModel,
         loads: &LoadSet,
         combos: &[Combination],
+    ) -> AnalysisResults {
+        self.solve_with(am, loads, combos, None)
+    }
+}
+
+impl FrameSolver {
+    /// [`Solver::solve`], which also puts in `axial` the axial force (N, tension positive) at
+    /// both ends of every piece of [`FrameSolver::discretize`], for each combination in order.
+    /// It stays empty when the structure is a mechanism.
+    pub(crate) fn solve_with(
+        &self,
+        am: &AnalyticalModel,
+        loads: &LoadSet,
+        combos: &[Combination],
+        mut axial: Option<&mut Vec<Vec<[f64; 2]>>>,
     ) -> AnalysisResults {
         let mut warnings = am.warnings.clone();
         warnings.extend(loads.warnings.iter().cloned());
@@ -1192,6 +1235,9 @@ impl Solver for FrameSolver {
                     }
                 }
             }
+            if let Some(axial) = axial.as_deref_mut() {
+                axial.push(Vec::with_capacity(elems.len()));
+            }
             for (pi, ((e, q), kl)) in elems.iter().zip(&ql).zip(kls).enumerate() {
                 let mut ug = [0.0; 12];
                 for d in 0..6 {
@@ -1204,6 +1250,9 @@ impl Solver for FrameSolver {
                 let mut f = [0.0; 12];
                 for i in 0..12 {
                     f[i] = fe[i] + (0..12).map(|j| kl[i][j] * ul[j]).sum::<f64>();
+                }
+                if let Some(ends) = axial.as_deref_mut().and_then(|a| a.last_mut()) {
+                    ends.push([-f[0], f[6]]);
                 }
                 if am.nodes[e.n1].support || am.nodes[e.n2].support {
                     let fg = transform_back(&f, &e.r);
@@ -1323,7 +1372,7 @@ impl Solver for FrameSolver {
 /// Geometric stiffness of a piece under axial force `n` (tension positive), local axes: the
 /// cubic-displacement (consistent) matrix of both bending planes (Przemieniecki; femr's
 /// `beam_geometric_stiffness_local`). Axial and torsional terms are left out.
-fn k_geometric(n: f64, l: f64) -> [[f64; 12]; 12] {
+pub(crate) fn k_geometric(n: f64, l: f64) -> [[f64; 12]; 12] {
     let mut k = [[0.0; 12]; 12];
     let c = n / l;
     let mut set = |i: usize, j: usize, v: f64| {

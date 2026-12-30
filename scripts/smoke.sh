@@ -50,6 +50,8 @@ for ws in br-abnt us eu in; do
   "$STCAD" load ls "$f" --element SB1 > "$OUT/$ws-loads.txt"
   test "$(grep -cE ' (point|moment|trapezoidal) ' "$OUT/$ws-loads.txt")" -eq 3
   "$STCAD" analyze "$f" > "$OUT/$ws-analysis-member-loads.txt"
+  "$STCAD" buckling "$f" > "$OUT/$ws-buckling.txt"
+  grep -q "^Critical: " "$OUT/$ws-buckling.txt"
   "$STCAD" --solver simple analyze "$f" > "$OUT/$ws-analysis-member-loads-simple.txt"
   # the example's checks must still pass: take them away again by their ids
   for id in $(awk '/ (point|moment|trapezoidal) / {print $1}' "$OUT/$ws-loads.txt"); do

@@ -291,7 +291,7 @@ pub fn modal(am: &AnalyticalModel, loads: &LoadSet, opts: &ModalOptions) -> Moda
         kf.solve(&mut x);
         x
     };
-    let (theta, vectors) = lanczos(neq, opts.modes, &solve, &mmul);
+    let (theta, vectors) = lanczos(neq, opts.modes, 0.0, &|_, mq| solve(mq), &mmul);
     if report_weak(am, &who, kf.late_weak(), &mut warnings) {
         out.warnings = warnings;
         return out;
@@ -395,7 +395,11 @@ fn m_local(mbar: f64, rp2: f64, l: f64) -> [[f64; 12]; 12] {
 
 /// Mass of a piece with released ends: the released rotations follow the others as in the
 /// static condensation of the stiffness (u_R = −K_RR⁻¹ K_RF u_F), so M_c = Tᵀ M T.
-fn condense_mass(k: &[[f64; 12]; 12], m: &[[f64; 12]; 12], rel: &[usize]) -> [[f64; 12]; 12] {
+pub(crate) fn condense_mass(
+    k: &[[f64; 12]; 12],
+    m: &[[f64; 12]; 12],
+    rel: &[usize],
+) -> [[f64; 12]; 12] {
     if rel.is_empty() {
         return *m;
     }
@@ -429,16 +433,22 @@ fn axpy(y: &mut [f64], a: f64, x: &[f64]) {
     }
 }
 
-/// The `want` largest eigenvalues θ = 1/ω² of K⁻¹M and their M-orthonormal vectors, by Lanczos
-/// in the M inner product with full reorthogonalization; `solve` applies K⁻¹, `mmul` M.
-/// Fewer come back when the mass has fewer degrees of freedom.
-fn lanczos(
+/// Applies the operator of [`lanczos`] to a vector q, given q and M q.
+type Operator<'a> = dyn Fn(&[f64], &[f64]) -> Vec<f64> + 'a;
+
+/// The `want` largest positive eigenvalues θ of an operator symmetric in the M inner product
+/// and their M-orthonormal vectors, by Lanczos with full reorthogonalization. `apply(q, M q)`
+/// applies the operator and `mmul` M: K⁻¹M for the modes of vibration (θ = 1/ω²), K⁻¹(−K_G)
+/// with K as M for buckling (θ = 1/λ). A pair has converged at a residual of 1e-10·θ, or of
+/// `floor`. Fewer come back when the operator has fewer.
+pub(crate) fn lanczos(
     n: usize,
     want: usize,
-    solve: &dyn Fn(&[f64]) -> Vec<f64>,
+    floor: f64,
+    apply: &Operator,
     mmul: &dyn Fn(&[f64]) -> Vec<f64>,
 ) -> (Vec<f64>, Vec<Vec<f64>>) {
-    // start in the range of K⁻¹M: a fixed pseudo-random vector, mapped once
+    // start in the range of the operator: a fixed pseudo-random vector, mapped once
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let start: Vec<f64> = (0..n)
         .map(|_| {
@@ -448,7 +458,7 @@ fn lanczos(
             (seed >> 11) as f64 / (1u64 << 53) as f64 + 0.5
         })
         .collect();
-    let mut r = solve(&mmul(&start));
+    let mut r = apply(&start, &mmul(&start));
     let mut mr = mmul(&r);
     let mut b = dot(&r, &mr).max(0.0).sqrt();
     if b == 0.0 || !b.is_finite() {
@@ -464,7 +474,7 @@ fn lanczos(
         while q.len() < target && !exhausted {
             let qj: Vec<f64> = r.iter().map(|v| v / b).collect();
             let mqj: Vec<f64> = mr.iter().map(|v| v / b).collect();
-            let mut w = solve(&mqj);
+            let mut w = apply(&qj, &mqj);
             let a = dot(&mqj, &w);
             axpy(&mut w, -a, &qj);
             if let Some(prev) = q.last() {
@@ -481,7 +491,11 @@ fn lanczos(
             alpha.push(a);
             mr = mmul(&w);
             let nb = dot(&w, &mr).max(0.0).sqrt();
-            let scale = alpha.iter().fold(0.0_f64, |s, v| s.max(v.abs()));
+            // the off-diagonals count too: the spectrum of buckling may be symmetric about zero
+            let scale = alpha
+                .iter()
+                .chain(&beta)
+                .fold(0.0_f64, |s, v| s.max(v.abs()));
             r = w;
             b = nb;
             beta.push(nb);
@@ -506,14 +520,17 @@ fn lanczos(
         order.sort_by(|&x, &y| theta[y].total_cmp(&theta[x]));
         let top = theta[order[0]].max(0.0);
         let keep: Vec<usize> = order
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&k| theta[k] > 1e-12 * top)
             .take(want)
             .collect();
         let last = *beta.last().unwrap_or(&0.0);
-        let converged = keep
+        // with no positive value yet, the largest one tells whether there is any
+        let watch = if keep.is_empty() { &order[..1] } else { &keep };
+        let converged = watch
             .iter()
-            .all(|&k| (last * s[size - 1][k]).abs() <= 1e-10 * theta[k].abs());
+            .all(|&k| (last * s[size - 1][k]).abs() <= (1e-10 * theta[k].abs()).max(floor));
         if converged || exhausted || size >= n {
             let vectors = keep
                 .iter()

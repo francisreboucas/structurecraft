@@ -34,7 +34,7 @@ so adapters keep a single entry point. The tests of `deliverables` build their m
 | foundation | `core-bim` | `Element`, `Model`, `Op` (reversible diff), `Document` (journal + undo/redo), validation, `.stcad` file; `geom`: Point3/Line3 and tolerances | **high** (RFC to change) |
 | foundation | `environment-files` | the environment folders (RFC 0014): `environment.toml` and its library files, their admission, and the built-in ones embedded from `environments/` | medium |
 | foundation | `i18n` | `.ftl` (Fluent subset), `Quantity`, `UnitSystem`, `Formatter` | medium |
-| engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision`; the 3D frame solver (sparse supernodal LDLᵀ or block-Jacobi CG, P-Delta), modal and response spectrum analysis (`dynamics`), linear buckling (`buckling`) | high (trait), low (solvers) |
+| engines | `analysis-engine` | physical→analytical derivation, `trait Solver`, results tagged with `model_revision`; the 3D frame solver (sparse supernodal LDLᵀ or block-Jacobi CG, P-Delta), modal and response spectrum analysis (`dynamics`), linear buckling (`buckling`), slabs as a grillage (`grillage`) or as shell elements (`shell`) | high (trait), low (solvers) |
 | engines | `nonlinear-truss` | geometrically and materially nonlinear 3D trusses by path following (a port of TrussPy); standalone JSON models, no dependency on the BIM model | medium |
 | engines | `solids` | `Solid` of planar faces, CSG, triangulation, connection parts (from ConstructCraft's `cc_geom`) | medium |
 | design codes | `design-codes` | `trait DesignCode`, `CodeRegistry`, NBR 8681 combinations | **high** |
@@ -216,7 +216,7 @@ What is done, phase by phase. What comes next, in order, is in [ROADMAP.md](../R
 - [x] MCP `resources/subscribe` with `notifications/resources/updated` when the project changes (app, CLI, other agents)
 - [x] Single-writer topology: the app hosts MCP on a loopback socket (token in `project.stcad.mcp.json`) and `stcad mcp` relays to it
 - [x] Concrete columns: local second-order effects of braced columns (NBR 6118 15.8.3.3.2, ACI 318 6.6.4.5, EN 1992-1-1 5.8.8, IS 456 39.7), effective length factors per member
-- [x] Concrete slabs by the grillage analogy (rectangular, at a level), designed per metre in X/Y with the four concrete codes
+- [x] Concrete slabs by the grillage analogy or with shell elements (RFC 0023), at a level, designed per metre in X/Y with the four concrete codes
 - [x] Polygonal slabs (grid clipped to the outline, lines snapped to columns and beams), flat slabs with punching at the columns in the four codes
 - [x] Automatic reinforcement design (beams, columns, slabs, footings) with each code's checks as the oracle; minimum column steel checked
 - [x] Steel: LTB/FLB/WLB (Annex G, Lb/Cb per member), combined compression and bending

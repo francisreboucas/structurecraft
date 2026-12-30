@@ -231,6 +231,7 @@ pub struct Session {
     analysis_epoch: u64,
     subscribers: Vec<Sender<Event>>,
     solver: SolverKind,
+    slabs: SlabModel,
     self_weight: bool,
 }
 
@@ -245,6 +246,7 @@ pub struct AnalysisJob {
     model: Model,
     tol: Tolerance,
     solver: SolverKind,
+    slabs: SlabModel,
     self_weight: bool,
     combinations: Vec<core_bim::Combination>,
     epoch: u64,
@@ -254,7 +256,7 @@ impl AnalysisJob {
     /// Derives the analytical model, collects the loads and solves every combination.
     pub fn run(self) -> FinishedAnalysis {
         let m = &self.model;
-        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let am = analysis_engine::derive_with(m, &DomainResolver, &self.tol, self.slabs);
         let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
         let combos = &self.combinations;
         let results = match self.solver {
@@ -286,6 +288,8 @@ pub struct FinishedAnalysis {
     results: AnalysisResults,
     epoch: u64,
 }
+
+pub use analysis_engine::shell::SlabModel;
 
 /// Which solver `analyze` uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -680,6 +684,7 @@ impl Session {
             analysis_epoch: next_epoch(),
             subscribers: Vec::new(),
             solver: SolverKind::default(),
+            slabs: SlabModel::default(),
             self_weight: true,
         }
     }
@@ -4151,6 +4156,18 @@ impl Session {
         self.solver
     }
 
+    pub fn slab_model(&self) -> SlabModel {
+        self.slabs
+    }
+
+    /// Chooses how slabs are analysed (RFC 0023); results are recomputed on the next request.
+    pub fn set_slab_model(&mut self, s: SlabModel) {
+        if s != self.slabs {
+            self.slabs = s;
+            self.invalidate_analysis();
+        }
+    }
+
     /// Includes members' self-weight in case G (default). Benchmarks turn it off to compare
     /// with hand calculations.
     pub fn set_self_weight(&mut self, on: bool) {
@@ -4186,7 +4203,7 @@ impl Session {
         mass_source: Vec<(String, f64)>,
     ) -> analysis_engine::dynamics::ModalResults {
         let m = &self.doc.model;
-        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let am = analysis_engine::derive_with(m, &DomainResolver, &self.tol, self.slabs);
         let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
         let mass_source = if mass_source.is_empty() {
             self.default_mass_source()
@@ -4211,7 +4228,7 @@ impl Session {
     /// the `modes` lowest load factors of every ultimate combination.
     pub fn buckling(&self, modes: usize) -> analysis_engine::buckling::BucklingResults {
         let m = &self.doc.model;
-        let am = analysis_engine::derive(m, &DomainResolver, &self.tol);
+        let am = analysis_engine::derive_with(m, &DomainResolver, &self.tol, self.slabs);
         let loads = analysis_engine::collect_loads(m, &am, self.self_weight);
         let combos: Vec<_> = self
             .combinations()
@@ -4285,6 +4302,7 @@ impl Session {
             model: self.doc.model.clone(),
             tol: self.tol,
             solver: self.solver,
+            slabs: self.slabs,
             self_weight: self.self_weight,
             combinations: self.combinations(),
             epoch: self.analysis_epoch,
@@ -8776,6 +8794,89 @@ mod tests {
                 ]
             );
             assert!(names[8].starts_with("ELS-QP"), "{names:?}");
+        }
+    }
+
+    /// RFC 0023, phase 2: the example floors with the slab as shell elements instead of a
+    /// grillage. The supports carry the same loads, the columns nearly the same forces, and the
+    /// slab's design moments stay in the same range; the checks say how it was analysed.
+    #[test]
+    fn slabs_as_shells() {
+        for example in [
+            include_str!("../../../examples/slab-floor.json"),
+            include_str!("../../../examples/flat-slab.json"),
+        ] {
+            let cmds: Vec<Command> = serde_json::from_str(example).unwrap();
+            let mut s = Session::new("Slab", "en-US");
+            s.execute(&cmds, &ExecContext::local_human(Origin::Cli, "slab"))
+                .unwrap();
+            let slab = s
+                .model()
+                .elements
+                .values()
+                .find(|e| matches!(e.kind, ElementKind::Slab { .. }))
+                .unwrap()
+                .clone();
+            let strips = s.analyze().clone();
+            s.set_slab_model(SlabModel::Shell);
+            assert!(
+                !s.analysis_is_current(),
+                "the results are of the other model"
+            );
+            let shells = s.analyze().clone();
+            assert!(shells.solver.contains("shell"), "{}", shells.solver);
+            assert_eq!(strips.warnings, shells.warnings);
+            let up = |r: &AnalysisResults, c: &str| -> f64 {
+                r.reactions
+                    .iter()
+                    .filter(|x| x.combination == c)
+                    .map(|x| x.f[2])
+                    .sum()
+            };
+            for c in &strips.combinations {
+                let (a, b) = (up(&strips, &c.name), up(&shells, &c.name));
+                assert!((a - b).abs() < 1e-6 * a.abs(), "{}: {a} {b}", c.name);
+            }
+            let rows = |r: &AnalysisResults| -> Vec<analysis_engine::MemberResult> {
+                r.for_element(slab.id).cloned().collect()
+            };
+            let (a, b) = (rows(&strips), rows(&shells));
+            assert_eq!(a.len(), b.len());
+            for x in &a {
+                let y = b
+                    .iter()
+                    .find(|y| {
+                        y.combination == x.combination
+                            && y.strip.unwrap().dir == x.strip.unwrap().dir
+                    })
+                    .unwrap();
+                let near = |a: f64, b: f64, rel: f64| (a - b).abs() <= rel * a.abs();
+                assert!(near(x.m_pos, y.m_pos, 0.16), "{} {}", x.m_pos, y.m_pos);
+                assert!(near(x.m_neg, y.m_neg, 0.08), "{} {}", x.m_neg, y.m_neg);
+                assert!(
+                    near(x.deflection, y.deflection, 0.11),
+                    "{} {}",
+                    x.deflection,
+                    y.deflection
+                );
+                assert_eq!(x.length, y.length);
+            }
+            let notes = |s: &mut Session| -> Vec<String> {
+                s.check("nbr6118")
+                    .unwrap()
+                    .into_iter()
+                    .filter(|c| c.element == slab.id)
+                    .flat_map(|c| c.notes)
+                    .collect()
+            };
+            assert!(notes(&mut s).iter().any(|n| n == "note.slab_shell"));
+            s.set_slab_model(SlabModel::Grillage);
+            assert!(!notes(&mut s).iter().any(|n| n == "note.slab_shell"));
+            // the other analyses take the same model
+            s.set_slab_model(SlabModel::Shell);
+            let m = s.modal(3, vec![]);
+            assert_eq!(m.modes.len(), 3, "{:?}", m.warnings);
+            assert!(s.buckling(1).solved);
         }
     }
 }

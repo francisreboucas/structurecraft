@@ -20,7 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ApiError, Command, ExecContext, Session, SolverKind};
+use crate::{ApiError, Command, ExecContext, Session, SlabModel, SolverKind};
 
 pub const BENCH_VERSION: u32 = 1;
 
@@ -33,6 +33,9 @@ pub struct Benchmark {
     pub workspace: String,
     #[serde(default = "default_solver")]
     pub solver: String,
+    /// How slabs are analysed: "grillage" (default) or "shell" (RFC 0023).
+    #[serde(default)]
+    pub slabs: SlabModel,
     #[serde(default = "yes")]
     pub self_weight: bool,
     pub commands: Vec<Command>,
@@ -121,6 +124,7 @@ pub fn run(b: &Benchmark) -> BenchReport {
         Ok(k) => s.set_solver(k),
         Err(e) => return fail(report, e),
     }
+    s.set_slab_model(b.slabs);
     s.set_self_weight(b.self_weight);
     let ctx = ExecContext::local_human(core_bim::Origin::Script, "benchmark");
     if let Err(e) = s.execute(&b.commands, &ctx) {

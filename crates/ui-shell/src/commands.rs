@@ -112,6 +112,7 @@ pub enum Action {
     ExportIfc,
     ExportDxf,
     Solver(app_api::SolverKind),
+    Slabs(app_api::SlabModel),
     ThreeD,
     Plan(Id),
     Elevation(Id),

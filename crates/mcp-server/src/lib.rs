@@ -345,6 +345,12 @@ impl<S: BorrowMut<Session>> McpServer<S> {
                         .map_err(|e| ToolError::Protocol(-32602, e))?;
                     self.session.borrow_mut().set_solver(kind);
                 }
+                if let Some(v) = args.get("slabs").and_then(Value::as_str) {
+                    let slabs = v
+                        .parse::<app_api::SlabModel>()
+                        .map_err(|e| ToolError::Protocol(-32602, e))?;
+                    self.session.borrow_mut().set_slab_model(slabs);
+                }
                 let r = self.session.borrow_mut().analyze().clone();
                 let text = report::analysis_table(&r, self.session.borrow().model(), &f);
                 Ok(text_result(text, json!(r)))
@@ -630,7 +636,8 @@ fn tool_defs(s: &Session) -> Value {
         { "name": "run_analysis", "title": "Run analysis",
           "description": "Derives the analytical model and solves all load combinations with the linear 3D frame solver (fixed column bases by default) or the didactic simple-span solver. Does not change the model. Results include internal-force stations along each member and warnings such as mechanisms (missing supports).",
           "inputSchema": { "type": "object", "properties": {
-              "solver": { "type": "string", "enum": ["frame", "frame-pinned", "frame-pdelta", "frame-pinned-pdelta", "simple"] } } },
+              "solver": { "type": "string", "enum": ["frame", "frame-pinned", "frame-pdelta", "frame-pinned-pdelta", "simple"] },
+              "slabs": { "type": "string", "enum": ["grillage", "shell"], "description": "How slabs are analysed: a grillage of strips (default) or shell elements, whose design moments include the twisting moment. Kept for the next analyses and design checks." } } },
           "annotations": ro },
         { "name": "run_buckling", "title": "Run linear buckling",
           "description": "Linear buckling of the 3D frame: for each ultimate combination, the lowest factors by which its loads would have to grow to reach the elastic critical load, and where the structure buckles (joint_share near 1: sway of the structure; near 0: a member between its joints). Does not change the model. Assumptions to report: flexural buckling only (no lateral-torsional, torsional or local buckling), elastic, gross stiffness (concrete cracking lowers the factors), and bracing that is not in the 3D model does not hold the members.",

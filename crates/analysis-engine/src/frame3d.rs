@@ -41,6 +41,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use core_bim::{Combination, Id, LimitState, MemberKind};
 
+use crate::shell::Plates;
 use crate::sparse::{Factor, Sparse, min_degree};
 use crate::{
     AT, ActionKind, AnalysisResults, AnalyticalModel, Bar, LoadSet, MemberResult, NodeResult,
@@ -433,7 +434,7 @@ fn map_actions(
 }
 
 /// The factor of `case` in a combination.
-fn factor(c: &Combination, case: &str) -> f64 {
+pub(crate) fn factor(c: &Combination, case: &str) -> f64 {
     c.factors
         .iter()
         .filter(|(k, _)| k == case)
@@ -749,7 +750,16 @@ impl FrameSolver {
     /// minimum-degree joint order; the supports restrain theirs.
     pub(crate) fn number(&self, am: &AnalyticalModel, elems: &[Elem]) -> Equations {
         let nn = am.nodes.len();
-        let order = min_degree(nn, &elems.iter().map(|e| (e.n1, e.n2)).collect::<Vec<_>>());
+        let mut links: Vec<(usize, usize)> = elems.iter().map(|e| (e.n1, e.n2)).collect();
+        // the joints of a shell element all meet
+        for p in &am.plates {
+            for (i, &a) in p.nodes.iter().enumerate() {
+                links.extend(p.nodes[i + 1..].iter().map(|&b| (a, b)));
+            }
+        }
+        links.sort_unstable();
+        links.dedup();
+        let order = min_degree(nn, &links);
         let mut eq: Vec<[Option<usize>; 6]> = vec![[None; 6]; nn];
         let mut by_pos: Vec<usize> = (0..nn).collect();
         by_pos.sort_by_key(|&i| order[i]);
@@ -759,6 +769,9 @@ impl FrameSolver {
             for e in elems {
                 u[e.n1] = true;
                 u[e.n2] = true;
+            }
+            for &n in am.plates.iter().flat_map(|p| &p.nodes) {
+                u[n] = true;
             }
             u
         };
@@ -804,7 +817,7 @@ impl FrameSolver {
 }
 
 /// Global stiffness (Tᵀ k T of each piece, condensed for its releases) from the local matrices
-/// `kls`, with the springs of elastic supports.
+/// `kls`, with the shell elements of slabs and the springs of elastic supports.
 pub(crate) fn assemble_k(
     am: &AnalyticalModel,
     elems: &[Elem],
@@ -833,6 +846,7 @@ pub(crate) fn assemble_k(
             }
         }
     }
+    Plates::new(am).assemble(eq, |a, b, v| k.add(a, b, v));
     // elastic supports (RFC 0004): spring stiffness on the diagonal of free base DOFs
     for (n, node) in am.nodes.iter().enumerate() {
         let Some(base) = node.base.filter(|_| node.support) else {
@@ -922,6 +936,8 @@ impl FrameSolver {
                 reactions: vec![],
             };
         }
+
+        let plates = Plates::new(am);
 
         // the joint of each nodal load
         let tol = core_bim::Tolerance::default();
@@ -1043,6 +1059,7 @@ impl FrameSolver {
                     }
                 }
             }
+            let plate_th = plates.thermal(loads, c);
             // prescribed values of the rigid base degrees of freedom that move, and the
             // movements of the ground ends of springs
             let mut pres = vec![[0.0; 6]; nn];
@@ -1097,6 +1114,7 @@ impl FrameSolver {
                         }
                     }
                 }
+                plates.rhs(&eq, &plate_th, &moved, &pres, &mut rhs);
                 for (nl, at) in loads.nodal.iter().zip(&nodal_at) {
                     let Some(f) = c
                         .factors
@@ -1285,6 +1303,22 @@ impl FrameSolver {
                     }
                 }
             }
+            if !am.plates.is_empty() {
+                let joint = |n: usize| std::array::from_fn(|d| u_of(n, d));
+                let forces: Vec<Vec<f64>> = (0..am.plates.len())
+                    .map(|e| plates.forces(e, &joint, &plate_th[e]))
+                    .collect();
+                for (p, f) in am.plates.iter().zip(&forces) {
+                    for (n, f) in p.nodes.iter().zip(f.chunks(6)) {
+                        if let Some(r) = ground_force.get_mut(n) {
+                            for d in 0..6 {
+                                r[d] += f[d];
+                            }
+                        }
+                    }
+                }
+                members.extend(crate::shell::rows(am, c, &forces, &joint));
+            }
             reactions.extend(ground_force.into_iter().map(|(n, f)| SupportReaction {
                 combination: c.name.clone(),
                 limit_state: c.limit_state,
@@ -1364,6 +1398,9 @@ impl FrameSolver {
             nodes: node_results,
             reactions,
         };
+        if !am.plates.is_empty() {
+            results.solver += ", shell slabs";
+        }
         crate::grillage::aggregate(&mut results);
         results
     }

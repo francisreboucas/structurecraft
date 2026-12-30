@@ -622,6 +622,11 @@ impl StructureApp {
                 .as_ref()
                 .map(|s| s.solver())
                 .unwrap_or_default(),
+            slabs: self
+                .session
+                .as_ref()
+                .map(|s| s.slab_model())
+                .unwrap_or_default(),
             view_kind: self.view_kind,
             levels: self
                 .session
@@ -887,6 +892,12 @@ impl StructureApp {
             Action::Solver(k) => {
                 if let Some(s) = self.session.as_mut() {
                     s.set_solver(k);
+                    self.checks_rev = None;
+                }
+            }
+            Action::Slabs(k) => {
+                if let Some(s) = self.session.as_mut() {
+                    s.set_slab_model(k);
                     self.checks_rev = None;
                 }
             }

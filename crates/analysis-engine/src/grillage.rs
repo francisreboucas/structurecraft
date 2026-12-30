@@ -17,6 +17,7 @@ use core_bim::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::shell::{PlateProps, SlabModel};
 use crate::{AnalysisResults, AnalyticalModel, Bar, MemberResult};
 
 /// Target distance between grid lines (m).
@@ -41,6 +42,9 @@ pub struct StripInfo {
     /// Coordinate of the strip across its direction (y for X strips, x for Y strips).
     #[serde(default)]
     pub offset: f64,
+    /// The row comes from shell elements instead of strips (RFC 0023).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shell: bool,
 }
 
 /// The grid of one slab: its nodes with their tributary areas, for loading, and its grid
@@ -64,6 +68,9 @@ pub struct SlabGrid {
     pub outline: Vec<(f64, f64)>,
     #[serde(default)]
     pub z: f64,
+    /// Set when the slab is analysed with shell elements (RFC 0023).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<crate::shell::PlateProps>,
 }
 
 impl SlabGrid {
@@ -386,8 +393,14 @@ pub(crate) fn intervals(poly: &[(f64, f64)], c: f64, along_x: bool) -> Vec<(f64,
     out
 }
 
-/// Area of the polygon inside the rectangle [x0, x1] × [y0, y1] (Sutherland–Hodgman).
+/// Area of the polygon inside the rectangle [x0, x1] × [y0, y1].
 fn clipped_area(poly: &[(f64, f64)], x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+    area(&clip(poly, x0, y0, x1, y1))
+}
+
+/// The polygon inside the rectangle [x0, x1] × [y0, y1] (Sutherland–Hodgman); no points when
+/// they do not overlap.
+pub(crate) fn clip(poly: &[(f64, f64)], x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
     let mut pts = poly.to_vec();
     let planes: [(usize, f64, bool); 4] =
         [(0, x0, true), (0, x1, false), (1, y0, true), (1, y1, false)];
@@ -413,10 +426,10 @@ fn clipped_area(poly: &[(f64, f64)], x0: f64, y0: f64, x1: f64, y1: f64) -> f64 
         }
         pts = next;
         if pts.is_empty() {
-            return 0.0;
+            break;
         }
     }
-    area(&pts)
+    pts
 }
 
 /// Grid line coordinates over [lo, hi]: even divisions near the target spacing, plus the snap
@@ -476,14 +489,17 @@ fn widths(c: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// Adds the grillage of a slab to the analytical model. `props` are those of a 1 m strip;
-/// `snap` holds plan points where the slab must have nodes (column tops, beam ends).
+/// Adds a slab to the analytical model: its grid of joints and, for a grillage, its strips (the
+/// shell elements are made by `shell::mesh` once every slab has its joints). `props` are those
+/// of a 1 m strip; `snap` holds plan points where the slab must have nodes (column tops, beam
+/// ends).
 pub fn add_slab(
     am: &mut AnalyticalModel,
     e: &Element,
     props: &MemberProperties,
     tol: &Tolerance,
     snap: &[(f64, f64)],
+    model: SlabModel,
 ) -> Result<(), String> {
     let ElementKind::Slab { outline, thickness } = &e.kind else {
         return Err("not a slab".into());
@@ -537,6 +553,7 @@ pub fn add_slab(
         at,
         outline: poly.clone(),
         z,
+        plate: (model == SlabModel::Shell).then(|| PlateProps::of(props, *thickness)),
     };
     let areas = grid.areas(&poly);
     for (n, a) in grid.nodes.iter_mut().zip(areas) {
@@ -554,8 +571,12 @@ pub fn add_slab(
         for (a, b) in intervals(&poly, *y, true) {
             let n1 = am.node_at(Point3::new(a, *y, z), tol);
             let n2 = am.node_at(Point3::new(b, *y, z), tol);
+            if model == SlabModel::Shell {
+                continue;
+            }
             let info = StripInfo {
                 offset: *y,
+                shell: false,
                 dir: StripDir::X,
                 width: wy[j],
                 span: b - a,
@@ -570,8 +591,12 @@ pub fn add_slab(
         for (a, b) in intervals(&poly, *x, false) {
             let n1 = am.node_at(Point3::new(*x, a, z), tol);
             let n2 = am.node_at(Point3::new(*x, b, z), tol);
+            if model == SlabModel::Shell {
+                continue;
+            }
             let info = StripInfo {
                 offset: *x,
+                shell: false,
                 dir: StripDir::Y,
                 width: wx[i],
                 span: b - a,
@@ -637,7 +662,7 @@ pub fn aggregate(results: &mut AnalysisResults) {
     let (strips, mut rest): (Vec<MemberResult>, Vec<MemberResult>) =
         std::mem::take(&mut results.members)
             .into_iter()
-            .partition(|r| r.strip.is_some());
+            .partition(|r| r.strip.is_some_and(|s| !s.shell));
     let mut groups: Vec<((Id, String, StripDir), Vec<MemberResult>)> = vec![];
     for r in strips {
         let key = (
@@ -706,6 +731,7 @@ pub fn aggregate(results: &mut AnalysisResults) {
                 width: 1.0,
                 span,
                 offset: 0.0,
+                shell: false,
             }),
         });
     }
@@ -772,7 +798,15 @@ mod tests {
             thermal_expansion: 1e-5,
         };
         let mut am = AnalyticalModel::default();
-        add_slab(&mut am, &slab, &props, &Tolerance::default(), &[]).unwrap();
+        add_slab(
+            &mut am,
+            &slab,
+            &props,
+            &Tolerance::default(),
+            &[],
+            SlabModel::Grillage,
+        )
+        .unwrap();
         for n in am.nodes.iter_mut() {
             let (x, y) = (n.position.x, n.position.y);
             n.support =
@@ -859,7 +893,15 @@ mod tests {
         };
         let mut am = AnalyticalModel::default();
         // a column top inside the slab must become a node
-        add_slab(&mut am, &slab, &props, &Tolerance::default(), &[(1.7, 1.3)]).unwrap();
+        add_slab(
+            &mut am,
+            &slab,
+            &props,
+            &Tolerance::default(),
+            &[(1.7, 1.3)],
+            SlabModel::Grillage,
+        )
+        .unwrap();
         let total: f64 = am.slabs[0].nodes.iter().map(|n| n.1).sum();
         assert!((total - 24.0).abs() < 1e-9, "area {total}"); // 6 × 5 − 3 × 2
         let poly: Vec<(f64, f64)> = outline.iter().map(|q| (q.x, q.y)).collect();
@@ -912,7 +954,15 @@ mod tests {
             thermal_expansion: 1e-5,
         };
         let mut am = AnalyticalModel::default();
-        add_slab(&mut am, &slab, &props, &Tolerance::default(), snap).unwrap();
+        add_slab(
+            &mut am,
+            &slab,
+            &props,
+            &Tolerance::default(),
+            snap,
+            SlabModel::Grillage,
+        )
+        .unwrap();
         let g = am.slabs[0].clone();
         (am, g)
     }

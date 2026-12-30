@@ -108,6 +108,9 @@ for pair in br-abnt:nbr6118 us:aci318 eu:ec2 in:is456; do
   "$STCAD" apply "$sf" "$OUT/slab-$ws.json" --intent "Slab floor"
   "$STCAD" check "$sf" --code "$code" --fail-on-error | tee "$OUT/slab-$code.txt"
   grep -q "S1" "$OUT/slab-$code.txt"
+  # the same floor with shell elements (RFC 0023)
+  "$STCAD" --slabs shell check "$sf" --code "$code" --fail-on-error > "$OUT/slab-shell-$code.txt"
+  grep -q "S1" "$OUT/slab-shell-$code.txt"
   # a flat slab on columns (no beams): punching at every column
   ff="$OUT/flat-$ws.stcad"
   "$STCAD" new "$ff" --name "Flat $ws" --workspace "$ws"

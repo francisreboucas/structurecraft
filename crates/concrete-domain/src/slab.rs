@@ -1,4 +1,4 @@
-//! Design of slabs analysed by the grillage (one result row per direction and combination, with
+//! Design of slabs analysed by the grillage or with shell elements (one result row per direction and combination, with
 //! moments per metre of width): flexure of the bottom and top reinforcement in X and Y, checked
 //! per metre with each code's section strength, and deflection relative to the supports. The
 //! bars come from `concrete.slab_reinforcement`; without them each code's minimum is assumed.
@@ -240,6 +240,8 @@ pub fn check(ctx: &CheckContext, rules: &Rules) -> Vec<CheckResult> {
     let per_metre = width.unwrap_or(1.0);
     let basis = if width.is_some() {
         "note.slab_strip"
+    } else if ctx.results.iter().any(|r| r.strip.is_some_and(|s| s.shell)) {
+        "note.slab_shell"
     } else {
         "note.slab_grillage"
     };

@@ -12,6 +12,10 @@ EXAMPLE="$(dirname "$0")/../examples/mixed-frame.json"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+# To look for a text in what stcad prints, write it to a file first ($OUT/last.txt) and grep the
+# file. In `stcad ... | grep -q`, grep leaves at the first match, and stcad fails if it is still
+# writing: with pipefail the script stops for nothing, or an `if` misses what it looks for.
+
 "$STCAD" workspaces > "$OUT/workspaces.txt"
 
 # The examples are written with Brazilian sections and materials. A project uses only what its
@@ -71,7 +75,8 @@ for ws in br-abnt us eu in; do
     "$STCAD" load rm "$f" "$id"
   done
   "$STCAD" validate "$f"
-  "$STCAD" connection ls "$f" | grep -q "steel.base_plate"
+  "$STCAD" connection ls "$f" > "$OUT/last.txt"
+  grep -q "steel.base_plate" "$OUT/last.txt"
   for solver in frame frame-pinned simple; do
     "$STCAD" --solver "$solver" analyze "$f" > "$OUT/$ws-analysis-$solver.txt"
   done
@@ -141,6 +146,26 @@ for id in $(awk '/ (point|line|hydrostatic) / {print $1}' "$OUT/panel-loads.txt"
   "$STCAD" load rm "$sf" "$id"
 done
 test "$("$STCAD" load ls "$sf" | grep -cE ' (point|line|hydrostatic) ')" -eq 0
+# sliding of a footing (RFC 0022): 100 kN down and 10 kN sideways on a cantilever column, over a
+# footing of 32 kN. Friction holds the first column's footing; the second one's lets it slide.
+fr="$OUT/friction.stcad"
+"$STCAD" new "$fr" --name "Friction"
+"$STCAD" member add "$fr" --kind column --from 0,0,0 --to 0,0,3 --material C25 --section 40x40 --name P1
+"$STCAD" footing add "$fr" --column P1 --b 1.6 --l 1.6 --h 0.5 --material C25 --soil 200 --friction 0.5 --name FA
+"$STCAD" load node "$fr" --at 0,0,3 --case G --fz=-100
+"$STCAD" load node "$fr" --at 0,0,3 --case Q --fx 10
+"$STCAD" check "$fr" --code nbr6118 --fail-on-error > "$OUT/friction.txt"
+grep -qE '^FA .*Footing sliding .* OK ' "$OUT/friction.txt"
+"$STCAD" member add "$fr" --kind column --from 6,0,0 --to 6,0,3 --material C25 --section 40x40 --name P2
+"$STCAD" footing add "$fr" --column P2 --b 1.6 --l 1.6 --h 0.5 --material C25 --soil 200 --friction 0.05 --name FB
+"$STCAD" load node "$fr" --at 6,0,3 --case G --fz=-100
+"$STCAD" load node "$fr" --at 6,0,3 --case Q --fx 10
+if "$STCAD" check "$fr" --code nbr6118 --fail-on-error > "$OUT/friction-slides.txt"; then
+  echo "error: a footing that slides passed" >&2
+  exit 1
+fi
+grep -qE '^FA .*Footing sliding .* OK ' "$OUT/friction-slides.txt"
+grep -qE '^FB .*Footing sliding .* FAIL ' "$OUT/friction-slides.txt"
 # automatic reinforcement design from scratch, then every check passes
 "$STCAD" design "$OUT/flat-us.stcad" --code aci318
 "$STCAD" check "$OUT/flat-us.stcad" --code aci318 --fail-on-error > "$OUT/flat-designed.txt"
@@ -171,8 +196,10 @@ fi
 "$STCAD" export "$OUT/br-abnt.stcad" "$OUT/roundtrip.ifc"
 "$STCAD" new "$OUT/roundtrip.stcad" --name "Round trip"
 "$STCAD" import "$OUT/roundtrip.stcad" "$OUT/roundtrip.ifc"
-"$STCAD" ls "$OUT/roundtrip.stcad" | grep -q "W250x25.3"
-"$STCAD" ls "$OUT/roundtrip.stcad" | grep -q "25x40"
+"$STCAD" ls "$OUT/roundtrip.stcad" > "$OUT/last.txt"
+grep -q "W250x25.3" "$OUT/last.txt"
+"$STCAD" ls "$OUT/roundtrip.stcad" > "$OUT/last.txt"
+grep -q "25x40" "$OUT/last.txt"
 
 # The journal keeps every change with its author.
 "$STCAD" log "$f" --limit 50 > "$OUT/log.txt"
@@ -209,14 +236,20 @@ printf 'format = 2\nid = "smoke-shapes"\nversion = "1.0.0"\nname = "Smoke shapes
 printf 'format = 2\nname = "Smoke"\nsource = "smoke"\nstatus = "illustrative"\n[[shape]]\ndesignation = "SMK100"\nd = 100.0\nbf = 50.0\ntw = 5.0\ntf = 8.0\n' > "$PKG/catalogs/smoke.toml"
 "$STCAD" plugin check "$PKG"
 "$STCAD" plugin install "$PKG"
-"$STCAD" plugin list | grep -q "smoke-shapes.*enabled"
-"$STCAD" catalog --env usa | grep -q "SMK100"
-if "$STCAD" catalog --env europe | grep -q "SMK100"; then echo "a plugin's sections are offered by an environment it does not extend" >&2; exit 1; fi
+"$STCAD" plugin list > "$OUT/last.txt"
+grep -q "smoke-shapes.*enabled" "$OUT/last.txt"
+"$STCAD" catalog --env usa > "$OUT/last.txt"
+grep -q "SMK100" "$OUT/last.txt"
+"$STCAD" catalog --env europe > "$OUT/last.txt"
+if grep -q "SMK100" "$OUT/last.txt"; then echo "a plugin's sections are offered by an environment it does not extend" >&2; exit 1; fi
 "$STCAD" plugin disable smoke-shapes
-"$STCAD" plugin list | grep -q "smoke-shapes.*disabled"
-if "$STCAD" catalog --env usa | grep -q "SMK100"; then echo "a disabled plugin's catalog is loaded" >&2; exit 1; fi
+"$STCAD" plugin list > "$OUT/last.txt"
+grep -q "smoke-shapes.*disabled" "$OUT/last.txt"
+"$STCAD" catalog --env usa > "$OUT/last.txt"
+if grep -q "SMK100" "$OUT/last.txt"; then echo "a disabled plugin's catalog is loaded" >&2; exit 1; fi
 "$STCAD" plugin remove smoke-shapes
-"$STCAD" plugin list --json | grep -q '"packages": \[\]'
+"$STCAD" plugin list --json > "$OUT/last.txt"
+grep -q '"packages": \[\]' "$OUT/last.txt"
 
 # A plugin's generator and component (Python): one transaction each; the project then opens
 # and analyses without the plugin.
@@ -224,14 +257,16 @@ if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
   "$STCAD" plugin install "$(cd "$(dirname "$0")/../examples/plugins/demo-truss" && pwd)"
   "$STCAD" new "$OUT/gen.stcad" --name "Generated"
   "$STCAD" plugin run "$OUT/gen.stcad" demo-truss:portal --param span=15 --param bays=2
-  "$STCAD" ls "$OUT/gen.stcad" | grep -q "PRT1-B2"
+  "$STCAD" ls "$OUT/gen.stcad" > "$OUT/last.txt"
+  grep -q "PRT1-B2" "$OUT/last.txt"
   # a plugin exporter, chosen by the extension, with the checks it asks for (the portal
   # alone: the truss added next floats free, so nothing would be checked)
   "$STCAD" export "$OUT/gen.stcad" "$OUT/members.csv"
   grep -q "^PRT1-C0A,column,W200x46.1,A572-50,6.000,0\." "$OUT/members.csv"
   printf '[{"op":"create_component","spec":{"component":"plugin","plugin":"demo-truss","id":"warren","points":[[0,20,6],[15,20,6]],"params":{"panels":4}}}]' > "$OUT/truss.json"
   "$STCAD" apply "$OUT/gen.stcad" "$OUT/truss.json"
-  "$STCAD" ls "$OUT/gen.stcad" | grep -q "TRW1-D4"
+  "$STCAD" ls "$OUT/gen.stcad" > "$OUT/last.txt"
+  grep -q "TRW1-D4" "$OUT/last.txt"
   "$STCAD" plugin remove demo-truss
   "$STCAD" analyze "$OUT/gen.stcad" > /dev/null
 fi
@@ -241,11 +276,13 @@ unset STCAD_HOME
 # transaction per batch, and an error exits with 1 and its traceback.
 "$STCAD" new "$OUT/script.stcad" --name "Scripted"
 "$STCAD" apply "$OUT/script.stcad" "$(dirname "$0")/../examples/mixed-frame.json" > /dev/null
-"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/add_storey.py" --dry-run -- 3.2 | grep -q "Level 2 at 6.20 m with 4 columns"
+"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/add_storey.py" --dry-run -- 3.2 > "$OUT/last.txt"
+grep -q "Level 2 at 6.20 m with 4 columns" "$OUT/last.txt"
 test "$("$STCAD" script eval "$OUT/script.stcad" "len(sc.elements('column'))")" = "4"
 "$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/add_storey.py"
 test "$("$STCAD" script eval "$OUT/script.stcad" "len(sc.elements('column'))")" = "8"
-"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/utilization.py" -- 0.5 | grep -q "members checked"
+"$STCAD" script run "$OUT/script.stcad" "$(dirname "$0")/../examples/scripts/utilization.py" -- 0.5 > "$OUT/last.txt"
+grep -q "members checked" "$OUT/last.txt"
 printf 'import structurecraft as sc\nsc.element("nope")\n' > "$OUT/bad.py"
 if "$STCAD" script run "$OUT/script.stcad" "$OUT/bad.py" 2> "$OUT/bad.txt"; then exit 1; fi
 grep -q "no element matches 'nope'" "$OUT/bad.txt"
@@ -256,8 +293,10 @@ cp "$f" "$OUT/copy.stcad"
 "$STCAD" level add "$f" --name "Mezzanine" --elevation 1.5
 "$STCAD" merge "$f" "$OUT/copy.stcad" | tee "$OUT/merge.txt"
 grep -q "1 transaction" "$OUT/merge.txt"
-"$STCAD" info "$f" | grep -q "Roof"
-"$STCAD" merge "$f" "$OUT/copy.stcad" | grep -q "0 transaction"
+"$STCAD" info "$f" > "$OUT/last.txt"
+grep -q "Roof" "$OUT/last.txt"
+"$STCAD" merge "$f" "$OUT/copy.stcad" > "$OUT/last.txt"
+grep -q "0 transaction" "$OUT/last.txt"
 
 # Load case categories and combination settings (RFC 0007): stored, edited and listed, and the
 # NBR 8681 combinations use them (steel self-weight 1.25 with the separated approach); cases
@@ -265,7 +304,8 @@ grep -q "1 transaction" "$OUT/merge.txt"
 cf="$OUT/combinations.stcad"
 cp "$f" "$cf"
 "$STCAD" combinations "$cf" > "$OUT/combinations-before.txt"
-"$STCAD" --json combinations "$cf" | grep -q '"key": "note.nbr8681_uncategorized"'
+"$STCAD" --json combinations "$cf" > "$OUT/last.txt"
+grep -q '"key": "note.nbr8681_uncategorized"' "$OUT/last.txt"
 "$STCAD" load case "$cf" G --update --category self_weight_steel
 "$STCAD" load case "$cf" E1 --category storage --psi2 0.8 --reverses-permanent
 "$STCAD" load case "$cf" E1 --update --category commercial --clear psi2
@@ -279,8 +319,10 @@ grep -q "case E1: variable, commercial, reverses permanent" "$OUT/combinations.t
 grep -q "ELU1: 1.35G" "$OUT/combinations.txt"
 "$STCAD" --json combinations "$cf" > "$OUT/combinations.json"
 grep -q '"approach": "grouped"' "$OUT/combinations.json"
-"$STCAD" --json info "$cf" | grep -q '"category": "self_weight_steel"'
+"$STCAD" --json info "$cf" > "$OUT/last.txt"
+grep -q '"category": "self_weight_steel"' "$OUT/last.txt"
 "$STCAD" undo "$cf"
-"$STCAD" combinations "$cf" | grep -q "approach separated"
+"$STCAD" combinations "$cf" > "$OUT/last.txt"
+grep -q "approach separated" "$OUT/last.txt"
 
 echo "smoke test passed"

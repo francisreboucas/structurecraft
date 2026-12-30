@@ -147,13 +147,35 @@ fn combined(ctx: &CheckContext, g: &material::SteelGrade) -> Option<CheckResult>
 
 /// Lateral bracing data of a member (`steel.design` extension): unbraced length for lateral-
 /// torsional buckling (m) and moment gradient factor Cb. Defaults: the member length and
-/// Cb = 1.0 (conservative).
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
+/// Cb = 1.0 (conservative). The effective lengths K·L (m) of the compression checks of
+/// cold-formed channels are here too (RFC 0020, 5.5); the other checks take K = 1.0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Deserialize)]
 pub struct Bracing {
     #[serde(default)]
     pub lb: Option<f64>,
     #[serde(default)]
     pub cb: Option<f64>,
+    /// Flexural buckling about the major axis.
+    #[serde(default)]
+    pub kx_lx: Option<f64>,
+    /// Flexural buckling about the minor axis.
+    #[serde(default)]
+    pub ky_ly: Option<f64>,
+    /// Torsional buckling.
+    #[serde(default)]
+    pub kz_lz: Option<f64>,
+}
+
+impl Bracing {
+    /// KxLx, KyLy and KzLz of a member of `length`: those given, else the length (K = 1.0).
+    pub fn effective_lengths(&self, length: f64) -> [f64; 3] {
+        [self.kx_lx, self.ky_ly, self.kz_lz].map(|l| l.unwrap_or(length))
+    }
+
+    /// Whether any effective length was given.
+    pub fn has_effective_lengths(&self) -> bool {
+        self.kx_lx.is_some() || self.ky_ly.is_some() || self.kz_lz.is_some()
+    }
 }
 
 pub const DESIGN_EXT: &str = "steel.design";
@@ -163,7 +185,7 @@ pub fn bracing(e: &core_bim::Element) -> Bracing {
     e.ext
         .get(DESIGN_EXT)
         .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or(Bracing { lb: None, cb: None })
+        .unwrap_or_default()
 }
 
 /// Design bending resistance about the major axis of a doubly symmetric I shape, rolled or
@@ -747,20 +769,15 @@ mod tests {
             Bracing {
                 lb: Some(0.5),
                 cb: None,
+                ..Default::default()
             },
             GAMMA_A1.default,
         )
         .unwrap();
         assert_eq!(mode, "FLT");
         assert!((short - s.z_pl_major * g.fy / GAMMA_A1.default).abs() < 1e-6);
-        let (long, _, _) = bending_resistance(
-            &s,
-            &g,
-            6.0,
-            Bracing { lb: None, cb: None },
-            GAMMA_A1.default,
-        )
-        .unwrap();
+        let (long, _, _) =
+            bending_resistance(&s, &g, 6.0, Bracing::default(), GAMMA_A1.default).unwrap();
         assert!(long < 0.25 * short, "{long} vs {short}");
         // Cb raises the resistance, never above the plastic moment
         let (cb, _, _) = bending_resistance(
@@ -770,6 +787,7 @@ mod tests {
             Bracing {
                 lb: Some(1.5),
                 cb: Some(1.3),
+                ..Default::default()
             },
             GAMMA_A1.default,
         )
@@ -781,6 +799,7 @@ mod tests {
             Bracing {
                 lb: Some(1.5),
                 cb: None,
+                ..Default::default()
             },
             GAMMA_A1.default,
         )
@@ -813,6 +832,7 @@ mod tests {
         let br = Bracing {
             lb: Some(0.3),
             cb: None,
+            ..Default::default()
         };
         let (w, _, mode) =
             bending_resistance(&ps_500x300(true), &g, 6.0, br, GAMMA_A1.default).unwrap();

@@ -50,7 +50,9 @@ pub const FILE_EXTENSION: &str = "stcad";
 ///     older builds would drop.
 /// 23: cold-formed channels and lipped channels (`ParametricSection`, RFC 0020), which older
 ///     builds cannot read.
-pub const FORMAT_VERSION: u32 = 23;
+/// 24: safety factors of the foundations' stability in the building's criteria (RFC 0022),
+///     which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 24;
 
 /// Journals longer than this go to the append-only sidecar file on save.
 pub const JOURNAL_INLINE_LIMIT: usize = 500;
@@ -565,7 +567,7 @@ mod tests {
         assert!(
             text.starts_with(
                 "(
-  format_version: 23,
+  format_version: 24,
   generator: \"StructureCraft "
             ),
             "{}",
@@ -678,7 +680,7 @@ mod tests {
             crate::CombinationSettings::default()
         );
         let text = doc.to_ron().unwrap();
-        assert!(text.contains("format_version: 23,"));
+        assert!(text.contains("format_version: 24,"));
         assert!(
             !text.contains("category:") && !text.contains("gamma") && !text.contains("psi0:"),
             "uncategorized cases are written as before"
@@ -781,7 +783,7 @@ mod tests {
         let text = Document::new(Model::new("t", "en-US"))
             .to_ron()
             .unwrap()
-            .replace("format_version: 23,", "format_version: 99,");
+            .replace("format_version: 24,", "format_version: 99,");
         assert!(matches!(
             Document::from_ron(&text),
             Err(BimError::UnsupportedFile(_))
@@ -907,7 +909,7 @@ mod tests {
         assert_eq!(
             doc.to_ron().unwrap(),
             FORMAT_9
-                .replace("format_version: 9,", "format_version: 23,")
+                .replace("format_version: 9,", "format_version: 24,")
                 .replace(FORMAT_9_GENERATOR, &current_generator())
                 .replace(
                     MEMBER_TYPES_END,
@@ -1003,7 +1005,7 @@ mod tests {
         assert_eq!((x.q, x.direction), (1500.0, LoadDirection::X));
         assert_eq!(
             doc.to_ron().unwrap(),
-            text.replace("format_version: 10,", "format_version: 23,")
+            text.replace("format_version: 10,", "format_version: 24,")
                 .replace(FORMAT_9_GENERATOR, &current_generator())
                 .trim_end()
         );

@@ -469,6 +469,18 @@ pub fn rows(b: &BuildingSettings, f: &i18n::Formatter) -> Vec<(String, Vec<(Stri
                     "building.steel_joints",
                     c.steel_joints.map(|v| e("joint", id_of(&v))),
                 ),
+                (
+                    "building.uplift_safety",
+                    c.uplift_safety.map(|v| f.number(v, 2)),
+                ),
+                (
+                    "building.overturning_safety",
+                    c.overturning_safety.map(|v| f.number(v, 2)),
+                ),
+                (
+                    "building.sliding_safety",
+                    c.sliding_safety.map(|v| f.number(v, 2)),
+                ),
             ],
         ),
         (

@@ -599,6 +599,25 @@ pub fn pending_proposal_count(project: &Path) -> usize {
         .map_or(0, |m| m.len())
 }
 
+/// Refuses a coefficient of friction with the soil that is not one (RFC 0022).
+fn friction_ok(mu: Option<f64>) -> Result<(), String> {
+    match mu {
+        Some(v) if !(v.is_finite() && v > 0.0 && v <= 1.0) => Err(format!(
+            "the friction coefficient must be above 0 and at most 1, got {v}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The soil's part of a footing's design data.
+fn soil_data(soil_pressure: f64, friction: Option<f64>) -> serde_json::Value {
+    let mut v = serde_json::json!({ "soil_pressure": soil_pressure });
+    if let Some(mu) = friction {
+        v["friction"] = mu.into();
+    }
+    v
+}
+
 /// A new model named `name` with the settings of `template` and none of its geometry (see
 /// [`Session::create_from_template`]).
 pub fn template_settings(template: &Model, name: &str, locale: &str) -> Model {
@@ -1582,6 +1601,7 @@ impl Session {
                 h,
                 material,
                 soil_pressure,
+                friction,
                 name,
             } => {
                 let mat = Self::material_ref(material)
@@ -1591,6 +1611,7 @@ impl Session {
                 if !(pos(*b) && pos(*l) && pos(*h) && pos(*soil_pressure)) {
                     return Err("footing sizes and soil pressure must be positive".into());
                 }
+                friction_ok(*friction)?;
                 let col = el(column)?;
                 if col.member_kind() != Some(MemberKind::Column) {
                     return Err("footings go under columns".into());
@@ -1609,7 +1630,7 @@ impl Session {
                 let mut ext = std::collections::BTreeMap::new();
                 ext.insert(
                     concrete_domain::footing::EXT_KEY.to_string(),
-                    serde_json::json!({ "soil_pressure": soil_pressure }),
+                    soil_data(*soil_pressure, *friction),
                 );
                 vec![Op::Insert {
                     after: Entity::Element(Element {
@@ -1685,6 +1706,7 @@ impl Session {
                 h,
                 material,
                 soil_pressure,
+                friction,
                 name,
                 level,
             } => {
@@ -1697,6 +1719,7 @@ impl Session {
                 {
                     return Err("strip footing sizes and soil pressure must be positive".into());
                 }
+                friction_ok(*friction)?;
                 let a = core_bim::Point3::new(start[0], start[1], *z);
                 let c = core_bim::Point3::new(end[0], end[1], *z);
                 if (c.x - a.x).hypot(c.y - a.y) < *b {
@@ -1711,7 +1734,7 @@ impl Session {
                 let mut ext = std::collections::BTreeMap::new();
                 ext.insert(
                     concrete_domain::strip_footing::EXT_KEY.to_string(),
-                    serde_json::json!({ "soil_pressure": soil_pressure }),
+                    soil_data(*soil_pressure, *friction),
                 );
                 vec![Op::Insert {
                     after: Entity::Element(Element {
@@ -3270,9 +3293,10 @@ impl Session {
                 if key == concrete_domain::footing::EXT_KEY {
                     let d: concrete_domain::footing::FootingDesign =
                         serde_json::from_value(value.clone()).map_err(|_| {
-                            "value does not match concrete.footing: {\"soil_pressure\": Pa, \"bars_x\"?, \"bars_y\"?, \"cover\"?, \"subgrade_modulus\"?: N/m³}".to_string()
+                            "value does not match concrete.footing: {\"soil_pressure\": Pa, \"bars_x\"?, \"bars_y\"?, \"cover\"?, \"subgrade_modulus\"?: N/m³, \"friction\"?}".to_string()
                         })?;
                     let pos = |v: f64| v.is_finite() && v > 0.0;
+                    friction_ok(d.friction)?;
                     let layers = [d.bars_x, d.bars_y];
                     if !pos(d.soil_pressure)
                         || !pos(d.cover)
@@ -3294,8 +3318,9 @@ impl Session {
                 if key == concrete_domain::strip_footing::EXT_KEY {
                     let d: concrete_domain::strip_footing::StripFootingDesign =
                         serde_json::from_value(value.clone()).map_err(|_| {
-                            "value does not match concrete.strip_footing: {\"soil_pressure\": Pa, \"bars\"?: {\"diameter\", \"spacing\"}, \"cover\"?}".to_string()
+                            "value does not match concrete.strip_footing: {\"soil_pressure\": Pa, \"bars\"?: {\"diameter\", \"spacing\"}, \"cover\"?, \"friction\"?}".to_string()
                         })?;
+                    friction_ok(d.friction)?;
                     if !pos(d.soil_pressure)
                         || !pos(d.cover)
                         || d.bars.is_some_and(|l| !layer_ok(&l))
@@ -7416,7 +7441,8 @@ mod tests {
 
     /// Issue #73, by hand: N = 1.81 kN, G = 9.00 kN, V = 0.40 kN and M = 1.20 kN·m at the column
     /// base; e = (1.20 + 0.40·1.00)/10.81 = 0.148 m and σ = 10.81/(0.60·(0.60 − 2e)) = 59 kPa.
-    /// With 1.60 kN of wind, e = 0.59 m > B/2 = 0.30 m: the footing overturns.
+    /// With 1.60 kN of wind, e = 0.59 m > B/2 = 0.30 m: the footing overturns, and the limit
+    /// with the safety factor of 1.5 is B/(2·1.5) = 0.20 m.
     #[test]
     fn footing_eccentricity_is_taken_at_its_underside() {
         let wind = |h: f64| {
@@ -7441,13 +7467,18 @@ mod tests {
             .iter()
             .find(|c| c.check == "check.footing_overturning")
             .unwrap();
-        assert!(over.utilization > 1.0 && over.capacity == 0.3, "{over:?}");
+        assert!(
+            (over.demand - 6400.0 / (n + 9000.0)).abs() < 1e-3,
+            "{over:?}"
+        );
+        assert!((over.capacity - 0.2).abs() < 1e-9, "{over:?}");
         // the pressures left are those of combinations in equilibrium, not of a sliver of base
         assert!(checks.iter().all(|c| c.demand < 1e9), "{checks:?}");
     }
 
     /// Issue #72: 30 kN of upward wind against 1.81 kN of column and 9.00 kN of footing. The
-    /// ultimate twin 1.00G + 1.40W governs: 42 − 1.81 = 40.19 kN of pull.
+    /// pull is 30 − 1.81 = 28.19 kN in ELS-RARA2, held by 9.00/1.5 = 6.00 kN (4.70), and
+    /// 42 − 1.81 = 40.19 kN in the ultimate twin 1.00G + 1.40W, held by 9.00 kN (4.47).
     #[test]
     fn a_footing_in_uplift_fails() {
         let up = |f: f64| {
@@ -7458,12 +7489,151 @@ mod tests {
             .find(|c| c.check == "check.footing_uplift")
         };
         let c = up(30e3).unwrap();
-        assert!((c.demand - 40.19e3).abs() < 20.0, "{c:?}");
-        assert!((c.capacity - 9e3).abs() < 1e-6);
+        assert!((c.demand - 28.19e3).abs() < 20.0, "{c:?}");
+        assert!((c.capacity - 6e3).abs() < 1e-6);
         assert_eq!(c.status, design_codes::CheckStatus::Fail);
-        // 1.4·5 − 1.81 = 5.19 kN: the footing holds it; and nothing pulls under gravity
+        // 1.4·5 − 1.81 = 5.19 < 9.00 kN and 5 − 1.81 = 3.19 < 6.00 kN: the footing holds it;
+        // and nothing pulls under gravity
         assert_eq!(up(5e3).unwrap().status, design_codes::CheckStatus::Pass);
         assert!(up(-5e3).is_none());
+    }
+
+    /// Issue #72, RFC 0022, by hand: 3.00 kN of wind on N + G = 1.81 + 9.00 = 10.81 kN with
+    /// μ = 0.5. Characteristic: 3.00 against 0.5·10.81/1.5 = 3.60 kN (0.83). Ultimate twin:
+    /// 4.20 against 0.5·10.81 = 5.41 kN (0.78), which governs with a safety factor of 1.
+    #[test]
+    fn footings_slide_against_the_friction_of_the_soil() {
+        let slide = |h: f64, friction: serde_json::Value, criteria: serde_json::Value| {
+            footing_of_a_light_column(serde_json::json!([
+                {"op": "set_extension", "element": "F1", "key": "concrete.footing",
+                 "value": {"soil_pressure": 200000.0, "friction": friction}},
+                {"op": "set_building", "settings": {"criteria": criteria}},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1",
+                 "force": [0.6 * h, 0.8 * h, 0]}
+            ]))
+        };
+        let of = |checks: &[CheckResult], k: &str| checks.iter().find(|c| c.check == k).cloned();
+        let none = serde_json::json!({});
+        let nk = 7850.0 * 9.80665 * std::f64::consts::PI * 0.05f64.powi(2) * 3.0 + 9000.0;
+
+        let c = of(
+            &slide(3000.0, 0.5.into(), none.clone()),
+            "check.footing_sliding",
+        )
+        .unwrap();
+        assert!((c.demand - 3000.0).abs() < 1.0, "{c:?}");
+        assert!((c.capacity - 0.5 * nk / 1.5).abs() < 5.0, "{c:?}");
+        assert_eq!(c.status, design_codes::CheckStatus::Pass);
+        let c = of(
+            &slide(4000.0, 0.5.into(), none.clone()),
+            "check.footing_sliding",
+        )
+        .unwrap();
+        assert_eq!(c.status, design_codes::CheckStatus::Fail);
+
+        let c = of(
+            &slide(
+                3000.0,
+                0.5.into(),
+                serde_json::json!({"sliding_safety": 1.0}),
+            ),
+            "check.footing_sliding",
+        )
+        .unwrap();
+        assert!((c.demand - 4200.0).abs() < 1.0, "{c:?}");
+        assert!((c.capacity - 0.5 * nk).abs() < 5.0, "{c:?}");
+
+        // no coefficient: listed as not checked; no horizontal force: nothing to say
+        let checks = slide(3000.0, serde_json::Value::Null, none.clone());
+        assert!(of(&checks, "check.footing_sliding").is_none());
+        let c = of(&checks, "check.not_covered").unwrap();
+        assert_eq!(c.status, design_codes::CheckStatus::NotApplicable);
+        assert_eq!(c.notes, ["note.sliding_no_friction"]);
+        let checks = slide(0.0, serde_json::Value::Null, none);
+        assert!(of(&checks, "check.not_covered").is_none(), "{checks:?}");
+    }
+
+    /// The overturning and uplift factors of the building's criteria: with 0.40 kN of wind,
+    /// e = 0.148 m against 0.30/2.5 = 0.12 m; 5 kN of pull leave 3.19 kN against 9.00/3.
+    #[test]
+    fn stability_takes_the_safety_factors_of_the_building() {
+        let run = |k: &str, fs: f64, force: [f64; 3], check: &str| {
+            footing_of_a_light_column(serde_json::json!([
+                {"op": "set_building", "settings": {"criteria": {k: fs}}},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": force}
+            ]))
+            .into_iter()
+            .find(|c| c.check == check)
+            .unwrap()
+        };
+        let c = run(
+            "overturning_safety",
+            2.5,
+            [400.0, 0.0, 0.0],
+            "check.footing_overturning",
+        );
+        assert!((c.demand - 0.148).abs() < 1e-3 && (c.capacity - 0.12).abs() < 1e-9);
+        assert_eq!(c.status, design_codes::CheckStatus::Fail);
+        let c = run(
+            "uplift_safety",
+            3.0,
+            [0.0, 0.0, 5000.0],
+            "check.footing_uplift",
+        );
+        assert!((c.capacity - 3000.0).abs() < 1e-6 && (c.demand - 3190.0).abs() < 20.0);
+        assert_eq!(c.status, design_codes::CheckStatus::Fail);
+    }
+
+    /// Two columns on a strip footing, one of them turned by 30°: their base shears add as
+    /// vectors, so opposite winds cancel and equal ones double.
+    #[test]
+    fn strip_footings_slide_with_the_sum_of_their_shears() {
+        let sliding = |f1: [f64; 3], f2: [f64; 3]| {
+            let mut s = Session::new_in("t", "en-US", "br-abnt");
+            let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+                {"op": "create_level", "name": "L0", "elevation": 0},
+                {"op": "create_member", "kind": "column", "start": [0, 0, 0], "end": [0, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.2, "h": 0.4},
+                 "name": "P1", "level": "L0"},
+                {"op": "create_member", "kind": "column", "start": [4, 0, 0], "end": [4, 0, 3],
+                 "material": "C30", "section": {"type": "rectangular", "b": 0.2, "h": 0.4},
+                 "name": "P2", "level": "L0", "rotation": 30},
+                {"op": "create_strip_footing", "start": [-0.5, 0], "end": [4.5, 0], "z": 0,
+                 "b": 0.8, "h": 0.4, "material": "C30", "soil_pressure": 200000,
+                 "friction": 0.4, "name": "SC1"},
+                {"op": "create_load_case", "id": "W1", "nature": "wind", "description": "Wind"},
+                {"op": "add_nodal_load", "position": [0, 0, 3], "case": "W1", "force": f1},
+                {"op": "add_nodal_load", "position": [4, 0, 3], "case": "W1", "force": f2}
+            ]))
+            .unwrap();
+            s.execute(&cmds, &ExecContext::local_human(Origin::Script, "test"))
+                .unwrap();
+            s.explain("SC1", Some("nbr6118"))
+                .unwrap()
+                .into_iter()
+                .find(|c| c.check == "check.footing_sliding")
+        };
+        assert!(sliding([3e3, 4e3, 0.0], [-3e3, -4e3, 0.0]).is_none());
+        // 10 kN; two columns of 6 kN and a footing of 25·0.8·0.4·5 = 40 kN: 0.4·52/1.5
+        let c = sliding([3e3, 4e3, 0.0], [3e3, 4e3, 0.0]).unwrap();
+        assert!((c.demand - 10e3).abs() < 5.0, "{c:?}");
+        assert!((c.capacity - 0.4 * 52e3 / 1.5).abs() < 60.0, "{c:?}");
+    }
+
+    #[test]
+    fn a_friction_coefficient_is_between_0_and_1() {
+        let mut s = Session::new_in("t", "en-US", "br-abnt");
+        for mu in [0.0, -0.3, 1.2] {
+            let cmds: Vec<Command> = serde_json::from_value(serde_json::json!([
+                {"op": "create_strip_footing", "start": [0, 0], "end": [4, 0], "z": 0,
+                 "b": 0.8, "h": 0.4, "material": "C30", "soil_pressure": 200000, "friction": mu}
+            ]))
+            .unwrap();
+            let e = s
+                .execute(&cmds, &ExecContext::local_human(Origin::Script, "test"))
+                .unwrap_err();
+            assert!(e.to_string().contains("friction"), "{e}");
+        }
     }
 
     /// Issue #71: the diagonal at the base of P1 pulls 35.46 kN, 29.50 kN of them vertical, and
@@ -7489,12 +7659,9 @@ mod tests {
             .find(|c| c.check == "check.footing_uplift")
             .unwrap();
         assert_eq!(up.status, design_codes::CheckStatus::Fail);
-        // ELS-RARA2: 2.42 − 29.50 = −27.08 kN with 1.0W; the governing twin has 1.4 times the wind
-        assert!(
-            up.demand > 27.08e3 && up.demand < 1.4 * 29.6e3,
-            "{}",
-            up.demand
-        );
+        // ELS-RARA2 governs with the safety factor of 1.5: 29.50 kN less the column (1.81) and
+        // half of the beam (0.60) and of the brace (0.10) = 26.98 kN
+        assert!((up.demand - 26.98e3).abs() < 100.0, "{}", up.demand);
     }
 
     /// Issue #74: a 3 m column with 10 kN of wind along X (W1) and Y (W2) at the top. In one

@@ -1114,6 +1114,7 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
                     .cloned()
                     .unwrap_or_else(|| defaults.concrete.to_string()),
                 soil_pressure: DEFAULT_SOIL_PRESSURE,
+                friction: None,
                 name: mark(Some(&label)),
                 level: None,
             });
@@ -1208,6 +1209,7 @@ pub fn import(text: &str, defaults: &Defaults) -> Result<Import, String> {
             h: depth,
             material: grade,
             soil_pressure: DEFAULT_SOIL_PRESSURE,
+            friction: None,
             name: mark(Some(&label)),
         });
     }

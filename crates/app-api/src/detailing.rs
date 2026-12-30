@@ -24,12 +24,13 @@ const SPACINGS: [f64; 7] = [0.30, 0.25, 0.20, 0.175, 0.15, 0.125, 0.10];
 /// Slab and footing bar diameters and spacings (m).
 const MESH_BARS: [f64; 6] = [0.0063, 0.008, 0.010, 0.0125, 0.016, 0.020];
 const MESH_SPACINGS: [f64; 6] = [0.25, 0.20, 0.175, 0.15, 0.125, 0.10];
-/// Checks the bars do not change (elastic deflection, soil pressure).
-const IGNORED: [&str; 4] = [
+/// Checks the bars do not change (elastic deflection, soil pressure, stability).
+const IGNORED: [&str; 5] = [
     "check.deflection",
     "check.soil_bearing",
     "check.footing_uplift",
     "check.footing_overturning",
+    "check.footing_sliding",
 ];
 
 #[derive(Debug, Clone, Default, Serialize)]

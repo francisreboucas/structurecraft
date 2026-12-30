@@ -99,6 +99,7 @@ building into `after` (the diff as a merge patch), which is what the window send
 | `criteria.steel_joints` | new steel beams are placed pinned or rigid |
 | `durability.exposure_class` | NBR 6118 crack width limit (Table 13.4) of members that do not give their own class; the note "class II assumed" only shows when neither does |
 | `criteria.floor_deflection` | NBR 8800 deflection check of steel beams (Annex C's L/350 when not given) |
+| `criteria.uplift_safety`, `overturning_safety`, `sliding_safety` | stability of footings under the characteristic combinations (1.5 when not given), [RFC 0022](0022-footing-stability.md) |
 
 `CheckContext` gains `building: Option<&BuildingSettings>` so that any design code (and plugin)
 can read them. The rest is recorded for the next steps (§7) and printed in the report.

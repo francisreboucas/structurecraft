@@ -3,7 +3,9 @@
 //! length (rigid strip): soil pressure under the service combinations, transverse flexure per
 //! metre at the face of the narrowest member as a cantilever, and one-way shear at d from that
 //! face. Bending along the strip between columns is not checked (said so in a note).
-//! Design data in `concrete.strip_footing`: allowable soil pressure, transverse bars and cover.
+//! Uplift and sliding are checked for the whole strip (RFC 0022); overturning is not.
+//! Design data in `concrete.strip_footing`: allowable soil pressure, friction with the soil,
+//! transverse bars and cover.
 
 use std::collections::BTreeMap;
 
@@ -12,7 +14,10 @@ use design_codes::{CheckContext, CheckResult, CheckStep as S};
 use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
-use crate::footing::{CONCRETE_WEIGHT, Family, as_min, base, default_cover, strength, uplift};
+use crate::footing::{
+    CONCRETE_WEIGHT, Family, Sliding, as_min, base, base_shear, default_cover, gamma_g_favourable,
+    sliding, strength, uplift,
+};
 use crate::slab::BarLayer;
 use crate::{ec2, material};
 
@@ -31,6 +36,10 @@ pub struct StripFootingDesign {
     /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<String>,
+    /// Friction coefficient between the footing and the soil (tan δ, characteristic), for the
+    /// sliding check (RFC 0022).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f64>,
 }
 
 pub fn design(e: &Element) -> Option<StripFootingDesign> {
@@ -61,6 +70,19 @@ pub(crate) fn axial_by_combination(on: &[CheckContext], ls: LimitState) -> BTree
     for c in on {
         for r in c.results.iter().filter(|r| r.limit_state == ls) {
             *out.entry(r.combination.clone()).or_default() += base(r).0;
+        }
+    }
+    out
+}
+
+/// Sum of the horizontal forces (global X and Y) at the bases of `on` per combination of `ls`.
+fn shear_by_combination(on: &[CheckContext], ls: LimitState) -> BTreeMap<String, (f64, f64)> {
+    let mut out: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    for c in on {
+        for r in c.results.iter().filter(|r| r.limit_state == ls) {
+            let (x, y) = base_shear(r, c.element.rotation());
+            let sum = out.entry(r.combination.clone()).or_default();
+            *sum = (sum.0 + x, sum.1 + y);
         }
     }
     out
@@ -197,6 +219,29 @@ pub fn check(f: Family, code: &str, on: &[CheckContext], footing: &Element) -> V
             .flat_map(|(ls, m)| m.iter().map(|(c, n)| (c.as_str(), *ls, *n))),
         service,
         weight,
+        footing,
+    ));
+    let shears = [service, LimitState::Uls].map(|ls| shear_by_combination(on, ls));
+    out.extend(sliding(
+        code,
+        ctx,
+        by_state.iter().zip(&shears).flat_map(|((ls, axial), v)| {
+            let g = match ls {
+                LimitState::Uls => gamma_g_favourable(f),
+                _ => 1.0,
+            } * weight;
+            axial.iter().map(move |(comb, n)| {
+                let (x, y) = v.get(comb).copied().unwrap_or_default();
+                Sliding {
+                    comb,
+                    ls: *ls,
+                    v: x.hypot(y),
+                    n: *n,
+                    g,
+                }
+            })
+        }),
+        des.friction,
         footing,
     ));
     if let Some((comb, n)) = axial_by_combination(on, service)

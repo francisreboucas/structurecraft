@@ -111,6 +111,57 @@ pub fn analysis_table(r: &AnalysisResults, model: &Model, f: &Formatter) -> Stri
     out
 }
 
+/// The load factors of every combination, the critical one, and what the analysis leaves out.
+pub fn buckling_table(r: &analysis_engine::buckling::BucklingResults) -> String {
+    let mut out = format!(
+        "Linear buckling ({}) · rev {}\n",
+        r.solver, r.model_revision
+    );
+    if r.solved {
+        out += "Load factors on all the loads of each ultimate combination:\n";
+    }
+    for c in &r.combinations {
+        out += &format!("  {}\n", c.combination);
+        if c.modes.is_empty() {
+            out += "    does not buckle the structure\n";
+        }
+        for m in &c.modes {
+            let place = match &m.label {
+                Some(l) => format!("member {l}"),
+                None => "joint".to_string(),
+            };
+            out += &format!(
+                "    {:>2}  λ = {:<10.3} joint share {:>3.0}%  largest at {place} ({:.3}, {:.3}, {:.3})\n",
+                m.number,
+                m.factor,
+                100.0 * m.joint_share,
+                m.at.x,
+                m.at.y,
+                m.at.z
+            );
+        }
+    }
+    if let Some((c, m)) = r.critical() {
+        out += &format!("Critical: λ = {:.3} in {}\n", m.factor, c.combination);
+        match r.critical_sway() {
+            Some((c, m)) => {
+                out += &format!("Critical sway: λ = {:.3} in {}\n", m.factor, c.combination);
+            }
+            None => out += "Critical sway: not among these modes (ask for more)\n",
+        }
+        if m.factor <= 1.0 {
+            out += "! the design loads reach the elastic critical load\n";
+        }
+    }
+    if r.solved {
+        out += "Flexural buckling only (no lateral-torsional, torsional or local buckling), elastic, gross stiffness (cracked concrete buckles earlier). Bracing that is not in the 3D model does not hold the members.\n";
+    }
+    for w in &r.warnings {
+        out += &format!("! {w}\n");
+    }
+    out
+}
+
 pub fn issues_text(issues: &[Issue], f: &Formatter) -> String {
     if issues.is_empty() {
         return f.tr("issue.none", &[]) + "\n";

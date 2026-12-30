@@ -1,14 +1,44 @@
 //! Resistances of ABNT NBR 14762:2010 (RFC 0020, 4): tension and concentric compression, the
 //! latter by the direct strength method of Annex C.
 //!
-//! These are the calculations alone. They know nothing of the model, of load combinations or of
-//! the calculation record.
+//! The calculations know nothing of the model, of load combinations or of the calculation record.
+//! [`Nbr14762`] is the code the environments name: it receives the members, and its checks are
+//! connected to the calculations in the next step of the RFC.
 
 use crate::Section;
 use crate::buckling::{ElasticBuckling, Mode, ModeKind, Undetermined};
 use crate::nbr6355::Properties;
+use core_bim::{MaterialFamily, ShapeClass};
+use design_codes::{CheckContext, CheckResult, Coverage, DesignCode};
 use std::f64::consts::PI;
 use thiserror::Error;
+
+const ID: &str = "nbr14762:2010";
+
+/// ABNT NBR 14762:2010 as a design code, for the members of cold-formed U and Ue sections.
+pub struct Nbr14762;
+
+impl DesignCode for Nbr14762 {
+    fn id(&self) -> &'static str {
+        ID
+    }
+    fn aliases(&self) -> &'static [&'static str] {
+        &["nbr14762", "nbr-14762"]
+    }
+    fn family(&self) -> MaterialFamily {
+        MaterialFamily::Steel
+    }
+    fn coverage(&self) -> Coverage {
+        Coverage {
+            cold_formed_shapes: &[ShapeClass::Channel, ShapeClass::LippedChannel],
+            ..Default::default()
+        }
+    }
+    /// No check is made yet, and the member says so: it must never read as a pass.
+    fn check_member(&self, ctx: &CheckContext) -> Vec<CheckResult> {
+        vec![ctx.not_covered(ID, "note.nbr14762_not_connected")]
+    }
+}
 
 /// Partial factor of the yielding of the gross section in tension (9.6.2 a).
 pub const GAMMA_TENSION: f64 = 1.10;

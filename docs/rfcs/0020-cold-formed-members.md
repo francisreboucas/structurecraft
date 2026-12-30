@@ -489,12 +489,12 @@ unless warping is prevented.
 
 ## 6. Which code checks each member
 
-Today the environment names one steel code, and it checks every steel member. The proposal is
-one more key in the environment:
+An environment named one steel code, and it checked every steel member. There is now one more key:
 
 ```toml
 [codes]
 steel = "nbr8800:2008"
+concrete = "nbr6118:2023"
 cold_formed = "nbr14762:2010"
 ```
 
@@ -508,7 +508,7 @@ The rule for each steel member:
 3. A cold-formed channel in an environment without a `cold_formed` code:
    `check.not_covered`. It never falls back to the `steel` code.
 
-`Coverage` gains the shapes that a code covers, so that the choice is data and not a list in the
+`Coverage` has the cold-formed shapes that a code covers, so that the choice is data and not a list in the
 session. `stcad check` without `--code` runs both codes, each on its members. With `--code`, only
 the members of that code are checked and the others are listed as not covered by it.
 

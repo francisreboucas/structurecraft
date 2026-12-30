@@ -94,6 +94,10 @@ pub struct Codes {
     pub steel: Option<String>,
     #[serde(default)]
     pub concrete: Option<String>,
+    /// The steel code of the cold-formed sections it covers; `steel` keeps the other members
+    /// (RFC 0020, 6).
+    #[serde(default)]
+    pub cold_formed: Option<String>,
     /// Standards of the region that are not implemented yet (shown to the user).
     #[serde(default)]
     pub planned: Vec<String>,
@@ -106,7 +110,7 @@ pub struct Codes {
 impl Codes {
     /// Every code id, steel first.
     pub fn ids(&self) -> Vec<&str> {
-        [&self.steel, &self.concrete]
+        [&self.steel, &self.concrete, &self.cold_formed]
             .into_iter()
             .flatten()
             .map(String::as_str)

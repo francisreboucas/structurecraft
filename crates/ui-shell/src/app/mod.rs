@@ -803,12 +803,7 @@ impl StructureApp {
         }
         // not left to a thread (or none to be had): it runs here
         s.analyze();
-        self.checks.clear();
-        for code in s.active_codes() {
-            if let Ok(mut c) = s.check(code) {
-                self.checks.append(&mut c);
-            }
-        }
+        self.checks = s.check_all();
         self.checks_gen += 1;
         self.utilization.clear();
         for c in &self.checks {

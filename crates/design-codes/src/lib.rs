@@ -13,7 +13,7 @@ pub mod combinations;
 pub mod nbr8681;
 
 use analysis_engine::MemberResult;
-use core_bim::{Element, Id, LimitState, MaterialFamily, MemberProperties};
+use core_bim::{Element, Id, LimitState, MaterialFamily, MemberProperties, ShapeClass};
 use i18n::Quantity;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +50,25 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
+    /// A result saying that `code` does not check `element`: not applicable, and never a pass.
+    pub fn not_covered(element: &Element, code: &str, note: &str) -> Self {
+        Self {
+            element: element.id,
+            element_label: element.label(),
+            code: code.into(),
+            clause: String::new(),
+            check: "check.not_covered".into(),
+            combination: String::new(),
+            quantity: Quantity::Ratio,
+            demand: 0.0,
+            capacity: 0.0,
+            utilization: 0.0,
+            status: CheckStatus::NotApplicable,
+            notes: vec![note.into()],
+            steps: vec![],
+        }
+    }
+
     /// Attaches the calculation record.
     pub fn with_steps(mut self, steps: Vec<CheckStep>) -> Self {
         self.steps = steps;
@@ -157,6 +176,9 @@ pub struct ParamSpec {
 pub struct Coverage {
     /// The strongest concrete the code's formulas hold for (fck, Pa).
     pub max_fck: Option<f64>,
+    /// The cold-formed shapes the code checks when an environment names it as its `cold_formed`
+    /// code (RFC 0020, 6); empty in the other codes.
+    pub cold_formed_shapes: &'static [ShapeClass],
 }
 
 /// The parameter values a check runs with: the environment's for those it sets, the code's
@@ -266,21 +288,7 @@ impl CheckContext<'_> {
     /// section or bar, RFC 0003): reported as not applicable under `check.not_covered`, so it
     /// is listed and counted instead of reading as a pass.
     pub fn not_covered(&self, code: &str, note: &str) -> CheckResult {
-        CheckResult {
-            element: self.element.id,
-            element_label: self.element.label(),
-            code: code.into(),
-            clause: String::new(),
-            check: "check.not_covered".into(),
-            combination: String::new(),
-            quantity: Quantity::Ratio,
-            demand: 0.0,
-            capacity: 0.0,
-            utilization: 0.0,
-            status: CheckStatus::NotApplicable,
-            notes: vec![note.into()],
-            steps: vec![],
-        }
+        CheckResult::not_covered(self.element, code, note)
     }
 
     /// `CheckResult` builder that standardizes utilization and status.

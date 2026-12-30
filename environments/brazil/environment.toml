@@ -20,7 +20,9 @@ description = "NBR 8800 (aço), NBR 6118 (concreto), combinações NBR 8681, uni
 [codes]
 steel = "nbr8800:2008"
 concrete = "nbr6118:2023"
-planned = ["NBR 14762", "NBR 7190", "NBR 6122"]
+# U and Ue sections; every other steel member goes to `steel` (RFC 0020, 6).
+cold_formed = "nbr14762:2010"
+planned = ["NBR 7190", "NBR 6122"]
 
 # γa1 of NBR 8800 Table 3 (normal combinations).
 [codes.parameters."nbr8800:2008"]

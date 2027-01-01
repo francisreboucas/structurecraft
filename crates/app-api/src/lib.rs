@@ -41,8 +41,8 @@ pub use command::{
 pub use error::ApiError;
 pub use session::{
     AgentMode, AnalysisJob, CommitOutcome, ElementView, Event, ExecContext, FinishedAnalysis,
-    ModelSummary, Policy, Proposal, Session, SolverKind, pending_proposal_count, project_path,
-    template_settings,
+    ModelSummary, Policy, Proposal, Session, SlabModel, SolverKind, pending_proposal_count,
+    project_path, template_settings,
 };
 pub use sheets::{ContentInput, Orientation, SheetFields, SheetItemField};
 

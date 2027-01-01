@@ -1,11 +1,11 @@
 # RFC 0023: Numerics from FieldCraft: linear buckling, shell elements and section properties
 
-- Status: phase 1 implemented; phases 2 and 3 proposed
+- Status: phases 1 and 2 implemented; phase 3 proposed
 - Date: 2026-12-29
 - Authors: Francis Rebouças
 - Touches: `analysis_engine::{buckling, frame3d, dynamics}`, `app_api::{session, report}`, the CLI
-  (`stcad buckling`), the MCP server (`run_buckling`); in phase 2 `analysis_engine::grillage` and
-  the slab results the concrete codes read
+  (`stcad buckling`), the MCP server (`run_buckling`); in phase 2 `analysis_engine::{shell,
+  grillage}`, `concrete_domain::slab`, the CLI (`--slabs`), `run_analysis` and the desktop app
 - Roadmap: items 1 and 3
 
 ## Summary
@@ -67,19 +67,47 @@ Verified against Euler's cantilever about both axes (10⁻⁴), pinned (10⁻³)
 struts, a column under its own weight, (qL)cr = 7.837·EI/L² (10⁻³; Timoshenko & Gere), and the
 load at which the P-Delta analysis of the same column stops being valid (1 %).
 
-## Phase 2: slabs as shells (proposed)
+## Phase 2: slabs as shells (implemented)
 
-A cell of a slab's grid becomes a MITC4 element, and one cut by an oblique edge MITC3 triangles,
-on the joints the grillage already has: loads, supports and beams stay as they are. It is an
-option of the analysis, off by default, until it has been compared with the grillage on real
-projects, because it changes the design moments:
+Each cell of a slab's grid becomes a MITC4 element. A cell cut by an oblique edge, or with a joint
+inside it or on its side (a column off the grid lines, the grid of the slab next door), is split
+into MITC3 triangles. The joints are those of the grillage, so loads, supports and beams stay as
+they are. The elements are assembled with the members, so the modal and buckling analyses take
+them too.
 
-- the moments per metre come from the elements, with the twisting moment, which the design has to
-  add to both directions (Wood–Armer); the grillage leaves it in the strips' torsion;
-- Poisson's effect appears, which the grillage does not have.
+It is an option of the analysis: `--slabs shell` in the CLI, `slabs` in `run_analysis`, a choice
+in the *Solver* menu of the app, `"slabs"` in a benchmark. The grillage stays the default until
+the two have been compared on real projects. Like the solver, the choice belongs to the session
+and is not saved in the project.
 
-To be decided before it is written: the averaging over supports (`AVERAGING_WIDTH`), and whether
-beams keep their axis at the slab's mid-plane.
+Decisions:
+
+- **Moments per metre** come from the forces of the elements on one side of a grid line, which
+  balance the loads exactly, on both sides in turn. The stresses inside a MITC4 element are
+  constant along the span and would miss the peak over a support.
+- **Twisting moment.** The design moments are m* = m ± |mxy| in both directions (Wood–Armer). The
+  rules' reductions, where the other direction needs no steel, are left out: the result is on the
+  safe side.
+- **Averaging** stays at 1 m bands (`AVERAGING_WIDTH`), taken along one grid line at a time.
+- **Beams keep their axis at the slab's mid-plane**, as with the grillage: no T section, so the
+  two models can be compared.
+- **In its plane** the slab is a membrane, a diaphragm. The strips of the grillage gave only an
+  approximation of it.
+
+Limits: linear elastic, uncracked; P-Delta takes no geometric stiffness of the slab; the shear per
+metre next to a column is a peak of the mesh (punching is checked with the column's force).
+
+Verified against Timoshenko's square plates, simply supported (deflection 2 %, moment 4 %) and
+clamped (3 % and 6 %), a one-way slab, the same square turned by 45° so that its sides cut the
+cells (4 %), rigid-body and constant-curvature tests of both elements, and temperature. Against
+the grillage, on the two example floors:
+
+| | Floor on beams (4 × 5 m) | Flat slab (10 × 10 m) |
+|---|---|---|
+| Reactions | the same | the same |
+| Moment at the bottom | +11 to +15 % | −11 % |
+| Moment at the top | −2 to −5 % | +7 % |
+| Deflection | −7 to −10 % | −4 % |
 
 ## Phase 3: properties of any section (proposed)
 

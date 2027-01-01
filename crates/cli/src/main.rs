@@ -45,6 +45,9 @@ struct Cli {
     /// frame-pinned-pdelta (second order), simple (didactic).
     #[arg(long, global = true, default_value = "frame")]
     solver: String,
+    /// How slabs are analysed: grillage (strips; default) or shell (plate elements).
+    #[arg(long, global = true, default_value = "grillage")]
+    slabs: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -1047,6 +1050,11 @@ fn open(cli: &Cli, file: &Path) -> Result<(Session, Out), ApiError> {
     s.set_solver(
         cli.solver
             .parse::<app_api::SolverKind>()
+            .map_err(ApiError::Other)?,
+    );
+    s.set_slab_model(
+        cli.slabs
+            .parse::<app_api::SlabModel>()
             .map_err(ApiError::Other)?,
     );
     let fmt = formatter(cli, Some(&s.model().info.locale.clone()));

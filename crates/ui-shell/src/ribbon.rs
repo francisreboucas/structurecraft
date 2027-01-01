@@ -84,6 +84,7 @@ pub struct State<'a> {
     /// Design codes of the project's workspace ("nbr8800:2008").
     pub codes: Vec<&'static str>,
     pub solver: app_api::SolverKind,
+    pub slabs: app_api::SlabModel,
     pub view_kind: ViewKind,
     /// Levels (bottom to top) and grid lines, for the 2D view menus.
     pub levels: Vec<(Id, String)>,
@@ -1081,6 +1082,16 @@ fn analyze_tab(ui: &mut Ui, st: &State, out: &mut Option<Action>) {
             for (k, key, _) in solvers {
                 if ui.radio(st.solver == k, t(key)).clicked() {
                     *out = Some(Action::Solver(k));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            for (k, key) in [
+                (app_api::SlabModel::Grillage, "ui.rb.slabs_grillage"),
+                (app_api::SlabModel::Shell, "ui.rb.slabs_shell"),
+            ] {
+                if ui.radio(st.slabs == k, t(key)).clicked() {
+                    *out = Some(Action::Slabs(k));
                     ui.close();
                 }
             }

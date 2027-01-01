@@ -782,7 +782,10 @@ pub fn trace(session: &crate::Session, generator: &str) -> Trace {
         revision: model.revision,
         fingerprint: model_fingerprint(model),
         workspace: session.workspace().id.to_string(),
-        solver: format!("{:?}", session.solver()),
+        solver: match session.slab_model() {
+            crate::SlabModel::Grillage => format!("{:?}", session.solver()),
+            crate::SlabModel::Shell => format!("{:?}, shell slabs", session.solver()),
+        },
         codes: session
             .active_codes()
             .iter()

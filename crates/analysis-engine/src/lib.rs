@@ -13,6 +13,7 @@ pub mod dynamics;
 pub mod frame3d;
 pub mod grillage;
 pub mod roof;
+pub mod shell;
 mod sparse;
 
 use std::collections::{BTreeMap, HashMap};
@@ -147,6 +148,9 @@ pub struct AnalyticalModel {
     /// Grids of the slabs (grillage analogy), for applying their area loads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slabs: Vec<grillage::SlabGrid>,
+    /// Shell elements of the slabs analysed with them (RFC 0023); those have no strips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plates: Vec<shell::Plate>,
     /// Where the nodes are, for [`AnalyticalModel::node_at`] (made again when `nodes` was
     /// changed some other way).
     #[serde(skip)]
@@ -303,7 +307,18 @@ fn wall_edge_warnings(am: &mut AnalyticalModel, tol: &Tolerance) {
 }
 
 /// Derives the analytical model: merges coincident end points (within tolerance) into nodes.
+/// Slabs are grillages; [`derive_with`] can take shell elements for them.
 pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -> AnalyticalModel {
+    derive_with(model, resolver, tol, shell::SlabModel::default())
+}
+
+/// [`derive`] with the slabs as `slabs` says.
+pub fn derive_with(
+    model: &Model,
+    resolver: &dyn PropertyResolver,
+    tol: &Tolerance,
+    slabs: shell::SlabModel,
+) -> AnalyticalModel {
     let mut am = AnalyticalModel {
         model_revision: model.revision,
         ..Default::default()
@@ -380,10 +395,13 @@ pub fn derive(model: &Model, resolver: &dyn PropertyResolver, tol: &Tolerance) -
         );
         let added = resolver
             .resolve(e)
-            .and_then(|props| grillage::add_slab(&mut am, e, &props, tol, &snap));
+            .and_then(|props| grillage::add_slab(&mut am, e, &props, tol, &snap, slabs));
         if let Err(msg) = added {
             am.warnings.push(format!("{}: {msg}", e.label()));
         }
+    }
+    if slabs == shell::SlabModel::Shell {
+        shell::mesh(&mut am, tol);
     }
     let base_z = am
         .bars
@@ -844,7 +862,8 @@ fn panel_loads(model: &Model, am: &AnalyticalModel, set: &mut LoadSet) {
                     .bars
                     .iter()
                     .find(|b| b.element == l.element && b.strip.is_some())
-                    .map(|b| b.props.thermal_expansion);
+                    .map(|b| b.props.thermal_expansion)
+                    .or(g.plate.map(|p| p.thermal_expansion));
                 temperature(set, alpha, l.dt_t, 0.0);
                 continue;
             }

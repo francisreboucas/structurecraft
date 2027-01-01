@@ -702,8 +702,9 @@ pub enum Command {
         params: serde_json::Value,
     },
     /// An isolated footing (B along X, L along Y, height H; m) under a column, centred on its
-    /// base. `soil_pressure` is the allowable soil pressure under service loads (Pa); bars and
-    /// cover go in the extension `concrete.footing`.
+    /// base. `soil_pressure` is the allowable soil pressure under service loads (Pa) and
+    /// `friction` the coefficient of friction with the soil (sliding, RFC 0022); bars and cover
+    /// go in the extension `concrete.footing`.
     CreateFooting {
         column: String,
         b: f64,
@@ -711,6 +712,8 @@ pub enum Command {
         h: f64,
         material: String,
         soil_pressure: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        friction: Option<f64>,
         #[serde(default)]
         name: Option<String>,
     },
@@ -732,8 +735,9 @@ pub enum Command {
     },
     /// A strip footing (RFC 0006) along `start` → `end` (plan, m) with its top at `z`, width
     /// `b` and height `h`; it carries the walls and columns whose bases lie on that line.
-    /// `soil_pressure` is the allowable soil pressure under service loads (Pa); bars and cover
-    /// go in the extension `concrete.strip_footing`.
+    /// `soil_pressure` is the allowable soil pressure under service loads (Pa) and `friction`
+    /// the coefficient of friction with the soil (sliding, RFC 0022); bars and cover go in the
+    /// extension `concrete.strip_footing`.
     CreateStripFooting {
         start: [f64; 2],
         end: [f64; 2],
@@ -742,6 +746,8 @@ pub enum Command {
         h: f64,
         material: String,
         soil_pressure: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        friction: Option<f64>,
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]

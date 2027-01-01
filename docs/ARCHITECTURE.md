@@ -234,7 +234,7 @@ What is done, phase by phase. What comes next, in order, is in [ROADMAP.md](../R
 - [x] Material lists: steel by profile, concrete by class, reinforcement by diameter, connection plates and bolts (CLI, MCP, report)
 - [x] Concrete detailing: bar schedule (marks, lengths, mass) and DXF detail drawings of beams, columns, slabs and footings
 - [x] Steel shop drawings: members with the holes of their connections, connection plates (DXF)
-- [x] Isolated footings: soil bearing (characteristic combinations, effective area), flexure and punching in the four concrete codes; IFC export/import
+- [x] Isolated footings: soil bearing (characteristic combinations, effective area), uplift, overturning and sliding (RFC 0022), flexure and punching in the four concrete codes; IFC export/import
 - [x] Concrete walls (equivalent columns), strip footings, pile caps and piles (RFC 0006): checks in the four codes, detailing, IFC
 - [ ] Finite-element slabs/shells (walls with openings, cores), mats, composite structures
 - [x] Traceable calculation report (SHA-256 model fingerprint, revision, workspace, solver, codes, per-element authorship; `stcad report --verify`)

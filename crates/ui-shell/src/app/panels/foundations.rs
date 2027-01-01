@@ -19,6 +19,8 @@ pub(crate) struct FoundationSettings {
     pub footing: [f64; 3],
     /// Allowable soil pressure (kPa), footings and strip footings.
     pub soil_kpa: f64,
+    /// Coefficient of friction with the soil, footings and strip footings; 0: not given.
+    pub friction: f64,
     /// Strip footing: width and height (cm), and how far it goes past the ends (cm).
     pub strip: [f64; 2],
     pub overhang_cm: f64,
@@ -44,6 +46,7 @@ impl FoundationSettings {
                 .to_string(),
             footing: [160.0, 160.0, 50.0],
             soil_kpa: 200.0,
+            friction: 0.0,
             strip: [80.0, 40.0],
             overhang_cm: 40.0,
             piles: 2,
@@ -154,6 +157,7 @@ pub(crate) fn foundation_commands(
                         h: st.footing[2] / 100.0,
                         material: st.grade.clone(),
                         soil_pressure: st.soil_kpa * 1e3,
+                        friction: (st.friction > 0.0).then_some(st.friction),
                         name: Some(mark(marks.0)),
                     },
                     _ => {
@@ -212,6 +216,7 @@ pub(crate) fn foundation_commands(
                     h: st.strip[1] / 100.0,
                     material: st.grade.clone(),
                     soil_pressure: st.soil_kpa * 1e3,
+                    friction: (st.friction > 0.0).then_some(st.friction),
                     name: Some(mark(marks.1)),
                     level: None,
                 });
@@ -313,6 +318,17 @@ impl StructureApp {
                     );
                     ui.end_row();
                 };
+                let friction = |ui: &mut Ui, v: &mut f64| {
+                    ui.add_sized(
+                        [value_width(ui), crate::theme::space::FIELD],
+                        egui::DragValue::new(v)
+                            .range(0.0..=1.0)
+                            .speed(0.01)
+                            .max_decimals(2),
+                    )
+                    .on_hover_text(t("ui.found.friction_hint"));
+                    ui.end_row();
+                };
                 category(
                     ui,
                     "found-size",
@@ -329,6 +345,8 @@ impl StructureApp {
                             num(ui, &mut st.footing[2], 20.0..=300.0, " cm");
                             label(ui, &t("ui.found.soil"));
                             num(ui, &mut st.soil_kpa, 20.0..=2000.0, " kPa");
+                            label(ui, &t("ui.found.friction"));
+                            friction(ui, &mut st.friction);
                         }
                         FoundationKind::StripFooting => {
                             label(ui, &t("ui.found.width"));
@@ -339,6 +357,8 @@ impl StructureApp {
                             num(ui, &mut st.overhang_cm, 0.0..=300.0, " cm");
                             label(ui, &t("ui.found.soil"));
                             num(ui, &mut st.soil_kpa, 20.0..=2000.0, " kPa");
+                            label(ui, &t("ui.found.friction"));
+                            friction(ui, &mut st.friction);
                         }
                         FoundationKind::PileCap => {
                             label(ui, &t("ui.found.piles"));

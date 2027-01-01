@@ -337,6 +337,16 @@ pub struct DesignCriteria {
     /// Utilization the design aims at (0.95: 5 % left in reserve).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_utilization: Option<f64>,
+    /// Safety factors of the foundations' stability under the characteristic combinations
+    /// (RFC 0022): the weight that holds a footing down over the pull,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uplift_safety: Option<f64>,
+    /// the stabilizing moment over the overturning one,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overturning_safety: Option<f64>,
+    /// and the friction under the footing over the horizontal force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sliding_safety: Option<f64>,
     /// The joint new steel beams and braces are placed with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steel_joints: Option<DefaultJoint>,
@@ -450,6 +460,14 @@ impl BuildingSettings {
             0.5,
             1.0,
         )?;
+        range("criteria.uplift_safety", c.uplift_safety, 1.0, 5.0)?;
+        range(
+            "criteria.overturning_safety",
+            c.overturning_safety,
+            1.0,
+            5.0,
+        )?;
+        range("criteria.sliding_safety", c.sliding_safety, 1.0, 5.0)?;
         let f = &self.fabrication;
         if f.max_length.is_some_and(|v| !pos(v) || v > 40.0) {
             return Err("fabrication.max_length must be a positive length up to 40 m".into());
@@ -492,6 +510,11 @@ mod tests {
         s.actions.wind.speed = Some(35.0);
         assert!(s.validate().is_ok());
         s.criteria.target_utilization = Some(1.2);
+        assert!(s.validate().is_err());
+        s.criteria.target_utilization = None;
+        s.criteria.sliding_safety = Some(1.5);
+        assert!(s.validate().is_ok());
+        s.criteria.sliding_safety = Some(0.9);
         assert!(s.validate().is_err());
     }
 

@@ -653,6 +653,20 @@ impl StructureApp {
                         },
                     );
                 }
+                settings::group(ui, &t("ui.building.group.foundations"));
+                for (k, id, v) in [
+                    ("building.uplift_safety", "fsup", &mut c.uplift_safety),
+                    (
+                        "building.overturning_safety",
+                        "fsover",
+                        &mut c.overturning_safety,
+                    ),
+                    ("building.sliding_safety", "fsslide", &mut c.sliding_safety),
+                ] {
+                    settings::setting(ui, &t(k), Some(&t("ui.building.safety_hint")), |ui| {
+                        opt_number(ui, id, v, "", 1.0, l)
+                    });
+                }
             }
             Page::Fabrication => {
                 let f = &mut b.fabrication;

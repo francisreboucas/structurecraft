@@ -499,6 +499,9 @@ enum StripFootingCmd {
         /// Allowable soil pressure (kPa).
         #[arg(long)]
         soil: f64,
+        /// Coefficient of friction with the soil, for the sliding check (0.5).
+        #[arg(long)]
+        friction: Option<f64>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -559,6 +562,9 @@ enum FootingCmd {
         /// Allowable soil pressure (kPa).
         #[arg(long)]
         soil: f64,
+        /// Coefficient of friction with the soil, for the sliding check (0.5).
+        #[arg(long)]
+        friction: Option<f64>,
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -1634,6 +1640,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             h,
             material,
             soil,
+            friction,
             name,
             dry_run,
         }) => {
@@ -1645,6 +1652,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 h: *h,
                 material: material.clone(),
                 soil_pressure: soil * 1000.0,
+                friction: *friction,
                 name: name.clone(),
             };
             run_commands(&mut s, &out, vec![cmd], "create footing", *dry_run)?;
@@ -1683,6 +1691,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             h,
             material,
             soil,
+            friction,
             name,
             level,
             dry_run,
@@ -1696,6 +1705,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
                 h: *h,
                 material: material.clone(),
                 soil_pressure: soil * 1000.0,
+                friction: *friction,
                 name: name.clone(),
                 level: level.clone(),
             };

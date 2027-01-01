@@ -4,8 +4,10 @@
 //! reaction of the support under the column (the column whose lower end is at the footing's
 //! position, with the braces that meet there), taken to the underside of the footing: the base
 //! shear acts over its height and its weight joins the axial force. A footing pulled up by more
-//! than its weight, or whose resultant leaves its base, fails a check of its own.
-//! Design data in `concrete.footing`: allowable soil pressure, bars per direction and cover.
+//! than its weight, whose resultant leaves its base or that slides fails a check of its own
+//! (RFC 0022), with the safety factors of the building's criteria.
+//! Design data in `concrete.footing`: allowable soil pressure, friction with the soil, bars per
+//! direction and cover.
 
 use analysis_engine::MemberResult;
 use core_bim::{Element, ElementKind, LimitState};
@@ -41,6 +43,10 @@ pub struct FootingDesign {
     /// footing's area (RFC 0004).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subgrade_modulus: Option<f64>,
+    /// Friction coefficient between the footing and the soil (tan δ, characteristic), for the
+    /// sliding check (RFC 0022).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction: Option<f64>,
     /// Reinforcing steel grade ("CA-50"); the workspace's when omitted (RFC 0011).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<String>,
@@ -86,6 +92,15 @@ pub(crate) fn base_under(r: &MemberResult, h: f64) -> (f64, f64, f64) {
     }
 }
 
+/// Horizontal force at the base of a column or wall turned by `rotation` (degrees), along the
+/// global X and Y (the solver's axes of a vertical member; none without stations).
+pub(crate) fn base_shear(r: &MemberResult, rotation: f64) -> (f64, f64) {
+    let (s, c) = rotation.to_radians().sin_cos();
+    r.stations.first().map_or((0.0, 0.0), |st| {
+        (-st.vy * s - st.vz * c, st.vy * c - st.vz * s)
+    })
+}
+
 /// The factor of the foundation's weight at the ULS where it helps (holds down an uplift,
 /// brings the resultant back to the centre).
 pub(crate) fn gamma_g_favourable(f: Family) -> f64 {
@@ -93,6 +108,92 @@ pub(crate) fn gamma_g_favourable(f: Family) -> f64 {
         Family::Nbr6118 | Family::Ec2 => 1.0,
         Family::Aci318 | Family::Is456 => 0.9,
     }
+}
+
+/// The safety factor of the foundations' stability under the characteristic combinations when
+/// the building's criteria do not give one (RFC 0022).
+pub const STABILITY_SAFETY: f64 = 1.5;
+
+/// The building's safety factor picked by `f`, else [`STABILITY_SAFETY`].
+fn safety(ctx: &CheckContext, f: impl Fn(&core_bim::DesignCriteria) -> Option<f64>) -> f64 {
+    ctx.building
+        .and_then(|b| f(&b.criteria))
+        .unwrap_or(STABILITY_SAFETY)
+}
+
+/// The safety factor of a limit state: the ultimate combinations carry theirs in the actions.
+fn safety_in(ls: LimitState, fs: f64) -> f64 {
+    match ls {
+        LimitState::Uls => 1.0,
+        _ => fs,
+    }
+}
+
+/// The forces that make a foundation slide in a combination.
+pub(crate) struct Sliding<'a> {
+    pub comb: &'a str,
+    pub ls: LimitState,
+    /// Horizontal force, axial force of the structure (compression positive) and the weight
+    /// of the foundation counted with it.
+    pub v: f64,
+    pub n: f64,
+    pub g: f64,
+}
+
+/// Sliding of a foundation on the soil: the horizontal force against the friction of what
+/// presses on it. Combinations that lift the foundation are left to [`uplift`]. Reported as
+/// not covered when no `friction` is given; None when nothing pushes.
+pub(crate) fn sliding<'a>(
+    code: &str,
+    ctx: &CheckContext,
+    loads: impl Iterator<Item = Sliding<'a>>,
+    friction: Option<f64>,
+    foundation: &Element,
+) -> Option<CheckResult> {
+    let fs = safety(ctx, |c| c.sliding_safety);
+    let per_mu = |s: &Sliding| (s.n + s.g) / safety_in(s.ls, fs);
+    let s = loads
+        .filter(|s| s.v > 1.0 && s.n + s.g > 0.0)
+        .max_by(|a, b| (a.v / per_mu(a)).total_cmp(&(b.v / per_mu(b))))?;
+    let Some(mu) = friction else {
+        return Some(
+            ctx.not_covered(code, "note.sliding_no_friction")
+                .on(foundation),
+        );
+    };
+    Some(
+        ctx.result(
+            code,
+            "equilibrium",
+            "check.footing_sliding",
+            s.comb,
+            Quantity::Force,
+            s.v,
+            mu * per_mu(&s),
+            &["note.footing_weight_only", "note.sliding_friction"],
+        )
+        .with_steps(vec![
+            S::q("H", "step.base_shear", "√(Hx² + Hy²)", s.v, Quantity::Force),
+            S::q("N", "step.n_sd", "compression +", s.n, Quantity::Force),
+            S::q("γg·G", "step.footing_weight", "", s.g, Quantity::Force),
+            S::number("μ", "step.friction", "", mu, 2),
+            S::number(
+                "FS",
+                "step.safety_factor",
+                "1 at the ULS",
+                safety_in(s.ls, fs),
+                2,
+            ),
+            S::q(
+                "Rh",
+                "step.sliding_rd",
+                "μ·(N + γg·G)/FS",
+                mu * per_mu(&s),
+                Quantity::Force,
+            ),
+        ])
+        .on(foundation),
+    )
 }
 
 /// Uplift of a foundation of weight `weight`: the largest pull of the structure (`loads`:
@@ -107,10 +208,12 @@ pub(crate) fn uplift<'a>(
     weight: f64,
     foundation: &Element,
 ) -> Option<CheckResult> {
-    let factor = |ls| match ls {
+    let fs = safety(ctx, |c| c.uplift_safety);
+    let gamma = |ls| match ls {
         LimitState::Uls => gamma_g_favourable(f),
         _ => 1.0,
     };
+    let factor = |ls| gamma(ls) / safety_in(ls, fs);
     let (comb, ls, n) = loads
         .filter(|(_, ls, n)| (*ls == service || *ls == LimitState::Uls) && *n < -1e-6)
         .max_by(|a, b| (-a.2 / factor(a.1)).total_cmp(&(-b.2 / factor(b.1))))?;
@@ -135,8 +238,21 @@ pub(crate) fn uplift<'a>(
                 weight,
                 Quantity::Force,
             ),
-            S::number("γg", "step.gamma_g_favourable", "", k, 2),
-            S::q("γg·G", "step.holding_down", "", k * weight, Quantity::Force),
+            S::number("γg", "step.gamma_g_favourable", "", gamma(ls), 2),
+            S::number(
+                "FS",
+                "step.safety_factor",
+                "1 at the ULS",
+                safety_in(ls, fs),
+                2,
+            ),
+            S::q(
+                "Rv",
+                "step.holding_down",
+                "γg·G/FS",
+                k * weight,
+                Quantity::Force,
+            ),
         ])
         .on(foundation),
     )
@@ -498,13 +614,16 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
         weight,
         footing,
     ));
-    let reach = |u: &Under| (2.0 * u.ex / b).max(2.0 * u.ey / l);
+    // the stabilizing moment over the overturning one about an edge is (B/2)/e
+    let fs = safety(ctx, |c| c.overturning_safety);
+    let reach = |u: &Under| (2.0 * u.ex / b).max(2.0 * u.ey / l) * safety_in(u.r.limit_state, fs);
     if let Some(u) = in_service
         .iter()
         .chain(&ultimate)
-        .filter(|u| u.total() > 0.0 && u.area.is_none())
+        .filter(|u| u.total() > 0.0 && reach(u) > 1e-6)
         .max_by(|a, b| reach(a).total_cmp(&reach(b)))
     {
+        let k = safety_in(u.r.limit_state, fs);
         let (e, half) = if u.ex / b >= u.ey / l {
             (u.ex, b / 2.0)
         } else {
@@ -522,7 +641,7 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
                 &u.r.combination,
                 Quantity::SectionLength,
                 e,
-                half,
+                half / k,
                 &notes,
             )
             .with_steps(vec![
@@ -542,10 +661,34 @@ pub fn check(f: Family, code: &str, ctx: &CheckContext, footing: &Element) -> Ve
                     u.ey,
                     Quantity::SectionLength,
                 ),
+                S::number("FS", "step.safety_factor", "1 at the ULS", k, 2),
+                S::q(
+                    "e,lim",
+                    "step.eccentricity_limit",
+                    "B/(2·FS) or L/(2·FS)",
+                    half / k,
+                    Quantity::SectionLength,
+                ),
             ])
             .on(footing),
         );
     }
+    out.extend(sliding(
+        code,
+        ctx,
+        in_service.iter().chain(&ultimate).map(|u| {
+            let (x, y) = base_shear(u.r, 0.0);
+            Sliding {
+                comb: &u.r.combination,
+                ls: u.r.limit_state,
+                v: x.hypot(y),
+                n: u.n,
+                g: u.g,
+            }
+        }),
+        des.friction,
+        footing,
+    ));
 
     // ---- soil: service combinations, effective area
     if let Some((u, area, sigma)) = in_service

@@ -18,6 +18,7 @@ mod env;
 mod modal;
 mod plugin;
 mod script;
+mod section;
 mod sheet;
 mod truss;
 
@@ -358,6 +359,9 @@ enum Cmd {
         #[arg(long, value_name = "FILE")]
         check: Option<PathBuf>,
     },
+    /// Properties of a section from its outline: area, second moments, moduli, torsion constant,
+    /// shear centre and warping constant.
+    Section(section::SectionArgs),
     /// Starts the MCP server (stdio) on a model. When the structurecraft app hosts agents for
     /// this project, relays to it instead, so the app stays the only writer.
     Mcp {
@@ -2691,6 +2695,7 @@ fn run(cli: &Cli) -> Result<ExitCode, ApiError> {
             let (s, out) = open(cli, &a.file)?;
             return modal::run(&s, a, out.json);
         }
+        Cmd::Section(a) => return section::run(a, cli.json),
         Cmd::Buckling(a) => {
             let (s, out) = open(cli, &a.file)?;
             return buckling::run(&s, a, out.json);

@@ -17,6 +17,7 @@ pub mod ifc_import;
 pub mod plugins;
 pub mod report;
 pub mod scripting;
+pub mod section_props;
 pub mod session;
 pub mod sheets;
 pub mod underlay_import;

@@ -82,6 +82,14 @@ for ws in br-abnt us eu in; do
   "$STCAD" report "$f" --verify "$OUT/$ws-report.html"
 done
 
+# properties of a section: an angle by its points, and one with a bad outline (RFC 0023)
+"$STCAD" section --outline "0,0 100,0 100,10 10,10 10,100 0,100" > "$OUT/section.txt"
+grep -q "^J (cm" "$OUT/section.txt"
+if "$STCAD" section --outline "0,0 10,10 10,0 0,10" 2> /dev/null; then
+  echo "an outline that crosses itself was accepted"
+  exit 1
+fi
+
 # Brazil is the workspace with design codes: every check must pass on the example.
 f="$OUT/br-abnt.stcad"
 "$STCAD" check "$f" --code nbr8800 --fail-on-error | tee "$OUT/nbr8800.txt"
